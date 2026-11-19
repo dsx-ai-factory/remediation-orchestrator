@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Executes remote commands, manages detached Bash runs, transfers files, and supplies tunnels to other modules. Plain execute does not use the Bash management/group wrapper; passing env to execute requires the server to accept those SSH environment requests. Native calls can address hosts or IPs directly; node_id lookup uses noderegistry, preferring its IP for native transport and hostname for Teleport. Teleport can use a cached resource ID, resolve a hostname within configured labels, or dial the hostname without labels. use_teleport selects proxy transport; use_teleport_direct selects the teleport_direct_connection client profile, not proxy routing. Unset transport preferences follow feature flags, and tunnels have a separate tunnel_use_teleport preference. The separate teleport module is not required. Loading SSH does not test remote access.
+Executes remote commands and transfers files through native SSH or Teleport. Plain `execute` bypasses the managed Bash wrapper and needs server acceptance for SSH environment requests. Transport flags and connection profiles control routing. See the [SSH API source](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/ssh/config.go) for Teleport and tunnel settings. Loading the module does not test remote access.
 
 ### Prerequisites
 

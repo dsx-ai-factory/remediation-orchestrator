@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Synchronizes Slurm state into NRO's PostgreSQL store and exposes node and reservation operations. One cluster is configured per module. Database-backed reads and waits need successful synchronization; enabling the module alone does not populate inventory. Topology is optional: the Slurm source accepts block topology records, while rack_naming derives membership from synchronized node names. BCM, a scheduler REST service, and jq are not required by this module.
+Synchronizes one Slurm cluster into PostgreSQL for node and reservation operations. Database-backed reads and waits require successful synchronization. Optional topology uses Slurm block records or `rack_naming` patterns. BCM, a scheduler REST service and `jq` are unnecessary.
 
 ### Prerequisites
 

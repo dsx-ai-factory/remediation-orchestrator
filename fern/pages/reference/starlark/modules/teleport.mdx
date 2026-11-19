@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Lists Teleport nodes and optionally syncs them into the knowledge graph. Identity-file access and connectivity are checked when querying, not at module load; renewed files are read on subsequent page requests. This integration is independent of NRO sign-in and the SSH module. Sync treats each successful listing as the tenant's complete Teleport snapshot, so an empty result closes all current Teleport facts.
+Lists Teleport nodes and optionally syncs them into the knowledge graph. Each successful sync replaces the tenant's current Teleport facts, so an empty listing closes them all. Identity files are reread during queries. This integration is separate from sign-in and SSH transport.
 
 ### Prerequisites
 

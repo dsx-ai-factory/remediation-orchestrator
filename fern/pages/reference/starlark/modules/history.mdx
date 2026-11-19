@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Records and queries node events and breakfix timelines. Results depend on events recorded by workflows or integrations; enabling history alone does not collect node state. Jira/provider settings generate ticket links and are optional. Closing a ticket through history records a closure event locally; it does not close the external ticket.
+Records node events and breakfix timelines supplied by workflows or integrations. Enabling it does not collect node state. Ticket closure records a local event and leaves the external ticket unchanged.
 
 ### Prerequisites
 

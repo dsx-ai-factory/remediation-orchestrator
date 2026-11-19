@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Manages tenant-scoped boolean flags persisted in the NRO store. Missing stored flags read as false. Starlark calls run in a Temporal workflow. Ambient reads and workflow-local overrides are optional; local overrides require ambient state in the calling workflow. A successful store write can precede a failed ambient broadcast.
+Stores tenant-scoped boolean flags. Missing flags read as false. Workflow-local overrides require ambient flag support in the calling workflow. A store update can succeed before its broadcast fails.
 
 ### Prerequisites
 

@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Sends Slack notifications through configured webhooks or the Slack Web API. Threading requires API mode; webhook sends return no thread timestamp. Webhook URLs must exactly match a configured destination, and redirects are rejected. Configuration validation does not verify Slack credentials or channel access.
+Sends notifications through configured webhooks or the Slack Web API. Threading requires API mode. Webhook URLs must match configured destinations and redirects are rejected. Configuration validation does not verify credentials or channel access.
 
 ### Prerequisites
 

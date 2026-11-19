@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores values shared by functions within the current workflow context. Values belong to that context; this module does not provide a shared store across workflow runs. Calls fail when thread-local storage is absent.
+Shares values across functions in the current workflow context, including failure and cancellation handlers. Values are local to that context. Calls require thread-local storage.
 
 ### Prerequisites
 

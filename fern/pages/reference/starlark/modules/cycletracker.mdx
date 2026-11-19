@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Tracks an explicitly incremented counter within a script session. A newly constructed session starts at zero; this is not a counter shared across workflows. fail_if(num) raises an error only when the count is greater than num.
+Tracks an explicitly incremented counter within one script session. Each session starts at zero. `fail_if(num)` fails when the count exceeds `num`.
 
 ### Prerequisites
 

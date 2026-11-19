@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores tenant-scoped durable workflow waiters for polling integrations and Starlark workflows. Registration alone does not create a poller or schedule; arrange a matching integration or workflow to deliver signals. Starlark query and cleanup are limited to 50 waiters per call, and query fails if the kind exceeds that limit.
+Stores tenant-scoped durable waiters. Arrange an integration or workflow to deliver matching signals. Starlark queries fail when a kind has more than 50 waiters. Cleanup removes at most 50 waiters per call.
 
 ### Prerequisites
 

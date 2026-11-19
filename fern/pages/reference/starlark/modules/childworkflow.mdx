@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Launches child workflows and returns a handle for waiting or use with patterns.select(). Check handle.get().status and err before using data. Parent-context cancellation propagates by default; use detached=True with ParentClosePolicy.ABANDON when the child must outlive both parent cancellation and closure. Normal workflow disablement, circuit-breaker, and concurrency checks still apply.
+Launches tenant-local child workflows. Check the returned status and error before using results. To survive parent cancellation and closure, use `detached=True` with `childworkflow.ParentClosePolicy.ABANDON`. Workflow disablement, circuit breakers and concurrency limits still apply. See the [child workflow guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/childworkflows/MODULE_DOCUMENTATION.md) for handle and cancellation behavior.
 
 ### Prerequisites
 

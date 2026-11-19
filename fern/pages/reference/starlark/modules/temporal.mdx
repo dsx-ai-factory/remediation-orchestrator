@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides workflow identifiers and links, schedule and event-entrypoint registration, and host workflow cancellation. Register schedules and event callbacks at script load time; workflow identifiers and cancellation run inside workflows. Cancellation results report accepted cancellation requests; individual failures and wait timeouts can be logged without failing the call.
+Registers schedules and event entrypoints during script loading. Workflow identifiers and host cancellation run inside workflows. Cancellation results acknowledge requests and do not guarantee completion of cancellation handlers.
 
 ### Prerequisites
 

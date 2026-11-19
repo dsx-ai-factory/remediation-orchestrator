@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Creates and reads tar.gz archives using File references. Archive creation is deferred until the returned File is read. Listing and extraction inspect the source archive in activities; extracted File content is read later. Keep source files available for repeated reads. The module does not persist generated archives.
+Creates and reads tar.gz archives through File references. Generated archives and extracted content are read lazily. Keep source files available for repeated reads and persist generated archives separately when needed.
 
 ### Prerequisites
 

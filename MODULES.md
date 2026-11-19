@@ -86,7 +86,7 @@ Names are configuration registrations. They can differ from Go package names. Na
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Runs a bounded LLM-driven Starlark tool loop and returns a decision to its calling workflow. Prompts and tool output are sent to the configured LLM provider. The model must return a fenced Starlark code block accepted by the agent validator. A returned decision does not establish that subsequent workflow actions succeeded. Optional approval requires both require_approval = true and approval_required = true on the selected tool; plain function tools default to no approval. The approval UI requires workflow:admin access.
+Runs a bounded LLM-driven Starlark tool loop. Prompts and tool output go to the configured provider. Decisions still require workflow execution and recovery checks. Approval is opt-in and requires both `require_approval` and the tool's `approval_required` setting. The approval UI requires `workflow:admin`. See the [agent guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/agent/README.md) for tool and response requirements.
 
 #### Prerequisites
 
@@ -106,7 +106,7 @@ Runs a bounded LLM-driven Starlark tool loop and returns a decision to its calli
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides Linode inventory, power actions, LKE worker resolution/recycling, and support tickets. Scripts must isolate workloads, serialize repair ownership, and validate recovery. Recycling erases local storage; its identity checks are not atomic. Power and recycle receipts acknowledge submission only. Writes are single-attempt; reconcile SubmissionUnknown or AcceptedUnresolved before retrying. Ticket closure does not establish node health.
+Manages Linode instances, LKE workers and support tickets. Recycling deletes local storage. Workflows must isolate workloads, serialize repairs and verify recovery. Mutation receipts acknowledge submission. Reconcile `SubmissionUnknown` or `AcceptedUnresolved` before retrying a write. Closing a ticket does not establish node health.
 
 #### Prerequisites
 
@@ -128,7 +128,7 @@ token = "{env:AKAMAI_API_TOKEN}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides LLM-backed log and workflow-history analysis, causal graph views, and breakfix chronology. Supplied logs and selected workflow/agent evidence can be sent to the configured LLM endpoint. Graph construction can invoke LLM classification for uncached calls even when the selected view skips analysis summaries. Breakfix chronology does not call the LLM, although llm remains a required loader dependency.
+Analyzes logs and workflow history, queries causal graphs and builds breakfix timelines. Logs and workflow evidence can reach the configured LLM provider, including during uncached graph classification. Breakfix chronology makes no LLM calls. See the [analysis guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/analysis/README.md) for data disclosure and query behavior.
 
 #### Prerequisites
 
@@ -148,7 +148,7 @@ Provides LLM-backed log and workflow-history analysis, causal graph views, and b
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Creates and reads tar.gz archives using File references. Archive creation is deferred until the returned File is read. Listing and extraction inspect the source archive in activities; extracted File content is read later. Keep source files available for repeated reads. The module does not persist generated archives.
+Creates and reads tar.gz archives through File references. Generated archives and extracted content are read lazily. Keep source files available for repeated reads and persist generated archives separately when needed.
 
 #### Prerequisites
 
@@ -162,7 +162,7 @@ Creates and reads tar.gz archives using File references. Archive creation is def
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Inspects BCM inventory and status and performs node lifecycle operations. Grant the BCM identity permissions for the operations your workflows use. Certificate loading and connectivity checks happen when an RPC runs, so successful module loading does not verify access. The command-based reboot check is skipped when command is absent. is_slurm_config_frozen requires exactly one BCM Slurm workload manager with usable configuration-file metadata unless slurm_config_frozen = true explicitly supplies a frozen result.
+Inspects BCM inventory and performs node lifecycle operations. Credentials and connectivity are checked during RPCs. Reboot verification through `command` is skipped when that module is absent. See `is_slurm_config_frozen` in the [API source](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/bcm/bcm.go) for its workload-manager requirements.
 
 #### Prerequisites
 
@@ -185,7 +185,7 @@ url = "{env:BCM_URL}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Named BCM instances use the same configuration and constructor as bcm. Each instance exposes its configured table name as the Starlark namespace. Inspects BCM inventory and status and performs node lifecycle operations. Grant the BCM identity permissions for the operations your workflows use. Certificate loading and connectivity checks happen when an RPC runs, so successful module loading does not verify access. The command-based reboot check is skipped when command is absent. is_slurm_config_frozen requires exactly one BCM Slurm workload manager with usable configuration-file metadata unless slurm_config_frozen = true explicitly supplies a frozen result.
+Creates independent BCM connections under operator-chosen Starlark namespaces such as `bcm_example`. The [BCM limitations](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#bcm) apply to each instance.
 
 #### Prerequisites
 
@@ -204,7 +204,7 @@ url = "{env:BCM_URL}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides top-level runtime helpers for printing, sleeping, hashing, and context identifiers. Tenant identity helpers fail when the requested identity is missing. The legacy cluster identifier helper uses the thread context first, then the configured Slurm value, or an empty string when neither is available.
+Provides top-level runtime helpers. Tenant identity calls fail when identity is unavailable. The legacy cluster identifier falls back to the configured Slurm value, then an empty string.
 
 #### Prerequisites
 
@@ -218,7 +218,7 @@ Provides top-level runtime helpers for printing, sleeping, hashing, and context 
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Builds semantic causal graphs from indexed workflow history. It exposes a Go builder and no direct Starlark functions; analysis can consume the builder when both modules are configured. Classification sends workflow context, including function arguments and return data, to the configured LLM provider. Stored graphs and learned roles are reused, so changing the prompt does not automatically reclassify existing cached results. Agent subgraphs require matching indexed child-workflow events and persisted agent run data; agent is not a required loader dependency.
+Builds cached causal graphs from indexed workflow history for consumers such as `analysis`. It exposes no direct Starlark API. Classification sends workflow arguments and results to the LLM provider. Prompt changes do not invalidate cached graphs or learned roles. Agent subgraphs need indexed child-workflow events and persisted agent runs.
 
 #### Prerequisites
 
@@ -236,7 +236,7 @@ Builds semantic causal graphs from indexed workflow history. It exposes a Go bui
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Launches child workflows and returns a handle for waiting or use with patterns.select(). Check handle.get().status and err before using data. Parent-context cancellation propagates by default; use detached=True with ParentClosePolicy.ABANDON when the child must outlive both parent cancellation and closure. Normal workflow disablement, circuit-breaker, and concurrency checks still apply.
+Launches tenant-local child workflows. Check the returned status and error before using results. To survive parent cancellation and closure, use `detached=True` with `childworkflow.ParentClosePolicy.ABANDON`. Workflow disablement, circuit breakers and concurrency limits still apply. See the [child workflow guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/childworkflows/MODULE_DOCUMENTATION.md) for handle and cancellation behavior.
 
 #### Prerequisites
 
@@ -251,7 +251,7 @@ Launches child workflows and returns a handle for waiting or use with patterns.s
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Coordinates tenant-scoped resource limits. Counter claims are released by workflow cleanup and periodic orphan cleanup. Durable claims retain ownership through failures and are never released by that cleanup. Their only exposed completion API accepts fresh typed NICo DPU recovery evidence from the owning workflow run, matching the resource identity and incident; it starts the recorded cooldown and does not remove NICo allocation exclusion. Do not use durable claims as a general-purpose lock with an assumed release API.
+Limits concurrent work per tenant. Counter claims have automatic cleanup. Opt-in durable claims retain ownership through failures and cleanup. Their completion API requires verified NICo DPU recovery evidence from the owning workflow. Completion starts cooldown and leaves NICo allocation exclusion unchanged. Durable claims are unsuitable for general-purpose locks that need an unconditional release.
 
 #### Prerequisites
 
@@ -269,7 +269,7 @@ Coordinates tenant-scoped resource limits. Counter claims are released by workfl
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Runs remote shell commands and polls for reachability or successful execution through SSH. Only execution_method = "ssh" is supported; Teleport is a transport inside ssh, and there is no local execution backend. Commands wait while maintenance mode is enabled. cmd and args are assembled into a shell script, so quote shell-sensitive values explicitly.
+Runs remote shell commands through SSH, including Teleport transport. Commands wait during maintenance mode. Quote shell-sensitive values in `cmd` and `args`, which are assembled into a shell script. Local execution is unsupported.
 
 #### Prerequisites
 
@@ -290,7 +290,7 @@ default_timeout = "1m"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Tracks an explicitly incremented counter within a script session. A newly constructed session starts at zero; this is not a counter shared across workflows. fail_if(num) raises an error only when the count is greater than num.
+Tracks an explicitly incremented counter within one script session. Each session starts at zero. `fail_if(num)` fails when the count exceeds `num`.
 
 #### Prerequisites
 
@@ -304,7 +304,7 @@ Tracks an explicitly incremented counter within a script session. A newly constr
 
 **Deprecated.** Avoid new adoption. Read the module's deprecation guidance.
 
-Deprecated because its scheduled PostgreSQL-to-Databricks snapshot pipeline couples data export to a specific storage integration. Future replacements should separate export scheduling from storage backends. Retained as an implementation reference for future replacement modules. Avoid new adoption. No removal release is scheduled. Preserve the interfaces needed to replay existing workflow histories.
+Deprecated because it couples scheduled PostgreSQL snapshots to Databricks storage. Future replacements should separate export scheduling from storage backends. Retained as an implementation reference for future replacement modules. No removal release is scheduled. Keep existing workflow histories replayable.
 
 #### Prerequisites
 
@@ -320,7 +320,7 @@ Deprecated because its scheduled PostgreSQL-to-Databricks snapshot pipeline coup
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Coordinates operations across nodes sharing a domain and stores domain state. Slurm takes precedence when both providers are configured, but errors loading either configured provider propagate. With Kubernetes alone, cluster-resolving calls fail; get_racks cannot return rack membership because Kubernetes supplies no Rack tier. Hostname-based calls take hostnames. perform retries failed callbacks, so account for repeated execution. cancel_workflows selects running script workflows by hostname segments in their IDs; its count does not guarantee termination because cancellation errors and bounded termination waits are logged.
+Coordinates nodes sharing a topology domain. Slurm takes precedence over Kubernetes. Kubernetes alone cannot resolve deployment clusters or physical racks. Callbacks can be retried, so make them safe to repeat. Cancellation counts report accepted requests and do not guarantee workflow termination.
 
 #### Prerequisites
 
@@ -334,7 +334,7 @@ Coordinates operations across nodes sharing a domain and stores domain state. Sl
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Imports and runs OCI images through Enroot. The wrapper rejects native registry#image input and passes Docker-style URIs unchanged. Older Enroot versions can interpret the registry as an image namespace and select Docker Hub; verify the installed parser supports the supplied URI. Installation and image compatibility have not been validated by a live import. Image import always runs as the SSH user, including in root mode. /logs is reserved for container output; results.json is optional. Container results and log-upload failures are reported separately. Cleanup is best effort; transport failures and failed uploads can retain node-local files. Keep run paths and mounts stable during cleanup and privileged log handoff.
+Runs OCI images on remote nodes through Enroot. Verify that the installed Enroot parser accepts the supplied Docker-style URI. Older parsers can select Docker Hub instead of the requested registry. Native `registry#image` syntax is rejected. Imports run as the SSH user even in root mode. Cleanup and log uploads can fail independently of the container result and leave local files. Keep run paths and mounts stable during execution and cleanup.
 
 #### Prerequisites
 
@@ -353,7 +353,7 @@ Imports and runs OCI images through Enroot. The wrapper rejects native registry#
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Manages tenant-scoped boolean flags persisted in the NRO store. Missing stored flags read as false. Starlark calls run in a Temporal workflow. Ambient reads and workflow-local overrides are optional; local overrides require ambient state in the calling workflow. A successful store write can precede a failed ambient broadcast.
+Stores tenant-scoped boolean flags. Missing flags read as false. Workflow-local overrides require ambient flag support in the calling workflow. A store update can succeed before its broadcast fails.
 
 #### Prerequisites
 
@@ -367,7 +367,7 @@ Manages tenant-scoped boolean flags persisted in the NRO store. Missing stored f
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Uploads node-local files using short-lived objectstore requests; storage credentials remain configured in objectstore. Directory uploads support S3-compatible storage and GCS. Verified gzip uploads are GCS-only and require an absolute .gz source, a required content marker, and a normalized provider-repair/.../*.log.gz destination. clear_after_success defaults to false; when enabled it removes all source-directory children after successful uploads, and cleanup failure does not make the upload call fail.
+Uploads node files through signed objectstore requests. Directory uploads support S3-compatible storage and GCS. Verified gzip uploads require GCS. Optional `clear_after_success` deletes all source-directory children after successful uploads. Cleanup failure is logged without failing the upload call. See the [API source](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/filetransfer/filetransfer.go) for verified-upload inputs.
 
 #### Prerequisites
 
@@ -386,7 +386,7 @@ Uploads node-local files using short-lived objectstore requests; storage credent
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides bare-metal inventory, power operations, and maintenance-event integration. Power-operation waiting can time out while the backend operation continues; inspect its status before retrying. Knowledge-graph sync is opt-in. Hostname-based callback serialization requires hostname_tag and a populated tag on each selected BM.
+Manages bare-metal inventory, power operations and maintenance events. A timeout can leave a power operation running, so check its status before retrying. Knowledge-graph sync is opt-in. Hostname-based callback serialization requires `hostname_tag` and a populated tag on each selected machine.
 
 #### Prerequisites
 
@@ -409,7 +409,7 @@ client_secret = "{env:FIREBIRD_CLIENT_SECRET}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Inspects Compute Engine instances and reservation domains and performs maintenance or repair operations. Credentials and clients are initialized on the first API activity, so successful module loading does not verify cloud access. Supply resources that support the selected maintenance or fault-reporting operation. endpoint selects an unauthenticated Compute simulator without a Cloud Logging client. use_repair_event=True is unsupported with this override and the requested check fails; leave it false for simulator repair calls. No gcloud executable is needed at runtime. Ordinary instance operations do not require BCM or reservation configuration.
+Manages Compute Engine instances, maintenance and reservation domains. API calls validate credentials and connectivity. The `endpoint` override selects an unauthenticated simulator without Cloud Logging, so repair calls must leave `use_repair_event=False`. Ordinary instance operations need neither BCM nor reservation configuration.
 
 #### Prerequisites
 
@@ -431,7 +431,7 @@ zone = "us-central1-a"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores values shared by functions within the current workflow context. Values belong to that context; this module does not provide a shared store across workflow runs. Calls fail when thread-local storage is absent.
+Shares values across functions in the current workflow context, including failure and cancellation handlers. Values are local to that context. Calls require thread-local storage.
 
 #### Prerequisites
 
@@ -445,7 +445,7 @@ Stores values shared by functions within the current workflow context. Values be
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Records and queries node events and breakfix timelines. Results depend on events recorded by workflows or integrations; enabling history alone does not collect node state. Jira/provider settings generate ticket links and are optional. Closing a ticket through history records a closure event locally; it does not close the external ticket.
+Records node events and breakfix timelines supplied by workflows or integrations. Enabling it does not collect node state. Ticket closure records a local event and leaves the external ticket unchanged.
 
 #### Prerequisites
 
@@ -463,7 +463,7 @@ Records and queries node events and breakfix timelines. Results depend on events
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-HTTP requests, polling, and file transfers execute from the worker; http.file creates a reference and downloads only when opened. Authentication is selected per request. Configure OAuth2 profiles or supported secret-backed inputs when needed; http.file accepts an OAuth2 profile but has no headers argument.
+Sends requests from the worker and selects authentication per request. `http.file` downloads content when opened and supports OAuth2 profiles, but has no headers argument. See the [module API](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/http/module.go) for supported secret-backed inputs.
 
 #### Prerequisites
 
@@ -482,7 +482,7 @@ HTTP requests, polling, and file transfers execute from the worker; http.file cr
 
 **Deprecated.** Avoid new adoption. Read the module's deprecation guidance.
 
-Deprecated because it combines Slurm state, breakfix history, deployment rules, metrics, and dashboards in one module. Future replacements should separate host-state collection from reporting and deployment policy. Retained as an implementation reference for future replacement modules. Avoid new adoption. No removal release is scheduled. Preserve the interfaces needed to replay existing workflow histories.
+Deprecated because it combines Slurm state, breakfix history and deployment-specific reporting. Future replacements should separate host-state collection from reporting and policy. Retained as an implementation reference for future replacement modules. No removal release is scheduled. Keep existing workflow histories replayable.
 
 #### Prerequisites
 
@@ -502,7 +502,7 @@ Deprecated because it combines Slurm state, breakfix history, deployment rules, 
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides Jira work items, JSM customer requests, and Assets lookups through named connections. Use jira.open() for new scripts; jira.legacy and jira.sm.legacy are deprecated compatibility interfaces. Connections are checked lazily, so loading configuration does not verify API access. transition_graph() can fall back to partial issue-based probing when workflow definitions are unavailable; workflow-admin access is not a general prerequisite. Multi-operation writes can leave earlier changes applied when a later API call fails.
+Works with Jira, JSM and Assets through named connections. Use `jira.open()` for new scripts. The legacy interfaces are deprecated. API access is checked lazily. Transition graphs can be partial when workflow definitions are unavailable. Multi-operation writes can leave earlier changes applied after a later failure. See the [Jira guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/atlassian/jira/README.md) for details.
 
 #### Prerequisites
 
@@ -526,7 +526,7 @@ authentication.basic.password = "{env:JIRA_API_TOKEN}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Synchronizes node inventory and exposes node, pod and custom-resource operations. Cluster arguments are kubeconfig context names; node mutations use Kubernetes node names, while persistent node identity uses UID. CR helpers use cluster-scoped resource paths. This module does not implement Kubernetes drain/eviction; draining workflows need their own evacuation integration. Idle-blocker reconciliation is opt-in and maintains pods until explicitly released for that node UID.
+Synchronizes nodes and exposes node, pod and custom-resource operations. Cluster arguments name kubeconfig contexts. Node mutations use names and persistent identity uses UID. Custom-resource helpers use cluster-scoped paths. Workflows must supply draining and eviction. Opt-in idle blockers remain until explicitly released for that node UID.
 
 #### Prerequisites
 
@@ -550,7 +550,7 @@ cluster_names = ["example-context"]
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores tenant-scoped JSON values in case-sensitive collections for workflow state and small mappings. Writes replace the value at a key; the last write wins. Collection names starting with an underscore are reserved and inaccessible through this API.
+Stores tenant-scoped JSON values in case-sensitive collections. The last write to a key wins. Collection names beginning with an underscore are reserved.
 
 #### Prerequisites
 
@@ -568,7 +568,7 @@ Stores tenant-scoped JSON values in case-sensitive collections for workflow stat
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Replicates selected PostgreSQL public tables into Databricks tables and current-state views. Preserving distinct rows in multirow current-state views requires a recognized primary key or non-partial unique index with non-null key values. The module selects the primary key first, otherwise the lowest-ID qualifying unique index. Tables without a recognized key are treated as singletons and yield at most one current row; rows with NULL unique-key components are excluded from both seeding and streamed changes. It exposes HTTP controls and no Starlark functions. CDC is disabled by default and enabling it does not start replication. Source preparation changes publications and replica identities; fresh bootstrap truncates existing destination raw tables. Use a dedicated destination schema and isolate each pipeline's bucket prefix, slot and publication names. Nonlocal source and standby hosts must be explicitly allowlisted. Control requests require workflow:operate; status requires workflow:list. Stop the pipeline before disabling CDC or changing its source footprint.
+Replicates PostgreSQL tables to Databricks through HTTP controls. Current-state views need recognized row keys to preserve multiple rows. Current-state views return at most one row for unkeyed tables. Rows with null key fields are skipped. Source preparation changes publications and replica identities. Fresh bootstrap truncates destination raw tables. Isolate each pipeline's schema, bucket prefix, slot and publication. Controls require `workflow:operate` and status requires `workflow:list`. Stop replication before disabling CDC or changing its source footprint.
 
 #### Prerequisites
 
@@ -590,7 +590,7 @@ Replicates selected PostgreSQL public tables into Databricks tables and current-
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Sends prompt content and the configured API key to the chosen endpoint. Endpoint reachability, authentication, and model availability are checked by requests, not by configuration validation. A single default_model is sufficient; capability ladders are optional.
+Sends prompts and the configured API key to the selected endpoint. Requests validate connectivity, authentication and model availability. A single `default_model` is sufficient. Capability ladders are optional.
 
 #### Prerequisites
 
@@ -613,7 +613,7 @@ default_model = "{env:LLM_MODEL}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides independently configured chat clients under table names beginning with llm, such as llm_fast. The exact llm registration is separate. Named clients do not satisfy another module's dependency on the exact llm module.
+Creates independent LLM clients under names such as `llm_fast`. Named clients do not satisfy dependencies on the exact `llm` registration.
 
 #### Prerequisites
 
@@ -627,7 +627,7 @@ Provides independently configured chat clients under table names beginning with 
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Emits structured script logs through the session logger and inherits its log filtering. Workflow logging uses Temporal's replay-aware logger without scheduling activities. Validation sessions suppress output.
+Emits structured logs using the session's filtering and Temporal replay handling. Validation sessions suppress output.
 
 #### Prerequisites
 
@@ -641,7 +641,7 @@ Emits structured script logs through the session logger and inherits its log fil
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Builds typed revisions describing changes to messages and work items. Constructors only create data; they do not send notifications or apply updates. The receiving integration determines which elements and content formats it supports.
+Builds typed message and work-item revisions. Constructors create data without sending messages or applying changes. Each receiving integration determines which elements and formats it accepts.
 
 #### Prerequisites
 
@@ -669,7 +669,7 @@ Records workflow metrics through the shared telemetry pipeline. Declare metrics 
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides the /monitor breakfix overview and node investigation pages; exposes no Starlark functions and does not collect node state itself. Ticket, dashboard, and Teleport settings produce optional browser links. Node actions change live state. Automatic breakfix after draining depends on active Slurm synchronization and an uploaded workflow registering slurm.on_drain_node, including its eligibility policy.
+Provides breakfix and node investigation pages without collecting node state. UI actions change live state. Automatic breakfix after draining requires Slurm synchronization and an uploaded `slurm.on_drain_node` workflow with an eligibility policy.
 
 #### Prerequisites
 
@@ -688,7 +688,7 @@ Provides the /monitor breakfix overview and node investigation pages; exposes no
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides mqtt.on_topic event sources for patterns.select() and on_machine_state workflow triggers. Construction does not connect; activities and the maintenance schedule open the connection. This is a consumer integration and needs no broker publish permission. Non-default tenant support retains a stale-signal cleanup limitation, and the runtime-sharing manager is not wired into module loading.
+Consumes MQTT messages for event sources and machine-state triggers. Each module load creates its own runtime. Cleanup after a missing subscriber workflow uses default-tenant context and can leave non-default tenant waiters behind. See the [MQTT guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/mqtt/README.md) for deployment limitations.
 
 #### Prerequisites
 
@@ -711,7 +711,7 @@ auth_method = "none"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Queries inventory and updates object status/tags; optionally supplies topology and node inventory. The graphql function accepts read queries only. This repository provides no verified public installation path for the required NVLink extension. Callback polling reads all accessible devices/domains, independently of vlans; on_target workflow launching has a known empty-task-queue limitation in the dynamic tenant runtime.
+Queries inventory, updates status and tags, and optionally supplies topology and node inventory. GraphQL accepts read queries only. Callback polling covers all accessible devices and domains regardless of `vlans`. `on_target` cannot launch workflows in the dynamic tenant runtime because its task queue is empty.
 
 #### Prerequisites
 
@@ -732,7 +732,7 @@ token = "{env:NAUTOBOT_TOKEN}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Manages Nebius compute instances and polls maintenance events. TenantID is the Nebius project parent ID for listing and name lookup; ID-based operations take Nebius instance IDs. Authentication uses the configured service-account key; CLI profiles and standalone bearer tokens are not configuration alternatives. Knowledge-graph synchronization is optional and disabled by default. Configuration cannot disable TLS or set EndpointOverride.
+Manages compute instances and maintenance events using service-account key authentication. `TenantID` is the Nebius project parent ID. ID-based operations take instance IDs. Knowledge-graph sync is disabled by default. CLI profiles, standalone bearer tokens, disabled TLS and `EndpointOverride` are unsupported configuration options.
 
 #### Prerequisites
 
@@ -757,7 +757,7 @@ TenantID = "<project-id>"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides NICo inventory, infrastructure operations, and generated REST/unary gRPC bindings. Each call uses one configured data hall; pass data_hall explicitly when multiple connections exist. The selected hall must support the operation's API. No separate module is required by the loader. Guarded DPU remediation helpers default to disabled and enforce operation-specific target, site, and ownership checks; generated API bindings remain native NICo operations. Screening image registration alone does not provide a complete screening workflow.
+Provides NICo inventory, infrastructure operations and generated REST/unary gRPC bindings. Select `data_hall` explicitly when multiple connections exist and ensure it supports the operation's API. Guarded DPU remediation is disabled by default. Generated bindings retain native NICo behavior. Screening image registration alone supplies no complete screening workflow.
 
 #### Prerequisites
 
@@ -787,7 +787,7 @@ rest_base_url = "https://nico.example.com"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores node identities and inventory for workflows and the Node Registry UI. Loading the module does not discover nodes. Optional knowledge-graph synchronization uses the shared PostgreSQL database. Set topology_provider = "per_node" only when each node should form its own topology domain and rack.
+Stores node identities and inventory supplied by collectors or workflows. Loading it does not discover nodes. Set `topology_provider = "per_node"` only when each node should form its own domain and rack.
 
 #### Prerequisites
 
@@ -801,7 +801,7 @@ Stores node identities and inventory for workflows and the Node Registry UI. Loa
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores workflow files and creates signed download/upload requests using S3-compatible storage or GCS. Provider initialization is lazy, so successful module loading does not validate storage access. Non-default tenants use a tenant UUID object-key prefix; account for it in storage policies. Immutable uploads and object verification used by dependent integrations require GCS; verification also reads the object content.
+Stores files and creates signed requests through S3-compatible storage or GCS. API calls validate storage access. Non-default tenants use a tenant UUID key prefix that bucket policies must allow. Immutable uploads and content verification require GCS.
 
 #### Prerequisites
 
@@ -835,7 +835,7 @@ signer_service_account_email = "storage-signer@your-project.iam.gserviceaccount.
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Creates independently configured object stores under operator-selected names such as objectstore_reports. Each instance uses the same APIs and tenant key scoping as objectstore, with its own file-source identity.
+Creates independent stores such as `objectstore_reports`. Each has its own file-source identity and follows the [objectstore APIs and tenant key scoping](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore).
 
 #### Prerequisites
 
@@ -849,7 +849,7 @@ Creates independently configured object stores under operator-selected names suc
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides OCI instance, maintenance, compute-host and GPU fabric operations. Credentials initialize lazily, so loading the module does not verify OCI access. Instance termination requests deletion of the boot volume and data volumes created at launch. Prefer get_instance_strict for checks where lookup errors must remain visible.
+Manages OCI instances, maintenance and GPU fabric resources. Credentials are checked on API use. Instance termination requests deletion of boot and launch-created data volumes. Use `get_instance_strict` when lookup errors must remain visible.
 
 #### Prerequisites
 
@@ -879,7 +879,7 @@ poll_interval = "1m"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Creates OCI Object Storage preauthenticated request URLs with a fixed 30-day expiry. AnyObjectRead and AnyObjectReadWrite also enable object listing. Credentials and API access are checked when the operation runs, so successful module loading does not verify access.
+Creates preauthenticated Object Storage URLs that expire after 30 days. `AnyObjectRead` and `AnyObjectReadWrite` also permit object listing. Credentials and connectivity are checked on API use.
 
 #### Prerequisites
 
@@ -906,7 +906,7 @@ private_key_file_path = "/secrets/oci-key.pem"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Creates and closes OCI technical support requests and monitors subscribed incidents through a five-minute scheduled poller. Requests use a fixed Compute/Bare Metal API-error classification. The API client initializes lazily, so loading the module does not verify credentials or connectivity; polling with no incident subscriptions makes no OCI call. Creation has no duplicate-request lookup, so reconcile uncertain outcomes before retrying. observe_termination records caller-verified lifecycle evidence and does not query or terminate instances.
+Creates and closes OCI support requests and polls subscribed incidents every five minutes. Requests use a fixed Compute/Bare Metal API-error classification. Reconcile uncertain creation outcomes before retrying because creation has no duplicate lookup. `observe_termination` records caller-verified evidence without querying or terminating instances.
 
 #### Prerequisites
 
@@ -935,7 +935,7 @@ private_key_file_path = "/run/secrets/oci.pem"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides workflow control flow and event-driven concurrency. Execute control and concurrency operations inside a Temporal workflow context. External integrations are chosen by the calling script; patterns does not configure or load them.
+Provides workflow control flow and event-driven concurrency inside Temporal workflows. Calling scripts select and configure the external integrations.
 
 #### Prerequisites
 
@@ -949,7 +949,7 @@ Provides workflow control flow and event-driven concurrency. Execute control and
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides a tenant-scoped provider-assignment dashboard and CSV export, with no Starlark API. The report reads at most 5,000 matching events from the last 10 days. Its history.record_v2 query expects tags in the fourth positional argument, which does not match the current history.record_v2 API; current calls therefore do not populate that query branch. Supported historical add_history_record events remain readable.
+Provides a tenant-scoped dashboard and CSV export for up to 5,000 provider-assignment events from the last 10 days. Its query does not match the current `history.record_v2` argument layout. Supported historical `add_history_record` events remain readable. It exposes no Starlark API.
 
 #### Prerequisites
 
@@ -969,7 +969,7 @@ Provides a tenant-scoped provider-assignment dashboard and CSV export, with no S
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Detects repeated failures for nodes and domains. Unresolved stable IDs fall back to hostname for individual checks; fleet aggregation requires the configured stable-ID tag on every event to avoid grouping missing identifiers together. Domain checks use Slurm topology when available; otherwise, including topology lookup errors, they match hostname prefixes before the first hyphen. Ensure that grouping matches the intended domain.
+Detects repeated node and domain failures. Fleet aggregation needs the stable-ID tag on every event to avoid grouping missing IDs together. Individual checks fall back to hostname. Domain checks fall back to the hostname prefix before the first hyphen when Slurm topology is absent or fails. Verify that this grouping matches your infrastructure.
 
 #### Prerequisites
 
@@ -988,7 +988,7 @@ repeat_failures = 3
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Queries Redfish and issues generic API requests. Console extraction depends on the Supermicro OEM API; reset checks require a manager with LastResetTime. Connections use HTTPS but currently skip server certificate verification. Per-host credential providers are a Go constructor extension; setting bmc_mac alone does not enable per-host passwords in the registered module.
+Queries BMCs over HTTPS with server certificate verification disabled. Console extraction requires the Supermicro OEM API and reset checks require `LastResetTime`. The registered module uses one configured password for all BMCs. Setting `bmc_mac` does not enable per-host credentials.
 
 #### Prerequisites
 
@@ -1010,7 +1010,7 @@ secrets = { REDFISH_PASSWORD = "{env:REDFISH_PASSWORD}" }
 
 **Deprecated.** Avoid new adoption. Read the module's deprecation guidance.
 
-Deprecated because it bundles infrastructure-specific diagnostic and recovery procedures with their execution dependencies. Future replacements should expose smaller integrations that workflows can compose. Retained as an implementation reference for future replacement modules. Avoid new adoption. No removal release is scheduled. Preserve the interfaces needed to replay existing workflow histories.
+Deprecated because it bundles infrastructure-specific diagnostics and recovery with their execution dependencies. Future replacements should expose smaller integrations that workflows compose. Retained as an implementation reference for future replacement modules. No removal release is scheduled. Keep existing workflow histories replayable.
 
 #### Prerequisites
 
@@ -1031,7 +1031,7 @@ Deprecated because it bundles infrastructure-specific diagnostic and recovery pr
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Unavailable for public use. The public source does not provide a complete, supported external screening setup. Enabling the module or building its APIs does not make the screening workflows usable. Per-node topology supplies no physical rack/domain grouping. Touchless automation has separate prerequisites; burnup views require history.
+Unavailable for public use. Operator-provided validators, assets and integrations are required for a complete screening setup. Per-node topology supplies no physical rack or domain grouping. Touchless has separate prerequisites and burnup views require history.
 
 #### Prerequisites
 
@@ -1047,7 +1047,7 @@ Unavailable for public use. The public source does not provide a complete, suppo
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Unavailable for public use as part of screentest: the public source does not provide a complete external screening setup. This module parses and stores results; it does not execute diagnostics. Its Starlark operations are exposed through screentest, with no independent screentest_results API.
+Unavailable for public use as part of screentest. Parses and stores results through the `screentest` API. It runs no diagnostics and supplies no complete external screening setup.
 
 #### Prerequisites
 
@@ -1062,7 +1062,7 @@ Unavailable for public use as part of screentest: the public source does not pro
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Supplies node inventory from a Starlark workflow to syncnoderegistry. The populator takes no arguments and returns a list of node records. Enabling this module alone does not schedule synchronization. Collection fails when zero or multiple populator entrypoints are registered.
+Collects inventory through exactly one registered Starlark workflow that takes no arguments and returns node records. Periodic synchronization requires `syncnoderegistry`.
 
 #### Prerequisites
 
@@ -1086,7 +1086,7 @@ sync_interval = "2m"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores tenant-scoped durable workflow waiters for polling integrations and Starlark workflows. Registration alone does not create a poller or schedule; arrange a matching integration or workflow to deliver signals. Starlark query and cleanup are limited to 50 waiters per call, and query fails if the kind exceeds that limit.
+Stores tenant-scoped durable waiters. Arrange an integration or workflow to deliver matching signals. Starlark queries fail when a kind has more than 50 waiters. Cleanup removes at most 50 waiters per call.
 
 #### Prerequisites
 
@@ -1104,7 +1104,7 @@ Stores tenant-scoped durable workflow waiters for polling integrations and Starl
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Sends Slack notifications through configured webhooks or the Slack Web API. Threading requires API mode; webhook sends return no thread timestamp. Webhook URLs must exactly match a configured destination, and redirects are rejected. Configuration validation does not verify Slack credentials or channel access.
+Sends notifications through configured webhooks or the Slack Web API. Threading requires API mode. Webhook URLs must match configured destinations and redirects are rejected. Configuration validation does not verify credentials or channel access.
 
 #### Prerequisites
 
@@ -1126,7 +1126,7 @@ alerts = "{env:SLACK_ALERTS_WEBHOOK_URL}"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Synchronizes Slurm state into NRO's PostgreSQL store and exposes node and reservation operations. One cluster is configured per module. Database-backed reads and waits need successful synchronization; enabling the module alone does not populate inventory. Topology is optional: the Slurm source accepts block topology records, while rack_naming derives membership from synchronized node names. BCM, a scheduler REST service, and jq are not required by this module.
+Synchronizes one Slurm cluster into PostgreSQL for node and reservation operations. Database-backed reads and waits require successful synchronization. Optional topology uses Slurm block records or `rack_naming` patterns. BCM, a scheduler REST service and `jq` are unnecessary.
 
 #### Prerequisites
 
@@ -1153,7 +1153,7 @@ sync_interval = "1m"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Executes remote commands, manages detached Bash runs, transfers files, and supplies tunnels to other modules. Plain execute does not use the Bash management/group wrapper; passing env to execute requires the server to accept those SSH environment requests. Native calls can address hosts or IPs directly; node_id lookup uses noderegistry, preferring its IP for native transport and hostname for Teleport. Teleport can use a cached resource ID, resolve a hostname within configured labels, or dial the hostname without labels. use_teleport selects proxy transport; use_teleport_direct selects the teleport_direct_connection client profile, not proxy routing. Unset transport preferences follow feature flags, and tunnels have a separate tunnel_use_teleport preference. The separate teleport module is not required. Loading SSH does not test remote access.
+Executes remote commands and transfers files through native SSH or Teleport. Plain `execute` bypasses the managed Bash wrapper and needs server acceptance for SSH environment requests. Transport flags and connection profiles control routing. See the [SSH API source](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/ssh/config.go) for Teleport and tunnel settings. Loading the module does not test remote access.
 
 #### Prerequisites
 
@@ -1181,7 +1181,7 @@ known_hosts_file = "/etc/ssh/known_hosts"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides string case conversion, Base64 encoding/decoding, URL path escaping, and regular-expression matching. URL encoding uses path escaping; regex patterns use Go regexp syntax.
+Converts strings and encodings. URL encoding uses path escaping and regular expressions use Go syntax.
 
 #### Prerequisites
 
@@ -1195,7 +1195,7 @@ Provides string case conversion, Base64 encoding/decoding, URL path escaping, an
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Periodically collects an authoritative inventory into the Node Registry. Both populator and sync_interval are required and have no defaults. Supply the complete inventory intended for the tenant: a successful nonempty inventory sync marks omitted nodes stale. Hardcoded nodes supplement a collector and do not remove the collector requirement.
+Synchronizes an authoritative inventory. Supply the tenant's complete inventory because a successful nonempty sync marks omitted nodes stale. Hardcoded nodes supplement the selected collector and cannot replace it.
 
 #### Prerequisites
 
@@ -1216,7 +1216,7 @@ sync_interval = "2m"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Lists Teleport nodes and optionally syncs them into the knowledge graph. Identity-file access and connectivity are checked when querying, not at module load; renewed files are read on subsequent page requests. This integration is independent of NRO sign-in and the SSH module. Sync treats each successful listing as the tenant's complete Teleport snapshot, so an empty result closes all current Teleport facts.
+Lists Teleport nodes and optionally syncs them into the knowledge graph. Each successful sync replaces the tenant's current Teleport facts, so an empty listing closes them all. Identity files are reread during queries. This integration is separate from sign-in and SSH transport.
 
 #### Prerequisites
 
@@ -1239,7 +1239,7 @@ proxy_address = "teleport.example.com:443"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides workflow identifiers and links, schedule and event-entrypoint registration, and host workflow cancellation. Register schedules and event callbacks at script load time; workflow identifiers and cancellation run inside workflows. Cancellation results report accepted cancellation requests; individual failures and wait timeouts can be logged without failing the call.
+Registers schedules and event entrypoints during script loading. Workflow identifiers and host cancellation run inside workflows. Cancellation results acknowledge requests and do not guarantee completion of cancellation handlers.
 
 #### Prerequisites
 
@@ -1253,7 +1253,7 @@ Provides workflow identifiers and links, schedule and event-entrypoint registrat
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides assertions and process-local test utilities. Use for controlled tests: counters and generated file contents are process-local, shared across module instances, and not durable. Under the dynamic tenant loader, read_file, read_file_content, and create_large_file are unavailable; basic helpers and configured create_file remain available. Disk access is confined to the process temporary directory.
+Provides process-local test helpers. Counters and generated file contents are shared across instances and are not durable. Dynamic tenant loading omits `read_file`, `read_file_content` and `create_large_file`. Other helpers, including configured `create_file`, remain available. Disk access is confined to the process temporary directory.
 
 #### Prerequisites
 
@@ -1271,7 +1271,7 @@ Provides assertions and process-local test utilities. Use for controlled tests: 
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Unavailable for public use as part of screentest: no complete external screening setup is supplied. This module coordinates screening and node placement; operators supply the diagnostic workflows and assets. NICo release execution is not wired. Optional fitness_policy requires a compatible shared result-store service and policy; its appended fitness API path differs from the publisher's complete posting-URL contract, so arbitrary publication endpoints cannot provide fitness decisions.
+Unavailable for public use as part of screentest. Operators supply screening workflows and assets. NICo release execution is not wired. Optional `fitness_policy` requires a compatible result-store fitness API and policy. A result publication URL alone is insufficient. See the [pipeline guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentest/touchless/README.md) for platform requirements.
 
 #### Prerequisites
 
@@ -1295,7 +1295,7 @@ platform = "slurm"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Aggregates existing validation result files into a stored report; it does not run node tests. The module can load without objectstore, but its aggregation function then fails. A named objectstore instance alone does not satisfy the output dependency. Zero-size files and invalid JSON are skipped; pass/fail results are recognized only for file names ending in /results.json.
+Aggregates existing validation files into a stored report. It runs no node tests. Aggregation requires the exact `objectstore` module. Empty files and invalid JSON are skipped. Pass/fail counts include only files ending in `/results.json`.
 
 #### Prerequisites
 
@@ -1313,7 +1313,7 @@ Aggregates existing validation result files into a stored report; it does not ru
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Registers Starlark functions as HTTP-triggerable workflows. The module loads automatically and exposes register_workflow at the top level. Register functions during script loading; registration inside a running Temporal workflow is rejected. New script validation requires typed Args or Kwargs documentation for named parameters and a typed Returns section when the function returns a value other than None.
+Exposes `register_workflow` at the top level. Register functions during script loading. New-script validation requires typed argument documentation and a typed return section for non-None results. See the [script development guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/docs/docs/guides/script-development.md) for the docstring format.
 
 #### Prerequisites
 

@@ -9,7 +9,7 @@ title: "monitor"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides the /monitor breakfix overview and node investigation pages; exposes no Starlark functions and does not collect node state itself. Ticket, dashboard, and Teleport settings produce optional browser links. Node actions change live state. Automatic breakfix after draining depends on active Slurm synchronization and an uploaded workflow registering slurm.on_drain_node, including its eligibility policy.
+Provides breakfix and node investigation pages without collecting node state. UI actions change live state. Automatic breakfix after draining requires Slurm synchronization and an uploaded `slurm.on_drain_node` workflow with an eligibility policy.
 
 ### Prerequisites
 

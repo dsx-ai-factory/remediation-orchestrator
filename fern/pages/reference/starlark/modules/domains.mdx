@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Coordinates operations across nodes sharing a domain and stores domain state. Slurm takes precedence when both providers are configured, but errors loading either configured provider propagate. With Kubernetes alone, cluster-resolving calls fail; get_racks cannot return rack membership because Kubernetes supplies no Rack tier. Hostname-based calls take hostnames. perform retries failed callbacks, so account for repeated execution. cancel_workflows selects running script workflows by hostname segments in their IDs; its count does not guarantee termination because cancellation errors and bounded termination waits are logged.
+Coordinates nodes sharing a topology domain. Slurm takes precedence over Kubernetes. Kubernetes alone cannot resolve deployment clusters or physical racks. Callbacks can be retried, so make them safe to repeat. Cancellation counts report accepted requests and do not guarantee workflow termination.
 
 ### Prerequisites
 

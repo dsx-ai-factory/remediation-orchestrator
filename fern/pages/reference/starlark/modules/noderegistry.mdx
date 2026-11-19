@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores node identities and inventory for workflows and the Node Registry UI. Loading the module does not discover nodes. Optional knowledge-graph synchronization uses the shared PostgreSQL database. Set topology_provider = "per_node" only when each node should form its own topology domain and rack.
+Stores node identities and inventory supplied by collectors or workflows. Loading it does not discover nodes. Set `topology_provider = "per_node"` only when each node should form its own domain and rack.
 
 ### Prerequisites
 

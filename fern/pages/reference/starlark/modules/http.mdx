@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-HTTP requests, polling, and file transfers execute from the worker; http.file creates a reference and downloads only when opened. Authentication is selected per request. Configure OAuth2 profiles or supported secret-backed inputs when needed; http.file accepts an OAuth2 profile but has no headers argument.
+Sends requests from the worker and selects authentication per request. `http.file` downloads content when opened and supports OAuth2 profiles, but has no headers argument. See the [module API](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/http/module.go) for supported secret-backed inputs.
 
 ### Prerequisites
 
