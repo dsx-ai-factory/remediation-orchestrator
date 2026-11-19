@@ -11,9 +11,9 @@ import { StarlarkMember } from "../../../../components/StarlarkMember";
 import { StarlarkParams } from "../../../../components/StarlarkParams";
 import { StarlarkParam } from "../../../../components/StarlarkParam";
 
-<Warning>
-Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-</Warning>
+**Deprecated.** Avoid new adoption. Read the module's deprecation guidance.
+
+Deprecated because it combines Slurm state, breakfix history, deployment rules, metrics, and dashboards in one module. Future replacements should separate host-state collection from reporting and deployment policy. Retained as an implementation reference for future replacement modules. Avoid new adoption. No removal release is scheduled. Preserve the interfaces needed to replay existing workflow histories.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
