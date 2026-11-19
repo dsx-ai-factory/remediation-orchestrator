@@ -117,6 +117,7 @@ js_library(
 
 go_test(
     name = "kubernetes_test",
+    size = "large",
     srcs = [
         "activities_test.go",
         "bulk_node_mutations_test.go",
