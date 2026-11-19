@@ -18,8 +18,8 @@ import (
 
 func TestNexusLifecycleMigrationRoundTrip(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	schematest.MigrateTo(t, pool, 270)
 	schematest.MigrateTo(t, pool, 271)
+	schematest.MigrateTo(t, pool, 272)
 	rows, err := pool.Query(t.Context(), "SELECT revision FROM nexus_catalogs WHERE singleton")
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestNexusLifecycleMigrationRoundTrip(t *testing.T) {
 		t.Fatalf("new run of the same workflow was rejected: %v", err)
 	}
 
-	schematest.MigrateTo(t, pool, 270)
+	schematest.MigrateTo(t, pool, 271)
 	for _, name := range []string{"nexus_catalogs", "nexus_service_generations", "nexus_dependencies"} {
 		rows, err = pool.Query(t.Context(), "SELECT to_regclass(@table_name)::text", pgx.NamedArgs{"table_name": name})
 		if err != nil {
@@ -91,7 +91,7 @@ func TestNexusLifecycleMigrationRoundTrip(t *testing.T) {
 			t.Fatalf("%s remained after rollback: %v %v", name, table, lookupErr)
 		}
 	}
-	schematest.MigrateTo(t, pool, 271)
+	schematest.MigrateTo(t, pool, 272)
 }
 
 func nexusConstraintError(t *testing.T, err error, code string) {
