@@ -24,7 +24,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
-func TestCRMutationsRequireOriginalUID(t *testing.T) {
+func TestCRMutationsUIDCompatibility(t *testing.T) {
 	const originalUID = "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	const replacementUID = "11111111-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 	const basePath = "/alpha/apis/nvsentinel.dgxc.nvidia.com/v1/externalremediationrequests/request"
@@ -154,7 +154,7 @@ func TestCRMutationsRequireOriginalUID(t *testing.T) {
 					return result.Success, err
 				})
 				err := env.GetWorkflowError()
-				wantSuccess := scenario == "matching" || scenario == "same UID conflict" || scenario == "no-op matching"
+				wantSuccess := scenario == "missing UID" || scenario == "matching" || scenario == "same UID conflict" || scenario == "no-op matching"
 				if wantSuccess {
 					if err != nil {
 						t.Fatalf("mutation failed: %v", err)
@@ -176,11 +176,7 @@ func TestCRMutationsRequireOriginalUID(t *testing.T) {
 						if !errors.As(err, &appErr) || !appErr.NonRetryable() {
 							t.Errorf("identity failure must be nonretryable: %v", err)
 						}
-						if scenario == "missing UID" {
-							if !strings.Contains(err.Error(), "expected_uid") {
-								t.Errorf("missing UID error lacks context: %v", err)
-							}
-						} else if !strings.Contains(err.Error(), originalUID) || !strings.Contains(err.Error(), replacementUID) {
+						if !strings.Contains(err.Error(), originalUID) || !strings.Contains(err.Error(), replacementUID) {
 							t.Errorf("mismatch error lacks full identities: %v", err)
 						}
 					}
@@ -189,9 +185,7 @@ func TestCRMutationsRequireOriginalUID(t *testing.T) {
 				defer mu.Unlock()
 				wantGets, wantPuts := 1, 0
 				switch scenario {
-				case "missing UID":
-					wantGets = 0
-				case "matching", "write failure":
+				case "missing UID", "matching", "write failure":
 					wantPuts = 1
 				case "replacement during update", "replacement before retry":
 					wantGets, wantPuts = 2, 1
@@ -243,8 +237,7 @@ func TestCRMutationsRequireOriginalUID(t *testing.T) {
 	}
 }
 
-// Keep the legacy command payload intact for replay; an unexecuted legacy
-// activity is rejected by the activity's UID validation, not by the binding.
+// Keep legacy command payloads intact while callers migrate to UID checks.
 func TestCRMutationBindingsCarryUID(t *testing.T) {
 	for _, expectedUID := range []string{"", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"} {
 		t.Run("uid="+expectedUID, func(t *testing.T) {

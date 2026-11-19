@@ -38,7 +38,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestExternalRemediationPollingEligibility(t *testing.T) {
@@ -571,12 +570,30 @@ def callback_id(cr_name, cr_uid, node_name, cluster_name, gvr_group, gvr_version
 	return entrypoint
 }
 
-func TestExternalRemediationRejectsCallbackWithoutUID(t *testing.T) {
-	entrypoint := testExternalRemediationEntrypoint(t, "handoff", false, DefaultExternalRemediationGVR(), false)
-	runtime := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules())
-	session, err := runtime.LoadScript(&scriptrt.Script{Name: "remediate.star", Contents: `
-def callback(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resource, health_event=None, marker=""):
-    """Legacy callback without request identity.
+func TestCRDispatchUIDCompatibility(t *testing.T) {
+	for _, trigger := range []scriptrt.EntrypointType{scriptrt.EntrypointTypeOnExternalRemediation, scriptrt.EntrypointTypeOnCRCreated} {
+		for _, mode := range []string{"legacy", "required UID", "optional UID"} {
+			t.Run(string(trigger)+"/"+mode, func(t *testing.T) {
+				const originalUID = "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+				parameters, docs := "", ""
+				baseArgs := "{}"
+				if mode != "legacy" {
+					parameters = ", cr_uid"
+					docs = "        cr_uid: string, original request UID.\n"
+					baseArgs = `{"cr_uid": "operator-value-must-not-override-request"}`
+					if mode == "optional UID" {
+						parameters += `=""`
+						docs = "    Kwargs:\n" + docs
+					}
+				}
+				km := &Module{}
+				runtime := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+					scriptrt.WithBuiltin(workflows.NewModule(nil)),
+					scriptrt.WithModule(ModuleName, scriptrt.ModuleFunc("kubernetes module", func(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict { return km.ToStarDict(s, l) }, km.StarTypes()...)),
+				))
+				source := fmt.Sprintf(`
+def callback(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resource%s):
+    """Handle a request.
 
     Args:
         cr_name: string, request name.
@@ -585,39 +602,84 @@ def callback(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resou
         gvr_group: string, API group.
         gvr_version: string, API version.
         gvr_resource: string, resource name.
-    Kwargs:
-        health_event: dict[string:any], health event payload.
-        marker: string, operator argument.
-    """
+%s    """
     return None
-`})
-	if err != nil {
-		t.Fatal(err)
+wf = register_workflow(callback)
+kubernetes.%s("handoff", wf, "alpha", kubernetes.external_remediation_gvr, args=%s)
+`, parameters, docs, trigger, baseArgs)
+				// ExtRR callbacks also receive the health event, independently of UID opt-in.
+				if trigger == scriptrt.EntrypointTypeOnExternalRemediation {
+					source = strings.Replace(source, "gvr_resource"+parameters+"):", "gvr_resource, health_event"+parameters+"):", 1)
+					source = strings.Replace(source, "        gvr_resource: string, resource name.\n", "        gvr_resource: string, resource name.\n        health_event: dict[string:any], health event.\n", 1)
+				}
+				session, err := runtime.LoadScript(&scriptrt.Script{ID: uuid.New(), Name: "remediate.star", Contents: source})
+				if err != nil {
+					t.Fatal(err)
+				}
+				entrypoint, err := session.GetEntrypoint(trigger, "handoff")
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc := temporalmocks.NewClient(t)
+				ctx := temporalutil.WithTemporalRuntimeContext(t.Context(), temporalutil.TemporalRuntimeContext{Client: tc})
+				m := core.NewMinimal(ctx, mockstore.NewMockStore(mockstore.MockStoreData{}), runtime,
+					worker.NewMockWorker(), workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
+				tc.On("DescribeWorkflowExecution", mock.Anything, mock.Anything, "").Return(nil, serviceerror.NewNotFound("not found")).Once()
+				starts := 0
+				tc.On("ExecuteWorkflow", mock.Anything, mock.Anything, core.ScriptWorkflowName, mock.Anything).
+					Run(func(args mock.Arguments) {
+						starts++
+						input := args.Get(3).(core.ScriptWorkflowArgs)
+						uid, present := input.FunctionArgs.Positional["cr_uid"]
+						if mode == "optional UID" {
+							uid, present = input.FunctionArgs.Keyword["cr_uid"]
+						}
+						if present != (mode != "legacy") || (present && uid != originalUID) {
+							t.Errorf("callback UID = %v (present %t), mode %s", uid, present, mode)
+						}
+						if mode == "legacy" {
+							if _, exists := input.FunctionArgs.Keyword["cr_uid"]; exists {
+								t.Error("UID leaked into legacy callback kwargs")
+							}
+						}
+					}).Return(nil, nil).Once()
+				a := externalRemediationTestActivities(t, DefaultExternalRemediationGVR(), map[string][]map[string]any{
+					"alpha": {externalRemediationObject("request", originalUID, "worker-1")},
+				})
+				a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entrypoint}}
+				a.executeWorkflow = m.ExecuteWorkflow
+				if trigger == scriptrt.EntrypointTypeOnExternalRemediation {
+					pending, err := a.getPendingExtRRs(ctx, "alpha")
+					if err != nil {
+						t.Fatal(err)
+					}
+					result := runExternalRemediationDispatch(t, ctx, a, "alpha", pending)
+					if result.NumWorkflowsLaunched != 1 || len(result.Errors) != 0 {
+						t.Fatalf("dispatch = %+v", result)
+					}
+				} else {
+					var suite testsuite.WorkflowTestSuite
+					env := suite.NewTestActivityEnvironment()
+					env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: ctx})
+					env.RegisterActivity(a.triggerOnCRCreatedWorkflows)
+					value, err := env.ExecuteActivity(a.triggerOnCRCreatedWorkflows, triggerOnCRCreatedArgs{
+						ClusterName: "alpha", PendingCRs: []*CR{{Name: "request", UID: originalUID, NodeName: "worker-1", GVR: DefaultExternalRemediationGVR()}},
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					var result triggerOnCRCreatedResult
+					if err := value.Get(&result); err != nil || result.NumWorkflowsLaunched != 1 || len(result.Errors) != 0 {
+						t.Fatalf("dispatch = %+v, error = %v", result, err)
+					}
+				}
+				if starts != 1 {
+					t.Fatalf("Temporal starts = %d, want 1", starts)
+				}
+				if mode != "legacy" && entrypoint.Args()["cr_uid"] != "operator-value-must-not-override-request" {
+					t.Error("dispatch mutated shared entrypoint arguments")
+				}
+			})
+		}
 	}
-	value, err := session.GetGlobal("callback")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entrypoint.Workflow().MainFn = value.(*starlark.Function)
-	tc := temporalmocks.NewClient(t)
-	ctx := temporalutil.WithTemporalRuntimeContext(t.Context(), temporalutil.TemporalRuntimeContext{Client: tc})
-	ctx = tenantcontext.WithTenantIDInContext(ctx, "tenant-a")
-	ctx = tenantcontext.WithTenantUUIDInContext(ctx, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-	m := core.NewMinimal(ctx, mockstore.NewMockStore(mockstore.MockStoreData{}), runtime,
-		worker.NewMockWorker(), workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
-	a := externalRemediationTestActivities(t, DefaultExternalRemediationGVR(), map[string][]map[string]any{
-		"alpha": {externalRemediationObject("request", "11111111-original", "worker-1")},
-	})
-	a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entrypoint}}
-	a.executeWorkflow = m.ExecuteWorkflow
-	pending, err := a.getPendingExtRRs(ctx, "alpha")
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := runExternalRemediationDispatch(t, ctx, a, "alpha", pending)
-	if result.NumWorkflowsLaunched != 0 || len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "cr_uid") || !strings.Contains(result.Errors[0], "request") {
-		t.Fatalf("legacy callback dispatch = %+v, want visible UID argument error", result)
-	}
-	tc.AssertNotCalled(t, "DescribeWorkflowExecution", mock.Anything, mock.Anything, mock.Anything)
-	tc.AssertNotCalled(t, "ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }

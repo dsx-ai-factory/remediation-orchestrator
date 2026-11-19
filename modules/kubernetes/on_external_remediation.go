@@ -201,7 +201,10 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 		wfID := GetOnExternalRemediationWorkflowID(e.ScriptName(), e.Name(), args.ClusterName, extrr.Name, extrr.UID)
 		wfArgs := e.Args()
 		wfArgs["cr_name"] = extrr.Name
-		wfArgs["cr_uid"] = extrr.UID
+		// Only callbacks that declare cr_uid opt into request identity forwarding.
+		if _, acceptsUID := e.ArgTypes().Args["cr_uid"]; acceptsUID {
+			wfArgs["cr_uid"] = extrr.UID
+		}
 		wfArgs["node_name"] = extrr.NodeName
 		wfArgs["cluster_name"] = args.ClusterName
 		wfArgs["gvr_group"] = opts.GVR.Group
