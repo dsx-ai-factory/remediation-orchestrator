@@ -584,14 +584,14 @@ Replicates selected PostgreSQL public tables into Databricks tables and current-
 
 #### Setup
 
-- Load the module; CDC stays disabled:
+- Load the module with CDC disabled:
 
 ```toml
 [modules.lakehouse]
 ```
 
-- For CDC, configure source DSNs, Databricks credentials and bucket settings using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go).
-- POST `/lakehouse/cdc/prepare-source`; wait for success, then POST `/lakehouse/cdc/start`.
+- For CDC, configure source DSNs, Databricks credentials, bucket settings and source-host allowlists using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go). Set `cdc_enabled = true` and apply the updated tenant configuration.
+- POST `/lakehouse/cdc/prepare-source` and wait for the preparation workflow to succeed. Then POST `/lakehouse/cdc/start`.
 
 ### llm
 
@@ -813,7 +813,7 @@ Stores workflow files and creates signed download/upload requests using S3-compa
 #### Prerequisites
 
 - Existing S3-compatible or GCS bucket reachable by the worker.
-- S3 access keys or GCS application-default credentials with access to the bucket.
+- S3 access keys or GCS application-default credentials with access to the bucket. GCS signed download/upload requests require signing-capable credentials. With user ADC or credentials without a private signing key, configure `signer_service_account_email`, grant the calling identity `iam.serviceAccounts.signBlob` on that service account, and enable the IAM Service Account Credentials API.
 
 #### Setup
 
@@ -834,6 +834,8 @@ secret_access_key = "<secret-key>"
 [modules.objectstore]
 backend = "gcs"
 bucket_name = "workflow-files"
+# For IAM-based signing:
+signer_service_account_email = "storage-signer@your-project.iam.gserviceaccount.com"
 ```
 
 ### objectstore_ (named instances)
@@ -1162,7 +1164,7 @@ Executes remote commands, manages detached Bash runs, transfers files, and suppl
 
 #### Prerequisites
 
-- Reachable SSH hosts and an authorized login.
+- Reachable SSH hosts and an authorized login. For managed Bash commands, the login user must belong to `group_name` on each target host. The default is `maestro-svc-users` and the group must already exist.
 - Worker-readable private key and trusted `known_hosts` file.
 
 #### Setup
@@ -1179,6 +1181,8 @@ use_teleport_direct = false
 identity_file = "/etc/ssh/automation_key"
 known_hosts_file = "/etc/ssh/known_hosts"
 ```
+
+- Create `maestro-svc-users` and add the login user, or set `group_name` to an existing group the user belongs to.
 
 ### stringutils
 
@@ -1202,11 +1206,12 @@ Periodically collects an authoritative inventory into the Node Registry. Both po
 
 #### Prerequisites
 
-- Configured [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#scriptnoderegistrypopulator) with one registered inventory populator.
+- Configure the integration selected by `populator`: [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#scriptnoderegistrypopulator), [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes), or [Nautobot](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#nautobot).
+- Script collection requires exactly one registered inventory populator.
 
 #### Setup
 
-- Add to tenant TOML:
+- Choose the collector with `populator` and set `sync_interval`. For script collection:
 
 ```toml
 [modules.syncnoderegistry]

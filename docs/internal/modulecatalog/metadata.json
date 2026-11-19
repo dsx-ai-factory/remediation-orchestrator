@@ -162,7 +162,7 @@
         "name": "lakehouse",
         "prerequisites": "- PostgreSQL source with logical replication and a streaming standby.\n- Databricks SQL/Zerobus credentials and access to an S3 or GCS bucket.",
         "guidance": "Replicates selected PostgreSQL public tables into Databricks tables and current-state views. Preserving distinct rows in multirow current-state views requires a recognized primary key or non-partial unique index with non-null key values. The module selects the primary key first, otherwise the lowest-ID qualifying unique index. Tables without a recognized key are treated as singletons and yield at most one current row; rows with NULL unique-key components are excluded from both seeding and streamed changes. It exposes HTTP controls and no Starlark functions. CDC is disabled by default and enabling it does not start replication. Source preparation changes publications and replica identities; fresh bootstrap truncates existing destination raw tables. Use a dedicated destination schema and isolate each pipeline's bucket prefix, slot and publication names. Nonlocal source and standby hosts must be explicitly allowlisted. Control requests require workflow:operate; status requires workflow:list. Stop the pipeline before disabling CDC or changing its source footprint.",
-        "setup": "- Load the module; CDC stays disabled:\n\n```toml\n[modules.lakehouse]\n```\n\n- For CDC, configure source DSNs, Databricks credentials and bucket settings using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go).\n- POST `/lakehouse/cdc/prepare-source`; wait for success, then POST `/lakehouse/cdc/start`."
+        "setup": "- Load the module with CDC disabled:\n\n```toml\n[modules.lakehouse]\n```\n\n- For CDC, configure source DSNs, Databricks credentials, bucket settings and source-host allowlists using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go). Set `cdc_enabled = true` and apply the updated tenant configuration.\n- POST `/lakehouse/cdc/prepare-source` and wait for the preparation workflow to succeed. Then POST `/lakehouse/cdc/start`."
     },
     {
         "name": "llm",
@@ -233,9 +233,9 @@
     },
     {
         "name": "objectstore",
-        "prerequisites": "- Existing S3-compatible or GCS bucket reachable by the worker.\n- S3 access keys or GCS application-default credentials with access to the bucket.",
+        "prerequisites": "- Existing S3-compatible or GCS bucket reachable by the worker.\n- S3 access keys or GCS application-default credentials with access to the bucket. GCS signed download/upload requests require signing-capable credentials. With user ADC or credentials without a private signing key, configure `signer_service_account_email`, grant the calling identity `iam.serviceAccounts.signBlob` on that service account, and enable the IAM Service Account Credentials API.",
         "guidance": "Stores workflow files and creates signed download/upload requests using S3-compatible storage or GCS. Provider initialization is lazy, so successful module loading does not validate storage access. Non-default tenants use a tenant UUID object-key prefix; account for it in storage policies. Immutable uploads and object verification used by dependent integrations require GCS; verification also reads the object content.",
-        "setup": "- For S3-compatible storage:\n\n```toml\n[modules.objectstore]\nbucket_name = \"workflow-files\"\nbase_endpoint = \"https://s3.example.com\"\naccess_key_id = \"<access-key>\"\nsecret_access_key = \"<secret-key>\"\n```\n\n- Set `region` if required by the storage service.\n- For GCS with application-default credentials:\n\n```toml\n[modules.objectstore]\nbackend = \"gcs\"\nbucket_name = \"workflow-files\"\n```"
+        "setup": "- For S3-compatible storage:\n\n```toml\n[modules.objectstore]\nbucket_name = \"workflow-files\"\nbase_endpoint = \"https://s3.example.com\"\naccess_key_id = \"<access-key>\"\nsecret_access_key = \"<secret-key>\"\n```\n\n- Set `region` if required by the storage service.\n- For GCS with application-default credentials:\n\n```toml\n[modules.objectstore]\nbackend = \"gcs\"\nbucket_name = \"workflow-files\"\n# For IAM-based signing:\nsigner_service_account_email = \"storage-signer@your-project.iam.gserviceaccount.com\"\n```"
     },
     {
         "name": "objectstore_",
@@ -331,9 +331,9 @@
     },
     {
         "name": "ssh",
-        "prerequisites": "- Reachable SSH hosts and an authorized login.\n- Worker-readable private key and trusted `known_hosts` file.",
+        "prerequisites": "- Reachable SSH hosts and an authorized login. For managed Bash commands, the login user must belong to `group_name` on each target host. The default is `maestro-svc-users` and the group must already exist.\n- Worker-readable private key and trusted `known_hosts` file.",
         "guidance": "Executes remote commands, manages detached Bash runs, transfers files, and supplies tunnels to other modules. Plain execute does not use the Bash management/group wrapper; passing env to execute requires the server to accept those SSH environment requests. Native calls can address hosts or IPs directly; node_id lookup uses noderegistry, preferring its IP for native transport and hostname for Teleport. Teleport can use a cached resource ID, resolve a hostname within configured labels, or dial the hostname without labels. use_teleport selects proxy transport; use_teleport_direct selects the teleport_direct_connection client profile, not proxy routing. Unset transport preferences follow feature flags, and tunnels have a separate tunnel_use_teleport preference. The separate teleport module is not required. Loading SSH does not test remote access.",
-        "setup": "- Configure native SSH:\n\n```toml\n[modules.ssh]\nuser = \"automation\"\nuse_teleport = false\nuse_teleport_direct = false\n\n[modules.ssh.client_options.default]\nidentity_file = \"/etc/ssh/automation_key\"\nknown_hosts_file = \"/etc/ssh/known_hosts\"\n```"
+        "setup": "- Configure native SSH:\n\n```toml\n[modules.ssh]\nuser = \"automation\"\nuse_teleport = false\nuse_teleport_direct = false\n\n[modules.ssh.client_options.default]\nidentity_file = \"/etc/ssh/automation_key\"\nknown_hosts_file = \"/etc/ssh/known_hosts\"\n```\n\n- Create `maestro-svc-users` and add the login user, or set `group_name` to an existing group the user belongs to."
     },
     {
         "name": "stringutils",
@@ -343,9 +343,9 @@
     },
     {
         "name": "syncnoderegistry",
-        "prerequisites": "- Configured [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#scriptnoderegistrypopulator) with one registered inventory populator.",
+        "prerequisites": "- Configure the integration selected by `populator`: [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#scriptnoderegistrypopulator), [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes), or [Nautobot](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#nautobot).\n- Script collection requires exactly one registered inventory populator.",
         "guidance": "Periodically collects an authoritative inventory into the Node Registry. Both populator and sync_interval are required and have no defaults. Supply the complete inventory intended for the tenant: a successful nonempty inventory sync marks omitted nodes stale. Hardcoded nodes supplement a collector and do not remove the collector requirement.",
-        "setup": "- Add to tenant TOML:\n\n```toml\n[modules.syncnoderegistry]\npopulator = \"script\"\nsync_interval = \"2m\"\n```"
+        "setup": "- Choose the collector with `populator` and set `sync_interval`. For script collection:\n\n```toml\n[modules.syncnoderegistry]\npopulator = \"script\"\nsync_interval = \"2m\"\n```"
     },
     {
         "name": "teleport",

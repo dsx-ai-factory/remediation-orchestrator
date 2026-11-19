@@ -18,7 +18,7 @@ Stores workflow files and creates signed download/upload requests using S3-compa
 ### Prerequisites
 
 - Existing S3-compatible or GCS bucket reachable by the worker.
-- S3 access keys or GCS application-default credentials with access to the bucket.
+- S3 access keys or GCS application-default credentials with access to the bucket. GCS signed download/upload requests require signing-capable credentials. With user ADC or credentials without a private signing key, configure `signer_service_account_email`, grant the calling identity `iam.serviceAccounts.signBlob` on that service account, and enable the IAM Service Account Credentials API.
 
 ### Setup
 
@@ -39,6 +39,8 @@ secret_access_key = "<secret-key>"
 [modules.objectstore]
 backend = "gcs"
 bucket_name = "workflow-files"
+# For IAM-based signing:
+signer_service_account_email = "storage-signer@your-project.iam.gserviceaccount.com"
 ```
 
 <Note>
