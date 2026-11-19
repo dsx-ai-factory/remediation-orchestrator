@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -215,11 +216,8 @@ func TestCommandFenceInterceptor(t *testing.T) {
 	if runs != 3 {
 		t.Fatalf("the activity ran %d times, want 3", runs)
 	}
-	want := map[string]int{"activity": 3, "child": 1}
-	for _, command := range []string{"activity", "local activity", "child", "child signal", "signal", "cancel"} {
-		if recorder.calls[command] != want[command] {
-			t.Fatalf("%d %s commands reached the interceptor before the fence, want %d", recorder.calls[command], command, want[command])
-		}
+	if want := map[string]int{"activity": 3, "child": 1}; !maps.Equal(recorder.calls, want) {
+		t.Fatalf("commands reaching the interceptor before the fence: %v, want %v", recorder.calls, want)
 	}
 }
 

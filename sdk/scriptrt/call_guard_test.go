@@ -21,14 +21,14 @@ import (
 func TestExecuteFnRunsCallGuardAfterWait(t *testing.T) {
 	errRefused := errors.New("refused")
 	marked := 0
-	var started, release workflow.Channel
+	refusing := false
+	var started workflow.Channel
 	rt := NewRuntimeWithModules(slogt.New(t), NewModules(
 		WithModule("example", ModuleFunc("example", func(*Session, *slog.Logger) StarDict {
 			return StarDict{
-				"pause": MakeStarFn("Wait for release.", []Param{}, []Return{}, func(ctx workflow.Context) error {
+				"pause": MakeStarFn("Wait until the guard refuses.", []Param{}, []Return{}, func(ctx workflow.Context) error {
 					started.Close()
-					release.Receive(ctx, nil)
-					return nil
+					return workflow.Await(ctx, func() bool { return refusing })
 				}),
 				"mark": MakeStarFn("Count a call.", []Param{}, []Return{}, func(workflow.Context) error {
 					marked++
@@ -56,23 +56,18 @@ def id_fn():
 	var callErr error
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		started = workflow.NewChannel(ctx)
-		release = workflow.NewChannel(ctx)
-		refusing := false
 		ctx = WithCallGuard(ctx, func() error {
 			if refusing {
 				return errRefused
 			}
 			return nil
 		})
-		done := false
 		workflow.Go(ctx, func(ctx workflow.Context) {
-			_, callErr = ExecuteFn(ctx, rt, fn, nil)
-			done = true
+			started.Receive(ctx, nil)
+			refusing = true
 		})
-		started.Receive(ctx, nil)
-		refusing = true
-		release.Close()
-		return workflow.Await(ctx, func() bool { return done })
+		_, callErr = ExecuteFn(ctx, rt, fn, nil)
+		return nil
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)

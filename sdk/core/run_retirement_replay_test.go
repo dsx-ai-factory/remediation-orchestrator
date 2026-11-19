@@ -90,6 +90,38 @@ func replayRetireHistory(history *historypb.History, interceptors ...interceptor
 	return replayer.ReplayWorkflowHistory(nil, history)
 }
 
+// recordRun starts w, runs workflowName on queue, with the queue as its
+// workflow ID, decodes its result into result, and returns the run's full
+// history in order, all within retireReplayTimeout.
+func recordRun(t *testing.T, tc client.Client, w worker.Worker, queue, workflowName string, result any) *historypb.History {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), retireReplayTimeout)
+	defer cancel()
+	if err := w.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+
+	run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: queue, TaskQueue: queue, WorkflowExecutionTimeout: retireReplayTimeout}, workflowName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Get(ctx, result); err != nil {
+		t.Fatal(err)
+	}
+
+	history := &historypb.History{}
+	iter := tc.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		event, err := iter.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		history.Events = append(history.Events, event)
+	}
+	return history
+}
+
 // TestRetiredRunReplaysAcrossFenceEras records, on a real server, a run that
 // retires and then schedules an activity through the SDK directly: once on a
 // worker that installs the command fence last among its interceptors, which
@@ -111,45 +143,23 @@ func TestRetiredRunReplaysAcrossFenceEras(t *testing.T) {
 		{"before the fence", "retire-replay-legacy", false, 2, ""},
 	} {
 		t.Run(era.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), retireReplayTimeout)
-			defer cancel()
-			taskQueue := era.queue
 			var interceptors []interceptor.WorkerInterceptor
 			if era.fenced {
 				interceptors = append(interceptors, temporalutil.CommandFenceInterceptor(retireReplayWorkflowName))
 			}
-			w := worker.New(tc, taskQueue, worker.Options{Interceptors: interceptors})
+			w := worker.New(tc, era.queue, worker.Options{Interceptors: interceptors})
 			w.RegisterWorkflowWithOptions(retireReplayWorkflow, workflow.RegisterOptions{Name: retireReplayWorkflowName})
 			w.RegisterActivityWithOptions(func(context.Context) error { return nil }, activity.RegisterOptions{Name: retireReplayActivity})
-			if err := w.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer w.Stop()
-
-			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: taskQueue, TaskQueue: taskQueue, WorkflowExecutionTimeout: retireReplayTimeout}, retireReplayWorkflowName)
-			if err != nil {
-				t.Fatal(err)
-			}
 			var refusal string
-			if err := run.Get(ctx, &refusal); err != nil {
-				t.Fatal(err)
-			}
+			history := recordRun(t, tc, w, era.queue, retireReplayWorkflowName, &refusal)
 			if refusal != era.refusal {
 				t.Fatalf("the retired run's activity returned %q, want %q", refusal, era.refusal)
 			}
-
-			history := &historypb.History{}
-			iter := tc.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 			scheduled := 0
-			for iter.HasNext() {
-				event, err := iter.Next()
-				if err != nil {
-					t.Fatal(err)
-				}
+			for _, event := range history.GetEvents() {
 				if event.GetEventType() == enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED {
 					scheduled++
 				}
-				history.Events = append(history.Events, event)
 			}
 			if scheduled != era.scheduled {
 				t.Fatalf("the history schedules %d activities, want %d", scheduled, era.scheduled)

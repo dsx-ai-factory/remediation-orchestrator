@@ -20,6 +20,7 @@ import (
 	store "github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantfetchtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 func TestTemplatesUseTenantAwareFetch(t *testing.T) {
@@ -106,14 +107,9 @@ func TestCleanupWorkflowFencedInFlight(t *testing.T) {
 				localCleanups++
 				return &removeRunSignalsResult{}, nil
 			}, activity.RegisterOptions{Name: ModuleName + "/" + activityNameRemoveRunSignalsOnClose})
-			m := &Module{
-				querySignalsFn: temporalutil.NewExecuteActivityFunc[querySignalsArgs, querySignalsResult](
-					ModuleName, ActivityNameQuerySignals, nil, temporalutil.DefaultFastTimeout),
-				removeSignalFn: temporalutil.NewExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult](
-					ModuleName, ActivityNameRemoveSignal, nil, temporalutil.DefaultFastTimeout),
-				removeRunSignalsLocal: temporalutil.NewClosingCleanupActivity[removeRunSignalsArgs, removeRunSignalsResult](
-					ModuleName, activityNameRemoveRunSignalsOnClose),
-			}
+			// New must wire every activity the cleanup schedules; the
+			// environment above supplies their implementations.
+			m := New(&ModuleConfig{}, workertest.NewRecordingWorker(), nil, nil, "")
 			env.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
 				ctx = temporalutil.WithCommandFence(ctx, func() error {
 					if fenced.Load() {

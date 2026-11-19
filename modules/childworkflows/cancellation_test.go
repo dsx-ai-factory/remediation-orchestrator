@@ -291,38 +291,70 @@ func TestCancelDuringSkipIndexingFinalizer(t *testing.T) {
 }
 
 // TestRestartDuringOnCancel sends a restart command while a cancelled parent
-// waits in its cancellation handler for a signal that never comes. The
+// waits in its cancellation handler for the release-parent signal. The
 // retirement cancels the handler, which the parent does not wait for, and the
-// parent continues as new after its cleanup, which the restart command
-// triggers, and in which the worker's client sends its attached child's first
-// run a cancellation request. The child stays open in its own cancellation
+// parent runs its cleanup only after the restart command, then continues as
+// new. In the cleanup the worker's client sends its attached child's first
+// run a cancellation request. The retired handler starts no detached child,
+// whether its signal never comes or arrives while the cleanup is held, so the
+// old handler could run. The child stays open in its own cancellation
 // handler, so the request is not lost to the child having closed after the
 // SDK's own request.
 func TestRestartDuringOnCancel(t *testing.T) {
-	rpcs := &cancelRPCs{}
-	reached, reach := reachedNames()
-	env := newEnvironment(t, nil, reach, rpcs.option())
-	childID := t.Name() + "-child"
-	parentID, parentRunID := startScript(t, env, "handling_parent", map[string]any{"child_id": childID})
-	awaitReached(t, env, reached, "held-child")
-	childRunID := waitForStatus(t, env, childID, "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
+	for _, tc := range []struct {
+		name string
+		// releaseInCleanup holds the parent in its child cleanup and sends
+		// release-parent while it is held. Otherwise the signal never comes.
+		releaseInCleanup bool
+	}{
+		{name: "unreleased"},
+		{name: "released-in-cleanup", releaseInCleanup: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cleanup *heldActivity
+			var hook testenv.ActivityHook
+			if tc.releaseInCleanup {
+				cleanup = holdActivity(cleanupActivity)
+				hook = cleanup.hook
+			}
+			rpcs := &cancelRPCs{}
+			reached, reach := reachedNames()
+			env := newEnvironment(t, hook, reach, rpcs.option())
+			childID := t.Name() + "-child"
+			parentID, parentRunID := startScript(t, env, "handling_parent", map[string]any{"child_id": childID})
+			awaitReached(t, env, reached, "held-child")
+			childRunID := waitForStatus(t, env, childID, "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
 
-	cancelWorkflow(t, env, parentID, parentRunID)
-	// The handler now waits for release-parent, which this test never sends;
-	// a parent that ignores the command stays in its handler.
-	awaitReached(t, env, reached, "release-parent")
-	restart(t, env, parentID, parentRunID)
+			cancelWorkflow(t, env, parentID, parentRunID)
+			// A parent that ignores the command stays in its handler, waiting
+			// for release-parent, and never runs its cleanup.
+			awaitReached(t, env, reached, "release-parent")
+			restart(t, env, parentID, parentRunID)
+			if cleanup != nil {
+				cleanup.await(t, env)
+				if err := env.TemporalService.GetClient().SignalWorkflow(env.Context(), parentID, parentRunID, "release-parent", nil); err != nil {
+					t.Fatal(err)
+				}
+				waitForTaskAfter(t, env, parentID, parentRunID, isSignal("release-parent"))
+				close(cleanup.release)
+			}
 
-	waitForStatus(t, env, parentID, parentRunID, enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW)
-	events := history(t, env, parentID, parentRunID)
-	for _, event := range events {
-		if a := event.GetStartChildWorkflowExecutionInitiatedEventAttributes(); a.GetWorkflowId() == childID+"-handler" {
-			t.Fatalf("cancelled handler started a child, event %d", event.GetEventId())
-		}
+			waitForStatus(t, env, parentID, parentRunID, enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW)
+			events := history(t, env, parentID, parentRunID)
+			for _, event := range events {
+				if a := event.GetStartChildWorkflowExecutionInitiatedEventAttributes(); a.GetWorkflowId() == childID+"-handler" {
+					t.Fatalf("retired handler started a child, event %d", event.GetEventId())
+				}
+			}
+			requireCleanupBeforeClose(t, events, childRunID, slices.IndexFunc(events, isSignal(scriptworkflow.ScriptWorkflowControlSignalName)), enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW)
+			rpcs.require(t, childID, childRunID)
+			var notFound *serviceerror.NotFound
+			if _, err := env.TemporalService.GetClient().DescribeWorkflowExecution(env.Context(), childID+"-handler", ""); !errors.As(err, &notFound) {
+				t.Fatalf("describe handler's child: %v, want not found", err)
+			}
+			releaseHeldChild(t, env, childID, childRunID)
+		})
 	}
-	requireCleanupBeforeClose(t, events, childRunID, slices.IndexFunc(events, isSignal(scriptworkflow.ScriptWorkflowControlSignalName)), enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW)
-	rpcs.require(t, childID, childRunID)
-	releaseHeldChild(t, env, childID, childRunID)
 }
 
 // TestRestartSkipsCancellation restarts a parent that was not cancelled. It
@@ -371,53 +403,6 @@ func TestOnCancelStartsWorkWithoutRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(t, env, childID+"-handler", handlerRunID, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED)
-	releaseHeldChild(t, env, childID, childRunID)
-}
-
-// TestRetiredHandlerStartsNoWork restarts a cancelled parent while its
-// cancellation handler waits for a signal, and holds the parent in its child
-// cleanup, so the old handler could run. The parent runs its cleanup only
-// after the restart command, and the worker's client sends its attached
-// child's first run a cancellation request. The signal arrives during the
-// cleanup, but the retired handler starts no detached child, and the parent
-// continues as new. The child stays open in its own cancellation handler, so
-// the request is not lost to the child having closed after the SDK's own
-// request.
-func TestRetiredHandlerStartsNoWork(t *testing.T) {
-	cleanup := holdActivity(cleanupActivity)
-	rpcs := &cancelRPCs{}
-	reached, reach := reachedNames()
-	env := newEnvironment(t, cleanup.hook, reach, rpcs.option())
-	childID := t.Name() + "-child"
-	parentID, parentRunID := startScript(t, env, "handling_parent", map[string]any{"child_id": childID})
-	awaitReached(t, env, reached, "held-child")
-	childRunID := waitForStatus(t, env, childID, "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
-
-	cancelWorkflow(t, env, parentID, parentRunID)
-	awaitReached(t, env, reached, "release-parent")
-	restart(t, env, parentID, parentRunID)
-	// A parent that ignores the command stays in its handler and never runs
-	// its cleanup.
-	cleanup.await(t, env)
-	if err := env.TemporalService.GetClient().SignalWorkflow(env.Context(), parentID, parentRunID, "release-parent", nil); err != nil {
-		t.Fatal(err)
-	}
-	waitForTaskAfter(t, env, parentID, parentRunID, isSignal("release-parent"))
-	close(cleanup.release)
-
-	waitForStatus(t, env, parentID, parentRunID, enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW)
-	events := history(t, env, parentID, parentRunID)
-	for _, event := range events {
-		if a := event.GetStartChildWorkflowExecutionInitiatedEventAttributes(); a.GetWorkflowId() == childID+"-handler" {
-			t.Fatalf("retired handler started a child, event %d", event.GetEventId())
-		}
-	}
-	requireCleanupBeforeClose(t, events, childRunID, slices.IndexFunc(events, isSignal(scriptworkflow.ScriptWorkflowControlSignalName)), enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW)
-	rpcs.require(t, childID, childRunID)
-	var notFound *serviceerror.NotFound
-	if _, err := env.TemporalService.GetClient().DescribeWorkflowExecution(env.Context(), childID+"-handler", ""); !errors.As(err, &notFound) {
-		t.Fatalf("describe handler's child: %v, want not found", err)
-	}
 	releaseHeldChild(t, env, childID, childRunID)
 }
 
@@ -715,8 +700,16 @@ func newEnvironment(t *testing.T, hook testenv.ActivityHook, reached func(name s
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	env, err := testenv.New(ctx, slogt.New(t), testenv.Config{
+	logger := slogt.New(t)
+	// Each test gets its own namespace, worker and client options on the
+	// package's one Temporal server.
+	server, err := temporaltest.GetSharedServer(t.Context(), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := testenv.New(ctx, logger, testenv.Config{
 		TestName:          t.Name(),
+		TemporalServer:    server,
 		MockDB:            true,
 		Scripts:           map[string]string{"cancellation.star": cancellationScript},
 		AdditionalModules: []scriptrt.ModuleOptions{scriptrt.WithModule("testsignal", testSignal{reached: reached})},

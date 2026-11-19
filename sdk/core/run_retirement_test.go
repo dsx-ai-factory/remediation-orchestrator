@@ -168,7 +168,9 @@ func awaitActivityStarted(ctx workflow.Context, returned *bool) error {
 // TestQueryWorkflowResultStopsWhenRunRetires looks up a child's result, as a
 // get() that resumes after its run retired does. It schedules no activity.
 func TestQueryWorkflowResultStopsWhenRunRetires(t *testing.T) {
-	m, env, _ := newLaunchTest(t)
+	m := newTestMaestro(t)
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
 	activities := 0
 	env.SetOnActivityStartedListener(func(*activity.Info, context.Context, converter.EncodedValues) {
 		activities++

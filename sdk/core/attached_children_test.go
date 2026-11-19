@@ -408,43 +408,22 @@ func TestAttachedStartTieReplaysAcrossVersions(t *testing.T) {
 		{name: "current", queue: "attached-start-tie-current", wait: waitForAttachedStart, cancelled: true, markers: 1},
 	} {
 		t.Run(era.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), retireReplayTimeout)
-			defer cancel()
 			w := temporalworker.New(tc, era.queue, temporalworker.Options{})
 			w.RegisterWorkflowWithOptions(attachedTieWorkflow(era.wait), workflow.RegisterOptions{Name: attachedTieWorkflowName})
 			w.RegisterActivityWithOptions(func(context.Context) error { return nil }, activity.RegisterOptions{Name: attachedTieActivity})
-			if err := w.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer w.Stop()
-
-			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: era.queue, TaskQueue: era.queue, WorkflowExecutionTimeout: retireReplayTimeout}, attachedTieWorkflowName)
-			if err != nil {
-				t.Fatal(err)
-			}
 			var cancelled bool
-			if err := run.Get(ctx, &cancelled); err != nil {
-				t.Fatal(err)
-			}
+			history := recordRun(t, tc, w, era.queue, attachedTieWorkflowName, &cancelled)
 			if cancelled != era.cancelled {
 				t.Fatalf("launch cancelled = %v, want %v", cancelled, era.cancelled)
 			}
-
-			history := &historypb.History{}
-			iter := tc.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 			markers, activities := 0, 0
-			for iter.HasNext() {
-				event, err := iter.Next()
-				if err != nil {
-					t.Fatal(err)
-				}
+			for _, event := range history.GetEvents() {
 				switch event.GetEventType() {
 				case enumspb.EVENT_TYPE_MARKER_RECORDED:
 					markers++
 				case enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED:
 					activities++
 				}
-				history.Events = append(history.Events, event)
 			}
 			if markers != era.markers || activities != era.activities {
 				t.Fatalf("history records %d markers and %d activities, want %d and %d", markers, activities, era.markers, era.activities)
@@ -544,20 +523,31 @@ func TestCancelAttachedChildrenCancelsStartedBeforeWaiting(t *testing.T) {
 // overall bound, with the local activity, or with the remote one in a run that
 // recorded version 1.
 func TestCancelAttachedChildrenBatches(t *testing.T) {
+	// batches holds the children's workflow and first run IDs, in launch
+	// order, in the batches the cleanup sends.
+	const children = 2*cancelWorkflowsBatchSize + 1
+	var batches [][]workflowToCancel
+	for i := range children {
+		if i%cancelWorkflowsBatchSize == 0 {
+			batches = append(batches, nil)
+		}
+		id := fmt.Sprintf("child-%d", i)
+		batches[len(batches)-1] = append(batches[len(batches)-1], workflowToCancel{WorkflowID: id, FirstExecutionRunID: id + "-run"})
+	}
 	for _, tc := range []struct {
 		name    string
 		version workflow.Version
 		// delay is how long each call takes.
-		delay     time.Duration
-		wantCalls int
+		delay time.Duration
 		// wantTimeouts is how long each call had to finish: what is left of
-		// the cleanup's bound.
+		// the cleanup's bound. The calls send the first len(wantTimeouts)
+		// batches.
 		wantTimeouts []time.Duration
 	}{
-		{name: "all", version: cancelAttachedChildrenLocalVersion, wantCalls: 3, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
-		{name: "out of time", version: cancelAttachedChildrenLocalVersion, delay: 40 * time.Second, wantCalls: 2, wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
-		{name: "remote all", version: cancelAttachedChildrenRemoteVersion, wantCalls: 3, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
-		{name: "remote out of time", version: cancelAttachedChildrenRemoteVersion, delay: 40 * time.Second, wantCalls: 2, wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
+		{name: "all", version: cancelAttachedChildrenLocalVersion, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
+		{name: "out of time", version: cancelAttachedChildrenLocalVersion, delay: 40 * time.Second, wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
+		{name: "remote all", version: cancelAttachedChildrenRemoteVersion, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
+		{name: "remote out of time", version: cancelAttachedChildrenRemoteVersion, delay: 40 * time.Second, wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newTestMaestro(t)
@@ -566,7 +556,6 @@ func TestCancelAttachedChildrenBatches(t *testing.T) {
 			recorder := cancelRecorder{delay: tc.delay}
 			recorder.register(env)
 			env.OnGetVersion(cancelAttachedChildrenVersion, workflow.DefaultVersion, cancelAttachedChildrenLocalVersion).Return(tc.version)
-			const children = 2*cancelWorkflowsBatchSize + 1
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx))
 				for i := range children {
@@ -579,20 +568,15 @@ func TestCancelAttachedChildrenBatches(t *testing.T) {
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
 			}
-			if len(recorder.calls) != tc.wantCalls {
-				t.Fatalf("calls = %d, want %d", len(recorder.calls), tc.wantCalls)
+			if want := batches[:len(tc.wantTimeouts)]; !slices.EqualFunc(recorder.calls, want, slices.Equal) {
+				t.Fatalf("cancel_workflows calls = %v, want %v", recorder.calls, want)
 			}
 			wantRemote := 0
 			if tc.version == cancelAttachedChildrenRemoteVersion {
-				wantRemote = tc.wantCalls
+				wantRemote = len(tc.wantTimeouts)
 			}
 			if recorder.remote != wantRemote {
 				t.Fatalf("%d of %d calls used the remote activity, want %d", recorder.remote, len(recorder.calls), wantRemote)
-			}
-			for i, call := range recorder.calls {
-				if len(call) > cancelWorkflowsBatchSize {
-					t.Fatalf("call %d cancels %d workflows, want at most %d", i, len(call), cancelWorkflowsBatchSize)
-				}
 			}
 			if recorder.maxRunning != 1 {
 				t.Fatalf("%d calls ran at once, want 1", recorder.maxRunning)

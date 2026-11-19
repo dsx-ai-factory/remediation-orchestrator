@@ -22,21 +22,14 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-// Inputs and results of core's child launch and cleanup activities, which
-// decode by field name.
+// Inputs of core's validation and cancellation activities, which the test
+// stubs and which decode by field name.
 type (
-	coreLatestScriptArgs struct{ ScriptName string }
-	coreScriptResult     struct{ Script *scriptrt.Script }
-	coreRootScriptArgs   struct{ RootScriptID string }
-	// coreDependencyScriptsResult resolves no load() dependencies.
-	coreDependencyScriptsResult struct {
-		DependencyScripts map[string]*scriptrt.Script
-	}
 	coreValidateArgs        struct{ WorkflowID string }
 	coreCancelWorkflowsArgs struct {
 		Workflows []struct{ WorkflowID, FirstExecutionRunID string }
@@ -149,24 +142,30 @@ func TestRestartWaitsForCleanupOfCancellationDuringFinalizer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := scripts.AddNewScript(context.Background(), "child.star", "def child():\n    pass\nregister_workflow(child)\n", "test-user"); err != nil {
+			if _, err = scripts.AddNewScript(context.Background(), "child.star", "def child():\n    pass\nregister_workflow(child)\n", "test-user"); err != nil {
 				t.Fatal(err)
 			}
-			m = core.NewWorkflowMinimal(scripts, rt, worker.NewMockWorker(), workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
-			swa := &scriptWorkflowActivities{store: scripts}
-			wr := &WorkflowRunner{
-				Runtime:                    rt,
-				getScriptFromIDFn:          temporalutil.NewExecuteActivityFunc("scriptserver", getScriptName, swa.getScriptFromID, temporalutil.DefaultFastTimeout),
-				printWorkflowLogsUrlFn:     temporalutil.NewExecuteActivityFunc("scriptserver", "get_workflow_logs_url", swa.printWorkflowLogsUrl, temporalutil.DefaultFastTimeout),
-				selfCompleteSkipIndexingFn: temporalutil.NewExecuteActivityFunc("scriptserver", selfCompleteSkipIndexingActivityName, swa.selfCompleteSkipIndexingWorkflowRun, temporalutil.DefaultFastTimeout),
+			recorded := workertest.NewRecordingWorker()
+			m = core.New(scripts, rt, recorded, nil, workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
+			wr, err := NewWorkflowRunner(rt, scripts, "", recorded, nil, nil)
+			if err != nil {
+				t.Fatal(err)
 			}
 
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			// The ABANDON child deliberately outlives its parent.
 			env.SetDetachedChildWait(false)
-			env.RegisterActivityWithOptions(swa.getScriptFromID, activity.RegisterOptions{Name: "scriptserver/" + getScriptName})
-			env.RegisterActivityWithOptions(swa.printWorkflowLogsUrl, activity.RegisterOptions{Name: "scriptserver/get_workflow_logs_url"})
-			env.RegisterActivityWithOptions(swa.selfCompleteSkipIndexingWorkflowRun, activity.RegisterOptions{Name: "scriptserver/" + selfCompleteSkipIndexingActivityName})
+			// The run's script lookups and finalizer, and core's child launch,
+			// use the production handlers.
+			for _, name := range []string{
+				"scriptserver/" + getScriptName,
+				"scriptserver/get_workflow_logs_url",
+				"scriptserver/" + selfCompleteSkipIndexingActivityName,
+				"core/get_latest_script",
+				"core/resolve_dependency_scripts",
+			} {
+				env.RegisterActivityWithOptions(recorded.Activities[name], activity.RegisterOptions{Name: name})
+			}
 			definition := wr.GetScriptWorkflowDefinition()
 			// The child shares the script workflow's type. It ignores
 			// cancellation, so it is still open when the parent cleans up.
@@ -177,15 +176,8 @@ func TestRestartWaitsForCleanupOfCancellationDuringFinalizer(t *testing.T) {
 				held, _ := workflow.NewDisconnectedContext(ctx)
 				return workflow.Await(held, func() bool { return false })
 			}, workflow.RegisterOptions{Name: core.ScriptWorkflowName})
-			// Core's activities that launch the child and request its
+			// Core's activities that validate the child and request its
 			// cancellation, matched by name and field names.
-			env.RegisterActivityWithOptions(func(ctx context.Context, args coreLatestScriptArgs) (*coreScriptResult, error) {
-				latest, lookupErr := scripts.GetLatestVersionOfScript(ctx, args.ScriptName)
-				return &coreScriptResult{Script: latest}, lookupErr
-			}, activity.RegisterOptions{Name: "core/get_latest_script"})
-			env.RegisterActivityWithOptions(func(context.Context, coreRootScriptArgs) (*coreDependencyScriptsResult, error) {
-				return &coreDependencyScriptsResult{}, nil
-			}, activity.RegisterOptions{Name: "core/resolve_dependency_scripts"})
 			env.RegisterActivityWithOptions(func(context.Context, coreValidateArgs) (*struct{}, error) {
 				return &struct{}{}, nil
 			}, activity.RegisterOptions{Name: "core/validate_workflow_execution"})
