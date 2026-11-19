@@ -56,6 +56,15 @@ func (p *Parser) Parse(ctx context.Context, data []byte, runID string) (*parser.
 	if err != nil {
 		return nil, err
 	}
+	// JSON Schema cannot reject one component instance listed twice, so the
+	// record's validation leaves that to its readers.
+	for _, f := range flat {
+		for i, t := range f.res.Targets {
+			if firmwareErr := schemav3.CheckFirmwareUnique(t.Firmware); firmwareErr != nil {
+				return nil, fmt.Errorf("result %q target %d: %w", f.res.TestName, i, firmwareErr)
+			}
+		}
+	}
 
 	rows := make([]*parser.ParsedTest, 0, len(flat))
 	for _, f := range flat {
