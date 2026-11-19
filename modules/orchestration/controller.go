@@ -262,11 +262,8 @@ func (c *Controller) triggerFact(ctx context.Context, entrypoint *scriptrt.Entry
 			return false, err
 		}
 		_, _, transitionErr := runtime.Runs.TransitionIngestion(ctx, c.orchestrationType, workflowID, IngestionFailed, "workflow launch failed")
-		hookErr := c.lifecycle.FactLaunchFailed(ctx, prepared, err)
-		if transitionErr != nil || hookErr != nil {
-			return false, errors.Join(err, transitionErr, hookErr)
-		}
-		return false, err
+		reportErr := c.lifecycle.FactLaunchFailed(ctx, prepared, err)
+		return false, errors.Join(err, transitionErr, reportErr)
 	}
 	return true, c.recordLaunched(ctx, run, prepared, execution)
 }
@@ -288,20 +285,18 @@ func (c *Controller) finishWithoutLaunch(ctx context.Context, run *Run, state In
 }
 
 func (c *Controller) deferLaunch(ctx context.Context, run *Run, prepared *PreparedLaunch, cause error) error {
-	if err := c.lifecycle.FactLaunchFailed(ctx, prepared, cause); err != nil {
-		return err
-	}
-	return c.config.Runtime.Runs.DiscardUnlaunched(ctx, c.orchestrationType, run.WorkflowID)
+	discardErr := c.config.Runtime.Runs.DiscardUnlaunched(ctx, c.orchestrationType, run.WorkflowID)
+	reportErr := c.lifecycle.FactLaunchFailed(ctx, prepared, cause)
+	return errors.Join(discardErr, reportErr)
 }
 
 func (c *Controller) recordLaunched(ctx context.Context, run *Run, prepared *PreparedLaunch, execution client.WorkflowRun) error {
 	if execution == nil || execution.GetID() != run.WorkflowID || execution.GetRunID() == "" {
 		return fmt.Errorf("executor did not confirm the requested workflow identity")
 	}
-	if _, err := c.config.Runtime.Runs.SetTemporalRunID(ctx, c.orchestrationType, run.WorkflowID, execution.GetRunID()); err != nil {
-		return err
-	}
-	return c.lifecycle.FactLaunchSucceeded(ctx, prepared, execution)
+	_, storeErr := c.config.Runtime.Runs.SetTemporalRunID(ctx, c.orchestrationType, run.WorkflowID, execution.GetRunID())
+	reportErr := c.lifecycle.FactLaunchSucceeded(ctx, prepared, execution)
+	return errors.Join(storeErr, reportErr)
 }
 
 func uncertainStart(err error) bool {

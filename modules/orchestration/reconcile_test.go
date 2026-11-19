@@ -17,7 +17,20 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
+
+type failingConfirmationDB struct {
+	runDB
+	err error
+}
+
+func (db *failingConfirmationDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(query, "SET temporal_run_id =") {
+		return nil, db.err
+	}
+	return db.runDB.Query(ctx, query, args...)
+}
 
 func TestControllerReconciliationRequiresContextClient(t *testing.T) {
 	f := newControllerFixture(t, "")
@@ -85,24 +98,52 @@ func TestControllerLateConfirmationPreservesTimeout(t *testing.T) {
 	}
 }
 
-func TestControllerAcceptedRunPreservesHookErrorOutcome(t *testing.T) {
+func TestControllerAcceptedRunPreservesAdmission(t *testing.T) {
 	f := newControllerFixture(t, "")
-	f.hooks.successErr = errors.New("bookkeeping unavailable")
-	if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err == nil {
-		t.Fatal("expected hook failure")
+	if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err != nil {
+		t.Fatal(err)
 	}
 	run := f.loadRun(t)
 	if _, _, err := f.runs.TransitionIngestion(f.ctx, run.OrchestrationType, run.WorkflowID, Accepted, "admitted"); err != nil {
 		t.Fatal(err)
 	}
 	f.client.confirm(run.WorkflowID, *run.TemporalRunID, enums.WORKFLOW_EXECUTION_STATUS_FAILED)
-	f.hooks.successErr = nil
 	if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	run = f.loadRun(t)
-	if run.IngestionState != Accepted || f.starts != 1 || f.hooks.successes.Load() != 1 {
+	if run.IngestionState != Accepted || f.starts != 1 {
 		t.Fatalf("accepted decision changed: %+v", run)
+	}
+}
+
+func TestControllerRecoversFailedLaunchConfirmation(t *testing.T) {
+	f := newControllerFixture(t, "")
+	storeErr := errors.New("confirmation unavailable")
+	f.controller.config.Runtime.Runs = NewRunStore(&failingConfirmationDB{runDB: f.pool, err: storeErr})
+	started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
+	if !started || !errors.Is(err, storeErr) {
+		t.Fatalf("launch started=%v error=%v", started, err)
+	}
+	if run := f.loadRun(t); run.TemporalRunID != nil || run.IngestionState != Ingesting {
+		t.Fatalf("unexpected unconfirmed run: %+v", run)
+	}
+	// A fresh controller has no in-memory launch context to rely on for recovery.
+	config := f.controller.config
+	runtime := *config.Runtime
+	runtime.Runs = NewRunStore(f.pool)
+	config.Runtime = &runtime
+	restarted, err := NewController("breakfix", f.hooks, workertest.NewRecordingWorker(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := restarted.ReconcileFactTriggers(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if run := f.loadRun(t); run.TemporalRunID == nil || f.starts != 1 || f.hooks.prepares.Load() != 1 {
+		t.Fatalf("recovery did not preserve the launch: run=%+v starts=%d prepares=%d", run, f.starts, f.hooks.prepares.Load())
 	}
 }
 

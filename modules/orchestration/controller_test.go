@@ -45,8 +45,8 @@ import (
 
 type launchHooks struct {
 	prepares, successes, failures atomic.Int32
+	reportErr                     error
 	prepare                       func() (*PreparedLaunch, error)
-	successErr, failureErr        error
 }
 
 func (h *launchHooks) PrepareFactLaunch(_ context.Context, _ *scriptrt.Entrypoint, _ Trigger, _ *knowledge.Fact, id string) (*PreparedLaunch, error) {
@@ -54,17 +54,17 @@ func (h *launchHooks) PrepareFactLaunch(_ context.Context, _ *scriptrt.Entrypoin
 	if h.prepare != nil {
 		return h.prepare()
 	}
-	return &PreparedLaunch{Args: map[string]any{"run": id}, State: id}, nil
+	return &PreparedLaunch{Args: map[string]any{"run": id}}, nil
 }
 
 func (h *launchHooks) FactLaunchSucceeded(context.Context, *PreparedLaunch, client.WorkflowRun) error {
 	h.successes.Add(1)
-	return h.successErr
+	return h.reportErr
 }
 
 func (h *launchHooks) FactLaunchFailed(context.Context, *PreparedLaunch, error) error {
 	h.failures.Add(1)
-	return h.failureErr
+	return h.reportErr
 }
 
 type confirmedRun struct {
@@ -260,8 +260,8 @@ other.on_fact("other_drain", wf, "slurm", slurm.facts.node_state, match={"state"
 	if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.graph.queries != 1 || f.starts != 2 || f.hooks.successes.Load() != 2 {
-		t.Fatalf("queries=%d starts=%d successes=%d", f.graph.queries, f.starts, f.hooks.successes.Load())
+	if f.graph.queries != 1 || f.starts != 2 || f.hooks.prepares.Load() != 2 {
+		t.Fatalf("queries=%d starts=%d prepares=%d", f.graph.queries, f.starts, f.hooks.prepares.Load())
 	}
 	run := f.loadRun(t)
 	if run.TemporalRunID == nil || run.IngestionState != Ingesting || run.Source != "slurm" || run.SystemKey != "node-001" || run.Fact != "node_state" {
@@ -321,7 +321,7 @@ func TestControllerMaintenanceDefersAdmission(t *testing.T) {
 }
 
 func TestControllerLaunchOutcomes(t *testing.T) {
-	for _, scenario := range []string{"skip", "prepare failure", "start failure", "success bookkeeping failure", "failure bookkeeping failure", "ambiguous start", "maintenance race", "capacity race"} {
+	for _, scenario := range []string{"skip", "prepare failure", "start failure", "ambiguous start", "maintenance race", "circuit breaker race", "capacity race"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newControllerFixture(t, "")
 			switch scenario {
@@ -329,22 +329,19 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				f.hooks.prepare = func() (*PreparedLaunch, error) { return nil, nil }
 			case "prepare failure":
 				f.hooks.prepare = func() (*PreparedLaunch, error) { return nil, fmt.Errorf("prepare failed") }
-			case "start failure", "failure bookkeeping failure":
+			case "start failure":
 				f.executeErr = errors.New("launch rejected")
-			case "success bookkeeping failure":
-				f.hooks.successErr = errors.New("bookkeeping failed")
 			case "ambiguous start":
 				f.executeErr = context.DeadlineExceeded
 			case "maintenance race":
 				f.executeErr = core.ErrEntrypointDisabled
+			case "circuit breaker race":
+				f.executeErr = core.ErrCircuitBreakerOpen
 			case "capacity race":
 				f.executeErr = core.ErrMaxConcurrencyExceeded
 			}
-			if scenario == "failure bookkeeping failure" {
-				f.hooks.failureErr = errors.New("cleanup failed")
-			}
 			started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
-			if scenario == "maintenance race" || scenario == "capacity race" {
+			if scenario == "maintenance race" || scenario == "circuit breaker race" || scenario == "capacity race" {
 				id, idErr := f.controller.workflowID(f.ctx, f.entrypoint, f.fact)
 				if idErr != nil {
 					t.Fatal(idErr)
@@ -352,43 +349,88 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				if _, getErr := f.runs.Get(f.ctx, "breakfix", id); !errors.Is(getErr, ErrRunNotFound) {
 					t.Fatalf("deferred run retained: %v", getErr)
 				}
-				if err != nil || started || f.hooks.failures.Load() != 1 {
+				if err != nil || started {
 					t.Fatalf("deferral started=%v error=%v", started, err)
+				}
+				f.executeErr = nil
+				if err = f.controller.ReconcileFactTriggers(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+				if f.starts != 2 || f.loadRun(t).TemporalRunID == nil {
+					t.Fatal("deferred observation did not launch on a later poll")
 				}
 				return
 			}
 			run := f.loadRun(t)
 			switch scenario {
 			case "skip":
-				if err != nil || started || run.IngestionState != Skipped || f.hooks.failures.Load() != 0 {
+				if err != nil || started || run.IngestionState != Skipped || f.starts != 0 {
 					t.Fatalf("skip: %+v error=%v", run, err)
 				}
 			case "prepare failure", "start failure":
 				if err == nil || started || run.IngestionState != IngestionFailed {
 					t.Fatalf("failure: %+v error=%v", run, err)
 				}
-			case "success bookkeeping failure", "failure bookkeeping failure", "ambiguous start":
-				if err == nil {
-					t.Fatalf("expected hook or start error: %+v error=%v", run, err)
+				if scenario == "prepare failure" && f.starts != 0 {
+					t.Fatal("preparation failure attempted a Temporal start")
 				}
-				if scenario == "success bookkeeping failure" && (!started || run.TemporalRunID == nil || f.hooks.failures.Load() != 0) {
-					t.Fatal("confirmed start followed failure path")
+			case "ambiguous start":
+				if !errors.Is(err, context.DeadlineExceeded) || started || run.TemporalRunID != nil {
+					t.Fatalf("uncertain start: %+v error=%v", run, err)
 				}
-				if scenario == "ambiguous start" {
-					f.client.confirm(run.WorkflowID, uuid.NewString(), enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
-				}
-				successes, failures := f.hooks.successes.Load(), f.hooks.failures.Load()
-				f.hooks.successErr, f.hooks.failureErr = nil, nil
+				f.client.confirm(run.WorkflowID, uuid.NewString(), enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
 				if err = f.controller.ReconcileFactTriggers(f.ctx); err != nil {
 					t.Fatal(err)
 				}
-				if f.hooks.successes.Load() != successes || f.hooks.failures.Load() != failures {
-					t.Fatal("reconciliation retried launch hooks")
+				if f.starts != 1 || f.hooks.prepares.Load() != 1 || f.loadRun(t).TemporalRunID == nil {
+					t.Fatal("confirmation relaunched or remained incomplete")
 				}
-				recovered := f.loadRun(t)
-				if f.starts != 1 || (scenario != "failure bookkeeping failure" && recovered.TemporalRunID == nil) {
-					t.Fatalf("confirmation relaunched or incomplete: %+v starts=%d", recovered, f.starts)
+			}
+		})
+	}
+}
+
+func TestControllerReportingErrorsPreserveLaunchOutcome(t *testing.T) {
+	for _, scenario := range []string{"confirmed", "failed", "deferred"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newControllerFixture(t, "")
+			reportErr := errors.New("reporting unavailable")
+			f.hooks.reportErr = reportErr
+			switch scenario {
+			case "failed":
+				f.executeErr = errors.New("launch rejected")
+			case "deferred":
+				f.executeErr = core.ErrEntrypointDisabled
+			}
+			started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
+			if !errors.Is(err, reportErr) || started != (scenario == "confirmed") {
+				t.Fatalf("started=%v error=%v", started, err)
+			}
+			if scenario == "deferred" {
+				id, idErr := f.controller.workflowID(f.ctx, f.entrypoint, f.fact)
+				if idErr != nil {
+					t.Fatal(idErr)
 				}
+				if _, getErr := f.runs.Get(f.ctx, "breakfix", id); !errors.Is(getErr, ErrRunNotFound) {
+					t.Fatalf("reporting error blocked discard: %v", getErr)
+				}
+				if f.hooks.failures.Load() != 1 {
+					t.Fatal("deferral was not reported")
+				}
+				return
+			}
+			run := f.loadRun(t)
+			if scenario == "confirmed" && (run.TemporalRunID == nil || f.hooks.failures.Load() != 0 || f.hooks.successes.Load() != 1) {
+				t.Fatal("reporting error changed a confirmed start")
+			}
+			if scenario == "failed" && (run.IngestionState != IngestionFailed || f.hooks.failures.Load() != 1) {
+				t.Fatal("reporting error changed a failed start")
+			}
+			if err = f.controller.ReconcileFactTriggers(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if f.starts != 1 || f.hooks.successes.Load()+f.hooks.failures.Load() != 1 {
+				t.Fatal("reconciliation repeated launch or reporting")
 			}
 		})
 	}

@@ -47,11 +47,11 @@ func (*testModule) PrepareFactLaunch(context.Context, *scriptrt.Entrypoint, Trig
 }
 
 func (*testModule) FactLaunchSucceeded(context.Context, *PreparedLaunch, client.WorkflowRun) error {
-	return fmt.Errorf("registration must not handle a workflow launch")
+	return nil
 }
 
 func (*testModule) FactLaunchFailed(context.Context, *PreparedLaunch, error) error {
-	return fmt.Errorf("registration must not handle a workflow launch")
+	return nil
 }
 
 func factRuntime(t *testing.T) *scriptrt.Runtime {

@@ -11,7 +11,7 @@ shared `Run` with their own typed context and admission policy.
 A **fact-triggered workflow** is a script-defined workflow registered through
 `on_fact()` to launch when a provider observation matches its trigger. A
 **fact-driven workflow module** is the Go module that supplies `on_fact()`, a
-controller, and launch lifecycle behavior. For example, `breakfix` is a module;
+controller, and read-only launch preparation. For example, `breakfix` is a module;
 `repair_workflow` registered through `breakfix.on_fact()` is a workflow. One
 module can support many workflows.
 
@@ -92,7 +92,7 @@ capturing worker can discover them. Reconciliation requires a configured runtime
 and an explicit tenant UUID in context.
 
 Concrete modules preserve the controller's bindings and `StarTypes()` when adding
-their own. They implement the launch lifecycle and admission activities; no
+their own. They implement read-only launch preparation and admission activities; no
 subject schema or subject-resolution method is required. This branch does not
 wire a concrete Break-Fix module or a Slurm catalog into the loader.
 
@@ -124,7 +124,7 @@ uses conditional transitions so a concurrent committed decision is preserved.
 ## Controlling workflow launch
 
 Fact-driven workflow modules implement `orchestration.LaunchLifecycle` to customize
-workflow launch preparation and handle its outcome:
+workflow launch preparation and best-effort outcome reporting:
 
 ```go
 type LaunchLifecycle interface {
@@ -136,24 +136,48 @@ type LaunchLifecycle interface {
 
 The controller calls `PrepareFactLaunch` with the entrypoint, trigger, observation,
 and deterministic workflow ID after inserting the authoritative `INGESTING` run.
-The module can read that run during preparation. It returns workflow inputs in
-`PreparedLaunch.Args` and provisional state in `State`; `(nil, nil)` skips launch.
+Preparation may read that run and other data, validate inputs, and build an
+in-memory domain context. It must not write persistent state, reserve resources,
+or mutate external systems. Preparation runs before Temporal starts and has no
+durable retry or cleanup mechanism. It returns workflow inputs in
+`PreparedLaunch.Args`; `(nil, nil)` skips launch. Temporal records these arguments
+when the workflow starts and restores them during replay. There is no separate
+in-memory state passed between launch hooks.
 
-Preparation finishes before Temporal starts. After a confirmed start, the
-controller saves `TemporalRunID` and calls `FactLaunchSucceeded`. Definite start
-failures call `FactLaunchFailed`; uncertain outcomes are reconciled without
-replaying hooks. Bookkeeping errors are returned to the caller without automatic
-hook retries or another execution. Admission and workflow completion are separate
-from launch.
+Persistent module changes and external mutations belong in workflow activities,
+using idempotent operations where retries can repeat work. When acceptance creates
+an initial domain record, that creation and the ingestion transition must commit
+in the same database transaction.
+
+Preparation finishes before Temporal starts. A preparation error records
+`INGESTION_FAILED`; the controller does not automatically retry preparation.
+After a confirmed start, the controller saves `TemporalRunID`. If saving that ID
+fails, reconciliation recovers it from Temporal without preparing or launching
+again. `FactLaunchSucceeded` reports a confirmed start even when saving the run ID
+fails. `FactLaunchFailed` reports definite start failures and pre-start deferrals
+after successful preparation; it does not report uncertain starts, preparation
+errors, or skips. Both hooks may emit metrics or report outcomes, but must not
+perform required cleanup or essential bookkeeping. Return nil when reporting is
+unused. Hook errors are returned alongside bookkeeping errors without undoing a
+start or preventing a deferred claim from being discarded. Hooks have no durable
+retries and reconciliation does not replay them, so reporting may be lost on a
+process crash. Persistent bookkeeping belongs in workflow activities. Admission
+and workflow completion are separate from launch.
+
+Before querying facts or inserting a run, `launchAvailable` checks workflow and
+maintenance disable flags. Circuit-breaker counting, trip, and reset checks remain
+in the executor.
 
 The start request pins the indexed `ScriptID` and uses
 `core.WithAuthoritativeWorkflowID()` to preserve the controller's identity even
 when the script defines its own ID function. Temporal reuse and conflict policies
 reject duplicate executions. A definite pre-start rejection due to disabled
-workflows, an open circuit breaker, or a concurrency limit calls the failure hook
-and discards the unlaunched run after successful cleanup. A later poll can retry.
+workflows, an open circuit breaker, or a concurrency limit directly discards the
+unlaunched run. Read-only preparation leaves no module state to clean up. After a
+successful deletion, a later poll can retry. If deletion fails, the claim remains;
+the current controller does not durably retry that deferred deletion.
 An uncertain start keeps its run and is reconciled by workflow ID without another
-start or automatic launch-hook retries.
+start.
 
 Reconciliation obtains the Temporal client from the activity or execution
 context. Direct callers outside an activity must attach a client through
@@ -165,10 +189,10 @@ A workflow that commits `SKIPPED` before an uncertain start is confirmed can ret
 an unset `TemporalRunID`: skipped runs are excluded from `ListPending`. Its skip
 and duplicate suppression still take effect.
 
-Launch hooks receive the provider's `knowledge.Fact` directly. `System` identifies
+Preparation receives the provider's `knowledge.Fact` directly. `System` identifies
 the source, `SystemKey` identifies its fact, and `Properties` preserves repeated
-values as typed entries. Hooks must treat the fact and its properties as read-only
-and put derived values in `PreparedLaunch.Args` or `State`. `Run.FactObservedAt`
+values as typed entries. Preparation must treat the fact and its properties as read-only
+and put derived values in `PreparedLaunch.Args`. `Run.FactObservedAt`
 uses the fact's `ValidFrom`, independently of poll time.
 
 ## Extending a flow context
@@ -192,8 +216,15 @@ Embedding does not save the context automatically. `RunStore` saves the shared
 fields. Temporal also serializes a context passed as workflow input through
 `PreparedLaunch.Args` when the workflow starts.
 
+Build the context in memory during preparation. Persist any domain-specific
+records from workflow activities, with the initial record committed atomically
+with acceptance. Read-only preparation removes module cleanup requirements;
+recovery of the controller's own run claim and uncertain Temporal starts remains
+the controller's responsibility. This contract alone does not implement recovery
+for interrupted preparation or failed deferred deletion.
+
 `LaunchLifecycle` is implemented by a fact-driven workflow module and defines
-launch behavior independently of the execution data.
+read-only preparation independently of the execution data.
 
 ## Registering a fact-triggered workflow
 

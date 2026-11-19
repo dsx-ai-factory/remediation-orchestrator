@@ -43,7 +43,7 @@ go_test(
     srcs = [
         "controller_test.go",
         "orchestration_test.go",
-        "reconciliation_test.go",
+        "reconcile_test.go",
         "run_test.go",
     ],
     embed = [":orchestration"],

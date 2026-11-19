@@ -32,33 +32,31 @@ type Module interface {
 	OrchestrationController() *Controller
 }
 
-// LaunchLifecycle lets a fact-driven workflow module control preparation and bookkeeping
-// around a fact-triggered workflow launch. Shared infrastructure owns fact
-// discovery, matching, deterministic workflow identity, and the Temporal start.
+// LaunchLifecycle is implemented by a fact-driven workflow module. It builds the
+// workflow arguments before each fact-triggered launch, and the controller calls
+// FactLaunchSucceeded or FactLaunchFailed once the start's outcome is known.
 type LaunchLifecycle interface {
-	// PrepareFactLaunch builds workflow arguments and provisional module state.
-	// The workflowID is assigned by the shared infrastructure. Returning nil, nil
-	// skips this observation without launching a workflow. Preparation must leave
-	// acceptance and module-specific work to the workflow.
-	// The fact and its properties are read-only; put derived values in PreparedLaunch.
+	// PrepareFactLaunch reads and validates data to build Args for the workflow
+	// with ID workflowID. Return nil, nil to skip the launch. It runs before the
+	// Temporal start, so it is not retried and nothing cleans up after it: do not
+	// write to databases or mutate external systems.
+	// Treat fact and its properties as read-only. Persistent module work belongs in
+	// workflow activities; commit any initial domain record atomically with acceptance.
 	PrepareFactLaunch(ctx context.Context, entrypoint *scriptrt.Entrypoint, trigger Trigger, fact *knowledge.Fact, workflowID string) (*PreparedLaunch, error)
-	// FactLaunchSucceeded records a confirmed Temporal start. The workflow may
-	// still be ingesting; this hook does not imply acceptance or completion.
-	// Bookkeeping errors are returned to the caller without automatic hook retries.
-	FactLaunchSucceeded(ctx context.Context, launch *PreparedLaunch, run client.WorkflowRun) error
-	// FactLaunchFailed handles a failed Temporal start. A confirmed start followed
-	// by a bookkeeping failure must not invoke this hook or start another execution.
-	FactLaunchFailed(ctx context.Context, launch *PreparedLaunch, launchErr error) error
+	// FactLaunchSucceeded reports a confirmed start, independently of admission.
+	// Errors cannot undo the start; essential bookkeeping belongs in workflow activities.
+	FactLaunchSucceeded(context.Context, *PreparedLaunch, client.WorkflowRun) error
+	// FactLaunchFailed reports definite failures or deferrals after preparation,
+	// excluding uncertain starts. It must not perform required cleanup, and its
+	// errors cannot block releasing a deferred claim.
+	FactLaunchFailed(context.Context, *PreparedLaunch, error) error
 }
 
-// PreparedLaunch carries workflow arguments and provisional state between a
-// fact-driven workflow module's launch hooks. State can hold its typed context;
-// shared infrastructure must leave its interpretation to that module.
-// Store derived values in Args or State without modifying the source observation.
+// PreparedLaunch carries workflow inputs serialized by Temporal when the workflow
+// starts. Build derived values in Args without modifying the source observation.
 // Copy any observation maps or slices that the module needs to mutate.
 type PreparedLaunch struct {
-	Args  map[string]any
-	State any
+	Args map[string]any
 }
 
 // Trigger captures the provider-independent selector for an on_fact
@@ -74,7 +72,7 @@ type Trigger struct {
 
 // Controller owns fact discovery, matching, scheduling, workflow identity, and
 // execution for a fact-driven workflow module. LaunchLifecycle supplies the
-// module-specific behavior around a Temporal start.
+// module-specific preparation before a Temporal start.
 type Controller struct {
 	orchestrationType string
 	lifecycle         LaunchLifecycle
