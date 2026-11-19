@@ -20,13 +20,14 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
-type failingConfirmationDB struct {
+type failingRunDB struct {
 	runDB
-	err error
+	queryContains string
+	err           error
 }
 
-func (db *failingConfirmationDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(query, "SET temporal_run_id =") {
+func (db *failingRunDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(query, db.queryContains) {
 		return nil, db.err
 	}
 	return db.runDB.Query(ctx, query, args...)
@@ -35,7 +36,7 @@ func (db *failingConfirmationDB) Query(ctx context.Context, query string, args .
 func TestControllerReconciliationRequiresContextClient(t *testing.T) {
 	f := newControllerFixture(t, "")
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
-	if err := f.controller.reconcileRun(ctx, &Run{}); err == nil || !strings.Contains(err.Error(), "Temporal client in context") {
+	if err := f.controller.reconcileRun(ctx, &Run{LaunchAttemptedAt: &f.fact.ValidFrom}); err == nil || !strings.Contains(err.Error(), "Temporal client in context") {
 		t.Fatalf("reconciliation without context client error = %v", err)
 	}
 }
@@ -117,10 +118,63 @@ func TestControllerAcceptedRunPreservesAdmission(t *testing.T) {
 	}
 }
 
+func TestControllerUnlaunchedTimeoutsDoNotQueryTemporal(t *testing.T) {
+	for _, scenario := range []string{"preparation timeout", "interrupted preparation"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newControllerFixture(t, "")
+			f.client.describeFn = func(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+				t.Fatal("unattempted launch queried Temporal")
+				return nil, nil
+			}
+			if scenario == "preparation timeout" {
+				f.controller.config.IngestionTimeout = time.Nanosecond
+				started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
+				if err != nil || started || f.starts != 0 {
+					t.Fatalf("preparation timeout started=%v error=%v", started, err)
+				}
+			} else {
+				input := newTestRun()
+				input.IngestionDeadline = time.Now().Add(-time.Minute)
+				if _, _, err := f.runs.Insert(f.ctx, input); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if err := f.controller.reconcileRuns(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pending, err := f.runs.ListPending(f.ctx, "breakfix")
+			if err != nil || len(pending) != 0 {
+				t.Fatalf("known-unlaunched timeout remains pending: %+v error=%v", pending, err)
+			}
+			var timedOut int
+			if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM orchestration_runs
+				WHERE tenant_uuid = @tenant_uuid AND ingestion_state = 'INGESTION_TIMEOUT'
+				AND launch_attempted_at IS NULL AND ingestion_completed_at IS NOT NULL`,
+				pgx.NamedArgs{"tenant_uuid": f.fact.TenantUUID}).Scan(&timedOut); err != nil || timedOut != 1 {
+				t.Fatalf("timeout not retained: count=%d error=%v", timedOut, err)
+			}
+		})
+	}
+}
+
+func TestControllerDoesNotLaunchWithoutAttemptRecord(t *testing.T) {
+	f := newControllerFixture(t, "")
+	storeErr := errors.New("attempt tracking unavailable")
+	f.controller.config.Runtime.Runs = NewRunStore(&failingRunDB{
+		runDB: f.pool, queryContains: "SET launch_attempted_at =", err: storeErr,
+	})
+	started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
+	if started || !errors.Is(err, storeErr) || f.starts != 0 || f.loadRun(t).LaunchAttemptedAt != nil {
+		t.Fatalf("unrecorded launch started=%v calls=%d error=%v", started, f.starts, err)
+	}
+}
+
 func TestControllerRecoversFailedLaunchConfirmation(t *testing.T) {
 	f := newControllerFixture(t, "")
 	storeErr := errors.New("confirmation unavailable")
-	f.controller.config.Runtime.Runs = NewRunStore(&failingConfirmationDB{runDB: f.pool, err: storeErr})
+	f.controller.config.Runtime.Runs = NewRunStore(&failingRunDB{runDB: f.pool, queryContains: "SET temporal_run_id =", err: storeErr})
 	started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
 	if !started || !errors.Is(err, storeErr) {
 		t.Fatalf("launch started=%v error=%v", started, err)
@@ -183,10 +237,15 @@ func TestControllerDescribeTimeoutPreservesExpiryAndLaterRuns(t *testing.T) {
 	var runs []*Run
 	for range 2 {
 		input := newTestRun()
-		input.IngestionDeadline = time.Now().Add(-time.Minute)
 		run, _, insertErr := f.runs.Insert(ctx, input)
 		if insertErr != nil {
 			t.Fatal(insertErr)
+		}
+		if _, attemptErr := f.runs.MarkLaunchAttempted(ctx, input.OrchestrationType, input.WorkflowID); attemptErr != nil {
+			t.Fatal(attemptErr)
+		}
+		if _, expireErr := f.pool.Exec(ctx, `UPDATE orchestration_runs SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id`, pgx.NamedArgs{"id": run.ID}); expireErr != nil {
+			t.Fatal(expireErr)
 		}
 		runs = append(runs, run)
 	}

@@ -15,6 +15,7 @@ CREATE TABLE orchestration_runs (
     fact_observed_at TIMESTAMPTZ NOT NULL,
     workflow_id TEXT NOT NULL CHECK (btrim(workflow_id) <> ''),
     temporal_run_id TEXT CHECK (btrim(temporal_run_id) <> ''),
+    launch_attempted_at TIMESTAMPTZ,
     ingestion_deadline TIMESTAMPTZ NOT NULL,
     ingestion_state TEXT NOT NULL DEFAULT 'INGESTING' CHECK (
         ingestion_state IN ('INGESTING', 'ACCEPTED', 'SKIPPED', 'INGESTION_FAILED', 'INGESTION_TIMEOUT')

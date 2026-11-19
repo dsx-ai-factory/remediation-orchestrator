@@ -253,6 +253,9 @@ func (c *Controller) triggerFact(ctx context.Context, entrypoint *scriptrt.Entry
 	}
 	startCtx, cancel := context.WithDeadline(ctx, run.IngestionDeadline)
 	defer cancel()
+	if _, err = runtime.Runs.MarkLaunchAttempted(startCtx, c.orchestrationType, workflowID); err != nil {
+		return false, err
+	}
 	execution, err := runtime.ExecuteWorkflow(startCtx, req)
 	if err != nil {
 		if errors.Is(err, core.ErrEntrypointDisabled) || errors.Is(err, core.ErrCircuitBreakerOpen) || errors.Is(err, core.ErrMaxConcurrencyExceeded) {

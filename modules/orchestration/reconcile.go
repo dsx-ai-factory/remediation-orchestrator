@@ -45,6 +45,12 @@ func (c *Controller) reconcileRuns(ctx context.Context) error {
 
 func (c *Controller) reconcileRun(ctx context.Context, run *Run) error {
 	runtime := c.config.Runtime
+	if run.LaunchAttemptedAt == nil && run.TemporalRunID == nil {
+		if run.IngestionState == Ingesting && !time.Now().Before(run.IngestionDeadline) {
+			return c.expireIngestion(ctx, run)
+		}
+		return nil
+	}
 	tc := temporalutil.ClientFromContext(ctx)
 	if tc == nil {
 		return fmt.Errorf("orchestration reconciliation requires a Temporal client in context")

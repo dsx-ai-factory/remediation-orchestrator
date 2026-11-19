@@ -106,13 +106,16 @@ PostgreSQL `orchestration_runs` table.
 | `Insert` | Creates an `INGESTING` run or returns the existing run for a duplicate identity. |
 | `Get` | Reads a run for the current tenant and selected module. |
 | `GetForUpdate` | Reads and locks a run until the caller's transaction ends; requires a transaction-backed store. |
+| `MarkLaunchAttempted` | Records the first executor attempt for an undecided run before its deadline; repeated calls conflict. |
 | `SetTemporalRunID` | Records the confirmed Temporal execution ID. |
 | `TransitionIngestion` | Records the admission outcome, reason, and completion time. |
-| `ListPending` | Reads all `INGESTING` runs and unconfirmed `ACCEPTED` or `INGESTION_TIMEOUT` runs, ordered by creation time and ID. |
+| `ListPending` | Reads all `INGESTING` runs, unconfirmed `ACCEPTED` runs, and attempted but unconfirmed `INGESTION_TIMEOUT` runs, ordered by creation time and ID. |
 | `DiscardUnlaunched` | Deletes an `INGESTING` run with no confirmed Temporal ID after a definite pre-start deferral. |
 
-Operations require a tenant UUID in context. Identical retries preserve existing
-values and timestamps; conflicting updates are rejected. If acceptance also
+Operations require a tenant UUID in context. Repeated inserts, confirmations, and
+admission decisions preserve identical values and timestamps; conflicts are rejected.
+`MarkLaunchAttempted` rejects repeats so an existing attempt cannot authorize another
+executor call. If acceptance also
 creates a module-specific record, both changes must commit in the same database
 transaction. A separate module-specific record is optional.
 
@@ -151,6 +154,10 @@ in the same database transaction.
 
 Preparation finishes before Temporal starts. A preparation error records
 `INGESTION_FAILED`; the controller does not automatically retry preparation.
+Immediately before calling the executor, the controller persists `LaunchAttemptedAt`.
+If that write fails or the run is expired, decided, or already attempted, it does
+not call the executor. A crash between recording the attempt and calling the
+executor leaves an uncertain start, which reconciliation handles conservatively.
 After a confirmed start, the controller saves `TemporalRunID`. If saving that ID
 fails, reconciliation recovers it from Temporal without preparing or launching
 again. `FactLaunchSucceeded` reports a confirmed start even when saving the run ID
@@ -436,6 +443,7 @@ execution status; `orchestration_runs` stores no repair outcome.
 | `IngestionReason` | Explanation of the admission outcome. | `Slurm drain candidate passed local repair policy`; a skip could say `node already has an active repair`. |
 | `IngestionDeadline` | Absolute cutoff for an admission decision. | `2026-01-01T10:10:00Z` for a ten-minute timeout starting at `10:00`. |
 | `CreatedAt` | Database timestamp when the run was inserted. | `2026-01-01T10:00:00Z` |
+| `LaunchAttemptedAt` | Timestamp recorded before the executor call; `null` means no attempt was recorded. | `2026-01-01T10:00:01Z`; populated even if the executor rejects the request. |
 | `UpdatedAt` | Timestamp of the last bookkeeping change. | `2026-01-01T10:01:00Z` when acceptance commits. |
 | `IngestionCompletedAt` | Time of acceptance, skipping, ingestion failure, or timeout. | `2026-01-01T10:01:00Z` after acceptance; `null` while ingesting. |
 
@@ -451,6 +459,12 @@ Temporal timeouts and expired ingestion deadlines become `INGESTION_TIMEOUT`.
 It preserves committed acceptance
 and skipping decisions. An unknown launch outcome remains reconcilable after an
 ingestion timeout; late confirmation does not change that admission outcome.
+
+Runs with no recorded attempt or confirmed execution expire without a Temporal
+query. Known-unlaunched `INGESTION_TIMEOUT` runs remain stored but are excluded
+from future pending reconciliation. Attempted, unconfirmed timeouts continue to
+be described so late starts can be recovered. This does not cancel or relaunch
+an execution, or retry failed deferred deletion.
 
 `IngestionReason` has no application-level length limit. The run store uses
 PostgreSQL `text` without a declared character limit.

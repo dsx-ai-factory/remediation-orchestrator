@@ -71,23 +71,30 @@ func TestRunStoreListPending(t *testing.T) {
 			state     IngestionState
 			confirmed bool
 			pending   bool
+			attempted bool
 		}{
-			{Ingesting, false, true},
-			{Ingesting, true, true},
-			{Accepted, false, true},
-			{Accepted, true, false},
-			{Skipped, false, false},
-			{Skipped, true, false},
-			{IngestionFailed, false, false},
-			{IngestionFailed, true, false},
-			{IngestionTimeout, false, true},
-			{IngestionTimeout, true, false},
+			{Ingesting, false, true, false},
+			{Ingesting, true, true, false},
+			{Accepted, false, true, false},
+			{Accepted, true, false, false},
+			{Skipped, false, false, false},
+			{Skipped, true, false, false},
+			{IngestionFailed, false, false, false},
+			{IngestionFailed, true, false, false},
+			{IngestionTimeout, false, true, true},
+			{IngestionTimeout, false, false, false},
+			{IngestionTimeout, true, false, false},
 		} {
 			input := newTestRun()
 			input.OrchestrationType = scope.module
 			run, _, insertErr := store.Insert(scopeCtx, input)
 			if insertErr != nil {
 				t.Fatal(insertErr)
+			}
+			if tc.attempted {
+				if _, attemptErr := store.MarkLaunchAttempted(scopeCtx, scope.module, run.WorkflowID); attemptErr != nil {
+					t.Fatal(attemptErr)
+				}
 			}
 			if tc.confirmed {
 				if _, confirmErr := store.SetTemporalRunID(scopeCtx, scope.module, run.WorkflowID, "confirmed"); confirmErr != nil {
@@ -128,6 +135,69 @@ func TestRunStoreListPending(t *testing.T) {
 				t.Fatalf("pending runs are not ordered by creation time and ID: %+v, %+v", previous, run)
 			}
 		}
+	}
+}
+
+func TestRunStoreMarkLaunchAttempted(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewRunStore(pool)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
+	input := newTestRun()
+	if _, _, err := store.Insert(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MarkLaunchAttempted(t.Context(), input.OrchestrationType, input.WorkflowID); err == nil {
+		t.Fatal("attempt accepted without tenant context")
+	}
+	otherCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
+	if _, err := store.MarkLaunchAttempted(otherCtx, input.OrchestrationType, input.WorkflowID); !errors.Is(err, ErrRunNotFound) {
+		t.Fatalf("cross-tenant attempt error=%v", err)
+	}
+	results := make(chan error, 8)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, err := store.MarkLaunchAttempted(ctx, input.OrchestrationType, input.WorkflowID)
+			results <- err
+		})
+	}
+	wg.Wait()
+	close(results)
+	winners := 0
+	for err := range results {
+		if err == nil {
+			winners++
+		} else if !errors.Is(err, ErrRunConflict) {
+			t.Fatal(err)
+		}
+	}
+	run, err := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
+	if err != nil || winners != 1 || run.LaunchAttemptedAt == nil {
+		t.Fatalf("attempt claim winners=%d run=%+v error=%v", winners, run, err)
+	}
+	for _, scenario := range []string{"expired", "decided", "confirmed"} {
+		t.Run(scenario, func(t *testing.T) {
+			candidate := newTestRun()
+			if scenario == "expired" {
+				candidate.IngestionDeadline = time.Now().Add(-time.Minute)
+			}
+			if _, _, err := store.Insert(ctx, candidate); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "decided" {
+				if _, _, err := store.TransitionIngestion(ctx, candidate.OrchestrationType, candidate.WorkflowID, Skipped, "no longer eligible"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "confirmed" {
+				if _, err := store.SetTemporalRunID(ctx, candidate.OrchestrationType, candidate.WorkflowID, "existing-run"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := store.MarkLaunchAttempted(ctx, candidate.OrchestrationType, candidate.WorkflowID); !errors.Is(err, ErrRunConflict) {
+				t.Fatalf("%s attempt error=%v", scenario, err)
+			}
+		})
 	}
 }
 
@@ -181,7 +251,7 @@ func TestRunStore(t *testing.T) {
 		if err != nil || !inserted {
 			t.Fatalf("Insert() inserted=%v error=%v", inserted, err)
 		}
-		if run.ID == uuid.Nil || run.TenantUUID != tenantID || run.CreatedAt.IsZero() || run.UpdatedAt.IsZero() || run.IngestionState != Ingesting || run.TemporalRunID != nil || run.IngestionCompletedAt != nil {
+		if run.ID == uuid.Nil || run.TenantUUID != tenantID || run.CreatedAt.IsZero() || run.UpdatedAt.IsZero() || run.IngestionState != Ingesting || run.TemporalRunID != nil || run.LaunchAttemptedAt != nil || run.IngestionCompletedAt != nil {
 			t.Fatalf("unexpected generated fields: %+v", run)
 		}
 		loaded, err := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
@@ -295,6 +365,7 @@ func TestRunStore(t *testing.T) {
 			func(r *Run) { r.FactObservedAt = time.Time{} },
 			func(r *Run) { r.IngestionDeadline = time.Time{} },
 			func(r *Run) { r.IngestionState = Accepted },
+			func(r *Run) { now := time.Now(); r.LaunchAttemptedAt = &now },
 		} {
 			input := newTestRun()
 			change(&input)
@@ -430,6 +501,7 @@ func TestRunStore(t *testing.T) {
 		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 271); err != nil {
 			t.Fatal(err)
 		}
+
 		if _, inserted, err := store.Insert(ctx, newTestRun()); err != nil || !inserted {
 			t.Fatalf("reapplied schema: inserted=%v error=%v", inserted, err)
 		}

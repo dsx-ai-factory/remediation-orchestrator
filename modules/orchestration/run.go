@@ -71,6 +71,9 @@ type Run struct {
 	// WorkflowID is deterministic. TemporalRunID is absent until Temporal confirms a start.
 	WorkflowID    string  `json:"workflow_id" db:"workflow_id"`
 	TemporalRunID *string `json:"temporal_run_id,omitempty" db:"temporal_run_id"`
+	// LaunchAttemptedAt is recorded before calling the executor. A crash can occur
+	// before the call, so a non-nil value means a start may have been attempted.
+	LaunchAttemptedAt *time.Time `json:"launch_attempted_at,omitempty" db:"launch_attempted_at"`
 
 	// IngestionDeadline is an absolute cutoff, computed once from the ingestion
 	// start time plus its configured timeout duration, so retries keep the cutoff.
@@ -90,8 +93,7 @@ type Run struct {
 var (
 	// ErrRunNotFound means no run exists in the requesting tenant and module.
 	ErrRunNotFound = errors.New("orchestration run not found")
-	// ErrRunConflict means a confirmed execution or terminal decision disagrees
-	// with the requested update. Retrying cannot replace the committed value.
+	// ErrRunConflict means the run no longer permits the requested update.
 	ErrRunConflict = errors.New("orchestration run update conflicts with committed state")
 )
 
@@ -190,6 +192,34 @@ func (s *RunStore) get(ctx context.Context, orchestrationType, workflowID string
 	return run, nil
 }
 
+// MarkLaunchAttempted authorizes one executor call before the ingestion deadline.
+// Repeated attempts and runs no longer awaiting admission return ErrRunConflict;
+// an existing attempt must be reconciled rather than used to authorize a new call.
+func (s *RunStore) MarkLaunchAttempted(ctx context.Context, orchestrationType, workflowID string) (*Run, error) {
+	args, err := runIdentityArgs(ctx, orchestrationType, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.queryRun(ctx, `
+		UPDATE orchestration_runs
+		SET launch_attempted_at = clock_timestamp(), updated_at = now()
+		WHERE tenant_uuid = @tenant_uuid
+		  AND orchestration_type = @orchestration_type AND workflow_id = @workflow_id
+		  AND ingestion_state = 'INGESTING' AND ingestion_deadline > clock_timestamp()
+		  AND launch_attempted_at IS NULL AND temporal_run_id IS NULL
+		RETURNING *`, args)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, getErr := s.Get(ctx, orchestrationType, workflowID); getErr != nil {
+			return nil, getErr
+		}
+		return nil, fmt.Errorf("%w: launch is already attempted, expired, or decided", ErrRunConflict)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mark launch attempted: %w", err)
+	}
+	return run, nil
+}
+
 // SetTemporalRunID records a confirmed start independently of admission state.
 // Repeating the same ID is safe; replacing an authoritative ID is rejected.
 // It may be called after admission completes when launch bookkeeping is delayed.
@@ -270,7 +300,8 @@ func (s *RunStore) TransitionIngestion(ctx context.Context, orchestrationType, w
 
 // ListPending returns runs requiring admission or launch reconciliation for the
 // context tenant and orchestration type. It includes all INGESTING runs, plus
-// ACCEPTED and INGESTION_TIMEOUT runs without a confirmed Temporal run ID.
+// ACCEPTED runs without a confirmed Temporal run ID, and INGESTION_TIMEOUT runs
+// with an attempted but unconfirmed launch. Known-unlaunched timeouts are excluded.
 // Results are ordered by creation time and ID; this method does not lock or
 // change runs, so callers must handle concurrent state changes.
 func (s *RunStore) ListPending(ctx context.Context, orchestrationType string) ([]*Run, error) {
@@ -281,7 +312,8 @@ func (s *RunStore) ListPending(ctx context.Context, orchestrationType string) ([
 	rows, err := s.db.Query(ctx, `SELECT * FROM orchestration_runs
 		WHERE tenant_uuid = @tenant_uuid AND orchestration_type = @orchestration_type
 		AND (ingestion_state = 'INGESTING' OR (temporal_run_id IS NULL
-		AND ingestion_state IN ('ACCEPTED', 'INGESTION_TIMEOUT')))
+		AND (ingestion_state = 'ACCEPTED' OR
+		(ingestion_state = 'INGESTION_TIMEOUT' AND launch_attempted_at IS NOT NULL))))
 		ORDER BY created_at, id`, pgx.NamedArgs{"tenant_uuid": tenantID, "orchestration_type": orchestrationType})
 	if err != nil {
 		return nil, fmt.Errorf("list pending orchestration runs: %w", err)
@@ -338,7 +370,7 @@ func validateNewRun(run Run) error {
 	if run.ScriptID == uuid.Nil || run.FactObservedAt.IsZero() || run.IngestionDeadline.IsZero() {
 		return fmt.Errorf("run script ID, fact observation time, and ingestion deadline are required")
 	}
-	if run.IngestionState != "" && run.IngestionState != Ingesting || run.TemporalRunID != nil || run.IngestionCompletedAt != nil || run.IngestionReason != "" {
+	if run.IngestionState != "" && run.IngestionState != Ingesting || run.TemporalRunID != nil || run.LaunchAttemptedAt != nil || run.IngestionCompletedAt != nil || run.IngestionReason != "" {
 		return fmt.Errorf("new runs must be INGESTING without a Temporal execution or admission outcome")
 	}
 	return nil
