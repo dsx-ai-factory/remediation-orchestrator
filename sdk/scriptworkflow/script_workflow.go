@@ -287,14 +287,11 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 // closeLifecycleVersion gates how a run closes and restarts. Version 1 runs
 // the skip-indexing finalizer as a local activity, then cancels attached
 // children, and retires a run that accepts a restart, even after
-// cancellation. Without it, a run cancels attached children when its script
-// returns, runs the finalizer remotely, and ignores a restart after
-// cancellation once it recorded ignore-restart-after-cancel.
+// cancellation. Without it, a run that accepts a restart continues as new
+// without retiring, even after cancellation, and runs the finalizer remotely.
 //
 // It is decided at the run's first close or restart decision, not at start,
-// so a run started before this release adopts version 1 then. A run that made
-// such a decision before its worker was upgraded replays DefaultVersion and
-// keeps the previous behavior until it closes.
+// so a run started before this release adopts version 1 then.
 const closeLifecycleVersion = "script-workflow-close-lifecycle"
 
 // closesWithRetirement reports, deciding on first use, whether the run uses
@@ -907,14 +904,6 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				// do nothing
 			case ScriptWorkflowControlCommandRestartWithLatest:
 				retires := closesWithRetirement(ctx)
-				// A cancelled run of the previous close lifecycle finishes its
-				// cancellation instead of restarting, unless it predates
-				// ignore-restart-after-cancel.
-				if !retires && ctx.Err() != nil && workflow.GetVersion(ctx, "ignore-restart-after-cancel", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
-					workflow.GetLogger(ctx).Info("ignoring workflow control signal after cancellation", "command", rawCommand)
-					rawCommand = ""
-					continue
-				}
 				if args.BoundHistory {
 					return fmt.Errorf("incident workflows cannot restart from the script entrypoint; retain claim ownership and use operator recovery")
 				}

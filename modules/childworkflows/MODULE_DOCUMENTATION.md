@@ -249,7 +249,7 @@ These versions are recorded only when their case arises:
 - `interrupt-attached-child-start-on-cancel` version 2: an attached launch whose child start and parent cancellation arrive in the same workflow task returns the cancellation error. Version 1 treats that tie as a start; without the marker, the launch waits for the start. Uninterrupted launches record no marker.
 - `signalstore-cleanup-fenced-local`: if the command fence starts refusing commands while remote waiter cleanup is in flight, the run switches to local cleanup. Histories without this marker stop at the refusal.
 
-A run that decided the close lifecycle before its worker was upgraded, such as a canceled run that ignored a restart-with-latest command, keeps the earlier behavior until it closes: it ignores later restarts after cancellation, cancels attached children when its script returns, and records a skip-indexing completion with a remote activity.
+A history recorded before `script-workflow-close-lifecycle` replays as recorded: a run that accepted a restart-with-latest command continued as new without retirement, even after cancellation, and a skip-indexing completion was recorded with a remote activity.
 
 ## Go implementation
 
