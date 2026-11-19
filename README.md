@@ -15,7 +15,7 @@ production-support status.
 **Experimental:** NRO is intended for evaluation. Interfaces, configuration,
 and behavior may change incompatibly unless a module documents stronger guarantees.
 Modules inherit Experimental. The [module catalog](MODULES.md) lists their
-lifecycles and links to the Fern module reference. Check prerequisites before use.
+lifecycles. Check prerequisites before use.
 `runbooks`, `insights`, and `datainsight` are Deprecated. We retain them as implementation references
 for future replacement modules.
 

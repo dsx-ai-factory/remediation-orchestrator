@@ -4,8 +4,6 @@
 
 Modules and named families inherit the Experimental project default unless they declare an override. The inventory below shows each lifecycle. Check module prerequisites and validate the module in your environment before use.
 
-Module summaries, prerequisites and setup are maintained in the [Fern module reference](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx).
-
 | Lifecycle | Meaning |
 | --- | --- |
 | Experimental | For evaluation. Interfaces, configuration, and behavior may change incompatibly. |
@@ -16,68 +14,68 @@ Module summaries, prerequisites and setup are maintained in the [Fern module ref
 
 | Configuration name | Lifecycle |
 | --- | --- |
-| [`agent`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#agent) | Experimental |
-| [`akamai`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#akamai) | Experimental |
-| [`analysis`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#analysis) | Experimental |
-| [`archive`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#archive) | Experimental |
-| [`bcm`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#bcm) | Experimental |
-| [`bcm_<name> (named family)`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#bcm_-named-instances) | Experimental |
-| [`builtins`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#builtins) | Experimental |
-| [`causalgraph`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#causalgraph) | Experimental |
-| [`childworkflow`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#childworkflow) | Experimental |
-| [`claim`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#claim) | Experimental |
-| [`command`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) | Experimental |
-| [`cycletracker`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#cycletracker) | Experimental |
-| [`datainsight`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#datainsight) | Deprecated |
-| [`domains`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#domains) | Experimental |
-| [`enroot`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#enroot) | Experimental |
-| [`featureflags`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#featureflags) | Experimental |
-| [`filetransfer`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#filetransfer) | Experimental |
-| [`firebird`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#firebird) | Experimental |
-| [`gcp`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#gcp) | Experimental |
-| [`globals`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#globals) | Experimental |
-| [`history`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) | Experimental |
-| [`http`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#http) | Experimental |
-| [`insights`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#insights) | Deprecated |
-| [`jira`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#jira) | Experimental |
-| [`kubernetes`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#kubernetes) | Experimental |
-| [`kv`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#kv) | Experimental |
-| [`lakehouse`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#lakehouse) | Experimental |
-| [`llm`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm) | Experimental |
-| [`llm<name> (named family)`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm-named-instances) | Experimental |
-| [`logging`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#logging) | Experimental |
-| [`messaging`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#messaging) | Experimental |
-| [`metrics`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#metrics) | Experimental |
-| [`monitor`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#monitor) | Experimental |
-| [`mqtt`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#mqtt) | Experimental |
-| [`nautobot`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#nautobot) | Experimental |
-| [`nebius`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#nebius) | Experimental |
-| [`nico`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#nico) | Experimental |
-| [`noderegistry`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#noderegistry) | Experimental |
-| [`objectstore`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#objectstore) | Experimental |
-| [`objectstore_<name> (named family)`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#objectstore_-named-instances) | Experimental |
-| [`ocicompute`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#ocicompute) | Experimental |
-| [`ociobjectstorage`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#ociobjectstorage) | Experimental |
-| [`ocisr`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#ocisr) | Experimental |
-| [`patterns`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#patterns) | Experimental |
-| [`providerrecidivism`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#providerrecidivism) | Experimental |
-| [`recidivism`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#recidivism) | Experimental |
-| [`redfish`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#redfish) | Experimental |
-| [`runbooks`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#runbooks) | Deprecated |
-| [`screentest`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#screentest) | Experimental |
-| [`screentest_results`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#screentest_results) | Experimental |
-| [`scriptnoderegistrypopulator`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#scriptnoderegistrypopulator) | Experimental |
-| [`signalstore`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#signalstore) | Experimental |
-| [`slack`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#slack) | Experimental |
-| [`slurm`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#slurm) | Experimental |
-| [`ssh`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#ssh) | Experimental |
-| [`stringutils`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#stringutils) | Experimental |
-| [`syncnoderegistry`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#syncnoderegistry) | Experimental |
-| [`teleport`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#teleport) | Experimental |
-| [`temporal`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#temporal) | Experimental |
-| [`testing`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#testing) | Experimental |
-| [`touchless`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#touchless) | Experimental |
-| [`validation`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#validation) | Experimental |
-| [`workflows`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#workflows) | Experimental |
+| `agent` | Experimental |
+| `akamai` | Experimental |
+| `analysis` | Experimental |
+| `archive` | Experimental |
+| `bcm` | Experimental |
+| `bcm_<name> (named family)` | Experimental |
+| `builtins` | Experimental |
+| `causalgraph` | Experimental |
+| `childworkflow` | Experimental |
+| `claim` | Experimental |
+| `command` | Experimental |
+| `cycletracker` | Experimental |
+| `datainsight` | Deprecated |
+| `domains` | Experimental |
+| `enroot` | Experimental |
+| `featureflags` | Experimental |
+| `filetransfer` | Experimental |
+| `firebird` | Experimental |
+| `gcp` | Experimental |
+| `globals` | Experimental |
+| `history` | Experimental |
+| `http` | Experimental |
+| `insights` | Deprecated |
+| `jira` | Experimental |
+| `kubernetes` | Experimental |
+| `kv` | Experimental |
+| `lakehouse` | Experimental |
+| `llm` | Experimental |
+| `llm<name> (named family)` | Experimental |
+| `logging` | Experimental |
+| `messaging` | Experimental |
+| `metrics` | Experimental |
+| `monitor` | Experimental |
+| `mqtt` | Experimental |
+| `nautobot` | Experimental |
+| `nebius` | Experimental |
+| `nico` | Experimental |
+| `noderegistry` | Experimental |
+| `objectstore` | Experimental |
+| `objectstore_<name> (named family)` | Experimental |
+| `ocicompute` | Experimental |
+| `ociobjectstorage` | Experimental |
+| `ocisr` | Experimental |
+| `patterns` | Experimental |
+| `providerrecidivism` | Experimental |
+| `recidivism` | Experimental |
+| `redfish` | Experimental |
+| `runbooks` | Deprecated |
+| `screentest` | Experimental |
+| `screentest_results` | Experimental |
+| `scriptnoderegistrypopulator` | Experimental |
+| `signalstore` | Experimental |
+| `slack` | Experimental |
+| `slurm` | Experimental |
+| `ssh` | Experimental |
+| `stringutils` | Experimental |
+| `syncnoderegistry` | Experimental |
+| `teleport` | Experimental |
+| `temporal` | Experimental |
+| `testing` | Experimental |
+| `touchless` | Experimental |
+| `validation` | Experimental |
+| `workflows` | Experimental |
 
 Names are configuration registrations. They can differ from Go package names. Named families accept operator-chosen suffixes. The family lifecycle applies to those instances. Exact registrations use their own overrides or the project default. Builtins and auto-loaded registrations also appear in this inventory.

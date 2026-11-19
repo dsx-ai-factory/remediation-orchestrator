@@ -206,25 +206,24 @@ func TestReferenceGuidanceLinksAndHeadingsPreserveCodeExamples(t *testing.T) {
 	}
 }
 
-func TestRepositoryIndexLinksToFernWithoutModuleSections(t *testing.T) {
+func TestRepositoryIndexWithoutLinksOrModuleSections(t *testing.T) {
 	page := Markdown([]Entry{
 		{Name: "example", Lifecycle: Stable, Guidance: "Module summary", Prerequisites: "Required service", Setup: "Setup instructions"},
 		{Name: "client_", Family: true, Lifecycle: Experimental, Guidance: "Named client summary"},
 	})
 	for _, want := range []string{
-		"[Fern module reference](" + fernCatalogURL + ")",
-		"| [`example`](" + fernCatalogURL + "#example) | Stable |",
-		"| [`client_<name> (named family)`](" + fernCatalogURL + "#client_-named-instances) | Experimental |",
+		"| `example` | Stable |",
+		"| `client_<name> (named family)` | Experimental |",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("repository index missing %q", want)
 		}
 	}
 	for _, unwanted := range []string{
-		"\n### ", "## Module guidance", "Module summary", "Required service", "Setup instructions", "Named client summary", "](#",
+		"\n### ", "## Module guidance", "Module summary", "Required service", "Setup instructions", "Named client summary", "](", "https://", "Fern module reference",
 	} {
 		if strings.Contains(page, unwanted) {
-			t.Errorf("repository index contains module details or a local link: %q", unwanted)
+			t.Errorf("repository index contains module details or a link: %q", unwanted)
 		}
 	}
 }
