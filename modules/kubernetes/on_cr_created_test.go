@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -31,17 +33,12 @@ import (
 
 func crCallbackScript(t *testing.T, group, version, resource string, identity bool) (*scriptrt.Runtime, *scriptrt.Session, *scriptrt.Entrypoint) {
 	t.Helper()
-	module := &Module{}
-	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
-		scriptrt.WithBuiltin(workflows.NewModule(nil)),
-		scriptrt.WithModule(ModuleName, scriptrt.ModuleFunc("kubernetes", func(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict { return module.ToStarDict(s, l) }, module.StarTypes()...)),
-	))
 	params, docs := "", ""
 	if identity {
 		params = ", cr_namespace, cr_uid, node_names"
 		docs = "        cr_namespace: string, request namespace.\n        cr_uid: string, request UID.\n        node_names: list[string], all request nodes.\n"
 	}
-	session, err := rt.LoadScript(&scriptrt.Script{ID: uuid.New(), Name: "requests.star", Contents: fmt.Sprintf(`
+	return loadCRCallbackScript(t, fmt.Sprintf(`
 def callback(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resource, marker%s):
     """Handle a request.
 
@@ -60,7 +57,17 @@ def callback(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resou
 
 wf = register_workflow(callback)
 kubernetes.on_cr_created("requests", wf, "test", kubernetes.gvr(%q, %q, %q), args={"marker":"preserved"})
-`, params, docs, group, version, resource)})
+`, params, docs, group, version, resource))
+}
+
+func loadCRCallbackScript(t *testing.T, contents string) (*scriptrt.Runtime, *scriptrt.Session, *scriptrt.Entrypoint) {
+	t.Helper()
+	module := &Module{}
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		scriptrt.WithBuiltin(workflows.NewModule(nil)),
+		scriptrt.WithModule(ModuleName, scriptrt.ModuleFunc("kubernetes", func(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict { return module.ToStarDict(s, l) }, module.StarTypes()...)),
+	))
+	session, err := rt.LoadScript(&scriptrt.Script{ID: uuid.New(), Name: "requests.star", Contents: contents})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,13 +76,142 @@ kubernetes.on_cr_created("requests", wf, "test", kubernetes.gvr(%q, %q, %q), arg
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if entry.Type() == scriptrt.EntrypointTypeOnCRCreated && entry.Name() == "requests" {
+		if entry.Type() == scriptrt.EntrypointTypeOnCRCreated {
 			return rt, session, entry
 		}
 	}
 	t.Fatal("on_cr_created entrypoint was not registered")
 	return nil, nil, nil
 }
+
+func TestNativeCRDiscoveryDispatchesStarlarkCallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		name, group, version, resource, spec, script, want string
+	}{
+		{
+			name: "validation uses all node_names", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests",
+			spec: `{"nodes":[{"name":"worker-1"},{"name":"worker-2"}]}`, script: validationCRCallbackScript, want: "worker-1,worker-2",
+		},
+		{
+			name: "validation uses singleton node_names", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests",
+			spec: `{"nodes":[{"name":"worker-1"}]}`, script: validationCRCallbackScript, want: "worker-1",
+		},
+		{
+			name: "maintenance uses node_name without declaring node_names", group: "nvsentinel.dgxc.nvidia.com", version: "v1", resource: "maintenancerequests",
+			spec: `{"healthEvent":{"nodeName":"worker-1"},"nodeName":"wrong"}`, script: maintenanceCRCallbackScript, want: "worker-1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, _, entry := loadCRCallbackScript(t, tc.script)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/apis/"+tc.group+"/"+tc.version+"/"+tc.resource {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"apiVersion":%q,"kind":"List","items":[{"metadata":{"name":"request","uid":"request-uid"},"spec":%s}]}`, tc.group+"/"+tc.version, tc.spec)
+			}))
+			defer server.Close()
+			a := NewActivities(writeTestKubeconfig(t, server.URL))
+			a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entry}}
+			var requests []core.WorkflowExecutionRequest
+			a.executeWorkflow = func(_ context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+				requests = append(requests, req)
+				return nil, nil
+			}
+			discoverAndDispatch := func(ctx context.Context) (*triggerOnCRCreatedResult, error) {
+				pending, err := a.getPendingCRs(ctx, "test")
+				if err != nil {
+					return nil, err
+				}
+				return a.triggerOnCRCreatedWorkflows(ctx, triggerOnCRCreatedArgs{ClusterName: "test", PendingCRs: pending})
+			}
+			var suite testsuite.WorkflowTestSuite
+			activityEnv := suite.NewTestActivityEnvironment()
+			activityEnv.RegisterActivity(discoverAndDispatch)
+			value, err := activityEnv.ExecuteActivity(discoverAndDispatch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dispatched triggerOnCRCreatedResult
+			if decodeErr := value.Get(&dispatched); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			if len(dispatched.Errors) != 0 || dispatched.NumWorkflowsLaunched != 1 || len(requests) != 1 {
+				t.Fatalf("dispatch = %+v, requests = %d", dispatched, len(requests))
+			}
+			req := requests[0]
+			workflowEnv := suite.NewTestWorkflowEnvironment()
+			workflowEnv.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+				handle, callErr := scriptrt.ExecuteFn(ctx, rt, req.Workflow.MainFn, req.Args)
+				if callErr != nil {
+					return "", callErr
+				}
+				var result string
+				if getErr := handle.Get(&result); getErr != nil {
+					return "", getErr
+				}
+				return result, nil
+			})
+			if workflowErr := workflowEnv.GetWorkflowError(); workflowErr != nil {
+				t.Fatal(workflowErr)
+			}
+			var got string
+			if resultErr := workflowEnv.GetWorkflowResult(&got); resultErr != nil {
+				t.Fatal(resultErr)
+			}
+			if got != tc.want {
+				t.Fatalf("Starlark callback returned %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+const validationCRCallbackScript = `
+def handle_validation(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resource, node_names):
+    """Read the nodes from a ValidationRequest.
+
+    Args:
+        cr_name: string, request name.
+        node_name: string, node name for a singleton request, otherwise empty.
+        cluster_name: string, Kubernetes context name.
+        gvr_group: string, request API group.
+        gvr_version: string, request API version.
+        gvr_resource: string, request resource name.
+        node_names: list[string], all nodes in this request.
+    """
+    return ",".join(node_names)
+
+kubernetes.on_cr_created(
+    "validation",
+    register_workflow(handle_validation),
+    "test",
+    kubernetes.gvr("nvsentinel.nvidia.com", "v1alpha1", "validationrequests"),
+)
+`
+
+const maintenanceCRCallbackScript = `
+def handle_maintenance(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resource):
+    """Read the node from a MaintenanceRequest.
+
+    Args:
+        cr_name: string, request name.
+        node_name: string, node from spec.healthEvent.nodeName.
+        cluster_name: string, Kubernetes context name.
+        gvr_group: string, request API group.
+        gvr_version: string, request API version.
+        gvr_resource: string, request resource name.
+    """
+    return node_name
+
+kubernetes.on_cr_created(
+    "maintenance",
+    register_workflow(handle_maintenance),
+    "test",
+    kubernetes.gvr("nvsentinel.dgxc.nvidia.com", "v1", "maintenancerequests"),
+)
+`
 
 func TestOnCRCreatedDispatchAndBinding(t *testing.T) {
 	for _, tc := range []struct {
