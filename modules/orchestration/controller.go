@@ -288,7 +288,7 @@ func (c *Controller) finishWithoutLaunch(ctx context.Context, run *Run, state In
 }
 
 func (c *Controller) deferLaunch(ctx context.Context, run *Run, prepared *PreparedLaunch, cause error) error {
-	discardErr := c.config.Runtime.Runs.DiscardUnlaunched(ctx, c.orchestrationType, run.WorkflowID)
+	discardErr := c.config.Runtime.Runs.DiscardUnlaunched(ctx, c.orchestrationType, run.WorkflowID, run.ID)
 	reportErr := c.lifecycle.FactLaunchFailed(ctx, prepared, cause)
 	return errors.Join(discardErr, reportErr)
 }
@@ -305,8 +305,10 @@ func (c *Controller) recordLaunched(ctx context.Context, run *Run, prepared *Pre
 func uncertainStart(err error) bool {
 	var unavailable *serviceerror.Unavailable
 	var deadline *serviceerror.DeadlineExceeded
+	var canceled *serviceerror.Canceled
 	var internal *serviceerror.Internal
 	var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.As(err, &unavailable) || errors.As(err, &deadline) || errors.As(err, &internal) || errors.As(err, &alreadyStarted)
+		errors.As(err, &unavailable) || errors.As(err, &deadline) || errors.As(err, &canceled) ||
+		errors.As(err, &internal) || errors.As(err, &alreadyStarted)
 }

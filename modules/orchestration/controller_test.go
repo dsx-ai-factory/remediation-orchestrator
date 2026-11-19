@@ -321,7 +321,7 @@ func TestControllerMaintenanceDefersAdmission(t *testing.T) {
 }
 
 func TestControllerLaunchOutcomes(t *testing.T) {
-	for _, scenario := range []string{"skip", "prepare failure", "start failure", "ambiguous start", "maintenance race", "circuit breaker race", "capacity race"} {
+	for _, scenario := range []string{"skip", "prepare failure", "start failure", "ambiguous start", "canceled start", "maintenance race", "circuit breaker race", "capacity race"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newControllerFixture(t, "")
 			switch scenario {
@@ -333,6 +333,8 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				f.executeErr = errors.New("launch rejected")
 			case "ambiguous start":
 				f.executeErr = context.DeadlineExceeded
+			case "canceled start":
+				f.executeErr = serviceerror.NewCanceled("start request canceled")
 			case "maintenance race":
 				f.executeErr = core.ErrEntrypointDisabled
 			case "circuit breaker race":
@@ -374,8 +376,8 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				if scenario == "prepare failure" && f.starts != 0 {
 					t.Fatal("preparation failure attempted a Temporal start")
 				}
-			case "ambiguous start":
-				if !errors.Is(err, context.DeadlineExceeded) || started || run.TemporalRunID != nil {
+			case "ambiguous start", "canceled start":
+				if !errors.Is(err, f.executeErr) || started || run.TemporalRunID != nil || run.IngestionState != Ingesting || f.hooks.failures.Load() != 0 {
 					t.Fatalf("uncertain start: %+v error=%v", run, err)
 				}
 				f.client.confirm(run.WorkflowID, uuid.NewString(), enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
@@ -385,6 +387,62 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				if f.starts != 1 || f.hooks.prepares.Load() != 1 || f.loadRun(t).TemporalRunID == nil {
 					t.Fatal("confirmation relaunched or remained incomplete")
 				}
+			}
+		})
+	}
+}
+
+func TestControllerDeferralAfterIngestionTimeout(t *testing.T) {
+	for _, rejection := range []struct {
+		name  string
+		cause error
+	}{
+		{"maintenance", core.ErrEntrypointDisabled},
+		{"circuit breaker", core.ErrCircuitBreakerOpen},
+		{"capacity", core.ErrMaxConcurrencyExceeded},
+	} {
+		t.Run(rejection.name, func(t *testing.T) {
+			f := newControllerFixture(t, "")
+			f.executeErr = rejection.cause
+			execute := f.controller.config.Runtime.ExecuteWorkflow
+			var originalID uuid.UUID
+			f.controller.config.Runtime.ExecuteWorkflow = func(ctx context.Context, request core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+				execution, launchErr := execute(ctx, request)
+				if launchErr == nil {
+					return execution, nil
+				}
+				// Expire the run after rejection but before deferLaunch can delete it.
+				run := f.loadRun(t)
+				originalID = run.ID
+				if _, expireErr := f.pool.Exec(f.ctx, `UPDATE orchestration_runs
+					SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id`, pgx.NamedArgs{"id": run.ID}); expireErr != nil {
+					t.Fatal(expireErr)
+				}
+				if reconcileErr := f.controller.reconcileRuns(f.ctx); reconcileErr != nil {
+					t.Fatal(reconcileErr)
+				}
+				if stored := f.loadRun(t); stored.IngestionState != IngestionTimeout || stored.LaunchAttemptedAt == nil {
+					t.Fatalf("run did not time out before discard: %+v", stored)
+				}
+				return execution, launchErr
+			}
+			started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
+			if err != nil || started {
+				t.Fatalf("deferral started=%v error=%v", started, err)
+			}
+			id, err := f.controller.workflowID(f.ctx, f.entrypoint, f.fact)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = f.runs.Get(f.ctx, "breakfix", id); !errors.Is(err, ErrRunNotFound) {
+				t.Fatalf("timed-out deferral retained its claim: %v", err)
+			}
+			f.executeErr = nil
+			if err = f.controller.ReconcileFactTriggers(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if run := f.loadRun(t); f.starts != 2 || run.ID == originalID || run.TemporalRunID == nil {
+				t.Fatalf("observation did not launch after release: run=%+v attempts=%d", run, f.starts)
 			}
 		})
 	}

@@ -110,7 +110,7 @@ PostgreSQL `orchestration_runs` table.
 | `SetTemporalRunID` | Records the confirmed Temporal execution ID. |
 | `TransitionIngestion` | Records the admission outcome, reason, and completion time. |
 | `ListPending` | Reads all `INGESTING` runs, unconfirmed `ACCEPTED` runs, and attempted but unconfirmed `INGESTION_TIMEOUT` runs, ordered by creation time and ID. |
-| `DiscardUnlaunched` | Deletes an `INGESTING` run with no confirmed Temporal ID after a definite pre-start deferral. |
+| `DiscardUnlaunched` | Deletes the original run by ID after a definite pre-start deferral, allowing `INGESTING` or `INGESTION_TIMEOUT` with no confirmed Temporal ID. |
 
 Operations require a tenant UUID in context. Repeated inserts, confirmations, and
 admission decisions preserve identical values and timestamps; conflicts are rejected.
@@ -182,7 +182,10 @@ fail preparation instead of resolving to latest. The request uses
 when the script defines its own ID function. Temporal reuse and conflict policies
 reject duplicate executions. A definite pre-start rejection due to disabled
 workflows, an open circuit breaker, or a concurrency limit directly discards the
-unlaunched run. Read-only preparation leaves no module state to clean up. After a
+unlaunched run, even if reconciliation has concurrently marked it timed out.
+Deletion matches the original run ID to preserve any replacement claim; accepted,
+skipped, and confirmed runs are protected. Uncertain starts never take this path.
+Read-only preparation leaves no module state to clean up. After a
 successful deletion, a later poll can retry. If deletion fails, the claim remains;
 the current controller does not durably retry that deferred deletion.
 An uncertain start keeps its run and is reconciled by workflow ID without another

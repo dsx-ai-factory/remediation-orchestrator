@@ -201,6 +201,80 @@ func TestRunStoreMarkLaunchAttempted(t *testing.T) {
 	}
 }
 
+func TestRunStoreDiscardUnlaunched(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewRunStore(pool)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
+	for _, tt := range []struct {
+		state      IngestionState
+		confirmed  bool
+		canDiscard bool
+	}{
+		{Ingesting, false, true},
+		{IngestionTimeout, false, true},
+		{Accepted, false, false},
+		{Skipped, false, false},
+		{IngestionFailed, false, false},
+		{Ingesting, true, false},
+		{IngestionTimeout, true, false},
+	} {
+		name := string(tt.state)
+		if tt.confirmed {
+			name += "/confirmed"
+		}
+		t.Run(name, func(t *testing.T) {
+			input := newTestRun()
+			run, _, err := store.Insert(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = store.MarkLaunchAttempted(ctx, input.OrchestrationType, input.WorkflowID); err != nil {
+				t.Fatal(err)
+			}
+			if tt.confirmed {
+				if _, err = store.SetTemporalRunID(ctx, input.OrchestrationType, input.WorkflowID, "confirmed"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.state != Ingesting {
+				if _, _, err = store.TransitionIngestion(ctx, input.OrchestrationType, input.WorkflowID, tt.state, "decision"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = store.DiscardUnlaunched(ctx, input.OrchestrationType, input.WorkflowID, run.ID)
+			stored, getErr := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
+			if tt.canDiscard {
+				if err != nil || !errors.Is(getErr, ErrRunNotFound) {
+					t.Fatalf("deferral not released: discard=%v get=%v", err, getErr)
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) || getErr != nil || stored.ID != run.ID || stored.IngestionState != tt.state {
+				t.Fatalf("protected run changed: run=%+v discard=%v get=%v", stored, err, getErr)
+			}
+		})
+	}
+	t.Run("replacement claim", func(t *testing.T) {
+		input := newTestRun()
+		original, _, err := store.Insert(ctx, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = store.DiscardUnlaunched(ctx, input.OrchestrationType, input.WorkflowID, original.ID); err != nil {
+			t.Fatal(err)
+		}
+		replacement, inserted, err := store.Insert(ctx, input)
+		if err != nil || !inserted || replacement.ID == original.ID {
+			t.Fatalf("replacement=%+v inserted=%v error=%v", replacement, inserted, err)
+		}
+		if err = store.DiscardUnlaunched(ctx, input.OrchestrationType, input.WorkflowID, original.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("stale discard error=%v", err)
+		}
+		stored, err := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
+		if err != nil || stored.ID != replacement.ID {
+			t.Fatalf("stale discard removed replacement: %+v error=%v", stored, err)
+		}
+	})
+}
+
 func TestRunStore(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	store := NewRunStore(pool)

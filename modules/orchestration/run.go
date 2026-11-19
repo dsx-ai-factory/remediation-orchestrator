@@ -376,16 +376,18 @@ func validateNewRun(run Run) error {
 	return nil
 }
 
-// DiscardUnlaunched releases an identity deferred by maintenance before Temporal
-// accepted a start, so the observation remains eligible after launch resumes.
-func (s *RunStore) DiscardUnlaunched(ctx context.Context, orchestrationType, workflowID string) error {
+// DiscardUnlaunched releases the original claim after a definite pre-start deferral,
+// even if reconciliation timed it out. Callers must not use it for uncertain starts.
+// Accepted, skipped, confirmed, and replacement runs are preserved.
+func (s *RunStore) DiscardUnlaunched(ctx context.Context, orchestrationType, workflowID string, runID uuid.UUID) error {
 	args, err := runIdentityArgs(ctx, orchestrationType, workflowID)
 	if err != nil {
 		return err
 	}
+	args["id"] = runID
 	_, err = s.queryRun(ctx, `DELETE FROM orchestration_runs
 		WHERE tenant_uuid = @tenant_uuid AND orchestration_type = @orchestration_type
-		AND workflow_id = @workflow_id AND temporal_run_id IS NULL
-		AND ingestion_state = 'INGESTING' RETURNING *`, args)
+		AND workflow_id = @workflow_id AND id = @id AND temporal_run_id IS NULL
+		AND ingestion_state IN ('INGESTING', 'INGESTION_TIMEOUT') RETURNING *`, args)
 	return err
 }
