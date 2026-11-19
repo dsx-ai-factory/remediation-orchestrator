@@ -97,7 +97,7 @@ Runs an LLM-driven tool loop to help workflows choose remediation actions. Promp
 
 #### Prerequisites
 
-- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
+- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm).
 
 #### Setup
 
@@ -139,7 +139,7 @@ Analyzes diagnostic logs and workflow history, including causal graphs and break
 
 #### Prerequisites
 
-- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
+- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm).
 
 #### Setup
 
@@ -198,11 +198,11 @@ Provides independent BCM connections for deployments that use multiple BCM servi
 
 #### Prerequisites
 
-- Same [BCM prerequisites](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#bcm).
+- Same [BCM prerequisites](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#bcm).
 
 #### Setup
 
-- Use a named table with the [BCM configuration](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#bcm):
+- Use a named table with the [BCM configuration](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#bcm):
 
 ```toml
 [modules.bcm_example]
@@ -231,7 +231,7 @@ Builds causal graphs from indexed workflow history for analysis and investigatio
 
 #### Prerequisites
 
-- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
+- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm).
 
 #### Setup
 
@@ -282,7 +282,7 @@ Runs remote shell commands and checks host reachability through SSH, including T
 
 #### Prerequisites
 
-- Configured [SSH module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#ssh).
+- Configured [SSH module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#ssh).
 - Target hosts with the tools and permissions needed by your commands.
 
 #### Setup
@@ -333,7 +333,7 @@ Coordinates operations across nodes that share infrastructure domains. Available
 
 #### Prerequisites
 
-- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slurm) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes) with populated topology.
+- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#slurm) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#kubernetes) with populated topology.
 
 #### Setup
 
@@ -347,7 +347,7 @@ Runs OCI container images on remote nodes through Enroot, with optional log uplo
 
 #### Prerequisites
 
-- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) module.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) module.
 - Linux target nodes with Enroot and container-registry access.
 
 #### Setup
@@ -380,7 +380,7 @@ Uploads node-local files and directories to object storage.
 
 #### Prerequisites
 
-- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) and [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore) modules.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) and [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#objectstore) modules.
 - Target-node access to the storage endpoint, with Bash and curl installed.
 
 #### Setup
@@ -400,7 +400,7 @@ Manages bare-metal inventory, power operations and maintenance events through Fi
 #### Prerequisites
 
 - Firebird gRPC URL and service-account client ID/secret.
-- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore) module.
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#signalstore) module.
 
 #### Setup
 
@@ -497,7 +497,7 @@ Deprecated because it combines host-state collection with deployment-specific re
 
 #### Prerequisites
 
-- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) module.
 
 #### Setup
 
@@ -629,11 +629,11 @@ Provides independent LLM clients for deployments that use multiple endpoints or 
 
 #### Prerequisites
 
-- Same prerequisites as [llm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
+- Same prerequisites as [llm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm).
 
 #### Setup
 
-- Follow the [llm setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm), replacing `[modules.llm]` with `[modules.llm_fast]`.
+- Follow the [llm setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm), replacing `[modules.llm]` with `[modules.llm_fast]`.
 
 ### logging
 
@@ -687,7 +687,7 @@ Provides breakfix overviews and node investigation pages. Actions taken through 
 
 #### Prerequisites
 
-- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) module.
 - `node:view` access.
 
 #### Setup
@@ -709,7 +709,7 @@ Consumes MQTT messages as workflow events and machine-state triggers. Support fo
 #### Prerequisites
 
 - MQTT 3.1.1 broker URL with subscribe/receive access.
-- Configured [signalstore module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
+- Configured [signalstore module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#signalstore).
 
 #### Setup
 
@@ -754,7 +754,7 @@ Manages Nebius compute instances and maintenance events.
 
 - Nebius Compute and IAM API access over trusted TLS, with a project ID.
 - Service-account RSA private key, matching public-key ID, and service-account ID; permission to list project instances.
-- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#signalstore).
 
 #### Setup
 
@@ -861,11 +861,11 @@ Provides independent object stores for deployments that use multiple buckets or 
 
 #### Prerequisites
 
-- Same bucket and credential requirements as [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore).
+- Same bucket and credential requirements as [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#objectstore).
 
 #### Setup
 
-- Follow [objectstore setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore), using `[modules.objectstore_reports]` for a store named `objectstore_reports`.
+- Follow [objectstore setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#objectstore), using `[modules.objectstore_reports]` for a store named `objectstore_reports`.
 
 ### ocicompute
 
@@ -878,7 +878,7 @@ Manages OCI instances, maintenance and GPU fabric resources. Instance terminatio
 - OCI region and instance compartment OCIDs.
 - OCI API credentials: user/tenancy OCIDs, fingerprint, and a readable signing key.
 - OCI Compute API access, including listing maintenance events in those compartments.
-- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#signalstore).
 
 #### Setup
 
@@ -932,7 +932,7 @@ Creates and closes OCI technical support requests and monitors subscribed incide
 
 #### Prerequisites
 
-- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#signalstore).
 - OCI user OCID, tenancy OCID, region, and customer support ID.
 - OCI Customer Incident Management API access for that support identity.
 - API signing fingerprint and worker-readable private key.
@@ -997,7 +997,7 @@ Detects repeated node and infrastructure-domain failures using recorded breakfix
 
 #### Prerequisites
 
-- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) module.
 
 #### Setup
 
@@ -1040,7 +1040,7 @@ Deprecated because it bundles infrastructure-specific diagnostics and recovery w
 
 #### Prerequisites
 
-- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) module.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) module.
 - Operator-supplied diagnostic tools, assets and access for the selected procedures.
 
 #### Setup
@@ -1061,7 +1061,7 @@ Unavailable for public use. Complete screening requires operator-provided valida
 
 #### Prerequisites
 
-- Populated [noderegistry](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#noderegistry) and a configured topology provider.
+- Populated [noderegistry](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#noderegistry) and a configured topology provider.
 - Operator-supplied validator workflows, diagnostic assets and target-node access.
 
 #### Setup
@@ -1077,7 +1077,7 @@ Parses and stores screening results. Unavailable for public use as part of the e
 
 #### Prerequisites
 
-- Existing [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#screentest) integration.
+- Existing [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#screentest) integration.
 - Compatible results JSON accessible through a registered file source.
 
 #### Setup
@@ -1156,7 +1156,7 @@ Synchronizes Slurm cluster state and supports node, reservation and topology ope
 
 #### Prerequisites
 
-- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) and [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) modules.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) and [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) modules.
 - Slurm control host with `scontrol` JSON support and management permissions.
 
 #### Setup
@@ -1225,7 +1225,7 @@ Periodically synchronizes an authoritative inventory into the Node Registry. Nod
 
 #### Prerequisites
 
-- Configure the integration selected by `populator`: [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#scriptnoderegistrypopulator), [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes), or [Nautobot](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#nautobot).
+- Configure the integration selected by `populator`: [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#scriptnoderegistrypopulator), [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#kubernetes), or [Nautobot](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#nautobot).
 - Script collection requires exactly one registered inventory populator.
 
 #### Setup
@@ -1304,9 +1304,9 @@ Coordinates screening pipelines and node placement. Unavailable for public use a
 #### Prerequisites
 
 - Existing operator integration; unavailable for public use.
-- Configured [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#screentest) and [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history).
-- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slurm), [NICo](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#nico) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes) with node-placement access.
-- [Slack](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slack) channel for notifications.
+- Configured [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#screentest) and [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history).
+- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#slurm), [NICo](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#nico) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#kubernetes) with node-placement access.
+- [Slack](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#slack) channel for notifications.
 
 #### Setup
 
@@ -1327,7 +1327,7 @@ Aggregates existing validation results into stored reports.
 
 #### Prerequisites
 
-- Configured [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore) module for result aggregation.
+- Configured [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#objectstore) module for result aggregation.
 
 #### Setup
 

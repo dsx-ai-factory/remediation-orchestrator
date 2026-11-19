@@ -4,7 +4,7 @@ The LLM module sends requests to a configured `/chat/completions` API and expose
 
 ## Setup
 
-See the [module catalog](../../MODULES.md#llm) for prerequisites and minimal configuration.
+See the [Fern module reference](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#llm) for prerequisites and minimal configuration.
 Call from a workflow:
 
 ```starlark

@@ -86,6 +86,9 @@ for activation, access control, domain configuration, and release integration.
 Module lifecycle and prerequisite metadata in `docs/internal/modulecatalog/metadata.json`
 feeds both the module catalog and individual module notices in Pages and Fern.
 Modules inherit Experimental unless that metadata declares an override.
+`MODULES.md` is an inventory with lifecycle values and links to Fern. Keep
+individual module sections out of that file. Summaries, prerequisites and setup
+belong in the generated reference pages.
 
 The `catalog_registrations` inventory in `docs/public-scope.json` reviews
 configuration names and named families separately from callable module pages.

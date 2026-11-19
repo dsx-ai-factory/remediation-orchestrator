@@ -1,6 +1,6 @@
 # Runbooks
 
-Deprecated. Avoid new adoption. Read the [module catalog](../../MODULES.md#runbooks) for prerequisites and operation-by-operation migration guidance.
+Deprecated. Avoid new adoption. Read the [Fern module reference](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#runbooks) for prerequisites and deprecation guidance.
 
 ## Replay tests
 
