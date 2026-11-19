@@ -203,6 +203,11 @@ the one a consumer keys on, so the record carries them all and a consumer
 matches on whichever it holds. A framework should echo the identifiers it was
 dispatched with.
 
+A target may also carry an optional `firmware` list of `{component, version,
+component_identifier}` entries. The requester supplies it in a dispatch; a
+framework may report it but need not echo it. 2.x had no structured firmware,
+only test names and tags such as `firmware_validation`.
+
 This is where 2.x's per-host identity went. `hostname` is a `HOSTNAME` and
 `resource_id` an `INSTANCE_ID`. `hardware_identifiers` split by what they
 identify: a system serial or a NIC's MAC names the node itself, while a GPU's
