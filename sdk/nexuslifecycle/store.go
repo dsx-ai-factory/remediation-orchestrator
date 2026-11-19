@@ -37,13 +37,18 @@ type Execution struct {
 	RunID      string `json:"run_id"`
 }
 
-// Plan describes a proposed catalog revision and the recorded dependencies it
-// affects. Affected runs may already be closed if reconciliation has not settled
-// their records. Acceptance binds removal approval to this exact catalog change.
+// affectedRunSampleLimit bounds diagnostic reports, not retirement scope.
+const affectedRunSampleLimit = 100
+
+// Plan describes a proposed catalog revision with an exact affected-run count
+// and a deterministic sample of at most 100 runs. Affected runs may already be
+// closed if reconciliation has not settled their records. Acceptance binds
+// removal approval to this exact catalog change, independently of the sample.
 type Plan struct {
 	PreviousRevision int64       `json:"previous_revision"`
 	Revision         int64       `json:"revision"`
 	Removals         []Removal   `json:"removals"`
+	AffectedCount    int64       `json:"affected_count"`
 	Affected         []Execution `json:"affected"`
 	Acceptance       string      `json:"acceptance,omitempty"`
 }
@@ -91,7 +96,7 @@ func lockedCatalog(ctx context.Context, tx pgx.Tx, lock string) (Catalog, []byte
 }
 
 // Plan holds the same catalog lock as Apply, but never changes state. It reports
-// removal even when no sampled history or current execution references it.
+// removals even when no recorded dependencies reference the removed services.
 func (s Store) Plan(ctx context.Context, next Catalog) (Plan, error) {
 	return s.change(ctx, next, "", false)
 }
@@ -154,13 +159,16 @@ func (s Store) change(ctx context.Context, next Catalog, acceptance string, appl
 		}
 	}
 	if len(retired) > 0 {
-		rows, err = tx.Query(ctx, `SELECT DISTINCT namespace,workflow_id,run_id FROM nexus_dependencies WHERE generation_id=ANY(@generation_ids) AND NOT settled ORDER BY namespace,workflow_id,run_id`, pgx.NamedArgs{"generation_ids": retired})
+		rows, err = tx.Query(ctx, `SELECT namespace,workflow_id,run_id,count(*) OVER () FROM (
+ SELECT DISTINCT namespace,workflow_id,run_id FROM nexus_dependencies
+ WHERE generation_id=ANY(@generation_ids) AND NOT settled
+) affected ORDER BY namespace,workflow_id,run_id LIMIT @limit`, pgx.NamedArgs{"generation_ids": retired, "limit": affectedRunSampleLimit})
 		if err != nil {
 			return p, fmt.Errorf("query workflows affected by Nexus retirement: %w", err)
 		}
 		p.Affected, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Execution, error) {
 			var e Execution
-			scanErr := r.Scan(&e.Namespace, &e.WorkflowID, &e.RunID)
+			scanErr := r.Scan(&e.Namespace, &e.WorkflowID, &e.RunID, &p.AffectedCount)
 			return e, scanErr
 		})
 		if err != nil {

@@ -53,44 +53,29 @@ func newNexusCommand(stdout, stderr io.Writer, client *http.Client) *ffcli.Comma
 			if err != nil {
 				return err
 			}
-			endpoint, err := apiEndpoint(connection.server, "api", "v1", "nexus", "catalog", "plan")
+			route := []string{"api", "v1", "nexus", "catalog", "plan"}
+			method, operation := http.MethodPost, "plan"
+			var input any = catalog
+			if *apply {
+				route = route[:len(route)-1]
+				method, operation = http.MethodPut, "apply"
+				input = nexuslifecycle.ApplyRequest{Catalog: catalog, Acceptance: *acceptance}
+			}
+			endpoint, err := apiEndpoint(connection.server, route...)
 			if err != nil {
 				return err
 			}
-			body, err := json.Marshal(catalog)
+			body, err := json.Marshal(input)
 			if err != nil {
 				return err
 			}
 			plan, err := requestJSON[nexuslifecycle.Plan](ctx, client, apiRequest{
 				headers: nexusTenantHeaders(*tenantUUID),
-				subject: "Nexus catalog", operation: "plan", method: http.MethodPost,
+				subject: "Nexus catalog", operation: operation, method: method,
 				endpoint: endpoint, auth: connection.auth, body: body, mediaType: "application/json",
 			})
 			if err != nil {
 				return err
-			}
-			if *apply {
-				body, err = json.Marshal(nexuslifecycle.ApplyRequest{Catalog: catalog, Acceptance: *acceptance})
-				if err != nil {
-					return err
-				}
-				endpoint, err = apiEndpoint(connection.server, "api", "v1", "nexus", "catalog")
-				if err != nil {
-					return err
-				}
-				applied, applyErr := requestJSON[nexuslifecycle.Plan](ctx, client, apiRequest{
-					headers: nexusTenantHeaders(*tenantUUID),
-					subject: "Nexus catalog", operation: "apply", method: http.MethodPut,
-					endpoint: endpoint, auth: connection.auth, body: body, mediaType: "application/json",
-				})
-				if applyErr != nil {
-					// Keep the removal report available when acceptance is missing.
-					if writeErr := json.NewEncoder(stdout).Encode(plan); writeErr != nil {
-						return writeErr
-					}
-					return applyErr
-				}
-				plan = applied
 			}
 			if err = json.NewEncoder(stdout).Encode(plan); err != nil {
 				return err

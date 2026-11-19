@@ -128,7 +128,9 @@ A successful result processed at the budget boundary may still be cached, even
 if the workflow clock has reached the deadline. Discovery does not reject that
 result solely because its processing crossed the deadline.
 Attempts retry with exponential backoff capped at thirty seconds,
-with at most four concurrent attempts across the deployment. The discovery
+with at most four concurrent attempts across the deployment. Dispatch rotates
+through registered services so repeated failures cannot continually take slots
+ahead of services still waiting for an attempt. The discovery
 workflow issues bounded `__nro_describe` Nexus operations on the main worker,
 checking endpoint existence through the ordinary Nexus endpoint-check activity
 first. These metadata operations create no business dependency. Caller cancellation cannot cancel shared
@@ -195,8 +197,14 @@ compatibility within a service remain the service owner's responsibility. A cata
 revision identifies an inventory change; a service generation identifies an
 availability period between introduction and retirement.
 
-An administrator first plans a removal to inspect recorded dependent workflow/run
-IDs. To let existing workflows finish naturally, keep the service available and
+An administrator first plans a removal to inspect its recorded dependencies.
+Plan and apply reports return `affected_count`, the exact number of distinct
+unsettled workflow runs, and `affected`, a deterministic sample of at most 100
+namespace/workflow/run identifiers. The sample does not limit retirement:
+acceptance approves the catalog change, not just the displayed runs. Applying
+validates the revision and acceptance token directly without fetching another plan.
+
+To let existing workflows finish naturally, keep the service available and
 repeat the plan before applying. Administrators can also accept removal while
 dependent runs remain active. Applying retirement blocks new dependency admission
 and lets each enabled tenant's scheduled reconciliation terminate its recorded

@@ -33,8 +33,9 @@ type discoveryService struct {
 }
 
 type discoveryState struct {
-	Services   []discoveryService
-	Generation int64
+	Services    []discoveryService
+	Generation  int64
+	NextService int
 }
 
 type discoveryQuery struct {
@@ -126,7 +127,12 @@ func (m *Module) discoveryWorkflow(ctx workflow.Context, state discoveryState) (
 		wait := nexusDiscoveryBudget
 		needsTimer := false
 		if !rotate {
-			for i := range state.Services {
+			// Resume after the last dispatch so earlier retries cannot keep
+			// taking slots ahead of later services. Preserve this cursor in
+			// continue-as-new state as well.
+			start := state.NextService
+			for offset := range state.Services {
+				i := (start + offset) % len(state.Services)
 				entry := &state.Services[i]
 				if entry.Result.Ready || entry.Result.Exhausted {
 					continue
@@ -152,6 +158,7 @@ func (m *Module) discoveryWorkflow(ctx workflow.Context, state discoveryState) (
 				}
 				jobCtx, cancel := workflow.WithCancel(ctx)
 				running[i] = cancel
+				state.NextService = (i + 1) % len(state.Services)
 				index, generation, svc := i, state.Generation, entry.Service
 				workflow.Go(jobCtx, func(jobCtx workflow.Context) {
 					description, err := m.discoverService(jobCtx, svc.Endpoint, svc.Name)

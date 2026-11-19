@@ -87,7 +87,7 @@ func TestCatalogRemovalRequiresExactAcceptanceAndIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Removals) != 1 || len(p.Affected) != 2 || p.Acceptance == "" {
+	if len(p.Removals) != 1 || p.AffectedCount != 2 || len(p.Affected) != 2 || p.Acceptance == "" {
 		t.Fatalf("plan=%+v", p)
 	}
 	if _, err = s.Apply(t.Context(), c, ""); err == nil {

@@ -39,6 +39,15 @@ func (m *Module) registerMaintenance(w worker.Worker, pool *pgxpool.Pool) {
 	w.RegisterWorkflow(MaintenanceWorkflow, func(ctx workflow.Context) error { _, err := maintain(ctx, struct{}{}).Get(ctx); return err })
 }
 
+// DefaultTenantScheduleFallback enables Nexus maintenance for the default tenant
+// when its dynamic modules are loaded by schedule reconciliation.
+//
+// TEMPORARY WORKAROUND: the default tenant's scheduler currently honors only
+// static modules' ScheduleSpecs. Remove this method and the moduleloader opt-in
+// hook once dynamic ScheduleSpecs are honored for the default tenant as well.
+// ScheduleSpecs remains the single definition for the maintenance schedule.
+func (*Module) DefaultTenantScheduleFallback() bool { return true }
+
 // ScheduleSpecs lets the ordinary loader maintain one maintenance schedule
 // for each tenant applying Nexus, including modules with an empty service list.
 func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {

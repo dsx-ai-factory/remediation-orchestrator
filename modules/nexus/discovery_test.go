@@ -268,3 +268,82 @@ func TestDiscoveryDistinguishesDispatchFailuresFromAttemptFailures(t *testing.T)
 		})
 	}
 }
+
+func TestDiscoveryRetriesDoNotStarveLaterServices(t *testing.T) {
+	// Sixteen slow failures can monopolize four slots even after retry backoff
+	// reaches its cap. Also exercise a larger backlog.
+	for _, failing := range []int{16, 32} {
+		t.Run(fmt.Sprintf("%d failing services", failing), func(t *testing.T) {
+			env := discoveryEnvironment(t)
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			env.SetStartTime(start)
+			state := discoveryState{}
+			var attempts atomic.Int32
+			for i := range failing {
+				name := fmt.Sprintf("unavailable-%d", i)
+				svc := nexuslifecycle.Service{Endpoint: name, Name: name}
+				state.Services = append(state.Services, discoveryService{Service: svc, Deadline: start.Add(3 * time.Minute), Delay: time.Second})
+				env.OnNexusOperation(name, nexusrpc.NewOperationReference[nexusrpc.NoValue, nexusdiscovery.Description](nexusdiscovery.Operation), mock.Anything,
+					workflow.NexusOperationOptions{CancellationType: workflow.NexusOperationCancellationTypeWaitCompleted, ScheduleToCloseTimeout: 10 * time.Second, ScheduleToStartTimeout: 10 * time.Second}).
+					Return((*nexusrpc.HandlerStartOperationResultSync[nexusdiscovery.Description])(nil), errors.New("satellite timed out")).
+					AfterFn(func() time.Duration { attempts.Add(1); return 10 * time.Second })
+			}
+			healthy := []nexuslifecycle.Service{
+				{Endpoint: "healthy-a", Name: "healthy-a"},
+				{Endpoint: "healthy-b", Name: "healthy-b"},
+				{Endpoint: "registered-later", Name: "registered-later"},
+			}
+			for _, svc := range healthy {
+				mockDiscovery(env, svc.Name, "ping", time.Second)
+			}
+			for _, svc := range healthy[:2] {
+				state.Services = append(state.Services, discoveryService{Service: svc, Deadline: start.Add(3 * time.Minute), Delay: time.Second})
+			}
+			checkHealthy := func(services []nexuslifecycle.Service) {
+				t.Helper()
+				for _, svc := range services {
+					if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Registered || !out.Result.Ready || out.Result.Exhausted {
+						t.Fatalf("healthy service starved behind retries: service=%s discovery=%+v", svc.Name, out)
+					}
+				}
+			}
+			env.RegisterDelayedCallback(func() {
+				checkHealthy(healthy[:2])
+				// New registrations also get a turn while failures keep retrying.
+				env.SignalWorkflow(discoveryRegister, healthy[2:])
+			}, 2*time.Minute)
+			env.RegisterDelayedCallback(func() {
+				checkHealthy(healthy)
+				if got := attempts.Load(); got <= int32(failing) {
+					t.Fatalf("attempts=%d, want persistent failures to have retried", got)
+				}
+				for _, entry := range state.Services[:failing] {
+					if out := readDiscovery(t, env, discoveryQuery{Service: entry.Service}); out.Result.Ready || out.Result.Exhausted {
+						t.Fatalf("failing service stopped before its budget: %+v", out)
+					}
+				}
+			}, 175*time.Second)
+			var exhaustedAttempts int32
+			env.RegisterDelayedCallback(func() {
+				for _, entry := range state.Services[:failing] {
+					if out := readDiscovery(t, env, discoveryQuery{Service: entry.Service}); !out.Result.Exhausted || out.Result.Ready {
+						t.Fatalf("failing service did not exhaust its budget: %+v", out)
+					}
+				}
+				exhaustedAttempts = attempts.Load()
+			}, 191*time.Second)
+			env.RegisterDelayedCallback(func() {
+				checkHealthy(healthy)
+				if got := attempts.Load(); got != exhaustedAttempts {
+					t.Fatalf("discovery kept retrying after exhaustion: attempts=%d, previously=%d", got, exhaustedAttempts)
+				}
+				env.CancelWorkflow()
+			}, 4*time.Minute)
+			env.ExecuteWorkflow(testModule.discoveryWorkflow, state)
+			if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+				t.Fatal(err)
+			}
+			env.AssertExpectations(t)
+		})
+	}
+}

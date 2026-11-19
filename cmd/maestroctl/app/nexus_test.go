@@ -93,12 +93,11 @@ func TestNexusCommandPlansAndRequiresAcceptance(t *testing.T) {
 		t.Fatalf("plan=%+v", p)
 	}
 	stdout.Reset()
-	if err := run(t.Context(), nexusArgs(t, server, path, "-apply"), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "removal_acceptance_required") {
+	if err := run(t.Context(), nexusArgs(t, server, path, "-apply"), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "removal_acceptance_required") || !strings.Contains(err.Error(), p.Acceptance) {
 		t.Fatalf("unaccepted apply=%v", err)
 	}
-	var rejected nexuslifecycle.Plan
-	if err := json.Unmarshal(stdout.Bytes(), &rejected); err != nil || rejected.Acceptance != p.Acceptance {
-		t.Fatalf("unaccepted apply lost report: %s %v", stdout.String(), err)
+	if stdout.Len() != 0 {
+		t.Fatalf("rejected apply printed a successful report: %s", stdout.String())
 	}
 	if err := run(t.Context(), nexusArgs(t, server, path, "-apply", "-accept-removals", p.Acceptance, "-wait", "5s"), &stdout, &stderr); err != nil {
 		t.Fatal(err)
@@ -113,8 +112,6 @@ func TestNexusCommandWaitKeepsPendingRetirements(t *testing.T) {
 	var reads atomic.Int32
 	server := nexusCommandServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
-		case "POST /api/v1/nexus/catalog/plan":
-			_ = json.NewEncoder(w).Encode(nexuslifecycle.Plan{Revision: 2, Acceptance: "approved"})
 		case "PUT /api/v1/nexus/catalog":
 			var request nexuslifecycle.ApplyRequest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Catalog.Revision != 2 || request.Acceptance != "approved" {
@@ -237,5 +234,76 @@ func TestNexusWaitDoesNotTreatAPIFailureAsCompletion(t *testing.T) {
 		if err == nil {
 			t.Fatalf("HTTP %d treated as retirement completion", status)
 		}
+	}
+}
+
+func TestNexusCommandLargeRetirementReportIsBounded(t *testing.T) {
+	server, store := nexusTestServer(t)
+	ctx := t.Context()
+	initial := nexuslifecycle.Catalog{Revision: 1, Description: "initial", Services: []nexuslifecycle.Service{
+		{Endpoint: "inventory", Name: "hardware"},
+		{Endpoint: "inventory", Name: "second"},
+	}}
+	if _, err := store.Apply(ctx, initial, ""); err != nil {
+		t.Fatal(err)
+	}
+	const runs = 25000
+	prefix := strings.Repeat("workflow-", 16)
+	// Each run depends on both retired services. Include a settled run that
+	// sorts first: neither duplicate dependencies nor settled runs count.
+	if _, err := store.Pool.Exec(ctx, `
+INSERT INTO nexus_dependencies(generation_id,tenant_uuid,namespace,workflow_id,run_id,settled)
+SELECT g.id,'11111111-1111-4111-8111-111111111111'::uuid,'retirement-scale',
+       $1 || lpad(n::text,5,'0'),'00000000-0000-4000-8000-' || lpad(n::text,12,'0'),n=0
+FROM nexus_service_generations g CROSS JOIN generate_series(0,$2::int) n`, prefix, runs); err != nil {
+		t.Fatal(err)
+	}
+	one, err := json.Marshal(nexuslifecycle.Execution{Namespace: "retirement-scale", WorkflowID: prefix + "00001", RunID: "00000000-0000-4000-8000-000000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs*(len(one)+1) <= maxAPIResponseBytes {
+		t.Fatal("fixture does not exceed the old full-report response limit")
+	}
+	path := filepath.Join(t.TempDir(), "nexus.toml")
+	if err = os.WriteFile(path, []byte("revision=2\ndescription=\"retire\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	err = run(ctx, nexusArgs(t, server, path), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "review the report") {
+		t.Fatalf("large removal plan: %v", err)
+	}
+	// Decode the public JSON fields independently of the SDK report type.
+	var report struct {
+		AffectedCount int64                      `json:"affected_count"`
+		Affected      []nexuslifecycle.Execution `json:"affected"`
+		Acceptance    string                     `json:"acceptance"`
+	}
+	checkReport := func() {
+		t.Helper()
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.AffectedCount != runs || len(report.Affected) != 100 || report.Acceptance == "" {
+			t.Fatalf("count=%d sample=%d acceptance=%q", report.AffectedCount, len(report.Affected), report.Acceptance)
+		}
+		if report.Affected[0].WorkflowID != prefix+"00001" || report.Affected[99].WorkflowID != prefix+"00100" {
+			t.Fatal("sample is not deterministic or includes a settled run")
+		}
+		if stdout.Len() >= maxAPIResponseBytes {
+			t.Fatalf("bounded report is too large: %d bytes", stdout.Len())
+		}
+	}
+	checkReport()
+	acceptance := report.Acceptance
+	stdout.Reset()
+	if err := run(ctx, nexusArgs(t, server, path, "-apply", "-accept-removals", acceptance), &stdout, &stderr); err != nil {
+		t.Fatalf("large retirement apply: %v", err)
+	}
+	checkReport()
+	var retired int
+	if err := store.Pool.QueryRow(ctx, "SELECT count(*) FROM nexus_service_generations WHERE retired_revision=2").Scan(&retired); err != nil || retired != 2 {
+		t.Fatalf("retired generations=%d: %v", retired, err)
 	}
 }

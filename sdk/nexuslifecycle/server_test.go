@@ -94,7 +94,7 @@ func TestLifecycleAPIPlansAppliesAndReportsRetirement(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil {
 		t.Fatal(err)
 	}
-	if plan.Acceptance == "" || len(plan.Affected) != 1 {
+	if plan.Acceptance == "" || plan.AffectedCount != 1 || len(plan.Affected) != 1 {
 		t.Fatalf("plan=%+v", plan)
 	}
 	for _, acceptance := range []string{"", "incorrect"} {
