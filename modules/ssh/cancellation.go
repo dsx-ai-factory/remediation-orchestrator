@@ -68,7 +68,7 @@ func (m *Module) executeVersionedBash(
 	// context this runs in, such as its on_cancel handler's, it waits, for a
 	// bounded time, for the cleanup below before it continues as new. Only
 	// that cleanup, of a command this call started, passes its command fence.
-	ctx, release := temporalutil.TrackCompensation(ctx)
+	release := temporalutil.TrackCompensation(ctx)
 	defer release()
 	result, err := m.bashFn(ctx, args, waitForActivityCancellation).Get(ctx)
 	if err == nil {

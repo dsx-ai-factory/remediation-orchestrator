@@ -15,48 +15,51 @@ import (
 // TestAwaitCompensations waits, even from a cancelled context, for the
 // cleanup of a tracked operation whose own context is cancelled, such as one
 // in a cancellation handler that a retirement cancels. It does not wait for
-// an operation whose context is not cancelled, nor beyond its timeout. The
-// tracked context adds no cancellation of its own: it is done exactly when
-// the context it was tracked in is, so cancelling that context issues the
-// same commands in the same order as without tracking.
+// an operation whose context is not cancelled, nor beyond its timeout.
 func TestAwaitCompensations(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		if opCtx, release := TrackCompensation(ctx); opCtx != ctx {
-			release()
+		untracked, cancelUntracked := workflow.WithCancel(ctx)
+		releaseUntracked := TrackCompensation(untracked)
+		cancelUntracked()
+		if !AwaitCompensations(untracked, time.Minute) {
+			releaseUntracked()
 			return errors.New("tracked without WithCompensationTracking")
 		}
+		releaseUntracked()
+
 		ctx = WithCompensationTracking(ctx)
 		if !AwaitCompensations(ctx, time.Minute) {
 			return errors.New("waited with nothing tracked")
 		}
 
 		handlerCtx, cancelHandler := workflow.WithCancel(ctx)
-		opCtx, release := TrackCompensation(handlerCtx)
-		release()
-		if opCtx.Done() != handlerCtx.Done() {
-			return errors.New("the tracked context has a cancellation of its own")
-		}
-
-		cleanedUp := false
+		tracking, cleanedUp := false, false
 		workflow.Go(handlerCtx, func(ctx workflow.Context) {
-			ctx, release := TrackCompensation(ctx)
+			release := TrackCompensation(ctx)
 			defer release()
-			_ = workflow.Sleep(ctx, time.Hour)
+			tracking = true
+			_ = workflow.Await(ctx, func() bool { return false })
 			cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
 			_ = workflow.Sleep(cleanupCtx, 2*time.Minute)
 			cleanedUp = true
 		})
-		_ = workflow.Sleep(ctx, time.Minute)
+		if err := workflow.Await(ctx, func() bool { return tracking }); err != nil {
+			return err
+		}
+		start := workflow.Now(ctx)
 		if !AwaitCompensations(ctx, time.Minute) {
 			return errors.New("waited for an operation whose context is not cancelled")
+		}
+		if waited := workflow.Now(ctx).Sub(start); waited != 0 {
+			return errors.New("waited " + waited.String() + " for an operation whose context is not cancelled")
 		}
 		cancelHandler()
 		if ctx.Err() != nil {
 			return errors.New("cancelling the handler cancelled the context it runs in")
 		}
-		start := workflow.Now(ctx)
+		start = workflow.Now(ctx)
 		closing, cancelClosing := workflow.WithCancel(ctx)
 		cancelClosing()
 		if !AwaitCompensations(closing, 10*time.Minute) || !cleanedUp {
@@ -67,11 +70,15 @@ func TestAwaitCompensations(t *testing.T) {
 		}
 
 		stuckCtx, cancelStuck := workflow.WithCancel(ctx)
-		_, releaseStuck := TrackCompensation(stuckCtx)
+		releaseStuck := TrackCompensation(stuckCtx)
 		defer releaseStuck()
 		cancelStuck()
+		start = workflow.Now(ctx)
 		if AwaitCompensations(ctx, time.Minute) {
 			return errors.New("reported a stuck cleanup as finished")
+		}
+		if waited := workflow.Now(ctx).Sub(start); waited != time.Minute {
+			return errors.New("gave up on a stuck cleanup after " + waited.String() + ", want the 1m timeout")
 		}
 		return nil
 	})

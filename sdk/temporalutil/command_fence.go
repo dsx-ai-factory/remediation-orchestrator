@@ -4,6 +4,7 @@
 package temporalutil
 
 import (
+	"errors"
 	"slices"
 
 	"go.temporal.io/sdk/interceptor"
@@ -80,7 +81,8 @@ func CheckCommand(ctx workflow.Context) error {
 // wraps each interceptor's outbound calls around those of the interceptors
 // before it, so the last one sees each command first, and a command it
 // refuses reaches no other interceptor, such as one that records or checks
-// commands.
+// commands. This order also lets the fence use the SDK's own interceptor
+// to return a selectable child future without scheduling a child.
 func CommandFenceInterceptor(workflowTypes ...string) interceptor.WorkerInterceptor {
 	return &commandFenceInterceptor{workflowTypes: workflowTypes}
 }
@@ -101,8 +103,15 @@ type commandFenceInbound struct {
 	interceptor.WorkflowInboundInterceptorBase
 }
 
+// Init checks that the fence is installed last, so that its next inbound
+// interceptor is also the SDK's outbound interceptor, which creates the
+// future of a refused child (see ExecuteChildWorkflow).
 func (i *commandFenceInbound) Init(outbound interceptor.WorkflowOutboundInterceptor) error {
-	return i.Next.Init(&commandFenceOutbound{WorkflowOutboundInterceptorBase: interceptor.WorkflowOutboundInterceptorBase{Next: outbound}})
+	sdk, ok := i.Next.(interceptor.WorkflowOutboundInterceptor)
+	if !ok {
+		return errors.New("the command fence interceptor must come last among the worker's interceptors")
+	}
+	return i.Next.Init(&commandFenceOutbound{WorkflowOutboundInterceptorBase: interceptor.WorkflowOutboundInterceptorBase{Next: outbound}, sdk: sdk})
 }
 
 func (i *commandFenceInbound) ExecuteWorkflow(ctx workflow.Context, in *interceptor.ExecuteWorkflowInput) (any, error) {
@@ -111,6 +120,8 @@ func (i *commandFenceInbound) ExecuteWorkflow(ctx workflow.Context, in *intercep
 
 type commandFenceOutbound struct {
 	interceptor.WorkflowOutboundInterceptorBase
+	// sdk is the SDK's outbound interceptor, past every other interceptor.
+	sdk interceptor.WorkflowOutboundInterceptor
 }
 
 func (o *commandFenceOutbound) ExecuteActivity(ctx workflow.Context, activityType string, args ...any) workflow.Future {
@@ -127,9 +138,15 @@ func (o *commandFenceOutbound) ExecuteLocalActivity(ctx workflow.Context, activi
 	return o.Next.ExecuteLocalActivity(ctx, activityType, args...)
 }
 
+// ExecuteChildWorkflow refuses a child by passing the SDK's own outbound
+// interceptor, past every other interceptor, a cancelled context whose error
+// is the refusal. The SDK then issues no command and returns its own child
+// future failed with that error, which workflow.Selector accepts.
 func (o *commandFenceOutbound) ExecuteChildWorkflow(ctx workflow.Context, childWorkflowType string, args ...any) workflow.ChildWorkflowFuture {
 	if err := CheckCommand(ctx); err != nil {
-		return refusedChildWorkflowFuture{refusedFuture(ctx, err)}
+		cancelled, cancel := workflow.WithCancel(ctx)
+		cancel()
+		return o.sdk.ExecuteChildWorkflow(refusedContext{Context: cancelled, err: err}, childWorkflowType, args...)
 	}
 	return o.Next.ExecuteChildWorkflow(ctx, childWorkflowType, args...)
 }
@@ -163,14 +180,12 @@ func refusedFuture(ctx workflow.Context, err error) workflow.Future {
 	return future
 }
 
-// refusedChildWorkflowFuture is a child workflow that was never started: its
-// result, its execution and every signal to it fail with the refusal.
-type refusedChildWorkflowFuture struct {
-	workflow.Future
+// refusedContext is a cancelled context whose error is the refusal, so that
+// the SDK fails a child started from it with the refusal before it issues a
+// command. Its child's result, start and signals then all fail with it.
+type refusedContext struct {
+	workflow.Context
+	err error
 }
 
-func (f refusedChildWorkflowFuture) GetChildWorkflowExecution() workflow.Future { return f.Future }
-
-func (f refusedChildWorkflowFuture) SignalChildWorkflow(workflow.Context, string, any) workflow.Future {
-	return f.Future
-}
+func (c refusedContext) Err() error { return c.err }

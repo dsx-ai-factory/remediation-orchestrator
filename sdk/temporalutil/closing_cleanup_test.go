@@ -26,11 +26,11 @@ const closingCleanupName = "closing_test/remove_on_close"
 // registerClosingCleanup registers a closing cleanup on a recording worker
 // and returns its executor, the function the worker got, and the inputs the
 // cleanup received.
-func registerClosingCleanup(t *testing.T) (ExecuteLocalActivityFunc[closingCleanupArgs, closingCleanupResult], any, *[]closingCleanupArgs) {
+func registerClosingCleanup(t *testing.T) (ClosingCleanupActivityFunc[closingCleanupArgs, closingCleanupResult], any, *[]closingCleanupArgs) {
 	t.Helper()
 	var received []closingCleanupArgs
 	w := workertest.NewRecordingWorker()
-	execute := RegisterLocalActivity(w, "closing_test", "remove_on_close", func(_ context.Context, args closingCleanupArgs) (*closingCleanupResult, error) {
+	execute := RegisterClosingCleanupActivity(w, "closing_test", "remove_on_close", func(_ context.Context, args closingCleanupArgs) (*closingCleanupResult, error) {
 		received = append(received, args)
 		return &closingCleanupResult{Removed: 2}, nil
 	})
@@ -43,7 +43,7 @@ func registerClosingCleanup(t *testing.T) (ExecuteLocalActivityFunc[closingClean
 
 // runClosingCleanup runs the cleanup in a workflow and checks that it ran as
 // a local activity, scheduled no remote activity, and returned its result.
-func runClosingCleanup(t *testing.T, env *testsuite.TestWorkflowEnvironment, execute ExecuteLocalActivityFunc[closingCleanupArgs, closingCleanupResult], received *[]closingCleanupArgs) {
+func runClosingCleanup(t *testing.T, env *testsuite.TestWorkflowEnvironment, execute ClosingCleanupActivityFunc[closingCleanupArgs, closingCleanupResult], received *[]closingCleanupArgs) {
 	t.Helper()
 	locals, remotes := 0, 0
 	env.SetOnLocalActivityStartedListener(func(info *activity.Info, _ context.Context, _ []any) {
@@ -74,21 +74,21 @@ func runClosingCleanup(t *testing.T, env *testsuite.TestWorkflowEnvironment, exe
 	}
 }
 
-// TestRegisterLocalActivityRunsWorkerRegistration runs the cleanup through
+// TestRegisterClosingCleanupActivityRunsWorkerRegistration runs the cleanup through
 // the function registered under its name, as a worker that loads the module
 // itself does.
-func TestRegisterLocalActivityRunsWorkerRegistration(t *testing.T) {
+func TestRegisterClosingCleanupActivityRunsWorkerRegistration(t *testing.T) {
 	execute, registered, received := registerClosingCleanup(t)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(registered, activity.RegisterOptions{Name: closingCleanupName})
 	runClosingCleanup(t, env, execute, received)
 }
 
-// TestRegisterLocalActivityRunsThroughDynamicActivity runs the cleanup
+// TestRegisterClosingCleanupActivityRunsThroughDynamicActivity runs the cleanup
 // through a worker's dynamic activity, which, as the per-tenant module
 // loader's does, resolves the registered function by the activity's name and
 // decodes its input from converter.EncodedValues.
-func TestRegisterLocalActivityRunsThroughDynamicActivity(t *testing.T) {
+func TestRegisterClosingCleanupActivityRunsThroughDynamicActivity(t *testing.T) {
 	execute, registered, received := registerClosingCleanup(t)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterDynamicActivity(func(ctx context.Context, input converter.EncodedValues) (any, error) {

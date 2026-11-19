@@ -870,6 +870,9 @@ func (m *Maestro) ExecuteChildWorkflow(
 		// that runs while this coroutine waits still finds it.
 		m.trackAttachedChild(ctx, future)
 		if startErr := waitForAttachedStart(ctx, future); startErr != nil {
+			if future.GetChildWorkflowExecution().IsReady() {
+				return nil, fmt.Errorf("workflow cancelled while waiting for child workflow %s to start: %w", req.WorkflowName, startErr)
+			}
 			return nil, fmt.Errorf("workflow cancelled before child workflow %s started: %w", req.WorkflowName, startErr)
 		}
 	}

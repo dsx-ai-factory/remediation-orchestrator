@@ -70,6 +70,11 @@ func (o *commandRecorderOutbound) SignalExternalWorkflow(ctx workflow.Context, w
 	return o.Next.SignalExternalWorkflow(ctx, workflowID, runID, signalName, arg)
 }
 
+func (o *commandRecorderOutbound) SignalChildWorkflow(ctx workflow.Context, workflowID, signalName string, arg any) workflow.Future {
+	o.calls["child signal"]++
+	return o.Next.SignalChildWorkflow(ctx, workflowID, signalName, arg)
+}
+
 func (o *commandRecorderOutbound) RequestCancelExternalWorkflow(ctx workflow.Context, workflowID, runID string) workflow.Future {
 	o.calls["cancel"]++
 	return o.Next.RequestCancelExternalWorkflow(ctx, workflowID, runID)
@@ -128,7 +133,7 @@ func TestCommandFenceInterceptor(t *testing.T) {
 		var untrustedErr, compensationErr error
 		compensated := false
 		workflow.Go(opCtx, func(ctx workflow.Context) {
-			ctx, release := TrackCompensation(ctx)
+			release := TrackCompensation(ctx)
 			defer release()
 			_ = workflow.Await(ctx, func() bool { return false })
 			cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
@@ -141,6 +146,9 @@ func TestCommandFenceInterceptor(t *testing.T) {
 		refusing = true
 		detached, _ := workflow.NewDisconnectedContext(ctx)
 		child := workflow.ExecuteChildWorkflow(detached, fenceTestChild)
+		if !child.IsReady() || !child.GetChildWorkflowExecution().IsReady() {
+			return errors.New("a refused child is not failed at once")
+		}
 		refused := []struct {
 			command string
 			err     error
@@ -149,6 +157,7 @@ func TestCommandFenceInterceptor(t *testing.T) {
 			{"local activity", workflow.ExecuteLocalActivity(detached, fenceTestActivity).Get(detached, nil)},
 			{"child", child.Get(detached, nil)},
 			{"child start", child.GetChildWorkflowExecution().Get(detached, nil)},
+			{"child signal", child.SignalChildWorkflow(detached, "wake", nil).Get(detached, nil)},
 			{"signal", workflow.SignalExternalWorkflow(detached, "other", "", "wake", nil).Get(detached, nil)},
 			{"cancel", workflow.RequestCancelExternalWorkflow(detached, "other", "").Get(detached, nil)},
 		}
@@ -156,6 +165,9 @@ func TestCommandFenceInterceptor(t *testing.T) {
 			if !errors.Is(r.err, errFenceTestRefused) {
 				return fmt.Errorf("%s returned %v, want the refusal", r.command, r.err)
 			}
+		}
+		if err := selectRefusedChild(detached, child); err != nil {
+			return err
 		}
 
 		trusted := WithTrustedCleanup(detached)
@@ -179,7 +191,7 @@ func TestCommandFenceInterceptor(t *testing.T) {
 		// neither from its own context nor from one disconnected from it.
 		lateCtx, cancelLate := workflow.WithCancel(ctx)
 		cancelLate()
-		lateCtx, releaseLate := TrackCompensation(lateCtx)
+		releaseLate := TrackCompensation(lateCtx)
 		defer releaseLate()
 		if err := workflow.ExecuteActivity(lateCtx, fenceTestActivity).Get(lateCtx, nil); !errors.Is(err, errFenceTestRefused) {
 			return fmt.Errorf("a pre-cancelled operation's first command returned %v, want the refusal", err)
@@ -199,11 +211,27 @@ func TestCommandFenceInterceptor(t *testing.T) {
 		t.Fatalf("the activity ran %d times, want 3", runs)
 	}
 	want := map[string]int{"activity": 3}
-	for _, command := range []string{"activity", "local activity", "child", "signal", "cancel"} {
+	for _, command := range []string{"activity", "local activity", "child", "child signal", "signal", "cancel"} {
 		if recorder.calls[command] != want[command] {
 			t.Fatalf("%d %s commands reached the interceptor before the fence, want %d", recorder.calls[command], command, want[command])
 		}
 	}
+}
+
+// selectRefusedChild selects directly on a refused child's future, which is
+// the SDK's own, as workflow.Selector requires: it is ready at once and
+// fails with the refusal.
+func selectRefusedChild(ctx workflow.Context, child workflow.ChildWorkflowFuture) error {
+	var selectedErr error
+	selected := false
+	workflow.NewSelector(ctx).AddFuture(child, func(f workflow.Future) {
+		selected = true
+		selectedErr = f.Get(ctx, nil)
+	}).Select(ctx)
+	if !selected || !errors.Is(selectedErr, errFenceTestRefused) {
+		return fmt.Errorf("selecting the refused child returned %v (selected %t), want the refusal", selectedErr, selected)
+	}
+	return nil
 }
 
 // TestCommandFenceWithoutInterceptor runs a workflow on a worker whose fence
@@ -240,7 +268,7 @@ func TestClosingRunCleanupOnceFenced(t *testing.T) {
 		localRuns++
 		return &struct{}{}, nil
 	}, activity.RegisterOptions{Name: "fence_test/local"})
-	local := NewExecuteLocalActivityFunc[struct{}, struct{}]("fence_test", "local")
+	local := NewClosingCleanupActivity[struct{}, struct{}]("fence_test", "local")
 	env.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
 		refusing := false
 		ctx = WithCommandFence(fenceTestContext(ctx), func() error {

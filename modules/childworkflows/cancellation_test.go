@@ -155,8 +155,7 @@ const resultQueryActivity = "core/get_workflow_query_result"
 const historyServiceIdentity = "history-service"
 
 func TestCancelParent(t *testing.T) {
-	rpcs := &cancelRPCs{}
-	env := newEnvironment(t, nil, nil, rpcs.option())
+	env := newEnvironment(t, nil, nil)
 	children := []struct {
 		name string
 		// detachedPolicy is the parent-close policy of a detached child, and
@@ -195,6 +194,8 @@ func TestCancelParent(t *testing.T) {
 	if got, want := cancelRequests(t, env, parentID, parentRunID), map[string]bool{attached[0]: true}; !maps.Equal(got, want) {
 		t.Fatalf("parent requested cancellation of %v, want %v", got, want)
 	}
+	// Every child but the ABANDON one closes with its terminal status: the
+	// attached child CANCELED, the detached ones as their policies say.
 	for _, child := range children {
 		if child.detachedPolicy != "ABANDON" {
 			waitForStatus(t, env, child.workflowID, child.runID, child.afterParentClose)
@@ -207,8 +208,9 @@ func TestCancelParent(t *testing.T) {
 			// The SDK's request, which names the parent and its initiating
 			// event, or the worker cleanup's, which names no parent; never
 			// the close policy's, since this child's policy is ABANDON.
-			// Which arrives first is not pinned, so the worker's own request
-			// is checked below to name this child's first run.
+			// This child closes on the first request, so the worker's
+			// cleanup may find it closed and send nothing; the tests that
+			// hold their child open check the worker's own request.
 			if len(requests) == 0 {
 				t.Fatalf("%s got no cancellation request", child.name)
 			}
@@ -220,12 +222,6 @@ func TestCancelParent(t *testing.T) {
 					t.Fatalf("%s got a cancellation request from neither its parent nor its cleanup: %v", child.name, r)
 				}
 			}
-			// The worker itself sent the request, through its client, to
-			// the chain that starts with this child's first run. The SDK's
-			// own request is a workflow command and never passes the
-			// client, so a cleanup that sends nothing fails here whichever
-			// request reached the child first.
-			rpcs.require(t, child.workflowID, child.runID)
 		case "REQUEST_CANCEL":
 			// Only the server applying the parent-close policy: it names the
 			// parent but no event in the parent's history.
@@ -463,8 +459,9 @@ func TestRetiredGetLooksUpNoResult(t *testing.T) {
 	releaseHeldChild(t, env, childID, childRunID)
 }
 
-// heldActivity holds the first attempt of an activity, remote or local, until
-// release is closed.
+// heldActivity holds every attempt of an activity, remote or local, until
+// release is closed or the attempt's context ends. entered closes when the
+// first attempt starts.
 type heldActivity struct {
 	name    string
 	entered chan struct{}
@@ -553,12 +550,14 @@ func (o *cancelRPCOutbound) CancelWorkflow(ctx context.Context, in *interceptor.
 	return o.Next.CancelWorkflow(ctx, in)
 }
 
-// waitForTaskAfter long-polls the run's history until the run completes a
-// workflow task after the first event that matches trigger. A task completed
-// before that event does not count.
+// waitForTaskAfter long-polls the run's history, for at most waitTimeout,
+// until the run completes a workflow task after the first event that matches
+// trigger. A task completed before that event does not count.
 func waitForTaskAfter(t *testing.T, env *testenv.Environment, workflowID, runID string, trigger func(*historypb.HistoryEvent) bool) {
 	t.Helper()
-	events := env.TemporalService.GetClient().GetWorkflowHistory(env.Context(), workflowID, runID, true, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	ctx, cancel := context.WithTimeout(env.Context(), waitTimeout)
+	defer cancel()
+	events := env.TemporalService.GetClient().GetWorkflowHistory(ctx, workflowID, runID, true, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	triggered := false
 	for events.HasNext() {
 		event, err := events.Next()
@@ -850,13 +849,34 @@ func cancelWorkflow(t *testing.T, env *testenv.Environment, workflowID, runID st
 	}
 }
 
-// waitForStatus polls Temporal until the run has the wanted status and
-// returns its run ID. An empty runID means the latest run, which may not have
-// started yet. A closed run never changes status, so any other closed status
-// fails at once.
+// waitTimeout bounds each wait for a run's state, within the environment's
+// own deadline.
+const waitTimeout = 30 * time.Second
+
+// closeStatuses maps each close event to the status of the run it closes.
+var closeStatuses = map[enums.EventType]enums.WorkflowExecutionStatus{
+	enums.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED:        enums.WORKFLOW_EXECUTION_STATUS_COMPLETED,
+	enums.EVENT_TYPE_WORKFLOW_EXECUTION_FAILED:           enums.WORKFLOW_EXECUTION_STATUS_FAILED,
+	enums.EVENT_TYPE_WORKFLOW_EXECUTION_TIMED_OUT:        enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT,
+	enums.EVENT_TYPE_WORKFLOW_EXECUTION_CANCELED:         enums.WORKFLOW_EXECUTION_STATUS_CANCELED,
+	enums.EVENT_TYPE_WORKFLOW_EXECUTION_TERMINATED:       enums.WORKFLOW_EXECUTION_STATUS_TERMINATED,
+	enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW: enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW,
+}
+
+// waitForStatus waits, for at most waitTimeout, until the run has the wanted
+// status and returns its run ID. A known run that should close is long-polled
+// for its close event; any other close fails with the status it closed with.
+// Otherwise Temporal is polled: an empty runID means the latest run, which may
+// not have started yet, and a closed run never changes status, so any other
+// closed status fails at once.
 func waitForStatus(t *testing.T, env *testenv.Environment, workflowID, runID string, want enums.WorkflowExecutionStatus) string {
 	t.Helper()
-	ctx := env.Context()
+	ctx, cancel := context.WithTimeout(env.Context(), waitTimeout)
+	defer cancel()
+	if runID != "" && want != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
+		waitForClose(ctx, t, env, workflowID, runID, want)
+		return runID
+	}
 	var got enums.WorkflowExecutionStatus
 	for {
 		description, err := env.TemporalService.GetClient().DescribeWorkflowExecution(ctx, workflowID, runID)
@@ -876,8 +896,30 @@ func waitForStatus(t *testing.T, env *testenv.Environment, workflowID, runID str
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("%s/%s status = %s, want %s", workflowID, runID, got, want)
+			t.Fatalf("%s/%s status = %s, want %s: %v", workflowID, runID, got, want, ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// waitForClose long-polls the run's history for its close event until ctx
+// ends, and fails unless the run closed with the wanted status.
+func waitForClose(ctx context.Context, t *testing.T, env *testenv.Environment, workflowID, runID string, want enums.WorkflowExecutionStatus) {
+	t.Helper()
+	events := env.TemporalService.GetClient().GetWorkflowHistory(ctx, workflowID, runID, true, enums.HISTORY_EVENT_FILTER_TYPE_CLOSE_EVENT)
+	for events.HasNext() {
+		event, err := events.Next()
+		if err != nil {
+			t.Fatalf("%s/%s did not close %s: %v", workflowID, runID, want, err)
+		}
+		got, closed := closeStatuses[event.GetEventType()]
+		if !closed {
+			continue
+		}
+		if got != want {
+			t.Fatalf("%s/%s closed %s with event %d, want %s", workflowID, runID, got, event.GetEventId(), want)
+		}
+		return
+	}
+	t.Fatalf("%s/%s history ended without a close event, want %s", workflowID, runID, want)
 }

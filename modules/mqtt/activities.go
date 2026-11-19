@@ -49,7 +49,7 @@ func (m *Module) registerActivities(w worker.Worker) {
 		m.deregisterWorkflowActivity,
 		mqttActivityTimeout,
 	)
-	m.deregisterWorkflowOnCloseFn = temporalutil.RegisterLocalActivity(
+	m.deregisterWorkflowOnCloseFn = temporalutil.RegisterClosingCleanupActivity(
 		w, "mqtt", "deregister-workflow-on-close",
 		m.deregisterWorkflowActivity,
 	)

@@ -55,8 +55,7 @@ type Module struct {
 	removeSignalFn        temporalutil.ExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult]
 	removeSignalsFn       temporalutil.ExecuteActivityFunc[RemoveSignalsArgs, RemoveSignalResult]
 	markSignalFn          temporalutil.ExecuteActivityFunc[MarkSignalArgs, MarkSignalResult]
-	removeSignalLocal     temporalutil.ExecuteLocalActivityFunc[RemoveSignalArgs, RemoveSignalResult]
-	removeRunSignalsLocal temporalutil.ExecuteLocalActivityFunc[removeRunSignalsArgs, removeRunSignalsResult]
+	removeRunSignalsLocal temporalutil.ClosingCleanupActivityFunc[removeRunSignalsArgs, removeRunSignalsResult]
 }
 
 func New(cfg *ModuleConfig, w worker.Worker, sc signalstore.Client, mm *metrics.Module, temporalUIBasePath string) *Module {
@@ -253,26 +252,29 @@ func (m *Module) removeSignalActivity(ctx context.Context, args RemoveSignalArgs
 // removeWaiter removes one waiter. A closing run uses a local activity, which
 // needs no free slot under the pending-activity limit.
 func (m *Module) removeWaiter(ctx workflow.Context, args RemoveSignalArgs, options ...temporalutil.ActivityOption) temporalutil.Future[RemoveSignalResult] {
-	if temporalutil.ClosingRunCleanup(ctx) {
-		return m.removeSignalLocal(ctx, args)
-	}
-	return m.removeSignalFn(ctx, args, options...)
+	return removeWaiterWith(m.removeSignalFn, ctx, args, options...)
 }
 
 var (
 	removeSignalRemote = temporalutil.NewExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult](
 		ModuleName, ActivityNameRemoveSignal, nil, temporalutil.DefaultFastTimeout)
-	removeSignalOnClose = temporalutil.NewExecuteLocalActivityFunc[RemoveSignalArgs, RemoveSignalResult](
+	removeSignalOnClose = temporalutil.NewClosingCleanupActivity[RemoveSignalArgs, RemoveSignalResult](
 		ModuleName, activityNameRemoveSignalOnClose)
 )
 
 // RemoveWaiter is removeWaiter for workflow code that holds no Module, such as
 // another module's poller.
 func RemoveWaiter(ctx workflow.Context, args RemoveSignalArgs) temporalutil.Future[RemoveSignalResult] {
+	return removeWaiterWith(removeSignalRemote, ctx, args)
+}
+
+// removeWaiterWith runs the closing-run local activity or, otherwise, remote
+// with the caller's activity options.
+func removeWaiterWith(remote temporalutil.ExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult], ctx workflow.Context, args RemoveSignalArgs, options ...temporalutil.ActivityOption) temporalutil.Future[RemoveSignalResult] {
 	if temporalutil.ClosingRunCleanup(ctx) {
 		return removeSignalOnClose(ctx, args)
 	}
-	return removeSignalRemote(ctx, args)
+	return remote(ctx, args, options...)
 }
 
 func (m *Module) removeSignal(ctx context.Context, signalName string) error {
@@ -314,17 +316,19 @@ type (
 )
 
 func (m *Module) registerRemoveRunSignalsOnClose(w worker.Worker) *Module {
-	m.removeSignalLocal = temporalutil.RegisterLocalActivity(w, ModuleName, activityNameRemoveSignalOnClose, m.removeSignalActivity)
-	m.removeRunSignalsLocal = temporalutil.RegisterLocalActivity(w, ModuleName, activityNameRemoveRunSignalsOnClose, m.removeRunSignals)
+	temporalutil.RegisterClosingCleanupActivity(w, ModuleName, activityNameRemoveSignalOnClose, m.removeSignalActivity)
+	m.removeRunSignalsLocal = temporalutil.RegisterClosingCleanupActivity(w, ModuleName, activityNameRemoveRunSignalsOnClose, m.removeRunSignals)
 	return m
 }
 
-// removeRunSignals removes every waiter of the run that CleanupWorkflow's
-// query_signals would find. Its result and error name no waiter.
+// removeRunSignals removes every waiter of the run, including one whose
+// delivery attempts are exhausted and which CleanupWorkflow's legacy
+// query_signals would miss. Its result and error name no waiter.
 func (m *Module) removeRunSignals(ctx context.Context, args removeRunSignalsArgs) (*removeRunSignalsResult, error) {
 	signals, err := m.querySignals(ctx, querySignalsArgs{
-		WorkflowIDs: []string{args.WorkflowID},
-		RunIDs:      []string{args.RunID},
+		WorkflowIDs:    []string{args.WorkflowID},
+		RunIDs:         []string{args.RunID},
+		NoAttemptLimit: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to query the run's waiters: %w", err)
@@ -531,23 +535,28 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 		// A closing run removes its waiters in one local activity, which
 		// records only a count.
 		if temporalutil.ClosingRunCleanup(ctx) {
-			_, err := m.removeRunSignalsLocal(ctx, removeRunSignalsArgs{
-				WorkflowID: info.WorkflowExecution.ID,
-				RunID:      info.WorkflowExecution.RunID,
-			}).Get(ctx)
-			return err
+			return m.removeRunWaiters(ctx, info)
 		}
 		result, err := m.querySignalsFn(ctx, querySignalsArgs{
 			WorkflowIDs: []string{info.WorkflowExecution.ID},
 			RunIDs:      []string{info.WorkflowExecution.RunID},
 		},
 		).Get(ctx)
+		if fencedDuringCleanup(ctx) {
+			return m.removeRunWaiters(ctx, info)
+		}
 		if err != nil {
 			return err
 		}
 		var errs []error
 		for _, signal := range result.Signals {
 			_, err := m.removeSignalFn(ctx, RemoveSignalArgs{SignalName: signal.ID.String()}).Get(ctx)
+			if fencedDuringCleanup(ctx) {
+				// The fence may have refused this removal and would refuse
+				// the rest. The local cleanup removes every waiter the run
+				// still has, so its outcome replaces the earlier ones.
+				return m.removeRunWaiters(ctx, info)
+			}
 			errs = append(errs, err)
 		}
 		return errors.Join(errs...)
@@ -555,6 +564,32 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 	}
 
 	return nil
+}
+
+// fencedDuringCleanupVersion gates switching a remote cleanup to
+// removeRunWaiters once the command fence refuses. A run that recorded its
+// fence before this version existed issued no command after the refusal, so
+// it replays without the switch.
+const fencedDuringCleanupVersion = "signalstore-cleanup-fenced-local"
+
+// fencedDuringCleanup reports whether the command fence began to refuse, as
+// it does once a restart retires the run, while a remote cleanup was in
+// flight. It records its version only then, and checks the fence first,
+// without recording anything, so that a version another cleanup records
+// later in the run is not decided here early.
+func fencedDuringCleanup(ctx workflow.Context) bool {
+	return temporalutil.CheckCommand(ctx) != nil &&
+		workflow.GetVersion(ctx, fencedDuringCleanupVersion, workflow.DefaultVersion, 1) != workflow.DefaultVersion
+}
+
+// removeRunWaiters removes every waiter of the run in one trusted local
+// activity.
+func (m *Module) removeRunWaiters(ctx workflow.Context, info *workflow.Info) error {
+	_, err := m.removeRunSignalsLocal(ctx, removeRunSignalsArgs{
+		WorkflowID: info.WorkflowExecution.ID,
+		RunID:      info.WorkflowExecution.RunID,
+	}).Get(ctx)
+	return err
 }
 
 func NewCreateSignalActivityFunc(module, kind string) CreatePollerSignalFunc {

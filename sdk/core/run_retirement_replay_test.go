@@ -23,12 +23,17 @@ import (
 const (
 	retireReplayWorkflowName = "retire-replay-test"
 	retireReplayActivity     = "retire_replay/act"
+	// retireReplayTimeout bounds each recorded run and the read of its
+	// history on the real server.
+	retireReplayTimeout = 30 * time.Second
 )
 
 // retireReplayWorkflow schedules an activity, retires, then, from a context
 // the retirement does not cancel, schedules the same activity through the
-// SDK directly, and starts a timer after it. It returns the second
-// activity's error, if any.
+// SDK directly, and starts a timer after it. The timer's event follows the
+// refused activity in a fenced history, so a replayer that schedules the
+// activity instead finds its command does not match the history. It returns
+// the second activity's error, if any.
 func retireReplayWorkflow(ctx workflow.Context) (string, error) {
 	ctx = workflow.WithActivityOptions(WithRunRetirement(ctx), workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 	if err := workflow.ExecuteActivity(ctx, retireReplayActivity).Get(ctx, nil); err != nil {
@@ -106,6 +111,8 @@ func TestRetiredRunReplaysAcrossFenceEras(t *testing.T) {
 		{"before the fence", "retire-replay-legacy", false, 2, ""},
 	} {
 		t.Run(era.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), retireReplayTimeout)
+			defer cancel()
 			taskQueue := era.queue
 			var interceptors []interceptor.WorkerInterceptor
 			if era.fenced {
@@ -119,12 +126,12 @@ func TestRetiredRunReplaysAcrossFenceEras(t *testing.T) {
 			}
 			defer w.Stop()
 
-			run, err := tc.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{ID: taskQueue, TaskQueue: taskQueue}, retireReplayWorkflowName)
+			run, err := tc.ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: taskQueue, TaskQueue: taskQueue, WorkflowExecutionTimeout: retireReplayTimeout}, retireReplayWorkflowName)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var refusal string
-			if err := run.Get(t.Context(), &refusal); err != nil {
+			if err := run.Get(ctx, &refusal); err != nil {
 				t.Fatal(err)
 			}
 			if refusal != era.refusal {
@@ -132,7 +139,7 @@ func TestRetiredRunReplaysAcrossFenceEras(t *testing.T) {
 			}
 
 			history := &historypb.History{}
-			iter := tc.GetWorkflowHistory(t.Context(), run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+			iter := tc.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 			scheduled := 0
 			for iter.HasNext() {
 				event, err := iter.Next()

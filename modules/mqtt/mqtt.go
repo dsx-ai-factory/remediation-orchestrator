@@ -34,7 +34,7 @@ type Module struct {
 
 	registerFn                  temporalutil.ExecuteActivityFunc[registerArgs, registerResult]
 	deregisterWorkflowFn        temporalutil.ExecuteActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
-	deregisterWorkflowOnCloseFn temporalutil.ExecuteLocalActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
+	deregisterWorkflowOnCloseFn temporalutil.ClosingCleanupActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
 	ensureConnectedFn           temporalutil.ExecuteActivityFunc[ensureConnectedArgs, ensureConnectedResult]
 }
 

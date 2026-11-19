@@ -18,8 +18,8 @@ import (
 const closingRunKey = "closing-run"
 
 // closingCleanupVersion gates running a closing run's cleanup with
-// RegisterLocalActivity. Runs without the marker, including every run that
-// closed before it existed, keep their recorded remote activities.
+// RegisterClosingCleanupActivity. Runs without the marker, including every
+// run that closed before it existed, keep their recorded remote activities.
 const closingCleanupVersion = "closing-run-cleanup-local-activity"
 
 // closingCleanupTimeout bounds one closing cleanup, across its attempts.
@@ -37,8 +37,8 @@ func WithClosingRun(ctx workflow.Context, closing func() bool) workflow.Context 
 }
 
 // ClosingRunCleanup reports whether a cleanup in ctx runs as a local activity
-// of RegisterLocalActivity instead of a remote activity. A closing run can
-// hold every pending-activity slot, so a remote cleanup would fail its
+// of RegisterClosingCleanupActivity instead of a remote activity. A closing
+// run can hold every pending-activity slot, so a remote cleanup would fail its
 // workflow task on every retry; a local activity needs no slot and runs as
 // trusted cleanup, which the command fence lets through.
 //
@@ -64,7 +64,7 @@ func ClosingRunCleanup(ctx workflow.Context) bool {
 }
 
 // LocalActivityInput carries a local activity's input in memory; it is never
-// recorded in history. The worker runs either RegisterLocalActivity's
+// recorded in history. The worker runs either RegisterClosingCleanupActivity's
 // function, which takes LocalActivityInput, or, for a module loaded per
 // tenant, the dynamic activity, which resolves the same cached module
 // instance as the tenant's remote activities and takes converter.EncodedValues.
@@ -92,32 +92,33 @@ func (in LocalActivityInput[I]) Get(valuePtrs ...any) error {
 	return nil
 }
 
-// ExecuteLocalActivityFunc runs, as a local activity, an activity that
-// RegisterLocalActivity registered.
-type ExecuteLocalActivityFunc[I, O any] func(ctx workflow.Context, i I) Future[O]
+// ClosingCleanupActivityFunc runs, as a local activity, an activity that
+// RegisterClosingCleanupActivity registered.
+type ClosingCleanupActivityFunc[I, O any] func(ctx workflow.Context, i I) Future[O]
 
-// RegisterLocalActivity registers activityFunc as moduleName/activityName for
-// a closing run's cleanup. Running by name reaches the module instance that
-// serves the tenant's remote activities (see LocalActivityInput), not a
-// per-tenant workflow's binding-only module. It runs as trusted cleanup (see
-// WithTrustedCleanup), makes at most closingCleanupAttempts attempts within
-// closingCleanupTimeout, and must return a small result, since a local
-// activity's result and failure are recorded in history.
-func RegisterLocalActivity[I, O any](
+// RegisterClosingCleanupActivity registers activityFunc as
+// moduleName/activityName for a closing run's cleanup. Running by name
+// reaches the module instance that serves the tenant's remote activities (see
+// LocalActivityInput), not a per-tenant workflow's binding-only module. It
+// runs as trusted cleanup (see WithTrustedCleanup), makes at most
+// closingCleanupAttempts attempts within closingCleanupTimeout, and must
+// return a small result, since a local activity's result and failure are
+// recorded in history.
+func RegisterClosingCleanupActivity[I, O any](
 	w worker.Worker,
 	moduleName, activityName string,
 	activityFunc func(ctx context.Context, i I) (*O, error),
-) ExecuteLocalActivityFunc[I, O] {
+) ClosingCleanupActivityFunc[I, O] {
 	w.RegisterActivity(fmt.Sprintf("%s/%s", moduleName, activityName), func(ctx context.Context, in LocalActivityInput[I]) (*O, error) {
 		return activityFunc(ctx, in.Value)
 	})
-	return NewExecuteLocalActivityFunc[I, O](moduleName, activityName)
+	return NewClosingCleanupActivity[I, O](moduleName, activityName)
 }
 
-// NewExecuteLocalActivityFunc runs a local activity registered with
-// RegisterLocalActivity, for workflow code that holds no instance of its
-// module.
-func NewExecuteLocalActivityFunc[I, O any](moduleName, activityName string) ExecuteLocalActivityFunc[I, O] {
+// NewClosingCleanupActivity runs a local activity registered with
+// RegisterClosingCleanupActivity, for workflow code that holds no instance of
+// its module.
+func NewClosingCleanupActivity[I, O any](moduleName, activityName string) ClosingCleanupActivityFunc[I, O] {
 	fullActivityName := fmt.Sprintf("%s/%s", moduleName, activityName)
 	return func(ctx workflow.Context, i I) Future[O] {
 		ctx = WithTrustedCleanup(ctx)

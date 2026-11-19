@@ -36,8 +36,13 @@ const cancelAttachedChildrenAttempts = 3
 
 // interruptAttachedStartVersion gates returning from an attached launch when
 // the workflow is cancelled before the child starts. Runs that started before
-// it waited for the start, however long it took.
+// it waited for the start, however long it took. Version 1 returns only when
+// the child has not started once the cancellation is seen;
+// interruptAttachedStartOnTieVersion also returns when the start reaches a
+// waiting launch in the same workflow task as the cancellation.
 const interruptAttachedStartVersion = "interrupt-attached-child-start-on-cancel"
+
+const interruptAttachedStartOnTieVersion workflow.Version = 2
 
 // cancelWorkflowsBatchSize caps the workflows in one batch. For version 1,
 // whose input history records, it bounds that input: Temporal limits a
@@ -106,20 +111,32 @@ func (m *Maestro) trackAttachedChild(ctx workflow.Context, future workflow.Child
 // start or fail to start. If the workflow is cancelled first, and so is ctx,
 // it returns an error instead, so that the script can reach
 // CancelAttachedChildren, which still holds the child and waits a bounded time
-// for it to start. A launch from a context the workflow's cancellation does not
-// reach, such as a cancellation handler's, waits as before. It does not wait
-// when ctx does not derive from WithAttachedChildren.
+// for it to start. A waiting launch that sees the start and the cancellation
+// in the same workflow task returns the error too, unless the run recorded an
+// earlier version. A child that has already started or failed to start when
+// it is called returns nil, as does a launch from a context the workflow's
+// cancellation does not reach, such as a cancellation handler's, which waits
+// as before. It does not wait when ctx does not derive from
+// WithAttachedChildren.
 func waitForAttachedStart(ctx workflow.Context, future workflow.ChildWorkflowFuture) error {
 	list, ok := ctx.Value(attachedChildrenKey).(*attachedChildren)
 	if !ok {
 		return nil
 	}
 	execution := future.GetChildWorkflowExecution()
+	if execution.IsReady() {
+		return nil
+	}
 	interrupted := func() bool { return ctx.Err() != nil && list.root.Err() != nil }
 	// Await on a cancelled ctx would return at once.
 	waitCtx, _ := workflow.NewDisconnectedContext(ctx)
 	_ = workflow.Await(waitCtx, func() bool { return execution.IsReady() || interrupted() })
-	if execution.IsReady() || workflow.GetVersion(ctx, interruptAttachedStartVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+	// An uninterrupted launch records no version, so its history is unchanged.
+	if !interrupted() {
+		return nil
+	}
+	version := workflow.GetVersion(ctx, interruptAttachedStartVersion, workflow.DefaultVersion, interruptAttachedStartOnTieVersion)
+	if version == workflow.DefaultVersion || (version < interruptAttachedStartOnTieVersion && execution.IsReady()) {
 		return nil
 	}
 	return ctx.Err()

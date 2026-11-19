@@ -35,23 +35,24 @@ func WithCompensationTracking(ctx workflow.Context) workflow.Context {
 	return workflow.WithValue(ctx, compensationsKey, &compensations{})
 }
 
-// TrackCompensation records, until release is called, a native operation
-// that, when its context is cancelled, issues its own cleanup for effects it
-// has already caused outside the workflow, such as stopping a remote process.
-// It returns ctx itself, and adds no cancellation of its own, so cancelling
-// ctx issues the same commands, in the same order, as without tracking. The
-// operation calls release once it returns, after any such cleanup. Tracking
-// grants no passage through the command fence: the operation runs only its
-// cleanup, of work it actually started, in a context it marks with
-// WithTrustedCleanup. Without WithCompensationTracking, release does nothing.
-func TrackCompensation(ctx workflow.Context) (workflow.Context, func()) {
+// TrackCompensation records ctx, until the returned release is called, as
+// the context of a native operation that, when ctx is cancelled, issues its
+// own cleanup for effects it has already caused outside the workflow, such as
+// stopping a remote process. It adds no cancellation of its own, so
+// cancelling ctx issues the same commands, in the same order, as without
+// tracking. The operation calls release once it returns, after any such
+// cleanup. Tracking grants no passage through the command fence: the
+// operation runs only its cleanup, of work it actually started, in a context
+// it marks with WithTrustedCleanup. Without WithCompensationTracking, release
+// does nothing.
+func TrackCompensation(ctx workflow.Context) func() {
 	tracked, ok := ctx.Value(compensationsKey).(*compensations)
 	if !ok {
-		return ctx, func() {}
+		return func() {}
 	}
 	op := &compensation{ctx: ctx}
 	tracked.open = append(tracked.open, op)
-	return ctx, func() {
+	return func() {
 		tracked.open = slices.DeleteFunc(tracked.open, func(o *compensation) bool { return o == op })
 	}
 }

@@ -314,6 +314,11 @@ const selfCompleteSkipIndexingActivityName = "self_complete_skip_indexing_workfl
 // timeout.
 const restartCompensationTimeout = 10 * time.Minute
 
+// Histories without this marker continued as new without a second wait for
+// operations canceled during finalization, whether by run cancellation or by
+// script code such as patterns.wait. Only a retired run records it.
+const restartCancelCleanupVersion = "script-workflow-restart-cancel-cleanup"
+
 func executeOnCancelHandler(
 	ctx workflow.Context,
 	s *scriptrt.Session,
@@ -399,13 +404,28 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 		ctx = temporalutil.WithClosingRun(ctx, func() bool {
 			return root.Err() != nil || core.RunRetired(root) != nil
 		})
-		// Deferred first, this runs last, after the skip-indexing finalizer,
-		// so it also sees a cancellation that arrives during the finalizer.
-		// Only cancellation cancels attached children; a normal return, or a
-		// restart of a run that was not cancelled, leaves them to their
-		// parent-close policy.
+		// Both compensation waits share a deadline measured from retirement.
+		var retirementDeadline time.Time
+		var cleanupTimeoutReported bool
+		// Run last so cancellation during skip-indexing finalization is
+		// visible. Only a canceled run explicitly requests child cleanup;
+		// normal return can still propagate cancellation via the script context.
 		defer func() {
-			if ctx.Err() != nil && closesWithRetirement(ctx) {
+			cancelledChildren := ctx.Err() != nil && closesWithRetirement(ctx)
+			if cancelledChildren {
+				core.CancelAttachedChildren(ctx)
+			}
+			// A retired run already decided closesWithRetirement.
+			if core.RunRetired(ctx) == nil ||
+				workflow.GetVersion(ctx, restartCancelCleanupVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+				return
+			}
+			remaining := max(retirementDeadline.Sub(workflow.Now(ctx)), 0)
+			if !temporalutil.AwaitCompensations(ctx, remaining) && !cleanupTimeoutReported {
+				workflow.GetLogger(ctx).Warn("restarting before every cancelled operation finished its cleanup", "timeout", remaining)
+			}
+			// The wait can yield, so the run may have been canceled during it.
+			if !cancelledChildren && ctx.Err() != nil {
 				core.CancelAttachedChildren(ctx)
 			}
 		}()
@@ -905,14 +925,18 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 					// retirement cancels the on_cancel handler's context; the
 					// run does not wait for that handler, only for tracked
 					// native cleanup, such as nico.ssh_bash stopping its
-					// remote process, for a bounded time. Script code never
+					// remote process, within one bounded budget, which also
+					// covers cleanup that a cancellation arriving later, such
+					// as during the finalizers, starts. Script code never
 					// delays the restart. The script's own context is not
 					// cancelled, so on a restart of a run that was not
 					// cancelled its operations are not cancelled and its
 					// attached children follow the parent-close policy.
 					core.Retire(ctx)
+					retirementDeadline = workflow.Now(ctx).Add(restartCompensationTimeout)
 					if !temporalutil.AwaitCompensations(ctx, restartCompensationTimeout) {
 						workflow.GetLogger(ctx).Warn("restarting before every cancelled operation finished its cleanup", "timeout", restartCompensationTimeout)
+						cleanupTimeoutReported = true
 					}
 				}
 				reason := commandArgs.Get("reason")

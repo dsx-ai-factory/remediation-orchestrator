@@ -91,15 +91,17 @@ func RunRetired(ctx workflow.Context) error {
 
 // WithCancelOnRetire returns a child of ctx that Retire cancels, for work in
 // a context disconnected from the workflow's cancellation, such as a
-// cancellation handler. It is already cancelled if the run is retired.
+// cancellation handler. It is already cancelled if the run is retired. It
+// returns ctx itself when ctx does not derive from WithRunRetirement.
 func WithCancelOnRetire(ctx workflow.Context) workflow.Context {
-	ctx, cancel := workflow.WithCancel(ctx)
 	state, ok := ctx.Value(runRetirementKey).(*runRetirement)
-	switch {
-	case !ok:
-	case state.retired:
+	if !ok {
+		return ctx
+	}
+	ctx, cancel := workflow.WithCancel(ctx)
+	if state.retired {
 		cancel()
-	default:
+	} else {
 		state.cancels = append(state.cancels, cancel)
 	}
 	return ctx

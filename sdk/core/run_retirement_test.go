@@ -6,6 +6,8 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,7 +68,7 @@ func TestWithCancelOnRetire(t *testing.T) {
 // launch that begins after the run retired issues no command at all.
 func TestExecuteChildWorkflowStopsWhenRunRetires(t *testing.T) {
 	m, env, _ := newLaunchTest(t)
-	env.OnActivity("core/validate_workflow_execution", mock.Anything, mock.Anything).After(time.Hour).Return(&validateWorkflowResult{}, nil)
+	finishValidation := blockActivity[validateWorkflowArgs](t, env, "core/validate_workflow_execution", &validateWorkflowResult{})
 	childStarted := false
 	env.SetOnChildWorkflowStartedListener(func(*workflow.Info, workflow.Context, converter.EncodedValues) {
 		childStarted = true
@@ -74,6 +76,12 @@ func TestExecuteChildWorkflowStopsWhenRunRetires(t *testing.T) {
 	activities := 0
 	env.SetOnActivityStartedListener(func(*activity.Info, context.Context, converter.EncodedValues) {
 		activities++
+	})
+	validationCompleted := false
+	env.SetOnActivityCompletedListener(func(info *activity.Info, _ converter.EncodedValue, err error) {
+		if info.ActivityType.Name == "core/validate_workflow_execution" && err == nil {
+			validationCompleted = true
+		}
 	})
 	var inFlightErr, laterErr error
 	var validated bool
@@ -83,13 +91,14 @@ func TestExecuteChildWorkflowStopsWhenRunRetires(t *testing.T) {
 		done := false
 		workflow.Go(detached, func(ctx workflow.Context) {
 			_, inFlightErr = m.ExecuteChildWorkflow(ctx, WorkflowExecutionRequest{ScriptName: "child.star", WorkflowName: "child", WorkflowID: "child-id"})
-			validated = workflow.Now(ctx).Sub(workflow.GetInfo(ctx).WorkflowStartTime) >= time.Hour
+			validated = validationCompleted
 			done = true
 		})
-		if err := workflow.Sleep(ctx, time.Minute); err != nil {
-			return err
+		if err := awaitActivityStarted(ctx, &done); err != nil {
+			return errors.Join(err, inFlightErr)
 		}
 		Retire(ctx)
+		finishValidation()
 		if err := workflow.Await(ctx, func() bool { return done }); err != nil {
 			return err
 		}
@@ -112,6 +121,48 @@ func TestExecuteChildWorkflowStopsWhenRunRetires(t *testing.T) {
 	if childStarted {
 		t.Fatal("a retired run started a child")
 	}
+}
+
+// activityStartedSignal names the signal that blockActivity's activity sends
+// to the workflow once it has started.
+const activityStartedSignal = "test-activity-started"
+
+// errActivityNotStarted reports that the operation expected to run
+// blockActivity's activity returned before the activity started.
+var errActivityNotStarted = errors.New("the operation returned before its activity started")
+
+// blockActivity mocks the named activity, which takes an A, to signal the
+// workflow once it has started and to return result once the returned
+// function is called, or when the test ends.
+func blockActivity[A, R any](t *testing.T, env *testsuite.TestWorkflowEnvironment, name string, result *R) func() {
+	t.Helper()
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(finish)
+	env.OnActivity(name, mock.Anything, mock.Anything).Return(func(context.Context, A) (*R, error) {
+		env.SignalWorkflow(activityStartedSignal, nil)
+		<-release
+		return result, nil
+	})
+	return finish
+}
+
+// awaitActivityStarted waits until blockActivity's activity has started. It
+// returns errActivityNotStarted if *returned reports first that the operation
+// expected to run the activity returned.
+func awaitActivityStarted(ctx workflow.Context, returned *bool) error {
+	started := false
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		workflow.GetSignalChannel(ctx, activityStartedSignal).Receive(ctx, nil)
+		started = true
+	})
+	if err := workflow.Await(ctx, func() bool { return started || *returned }); err != nil {
+		return err
+	}
+	if !started {
+		return errActivityNotStarted
+	}
+	return nil
 }
 
 // TestQueryWorkflowResultStopsWhenRunRetires looks up a child's result, as a
@@ -171,48 +222,58 @@ func TestInFlightNativeCallIssuesNothingAfterRetirement(t *testing.T) {
 		env.RegisterActivityWithOptions(func(context.Context, struct{}) (*struct{}, error) { return &struct{}{}, nil },
 			activity.RegisterOptions{Name: "retire_test/" + name})
 	}
-	env.OnActivity("retire_test/flag", mock.Anything, mock.Anything).After(time.Hour).Return(&struct{}{}, nil)
+	finishFlag := blockActivity[struct{}](t, env, "retire_test/flag", &struct{}{})
 	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 		started[info.ActivityType.Name]++
 	})
 	signals := 0
-	var permissionErr, statusErr, printErr, cleanupErr error
+	var flagErr, permissionErr, statusErr, printErr, cleanupErr error
 	env.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
 		ctx = temporalutil.WithCompensationTracking(WithRunRetirement(ctx))
 		detached, _ := workflow.NewDisconnectedContext(ctx)
-		inFlight, compensated := false, false
+		inFlight, tracking, compensated := false, false, false
 		workflow.Go(detached, func(ctx workflow.Context) {
-			if _, err := flagFn(ctx, struct{}{}).Get(ctx); err != nil {
-				permissionErr = err
+			defer func() { inFlight = true }()
+			if _, flagErr = flagFn(ctx, struct{}{}).Get(ctx); flagErr != nil {
 				return
 			}
 			permissionErr = ratelimiter.RequirePermission(ctx, ratelimiter.WaitForPermissionOptions{Identifier: "bcm", WorkflowID: "limiter"})
 			_, statusErr = statusFn(ctx, struct{}{}).Get(ctx)
 			printCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 			printErr = workflow.ExecuteActivity(printCtx, "retire_test/print", struct{}{}).Get(printCtx, nil)
-			inFlight = true
 		})
 		handler := WithCancelOnRetire(detached)
 		workflow.Go(handler, func(ctx workflow.Context) {
-			opCtx, release := temporalutil.TrackCompensation(ctx)
+			release := temporalutil.TrackCompensation(ctx)
 			defer release()
-			_ = workflow.Await(opCtx, func() bool { return false })
-			cleanupCtx, _ := workflow.NewDisconnectedContext(opCtx)
+			tracking = true
+			_ = workflow.Await(ctx, func() bool { return false })
+			cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
 			cleanupCtx = temporalutil.WithTrustedCleanup(cleanupCtx)
 			_, cleanupErr = cleanupFn(cleanupCtx, struct{}{}).Get(cleanupCtx)
 			compensated = true
 		})
-		if err := workflow.Sleep(ctx, time.Minute); err != nil {
+		if err := awaitActivityStarted(ctx, &inFlight); err != nil {
+			return errors.Join(err, flagErr)
+		}
+		if err := workflow.Await(ctx, func() bool { return tracking }); err != nil {
 			return err
 		}
 		Retire(ctx)
+		finishFlag()
 		if !temporalutil.AwaitCompensations(ctx, time.Hour) {
 			return errors.New("the tracked operation did not finish its cleanup")
 		}
 		if !compensated {
 			return errors.New("the run did not wait for the tracked operation's cleanup")
 		}
-		return workflow.Await(ctx, func() bool { return inFlight })
+		if err := workflow.Await(ctx, func() bool { return inFlight }); err != nil {
+			return err
+		}
+		if flagErr != nil {
+			return fmt.Errorf("flag lookup: %w", flagErr)
+		}
+		return nil
 	}, workflow.RegisterOptions{Name: retireTestWorkflow})
 	// Workflow mocks must follow workflow registration.
 	env.OnSignalExternalWorkflow(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(mock.Arguments) { signals++ }).Return(nil)

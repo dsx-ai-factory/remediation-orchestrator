@@ -95,7 +95,7 @@ func (m *Module) executeSSHBash(ctx workflow.Context, args SSHBashArgs) (*SSHBas
 		return nil, err
 	}
 	args.ExecutionHandle = executionHandle
-	ctx, release := temporalutil.TrackCompensation(ctx)
+	release := temporalutil.TrackCompensation(ctx)
 	defer release()
 	result, err := m.sshBashActFn(ctx, args, waitForActivityCancellation).Get(ctx)
 	if err == nil {
