@@ -16,6 +16,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
@@ -242,7 +243,7 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		GetWorkflowArgsFn: infra.GetWorkflowArgs,
 	}
 
-	return NewModule(
+	mod, err := NewModule(
 		cfg,
 		w,
 		infra.Runtime,
@@ -266,6 +267,15 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		metricsBundle,
 		infra.TenantWorkflowExecutor,
 	)
+	if err != nil {
+		return nil, err
+	}
+	// Set up the embedded orchestration controller so scripts can register screentest.on_fact callbacks.
+	mod.Controller, err = orchestration.NewController(ModuleName, mod, w, orchestration.ControllerConfig{})
+	if err != nil {
+		return nil, err
+	}
+	return mod, nil
 }
 
 // registryTopologySource yields the topology provider the registry's config

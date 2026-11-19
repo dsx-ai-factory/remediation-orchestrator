@@ -74,6 +74,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [mark_node_processed](#mark_node_processed)
 - [mark_node_state](#mark_node_state)
 - [node_selection_config](#node_selection_config)
+- [on_fact](#on_fact)
 - [override_run](#override_run)
 - [parse_results](#parse_results)
 - [pipeline_node_state_args](#pipeline_node_state_args)
@@ -621,6 +622,21 @@ Create a NodeSelectionConfig for selecting nodes to test
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="config" type="screentest.NodeSelectionConfig">The NodeSelectionConfig instance</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## on_fact
+
+<StarlarkMember signature="screentest.on_fact(callback_name, workflow, source, fact, match?)">
+Register a workflow for a provider fact during top-level script loading.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="callback_name" type="string">Unique callback name within this script's on\_fact registrations.</StarlarkParam>
+<StarlarkParam name="workflow" type="workflows.Workflow">Registered workflow that will perform flow admission.</StarlarkParam>
+<StarlarkParam name="source" type="string">Configured provider publishing the fact.</StarlarkParam>
+<StarlarkParam name="fact" type="any">Knowledge Graph selector selected from the provider's facts catalog.</StarlarkParam>
+<StarlarkParam name="match" type="any" optional>Dictionary of string property names and exact string values required for admission consideration.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

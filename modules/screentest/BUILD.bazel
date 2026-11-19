@@ -152,6 +152,7 @@ go_library(
         "//modules/nico",
         "//modules/noderegistry",
         "//modules/objectstore",
+        "//modules/orchestration",
         "//modules/screentest/domainnotes",
         "//modules/screentest/history",
         "//modules/screentest/pipeline",

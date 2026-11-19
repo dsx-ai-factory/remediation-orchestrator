@@ -315,6 +315,10 @@ Before activating a new binary, configure an explicit authentication tenant for 
 
 Confirm that staged configuration and provider identity remain compatible with the old binary, or use a controlled binary/configuration transition with a known rollback. After activation, verify a successful authenticated sync and check for missing-tenant request errors.
 
+## Fact-driven launch
+
+`fact_driven_enabled` in `[modules.screentest]` defaults to `false`. Setting it to `true` opts in to the planned request recording and launch path. Scripts can register `screentest.on_fact` with either setting.
+
 ## Database Schema
 
 Screen test tables and migrations are defined in [`../../schema/`](../../schema/). Consult those definitions together with the stores in [`history/`](history/), [`pipeline/`](pipeline/), and [`results/`](results/) for current relationships and tenant scoping.

@@ -33,6 +33,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
@@ -391,6 +392,9 @@ const (
 // must reconstruct a form's current values from the persisted TOML, not from
 // json.Marshal.
 type ModuleConfig struct {
+	// FactDrivenEnabled is the opt-in for recording requests and starting tests from facts.
+	FactDrivenEnabled bool `toml:"fact_driven_enabled" json:"fact_driven_enabled,omitempty"`
+
 	// GroupingStrategiesDisabled prevents the listed grouping strategies from appearing in the launch form
 	GroupingStrategiesDisabled []string `toml:"disable_grouping_strategies" json:"disable_grouping_strategies,omitempty"`
 	// GroupingStrategiesEnabled allows only the listed grouping strategies. Overrides the Disabled strategies if supplied
@@ -816,6 +820,8 @@ type ScreentestWorkflowOperations interface {
 
 // Module is the screentest module for multi-rack screen testing
 type Module struct {
+	*orchestration.Controller
+
 	config                   *ModuleConfig
 	logger                   *slog.Logger
 	Runtime                  *scriptrt.Runtime
@@ -1696,6 +1702,21 @@ func NewModule(
 	// See remediation-orchestrator/moduleloader/module_schedule_sync.go.
 
 	return hm, nil
+}
+
+// PrepareFactLaunch will build workflow inputs from a matching fact when we add fact-triggered launches.
+func (m *Module) PrepareFactLaunch(context.Context, *scriptrt.Entrypoint, orchestration.Trigger, *knowledge.Fact, string) (*orchestration.PreparedLaunch, error) {
+	return nil, fmt.Errorf("screentest fact-triggered launches are not enabled")
+}
+
+// FactLaunchSucceeded is called when the controller confirms a workflow started.
+func (m *Module) FactLaunchSucceeded(context.Context, *orchestration.PreparedLaunch, client.WorkflowRun) error {
+	return nil
+}
+
+// FactLaunchFailed is called when the controller confirms a workflow start failed.
+func (m *Module) FactLaunchFailed(context.Context, *orchestration.PreparedLaunch, error) error {
+	return nil
 }
 
 // Name returns the module name
@@ -3415,6 +3436,10 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		"NODE_HEALTH_RESET":  scriptrt.MakeStarValue("Node reset health status", string(results.NodeHealthReset)),
 	}
 
+	// Add the controller's on_fact function to the screentest namespace.
+	if m.Controller != nil {
+		maps.Copy(dict, m.Controller.ToStarDict(s, l))
+	}
 	return dict
 }
 
@@ -3446,6 +3471,10 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Pipeline domain-threshold override active-read result", &getActiveDomainThresholdOverridesResult{}),
 		scriptrt.MakeStarType("Pipeline domain-threshold override mark-used result", &markDomainThresholdOverridesUsedResult{}),
 		scriptrt.MakeStarType("Pipeline reset result", &pipelineResetResult{}),
+	}
+	// Include the catalog and fact types that scripts use to select a fact.
+	if m.Controller != nil {
+		types = append(types, m.Controller.StarTypes()...)
 	}
 	return types
 }
