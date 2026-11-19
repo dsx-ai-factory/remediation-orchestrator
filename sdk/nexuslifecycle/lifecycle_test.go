@@ -492,57 +492,6 @@ func TestReconcilePausedRunRequiresRetirementBeforeTermination(t *testing.T) {
 	}
 }
 
-func TestCleanupSettlesOnlyTheTenantAndExactExecution(t *testing.T) {
-	s := newStore(t)
-	apply(t, s, initialCatalog())
-	run := execution("cleanup")
-	for _, service := range []Service{svc, other} {
-		if err := s.Acquire(t.Context(), tenantA, service, run); err != nil {
-			t.Fatal(err)
-		}
-	}
-	later := run
-	later.RunID = "later-run"
-	anotherNamespace := run
-	anotherNamespace.Namespace = "another"
-	for _, e := range []Execution{later, anotherNamespace} {
-		if err := s.Acquire(t.Context(), tenantA, svc, e); err != nil {
-			t.Fatal(err)
-		}
-	}
-	acquire(t, s, tenantB, svc, "other-tenant")
-	if err := s.SettleExecution(t.Context(), "", run); err == nil {
-		t.Fatal("cleanup accepted a missing tenant")
-	}
-	if err := s.SettleExecution(t.Context(), tenantA, Execution{Namespace: run.Namespace, WorkflowID: run.WorkflowID}); err == nil {
-		t.Fatal("cleanup accepted a missing run ID")
-	}
-	// A different tenant cannot settle even an exact execution match.
-	if err := s.SettleExecution(t.Context(), tenantB, run); err != nil {
-		t.Fatal(err)
-	}
-	check := func(want int) {
-		t.Helper()
-		pending, err := s.pending(t.Context(), run.Namespace, tenantA, 10)
-		if err != nil || len(pending) != want {
-			t.Fatalf("pending=%+v, want %d; err=%v", pending, want, err)
-		}
-	}
-	check(3)
-	for range 2 {
-		if err := s.SettleExecution(t.Context(), tenantA, run); err != nil {
-			t.Fatal(err)
-		}
-		check(1)
-	}
-	if pending, err := s.pending(t.Context(), anotherNamespace.Namespace, tenantA, 10); err != nil || len(pending) != 1 {
-		t.Fatalf("cleanup affected another namespace: %+v %v", pending, err)
-	}
-	if pending, err := s.pending(t.Context(), run.Namespace, tenantB, 10); err != nil || len(pending) != 1 {
-		t.Fatalf("cleanup affected another tenant: %+v %v", pending, err)
-	}
-}
-
 // retiredDependencies inspects the retirement records directly, including tenants
 // that no longer participate in maintenance.
 func retiredDependencies(t *testing.T, s Store) ([]Pending, error) {

@@ -283,20 +283,6 @@ func (s Store) Settle(ctx context.Context, p Pending) error {
 	return nil
 }
 
-// SettleExecution handles all dependencies for the caller run during module
-// cleanup. Tenant and exact execution identity prevent settling another run.
-// Repeated cleanup leaves settlement timestamps unchanged.
-func (s Store) SettleExecution(ctx context.Context, tenant string, e Execution) error {
-	if tenant == "" || e.Namespace == "" || e.WorkflowID == "" || e.RunID == "" {
-		return fmt.Errorf("Nexus cleanup requires tenant and exact execution identity")
-	}
-	_, err := s.Pool.Exec(ctx, `UPDATE nexus_dependencies SET settled=TRUE,updated_at=now() WHERE tenant_uuid=@tenant_uuid AND namespace=@namespace AND workflow_id=@workflow_id AND run_id=@run_id AND NOT settled`, pgx.NamedArgs{"tenant_uuid": tenant, "namespace": e.Namespace, "workflow_id": e.WorkflowID, "run_id": e.RunID})
-	if err != nil {
-		return fmt.Errorf("settle Nexus workflow dependencies: %w", err)
-	}
-	return nil
-}
-
 // Outstanding counts retired, unsettled records for active tenants whose current
 // configuration applies Nexus. Opt-out excludes records from this count without
 // settling them. Re-enabling includes any retained unsettled records again;

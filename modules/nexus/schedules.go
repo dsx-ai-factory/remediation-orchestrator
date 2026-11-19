@@ -24,16 +24,9 @@ import (
 // MaintenanceWorkflow ensures discovery is running and reconciles tenant retirements.
 const MaintenanceWorkflow = "nexus/maintenance"
 
-// registerMaintenance installs maintenance and cleanup during ordinary module loading.
+// registerMaintenance installs maintenance during ordinary module loading.
 // The scheduled activity receives resolved configuration just like any module activity.
 func (m *Module) registerMaintenance(w worker.Worker, pool *pgxpool.Pool) {
-	m.cleanup = temporalutil.RegisterActivity(w, "nexus", "cleanup", func(ctx context.Context, _ struct{}) (*struct{}, error) {
-		info := activity.GetInfo(ctx)
-		err := (nexuslifecycle.Store{Pool: pool}).SettleExecution(ctx, tenantcontext.ExecutionTenantIdentityFromContext(ctx).TenantUUID, nexuslifecycle.Execution{
-			Namespace: info.WorkflowNamespace, WorkflowID: info.WorkflowExecution.ID, RunID: info.WorkflowExecution.RunID,
-		})
-		return &struct{}{}, err
-	}, temporalutil.DefaultFastTimeout)
 	maintain := temporalutil.RegisterActivity(w, "nexus", "maintain", func(ctx context.Context, _ struct{}) (*struct{}, error) {
 		tc, info := activity.GetClient(ctx), activity.GetInfo(ctx)
 		// Register discovery first so reconciliation cannot consume its time budget.

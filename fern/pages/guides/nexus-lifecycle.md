@@ -202,7 +202,7 @@ dependent runs. The CLI's `-wait` option waits for that reconciliation; it does
 not let those runs finish naturally.
 
 Dependency records describe admitted runs and can include closed executions until
-workflow cleanup or background reconciliation settles them. They are not an
+background reconciliation settles them. They are not an
 exhaustive prediction of future calls. The retirement wait counts unsettled
 dependencies only for active
 tenants whose current configuration applies the `nexus` module. An empty `[modules.nexus]` table
@@ -331,13 +331,13 @@ The reconciler uses Temporal's external termination API with a reason naming
 the endpoint/service pair and deployment revision. It does not depend on the
 caller processing another workflow task, so it can terminate a caller stuck on
 a rejected Nexus scheduling command. Closed executions are settled without
-termination. The Nexus module uses the ordinary `CleanupWorkflow` hook to settle a
-run's dependencies when script execution completes, fails, or is canceled.
-Cleanup uses the caller's tenant, namespace, workflow ID, and run ID.
+termination.
 
-Termination, execution timeout, or a failed cleanup activity can leave unsettled
-records. Each tenant's five-minute maintenance pass handles both retirements and
-these orphaned records, including dependencies on services that remain available.
+Each tenant's five-minute maintenance pass handles both retirements and closed
+executions, including dependencies on services that remain available.
+Dependencies stay outstanding for the entire Temporal run, including execution
+of `on_failure` and `on_cancel` handlers. Per-function module cleanup does not
+establish that the run has ended and is not used to settle dependencies.
 It settles closed or missing runs and leaves running workflows' dependencies
 intact unless their service has been retired. Checks use bounded
 batches, prioritize retirements, and rotate through the least recently checked

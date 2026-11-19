@@ -56,7 +56,6 @@ import (
 // Module calls the services enabled in a tenant configuration.
 type Module struct {
 	dependencies  *moduleDependencies
-	cleanup       temporalutil.ExecuteActivityFunc[struct{}, struct{}]
 	acquire       temporalutil.ExecuteActivityFunc[nexuslifecycle.AcquireArgs, nexuslifecycle.AcquireResult]
 	lookup        temporalutil.ExecuteActivityFunc[nexusdiscovery.LookupRequest, lookupResult]
 	policy        *nexuslifecycle.TenantConfig
@@ -72,26 +71,6 @@ func newModule(w worker.Worker, cfg nexuslifecycle.TenantConfig) *Module {
 		policy:        policy,
 		checkEndpoint: temporalutil.RegisterActivity(w, "nexus", "check_endpoint", checkEndpoint, checkEndpointTimeout),
 	}
-}
-
-// CleanupWorkflow settles this run's dependencies through the ordinary module
-// cleanup hook. Scheduled reconciliation handles runs that cannot execute cleanup.
-func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
-	if ctx == nil {
-		return nil
-	}
-	if workflow.GetVersion(ctx, "nexus-cleanup-workflow", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
-		return nil
-	}
-	// Flush pending Nexus cancellations before scheduling another activity.
-	// The SDK can omit operations canceled before their commands are sent
-	// without adjusting predicted event IDs for an activity in the same task.
-	// A timer crosses the workflow-task boundary; elapsed time is irrelevant.
-	if err := workflow.Sleep(ctx, time.Nanosecond); err != nil {
-		return err
-	}
-	_, err := m.cleanup(ctx, struct{}{}).Get(ctx)
-	return err
 }
 
 // Doc describes the script-facing call contract and concurrency limits.

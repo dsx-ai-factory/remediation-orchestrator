@@ -876,7 +876,7 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 		withRestart := restart
 		t.Run(fmt.Sprintf("restart-%t", restart), func(t *testing.T) {
 			t.Parallel()
-			env := NewTestEnvironment(t, WithDynamicModuleLoading(), WithModuleConfig("nexus", ""))
+			env := NewTestEnvironment(t, WithDynamicModuleLoading(), WithModuleConfig("nexus", ""), WithModuleConfig("testsync", ""))
 			a := env.CreateTestTenant("retire-a").String()
 			b := env.CreateTestTenant("retire-b").String()
 			endpoint := serveNexus(t, env, "retire", func(w sdkworker.Worker) {
@@ -890,7 +890,7 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 			})
 			selected := nexuslifecycle.Service{Endpoint: endpoint, Name: "inventory"}
 			other := nexuslifecycle.Service{Endpoint: endpoint, Name: "unrelated"}
-			cfg := fmt.Sprintf("[modules.nexus]\nservices=[{endpoint=%q,name=%q},{endpoint=%q,name=%q}]\n", endpoint, "inventory", endpoint, "unrelated")
+			cfg := fmt.Sprintf("[modules.testsync]\n[modules.nexus]\nservices=[{endpoint=%q,name=%q},{endpoint=%q,name=%q}]\n", endpoint, "inventory", endpoint, "unrelated")
 			env.upsertTestTenantWithConfig(uuid.MustParse(a), "retire-a", cfg)
 			env.upsertTestTenantWithConfig(uuid.MustParse(b), "retire-b", cfg)
 			catalog := nexuslifecycle.Catalog{Revision: 1, Description: "initial", Services: []nexuslifecycle.Service{selected, other}}
@@ -916,20 +916,29 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 			affected := start("a", a, "inventory")
 			tenantB := start("b", b, "inventory")
 			unrelated := start("other", a, "unrelated")
-			// Ordinary completion, failure, and cancellation settle dependencies
-			// through module cleanup, before any reconciliation is requested.
-			for _, outcome := range []struct{ name, tail string }{
-				{"completed", ""},
-				{"failed", "    fail(\"expected cleanup test failure\")\n"},
-				{"canceled", "    sleep(\"1h\")\n"},
+			// Dependencies cover the entire run, including recovery handlers.
+			// The same maintenance pass settles all terminal outcomes.
+			for _, outcome := range []struct {
+				name, tail, handler string
+				canceled            bool
+			}{
+				{"completed", "", "", false},
+				{"failed", "    fail(\"expected lifecycle test failure\")\n", "", false},
+				{"canceled", "    sleep(\"1h\")\n", "", true},
+				{"recovered-failure", "    fail(\"expected lifecycle test failure\")\n", "on_failure", false},
+				{"recovered-cancellation", "    sleep(\"1h\")\n", "on_cancel", true},
 			} {
-				script := "cleanup_" + outcome.name + ".star"
-				text := fmt.Sprintf("def complete():\n    nexus.call(%q,%q,\"ping\")\n%sregister_workflow(complete)\n", endpoint, "inventory", outcome.tail)
+				script := "lifecycle_" + outcome.name + ".star"
+				registration := "register_workflow(complete)\n"
+				if outcome.handler != "" {
+					registration = fmt.Sprintf("def recover(error=None):\n    nexus.call(%q,%q,\"ping\")\n    testsync.phase(\"recovering\")\n    testsync.wait()\nregister_workflow(complete, %s=recover)\n", endpoint, "inventory", outcome.handler)
+				}
+				text := fmt.Sprintf("def complete():\n    nexus.call(%q,%q,\"ping\")\n%s%s", endpoint, "inventory", outcome.tail, registration)
 				if err := env.AddScriptWithTenant(script, text, a); err != nil {
 					t.Fatal(err)
 				}
 				run := env.RunWorkflow(script, "complete", nil, WithTenantUUID(a))
-				if outcome.name == "canceled" {
+				if outcome.canceled {
 					waitNexusEvent(t, ctx, env, run, func(event *history.HistoryEvent) bool {
 						started := event.GetTimerStartedEventAttributes()
 						return started != nil && started.GetStartToFireTimeout().AsDuration() == time.Hour
@@ -938,28 +947,41 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				err := run.Get(ctx, nil)
-				switch outcome.name {
-				case "completed":
-					if err != nil {
+				checkPending := func(want int) {
+					t.Helper()
+					var total, pending int
+					if err := env.Pool.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE NOT settled) FROM nexus_dependencies WHERE namespace=$1 AND workflow_id=$2 AND run_id=$3", env.TemporalService.GetNamespace(), run.GetID(), run.GetRunID()).Scan(&total, &pending); err != nil || total != 1 || pending != want {
+						t.Fatalf("%s dependencies: total=%d pending=%d want=%d err=%v", outcome.name, total, pending, want, err)
+					}
+				}
+				if outcome.handler != "" {
+					waitNexusTestPhase(t, ctx, env, run, "recovering")
+					checkPending(1)
+					env.maintainNexus(ctx, env.TemporalWorker.TaskQueue(), a)
+					checkPending(1)
+					if err := env.TemporalService.GetClient().SignalWorkflow(ctx, run.GetID(), run.GetRunID(), nexusTestSignal, "continue"); err != nil {
 						t.Fatal(err)
 					}
-				case "failed":
-					if err == nil || !strings.Contains(err.Error(), "expected cleanup test failure") {
-						t.Fatalf("workflow failure=%v", err)
-					}
-				case "canceled":
+				}
+				err := run.Get(ctx, nil)
+				switch {
+				case outcome.canceled:
 					if !temporal.IsCanceledError(err) {
 						t.Fatalf("workflow cancellation=%v", err)
 					}
+				case outcome.name == "failed":
+					if err == nil || !strings.Contains(err.Error(), "expected lifecycle test failure") {
+						t.Fatalf("workflow failure=%v", err)
+					}
+				default:
+					if err != nil {
+						t.Fatal(err)
+					}
 				}
-				var total, pending int
-				if err := env.Pool.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE NOT settled) FROM nexus_dependencies WHERE namespace=$1 AND workflow_id=$2 AND run_id=$3", env.TemporalService.GetNamespace(), run.GetID(), run.GetRunID()).Scan(&total, &pending); err != nil || total != 1 || pending != 0 {
-					t.Fatalf("%s cleanup: total=%d pending=%d err=%v", outcome.name, total, pending, err)
-				}
+				env.maintainNexus(ctx, env.TemporalWorker.TaskQueue(), a)
+				checkPending(0)
 			}
-			// Server-side termination cannot run cleanup; the same scheduled
-			// reconciliation pass settles its orphaned dependency.
+			// Server-side termination is settled through the same maintenance path.
 			closed := start("closed", a, "inventory")
 			if err := env.TemporalService.GetClient().TerminateWorkflow(ctx, closed.GetID(), closed.GetRunID(), "closed before retirement"); err != nil {
 				t.Fatal(err)
