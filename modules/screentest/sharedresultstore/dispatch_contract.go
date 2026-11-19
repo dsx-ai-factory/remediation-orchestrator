@@ -22,10 +22,13 @@ import (
 const DispatchContractLaunchArg = "dispatch_contract"
 
 // DispatchNode is one dispatch target by both of its names, so results can be
-// matched back whether a framework reports the hostname or the registry ID
+// matched back whether a framework reports the hostname or the registry ID.
+// Firmware is what the requester's inventory says the node runs, carried so a
+// framework does not have to collect it
 type DispatchNode struct {
 	Hostname         string
 	DatacenterNodeID string
+	Firmware         []v3.FirmwareEntry
 }
 
 // DispatchInvocation is one test a dispatch asks for and the bar it is held to
@@ -130,6 +133,9 @@ func validateDispatchNodes(nodes []DispatchNode) error {
 			return fmt.Errorf("dispatch target %s/%s appears twice", node.Hostname, node.DatacenterNodeID)
 		}
 		seen[key] = true
+		if err := v3.CheckFirmwareUnique(node.Firmware); err != nil {
+			return fmt.Errorf("dispatch target %s: %w", node.Hostname, err)
+		}
 	}
 	return nil
 }
@@ -155,6 +161,7 @@ func DispatchTargets(nodes []DispatchNode) []v3.Target {
 				{TargetID: node.DatacenterNodeID, TargetIDType: v3.TargetIDTypeRegistryID},
 			},
 			TargetType: v3.TargetTypeNode,
+			Firmware:   slices.Clone(node.Firmware),
 		})
 	}
 	return targets
