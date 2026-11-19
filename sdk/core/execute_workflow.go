@@ -144,7 +144,7 @@ type WorkflowExecutionRequest struct {
 
 	TaskQueue    string
 	ScriptName   string
-	ScriptID     *uuid.UUID // Optional pinned script ID
+	ScriptID     *uuid.UUID // Optional pinned root revision and its recorded load() dependencies
 	WorkflowName string
 	WorkflowID   string // If empty, will be derived using ID function if present
 	Args         map[string]any
@@ -259,7 +259,12 @@ func (m *Maestro) ExecuteWorkflow(
 			if script == nil || script.Name != req.ScriptName {
 				return nil, fmt.Errorf("pinned script does not match requested script %q", req.ScriptName)
 			}
-			prepared, err = m.prepareWorkflowExecutionFromScript(ctx, script, req.WorkflowName, req.WorkflowID, req.Args, req.ConfigRef, opts.AuthoritativeWorkflowID)
+			deps, resolveErr := scriptrt.ResolveLoadDependencyScripts(ctx, m.Store, script)
+			if resolveErr != nil {
+				return nil, fmt.Errorf("failed to resolve dependencies for pinned script %q: %w", script.Name, resolveErr)
+			}
+			prepared, err = m.prepareWorkflowExecutionFromScript(ctx, script, req.WorkflowName, req.WorkflowID, req.Args, req.ConfigRef, opts.AuthoritativeWorkflowID,
+				scriptrt.WithDependencyScripts(deps))
 		}
 	} else {
 		prepared, err = m.prepareWorkflowExecution(ctx, req.ScriptName, req.WorkflowName, req.WorkflowID, req.Args, req.ConfigRef, opts.AuthoritativeWorkflowID)
@@ -492,6 +497,7 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 	argsMap map[string]any,
 	configRef tenant.ConfigRef,
 	authoritativeWorkflowID bool,
+	scriptLoadOptions ...scriptrt.SessionOption,
 ) (*preparedWorkflow, error) {
 	if authoritativeWorkflowID && strings.TrimSpace(workflowID) == "" {
 		return nil, fmt.Errorf("authoritative workflow ID must not be empty")
@@ -551,6 +557,8 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 		}
 	}
 
+	// Explicit dependency snapshots must take precedence over latest-version loading.
+	loadOptions = append(loadOptions, scriptLoadOptions...)
 	session, err := rt.LoadScript(script, loadOptions...)
 	if err != nil {
 		// A runtime built from the requested config version that cannot load

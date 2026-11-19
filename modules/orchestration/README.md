@@ -175,7 +175,9 @@ Before querying facts or inserting a run, `launchAvailable` checks workflow and
 maintenance disable flags. Circuit-breaker counting, trip, and reset checks remain
 in the executor.
 
-The start request pins the indexed `ScriptID` and uses
+The start request pins the indexed `ScriptID`. Argument preparation uses that
+revision's recorded transitive `load()` dependencies; missing recorded imports
+fail preparation instead of resolving to latest. The request uses
 `core.WithAuthoritativeWorkflowID()` to preserve the controller's identity even
 when the script defines its own ID function. Temporal reuse and conflict policies
 reject duplicate executions. A definite pre-start rejection due to disabled
