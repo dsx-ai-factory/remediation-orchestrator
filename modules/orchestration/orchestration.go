@@ -38,7 +38,7 @@ type Module interface {
 type LaunchLifecycle interface {
 	// PrepareFactLaunch reads and validates data to build Args for the workflow
 	// with ID workflowID. Return nil, nil to skip the launch. It runs before the
-	// Temporal start, so it is not retried and nothing cleans up after it: do not
+	// Temporal start; each blocked retry prepares again without a cleanup hook. Do not
 	// write to databases or mutate external systems.
 	// Treat fact and its properties as read-only. Persistent module work belongs in
 	// workflow activities; commit any initial domain record atomically with acceptance.
@@ -48,7 +48,7 @@ type LaunchLifecycle interface {
 	FactLaunchSucceeded(context.Context, *PreparedLaunch, client.WorkflowRun) error
 	// FactLaunchFailed reports definite failures or deferrals after preparation,
 	// excluding uncertain starts. It must not perform required cleanup, and its
-	// errors cannot block releasing a deferred claim.
+	// errors cannot prevent recording a blocked run.
 	FactLaunchFailed(context.Context, *PreparedLaunch, error) error
 }
 

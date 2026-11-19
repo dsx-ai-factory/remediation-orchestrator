@@ -18,15 +18,16 @@ CREATE TABLE orchestration_runs (
     launch_attempted_at TIMESTAMPTZ,
     ingestion_deadline TIMESTAMPTZ NOT NULL,
     ingestion_state TEXT NOT NULL DEFAULT 'INGESTING' CHECK (
-        ingestion_state IN ('INGESTING', 'ACCEPTED', 'SKIPPED', 'INGESTION_FAILED', 'INGESTION_TIMEOUT')
+        ingestion_state IN ('INGESTING', 'BLOCKED', 'ACCEPTED', 'SKIPPED', 'INGESTION_FAILED', 'INGESTION_TIMEOUT')
     ),
     ingestion_reason TEXT NOT NULL DEFAULT '',
     ingestion_completed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (tenant_uuid, orchestration_type, workflow_id),
-    CHECK ((ingestion_state = 'INGESTING') = (ingestion_completed_at IS NULL)),
-    CHECK (ingestion_state <> 'SKIPPED' OR btrim(ingestion_reason) <> '')
+    CHECK ((ingestion_state IN ('INGESTING', 'BLOCKED')) = (ingestion_completed_at IS NULL)),
+    CHECK (ingestion_state <> 'BLOCKED' OR (launch_attempted_at IS NULL AND temporal_run_id IS NULL)),
+    CHECK (ingestion_state NOT IN ('SKIPPED', 'BLOCKED') OR btrim(ingestion_reason) <> '')
 );
 
 CREATE INDEX idx_orchestration_runs_state

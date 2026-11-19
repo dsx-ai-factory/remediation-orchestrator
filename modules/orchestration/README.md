@@ -44,14 +44,16 @@ type Module interface {
 Every fact-driven workflow module must provide a controller through
 `OrchestrationController()`. Embedding `*orchestration.Controller` supplies that
 method and the common `on_fact()` function. Alternatively, the module can keep a
-named controller field, return it from the accessor, and include the controller's
-`ToStarDict()` functions in its own Starlark functions.
+named controller field, return it from the accessor, and forward its
+`ToStarDict()`, `StarTypes()`, and `ScheduleSpecs()` methods.
 
 The module passes its orchestration type, `LaunchLifecycle`, worker, and
 `ControllerConfig` to `NewController`. Embedding the controller also supplies
 `ScheduleSpecs()`; the module loader installs the declared polling schedule.
 Construction registers the polling workflow and reconciliation activity on the
-worker, without creating schedules or starting execution.
+worker, without creating schedules or starting execution. The declared schedule
+uses the `SKIP` overlap policy; the loader scopes its ID by tenant. Each scheduled
+pass reconciles existing pending runs before polling facts and considering launches.
 
 `controller.go` implements polling and launch, `facts.go` implements selector
 validation and observation identity, and `reconcile.go` follows up pending runs.
@@ -83,13 +85,16 @@ together. The graph and store operations use the tenant from the execution conte
 | --- | --- | --- |
 | `PollInterval` | One minute | Interval between scheduled reconciliation passes. |
 | `ActivityTimeout` | Five minutes | Start-to-close and schedule-to-close limits for the reconciliation activity. |
-| `IngestionTimeout` | Five minutes | Admission deadline measured from insertion of a new run. |
+| `IngestionTimeout` | Five minutes | Timeout used to compute the deadline for a new run or blocked retry. |
 | `Runtime` | `nil` | Registration-only construction; no polling schedule is declared. |
 
 Durations must not be negative; zero selects the default. Registration-only
 construction still requires a worker and registers the same handlers, so a
 capturing worker can discover them. Reconciliation requires a configured runtime
-and an explicit tenant UUID in context.
+and an explicit tenant UUID in context. Pending-run reads, Temporal Describe calls,
+and reconciliation updates each have an internal fifteen-second timeout, shortened
+to at most half the remaining parent-context time. These per-operation limits
+share the reconciliation activity's overall timeout.
 
 Concrete modules preserve the controller's bindings and `StarTypes()` when adding
 their own. They implement read-only launch preparation and admission activities; no
@@ -110,14 +115,17 @@ PostgreSQL `orchestration_runs` table.
 | `SetTemporalRunID` | Records the confirmed Temporal execution ID. |
 | `TransitionIngestion` | Records the admission outcome, reason, and completion time. |
 | `ListPending` | Reads all `INGESTING` runs, unconfirmed `ACCEPTED` runs, and attempted but unconfirmed `INGESTION_TIMEOUT` runs, ordered by creation time and ID. |
-| `DiscardUnlaunched` | Deletes the original run by ID after a definite pre-start deferral, allowing `INGESTING` or `INGESTION_TIMEOUT` with no confirmed Temporal ID. |
+| `MarkBlocked` | Records a definite pre-start deferral, clears its attempt marker, and preserves the run even after a concurrent timeout. |
+| `ClaimBlocked` | Atomically claims an observed blocked row for retry with a fresh deadline and current registration metadata. |
 
 Operations require a tenant UUID in context. Repeated inserts, confirmations, and
 admission decisions preserve identical values and timestamps; conflicts are rejected.
 `MarkLaunchAttempted` rejects repeats so an existing attempt cannot authorize another
-executor call. If acceptance also
-creates a module-specific record, both changes must commit in the same database
-transaction. A separate module-specific record is optional.
+executor call. Only `MarkBlocked`, after a definite rejection, clears that marker.
+`ClaimBlocked` checks the row ID and update timestamp so only one poll can claim
+the observed blocked version. If acceptance also creates a module-specific record,
+both changes must commit in the same database transaction. A separate
+module-specific record is optional.
 
 `TransitionIngestion` records the supplied decision without enforcing the deadline.
 Admission activities should lock the run with `GetForUpdate`, check its deadline
@@ -138,14 +146,14 @@ type LaunchLifecycle interface {
 ```
 
 The controller calls `PrepareFactLaunch` with the entrypoint, trigger, observation,
-and deterministic workflow ID after inserting the authoritative `INGESTING` run.
+and deterministic workflow ID after inserting an `INGESTING` run or claiming a
+blocked run for retry.
 Preparation may read that run and other data, validate inputs, and build an
 in-memory domain context. It must not write persistent state, reserve resources,
-or mutate external systems. Preparation runs before Temporal starts and has no
-durable retry or cleanup mechanism. It returns workflow inputs in
-`PreparedLaunch.Args`; `(nil, nil)` skips launch. Temporal records these arguments
-when the workflow starts and restores them during replay. There is no separate
-in-memory state passed between launch hooks.
+or mutate external systems. It returns workflow inputs in `PreparedLaunch.Args`;
+`(nil, nil)` skips launch. A blocked retry prepares again. Temporal records the
+arguments when the workflow starts and restores them during replay; no separate
+in-memory state is passed between launch hooks.
 
 Persistent module changes and external mutations belong in workflow activities,
 using idempotent operations where retries can repeat work. When acceptance creates
@@ -166,9 +174,9 @@ after successful preparation; it does not report uncertain starts, preparation
 errors, or skips. Both hooks may emit metrics or report outcomes, but must not
 perform required cleanup or essential bookkeeping. Return nil when reporting is
 unused. Hook errors are returned alongside bookkeeping errors without undoing a
-start or preventing a deferred claim from being discarded. Hooks have no durable
-retries and reconciliation does not replay them, so reporting may be lost on a
-process crash. Persistent bookkeeping belongs in workflow activities. Admission
+start or preventing a definite rejection from being recorded as blocked. Hooks
+have no durable retries and reconciliation does not replay them, so reporting
+may be lost on a process crash. Persistent bookkeeping belongs in workflow activities. Admission
 and workflow completion are separate from launch.
 
 Before querying facts or inserting a run, `launchAvailable` checks workflow and
@@ -181,13 +189,21 @@ fail preparation instead of resolving to latest. The request uses
 `core.WithAuthoritativeWorkflowID()` to preserve the controller's identity even
 when the script defines its own ID function. Temporal reuse and conflict policies
 reject duplicate executions. A definite pre-start rejection due to disabled
-workflows, an open circuit breaker, or a concurrency limit directly discards the
-unlaunched run, even if reconciliation has concurrently marked it timed out.
-Deletion matches the original run ID to preserve any replacement claim; accepted,
-skipped, and confirmed runs are protected. Uncertain starts never take this path.
-Read-only preparation leaves no module state to clean up. After a
-successful deletion, a later poll can retry. If deletion fails, the claim remains;
-the current controller does not durably retry that deferred deletion.
+workflows, an open circuit breaker, or a concurrency limit records `BLOCKED` and
+its reason, even if reconciliation has concurrently marked the attempt timed out.
+`MarkBlocked` clears the attempt and completion timestamps only for that definite
+rejection; accepted, skipped, confirmed, and newer attempts are protected.
+Read-only preparation leaves no module state to clean up, and no run is deleted.
+
+On later polls, a matching current fact can retry its blocked run. `triggerFact`
+atomically claims the observed blocked row, refreshes the ingestion deadline and
+indexed script/workflow metadata, and prepares arguments again. The run ID and
+creation time stay unchanged. A lost claim does not launch. Blocked time does not
+consume the next admission attempt's budget. Blocked runs are excluded from
+`ListPending` and do not generate Temporal queries; fact polling owns their retries.
+If the observation is no longer current or matching, its blocked record remains
+visible without being retried. A newer fact version is a separate candidate.
+
 An uncertain start keeps its run and is reconciled by workflow ID without another
 start.
 
@@ -203,8 +219,8 @@ and duplicate suppression still take effect.
 
 Preparation receives the provider's `knowledge.Fact` directly. `System` identifies
 the source, `SystemKey` identifies its fact, and `Properties` preserves repeated
-values as typed entries. Preparation must treat the fact and its properties as read-only
-and put derived values in `PreparedLaunch.Args`. `Run.FactObservedAt`
+values as typed entries. Preparation must treat the fact and its properties as
+read-only and put derived values in `PreparedLaunch.Args`. `Run.FactObservedAt`
 uses the fact's `ValidFrom`, independently of poll time.
 
 ## Extending a flow context
@@ -233,7 +249,8 @@ records from workflow activities, with the initial record committed atomically
 with acceptance. Read-only preparation removes module cleanup requirements;
 recovery of the controller's own run claim and uncertain Temporal starts remains
 the controller's responsibility. This contract alone does not implement recovery
-for interrupted preparation or failed deferred deletion.
+for interrupted preparation. A database failure while recording `BLOCKED` is
+returned to the caller; no additional background retry mechanism is provided.
 
 `LaunchLifecycle` is implemented by a fact-driven workflow module and defines
 read-only preparation independently of the execution data.
@@ -362,7 +379,7 @@ requires a nonempty type and binds it to the shared registration implementation.
 | `ID` | Database-generated orchestration run UUID. | `11111111-1111-4111-8111-111111111111` |
 | `TenantUUID` | Tenant that owns the run. | `22222222-2222-4222-8222-222222222222` |
 | `OrchestrationType` | Fact-driven workflow module consuming the observation. | `breakfix` |
-| `ScriptID` | UUID of the exact script revision. | `33333333-3333-4333-8333-333333333333` |
+| `ScriptID` | UUID of the selected script revision for the current attempt. | `33333333-3333-4333-8333-333333333333` |
 | `ScriptName` | Script containing the registration. | `breakfix.star` |
 | `CallbackName` | First argument to `on_fact()`, identifying this trigger. | `repair_slurm_drain` |
 | `WorkflowName` | Registered workflow function. | `repair_drained_node` |
@@ -399,17 +416,24 @@ and provider fact, the behavior is:
 | Observation | Fact's `ValidFrom` | Admission behavior |
 | --- | --- | --- |
 | First observation | `2026-01-01T10:00:00Z` | Eligible to start a flow. |
-| Repeated poll of that version | `2026-01-01T10:00:00Z` | Suppressed as a duplicate. |
+| Repeated poll of that version | `2026-01-01T10:00:00Z` | Suppressed unless its run is `BLOCKED` and can be claimed for retry. |
 | Observation of a later version | `2026-01-01T10:15:00Z` | Eligible to start another flow. |
 
 The deterministic workflow identity includes the tenant, orchestration type,
 script name, callback, provider system, system key, and fact version time.
-Script revisions share this identity, so editing a script does not readmit the
-same observation; `Run.ScriptID` records the revision that actually launched.
+Script revisions share this identity, so editing a script does not readmit an
+already handled observation. `Run.ScriptID` records the revision selected for the
+current attempt and is refreshed when a blocked retry is claimed.
 Use the fact's version timestamp consistently; substituting the current poll time would give each
 observation a new identity. `FactObservedAt` records the fact observation timestamp;
 `Fact` holds the catalog label. The record does not contain a fact payload
 snapshot.
+
+Queries select facts valid at the current time; they have no publication-age
+cutoff or incremental watermark. A long-lived current fact can still match, and
+already processed current facts can still be fetched. Run identity suppresses
+repeat launches. The same current version remains eligible for a blocked retry;
+a superseded historical version is not returned by normal polling.
 
 Each controller pass queries each distinct provider selector once, then evaluates
 its registrations. Query sharing uses the system and all fixed property filters;
@@ -420,19 +444,21 @@ checks every fixed filter in memory. This preserves conjunction semantics and
 avoids duplicate property rows from graph queries with several filters. A selector with no property
 filters queries that provider's observations directly. Disabled workflows,
 including maintenance pauses, are checked
-before creating runs. Duplicate run identities never start another execution.
+before creating or claiming runs. An existing run suppresses launch unless it is
+`BLOCKED` and this poll wins the retry claim.
 An uncertain Temporal start is reconciled by its deterministic ID without
 starting another execution.
 
 ## Ingestion lifecycle and timestamps
 
 Ingestion determines whether a triggering fact is admitted to a workflow
-module's flow. The lifecycle begins in `INGESTING` and ends in one of
-these outcomes:
+module's flow. A run begins in `INGESTING` and may wait in `BLOCKED`. Acceptance,
+skipping, failure, and timeout complete the current admission attempt:
 
 | State | Meaning |
 | --- | --- |
 | `INGESTING` | Awaiting admission; no decision has committed. |
+| `BLOCKED` | Definitely unlaunched after a temporary rejection; awaiting another matching fact poll. |
 | `ACCEPTED` | Admission committed; any initial module-specific record committed in the same transaction. |
 | `SKIPPED` | Admission ended without accepting the fact for module execution. |
 | `INGESTION_FAILED` | Ingestion failed before acceptance or skipping. |
@@ -445,31 +471,32 @@ execution status; `orchestration_runs` stores no repair outcome.
 | Field | Meaning | Example |
 | --- | --- | --- |
 | `IngestionState` | Admission status, independent of module execution status. | `INGESTING`, then `ACCEPTED` after admission commits. |
-| `IngestionReason` | Explanation of the admission outcome. | `Slurm drain candidate passed local repair policy`; a skip could say `node already has an active repair`. |
-| `IngestionDeadline` | Absolute cutoff for an admission decision. | `2026-01-01T10:10:00Z` for a ten-minute timeout starting at `10:00`. |
+| `IngestionReason` | Explanation of the admission outcome or current blocking reason. | `Slurm drain candidate passed local repair policy`; a skip could say `node already has an active repair`. |
+| `IngestionDeadline` | Absolute cutoff for the active admission attempt; refreshed when claiming a blocked retry. | `2026-01-01T10:05:00Z` for the default five-minute window starting at `10:00`. |
 | `CreatedAt` | Database timestamp when the run was inserted. | `2026-01-01T10:00:00Z` |
-| `LaunchAttemptedAt` | Timestamp recorded before the executor call; `null` means no attempt was recorded. | `2026-01-01T10:00:01Z`; populated even if the executor rejects the request. |
+| `LaunchAttemptedAt` | Current attempt marker recorded before the executor call; cleared after a definite rejection becomes `BLOCKED`. | `2026-01-01T10:00:01Z`; `null` while preparing or blocked. |
 | `UpdatedAt` | Timestamp of the last bookkeeping change. | `2026-01-01T10:01:00Z` when acceptance commits. |
-| `IngestionCompletedAt` | Time of acceptance, skipping, ingestion failure, or timeout. | `2026-01-01T10:01:00Z` after acceptance; `null` while ingesting. |
+| `IngestionCompletedAt` | Time of acceptance, skipping, ingestion failure, or timeout. | `2026-01-01T10:01:00Z` after acceptance; `null` while ingesting or blocked. |
 
 A timeout configuration would use `time.Duration`, such as five minutes. The
 record retains the computed deadline: ingestion starting at `10:00` with a
-five-minute timeout has a deadline of `10:05`. Retries against the same stored run
-retain that deadline. Definite pre-start deferrals discard the unlaunched run;
-recreating it on a later poll establishes a new deadline. Uncertain starts retain
-the existing run and deadline for reconciliation.
+five-minute timeout has a deadline of `10:05`. Reconciliation and uncertain-start
+recovery retain that deadline. A definite pre-start deferral retains the row as
+`BLOCKED`; a successful retry claim establishes a new deadline. Blocked rows do
+not expire against the previous attempt's deadline. Uncertain starts retain the existing
+attempt marker and deadline for reconciliation.
 
 Reconciliation marks executions that end without an admission decision as failed;
 Temporal timeouts and expired ingestion deadlines become `INGESTION_TIMEOUT`.
-It preserves committed acceptance
-and skipping decisions. An unknown launch outcome remains reconcilable after an
-ingestion timeout; late confirmation does not change that admission outcome.
+It preserves committed acceptance and skipping decisions. An unknown launch
+outcome remains reconcilable after an ingestion timeout; late confirmation does
+not change that admission outcome.
 
-Runs with no recorded attempt or confirmed execution expire without a Temporal
-query. Known-unlaunched `INGESTION_TIMEOUT` runs remain stored but are excluded
-from future pending reconciliation. Attempted, unconfirmed timeouts continue to
+`INGESTING` runs with no recorded attempt or confirmed execution expire without
+a Temporal query. Known-unlaunched `INGESTION_TIMEOUT` runs remain stored but are
+excluded from future pending reconciliation. Attempted, unconfirmed timeouts continue to
 be described so late starts can be recovered. This does not cancel or relaunch
-an execution, or retry failed deferred deletion.
+an execution. Blocked retries are driven by matching current facts.
 
 `IngestionReason` has no application-level length limit. The run store uses
 PostgreSQL `text` without a declared character limit.

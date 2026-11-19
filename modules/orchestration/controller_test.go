@@ -348,8 +348,9 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				if idErr != nil {
 					t.Fatal(idErr)
 				}
-				if _, getErr := f.runs.Get(f.ctx, "breakfix", id); !errors.Is(getErr, ErrRunNotFound) {
-					t.Fatalf("deferred run retained: %v", getErr)
+				blocked, getErr := f.runs.Get(f.ctx, "breakfix", id)
+				if getErr != nil || blocked.IngestionState != Blocked || blocked.LaunchAttemptedAt != nil || blocked.IngestionReason != f.executeErr.Error() {
+					t.Fatalf("deferral not blocked: %+v error=%v", blocked, getErr)
 				}
 				if err != nil || started {
 					t.Fatalf("deferral started=%v error=%v", started, err)
@@ -358,8 +359,9 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 				if err = f.controller.ReconcileFactTriggers(f.ctx); err != nil {
 					t.Fatal(err)
 				}
-				if f.starts != 2 || f.loadRun(t).TemporalRunID == nil {
-					t.Fatal("deferred observation did not launch on a later poll")
+				retried := f.loadRun(t)
+				if f.starts != 2 || retried.TemporalRunID == nil || retried.ID != blocked.ID || !retried.IngestionDeadline.After(blocked.IngestionDeadline) {
+					t.Fatal("blocked observation did not retry with the same run and a fresh deadline")
 				}
 				return
 			}
@@ -392,7 +394,7 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 	}
 }
 
-func TestControllerDeferralAfterIngestionTimeout(t *testing.T) {
+func TestControllerBlockingAfterIngestionTimeout(t *testing.T) {
 	for _, rejection := range []struct {
 		name  string
 		cause error
@@ -404,6 +406,7 @@ func TestControllerDeferralAfterIngestionTimeout(t *testing.T) {
 		t.Run(rejection.name, func(t *testing.T) {
 			f := newControllerFixture(t, "")
 			f.executeErr = rejection.cause
+			f.controller.config.IngestionTimeout = time.Second
 			execute := f.controller.config.Runtime.ExecuteWorkflow
 			var originalID uuid.UUID
 			f.controller.config.Runtime.ExecuteWorkflow = func(ctx context.Context, request core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
@@ -411,18 +414,15 @@ func TestControllerDeferralAfterIngestionTimeout(t *testing.T) {
 				if launchErr == nil {
 					return execution, nil
 				}
-				// Expire the run after rejection but before deferLaunch can delete it.
+				// Expire the run after rejection but before blockLaunch records it.
 				run := f.loadRun(t)
 				originalID = run.ID
-				if _, expireErr := f.pool.Exec(f.ctx, `UPDATE orchestration_runs
-					SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id`, pgx.NamedArgs{"id": run.ID}); expireErr != nil {
-					t.Fatal(expireErr)
-				}
+				<-ctx.Done()
 				if reconcileErr := f.controller.reconcileRuns(f.ctx); reconcileErr != nil {
 					t.Fatal(reconcileErr)
 				}
 				if stored := f.loadRun(t); stored.IngestionState != IngestionTimeout || stored.LaunchAttemptedAt == nil {
-					t.Fatalf("run did not time out before discard: %+v", stored)
+					t.Fatalf("run did not time out before blocking: %+v", stored)
 				}
 				return execution, launchErr
 			}
@@ -434,17 +434,81 @@ func TestControllerDeferralAfterIngestionTimeout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = f.runs.Get(f.ctx, "breakfix", id); !errors.Is(err, ErrRunNotFound) {
-				t.Fatalf("timed-out deferral retained its claim: %v", err)
+			blocked, err := f.runs.Get(f.ctx, "breakfix", id)
+			if err != nil || blocked.ID != originalID || blocked.IngestionState != Blocked || blocked.LaunchAttemptedAt != nil || blocked.IngestionCompletedAt != nil {
+				t.Fatalf("timed-out deferral did not become blocked: %+v error=%v", blocked, err)
 			}
 			f.executeErr = nil
 			if err = f.controller.ReconcileFactTriggers(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			if run := f.loadRun(t); f.starts != 2 || run.ID == originalID || run.TemporalRunID == nil {
-				t.Fatalf("observation did not launch after release: run=%+v attempts=%d", run, f.starts)
+			if run := f.loadRun(t); f.starts != 2 || run.ID != originalID || run.TemporalRunID == nil {
+				t.Fatalf("observation did not launch after unblocking: run=%+v attempts=%d", run, f.starts)
 			}
 		})
+	}
+}
+
+func TestControllerConcurrentBlockedRetries(t *testing.T) {
+	f := newControllerFixture(t, "")
+	f.executeErr = core.ErrMaxConcurrencyExceeded
+	if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.loadRun(t)
+	f.executeErr = nil
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			_, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if run := f.loadRun(t); run.ID != blocked.ID || run.TemporalRunID == nil || f.starts != 2 || f.hooks.prepares.Load() != 2 {
+		t.Fatalf("concurrent polls repeated a blocked launch: run=%+v attempts=%d", run, f.starts)
+	}
+}
+
+func TestControllerBlockedRetryAfterRestart(t *testing.T) {
+	f := newControllerFixture(t, "")
+	f.executeErr = core.ErrCircuitBreakerOpen
+	if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.loadRun(t)
+	// Waiting for capacity does not consume the next admission attempt's budget.
+	if _, err := f.pool.Exec(f.ctx, `UPDATE orchestration_runs
+		SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id`, pgx.NamedArgs{"id": blocked.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.client.describeFn = func(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+		t.Fatal("blocked run queried Temporal")
+		return nil, nil
+	}
+	restarted, err := NewController("breakfix", f.hooks, workertest.NewRecordingWorker(), f.controller.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = restarted.reconcileRuns(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := f.loadRun(t); run.IngestionState != Blocked {
+		t.Fatalf("blocked run expired: %+v", run)
+	}
+	f.executeErr = nil
+	if err = restarted.ReconcileFactTriggers(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if run := f.loadRun(t); run.ID != blocked.ID || run.TemporalRunID == nil || run.IngestionState != Ingesting || !time.Now().Before(run.IngestionDeadline) {
+		t.Fatalf("blocked run did not recover after restart: %+v", run)
 	}
 }
 
@@ -469,8 +533,9 @@ func TestControllerReportingErrorsPreserveLaunchOutcome(t *testing.T) {
 				if idErr != nil {
 					t.Fatal(idErr)
 				}
-				if _, getErr := f.runs.Get(f.ctx, "breakfix", id); !errors.Is(getErr, ErrRunNotFound) {
-					t.Fatalf("reporting error blocked discard: %v", getErr)
+				blocked, getErr := f.runs.Get(f.ctx, "breakfix", id)
+				if getErr != nil || blocked.IngestionState != Blocked {
+					t.Fatalf("reporting error prevented blocking: %+v error=%v", blocked, getErr)
 				}
 				if f.hooks.failures.Load() != 1 {
 					t.Fatal("deferral was not reported")

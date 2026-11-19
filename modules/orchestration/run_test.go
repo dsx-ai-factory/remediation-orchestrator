@@ -74,6 +74,7 @@ func TestRunStoreListPending(t *testing.T) {
 			attempted bool
 		}{
 			{Ingesting, false, true, false},
+			{Blocked, false, false, false},
 			{Ingesting, true, true, false},
 			{Accepted, false, true, false},
 			{Accepted, true, false, false},
@@ -101,7 +102,11 @@ func TestRunStoreListPending(t *testing.T) {
 					t.Fatal(confirmErr)
 				}
 			}
-			if tc.state != Ingesting {
+			if tc.state == Blocked {
+				if _, blockErr := store.MarkBlocked(scopeCtx, run, "capacity"); blockErr != nil {
+					t.Fatal(blockErr)
+				}
+			} else if tc.state != Ingesting {
 				if _, _, transitionErr := store.TransitionIngestion(scopeCtx, scope.module, run.WorkflowID, tc.state, "admission decision"); transitionErr != nil {
 					t.Fatal(transitionErr)
 				}
@@ -201,14 +206,14 @@ func TestRunStoreMarkLaunchAttempted(t *testing.T) {
 	}
 }
 
-func TestRunStoreDiscardUnlaunched(t *testing.T) {
+func TestRunStoreMarkBlocked(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	store := NewRunStore(pool)
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
 	for _, tt := range []struct {
-		state      IngestionState
-		confirmed  bool
-		canDiscard bool
+		state     IngestionState
+		confirmed bool
+		canBlock  bool
 	}{
 		{Ingesting, false, true},
 		{IngestionTimeout, false, true},
@@ -241,38 +246,93 @@ func TestRunStoreDiscardUnlaunched(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			err = store.DiscardUnlaunched(ctx, input.OrchestrationType, input.WorkflowID, run.ID)
+			blocked, err := store.MarkBlocked(ctx, run, "capacity")
 			stored, getErr := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
-			if tt.canDiscard {
-				if err != nil || !errors.Is(getErr, ErrRunNotFound) {
-					t.Fatalf("deferral not released: discard=%v get=%v", err, getErr)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			if tt.canBlock {
+				if err != nil || blocked.IngestionState != Blocked || blocked.ID != run.ID || blocked.LaunchAttemptedAt != nil || blocked.IngestionCompletedAt != nil || blocked.IngestionReason != "capacity" {
+					t.Fatalf("invalid blocked run: %+v error=%v", blocked, err)
 				}
-			} else if !errors.Is(err, pgx.ErrNoRows) || getErr != nil || stored.ID != run.ID || stored.IngestionState != tt.state {
-				t.Fatalf("protected run changed: run=%+v discard=%v get=%v", stored, err, getErr)
+				if _, err = store.SetTemporalRunID(ctx, input.OrchestrationType, input.WorkflowID, "unexpected"); !errors.Is(err, ErrRunConflict) {
+					t.Fatalf("blocked run accepted a confirmation: %v", err)
+				}
+			} else if !errors.Is(err, ErrRunConflict) || stored.ID != run.ID || stored.IngestionState != tt.state {
+				t.Fatalf("protected run changed: %+v error=%v", stored, err)
 			}
 		})
 	}
-	t.Run("replacement claim", func(t *testing.T) {
-		input := newTestRun()
-		original, _, err := store.Insert(ctx, input)
-		if err != nil {
-			t.Fatal(err)
+}
+
+func TestRunStoreClaimBlocked(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewRunStore(pool)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
+	input := newTestRun()
+	original, _, err := store.Insert(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := store.MarkBlocked(ctx, original, "maintenance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry := input
+	retry.ID, retry.UpdatedAt = blocked.ID, blocked.UpdatedAt
+	retry.IngestionDeadline = blocked.IngestionDeadline.Add(time.Minute)
+	retry.ScriptID, retry.WorkflowName = uuid.New(), "repair_retry"
+	sameDeadline := retry
+	sameDeadline.IngestionDeadline = blocked.IngestionDeadline
+	if _, claimed, claimErr := store.ClaimBlocked(ctx, sameDeadline); claimErr != nil || claimed {
+		t.Fatalf("retry reused its attempt deadline: claimed=%v error=%v", claimed, claimErr)
+	}
+	if _, _, err = store.ClaimBlocked(t.Context(), retry); err == nil {
+		t.Fatal("claim accepted without a tenant")
+	}
+	otherCtx := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
+	if _, claimed, claimErr := store.ClaimBlocked(otherCtx, retry); claimErr != nil || claimed {
+		t.Fatalf("cross-tenant claim=%v error=%v", claimed, claimErr)
+	}
+	type claimResult struct {
+		claimed bool
+		err     error
+	}
+	results := make(chan claimResult, 8)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, claimed, claimErr := store.ClaimBlocked(ctx, retry)
+			results <- claimResult{claimed, claimErr}
+		})
+	}
+	wg.Wait()
+	close(results)
+	winners := 0
+	for result := range results {
+		if result.err != nil {
+			t.Fatal(result.err)
 		}
-		if err = store.DiscardUnlaunched(ctx, input.OrchestrationType, input.WorkflowID, original.ID); err != nil {
-			t.Fatal(err)
+		if result.claimed {
+			winners++
 		}
-		replacement, inserted, err := store.Insert(ctx, input)
-		if err != nil || !inserted || replacement.ID == original.ID {
-			t.Fatalf("replacement=%+v inserted=%v error=%v", replacement, inserted, err)
-		}
-		if err = store.DiscardUnlaunched(ctx, input.OrchestrationType, input.WorkflowID, original.ID); !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatalf("stale discard error=%v", err)
-		}
-		stored, err := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
-		if err != nil || stored.ID != replacement.ID {
-			t.Fatalf("stale discard removed replacement: %+v error=%v", stored, err)
-		}
-	})
+	}
+	claimed, err := store.Get(ctx, input.OrchestrationType, input.WorkflowID)
+	if err != nil || winners != 1 || claimed.ID != original.ID || claimed.IngestionState != Ingesting || claimed.IngestionReason != "" || claimed.ScriptID != retry.ScriptID || claimed.WorkflowName != retry.WorkflowName || !claimed.IngestionDeadline.Equal(retry.IngestionDeadline) {
+		t.Fatalf("retry claim winners=%d run=%+v error=%v", winners, claimed, err)
+	}
+	if _, err = store.MarkBlocked(ctx, original, "stale rejection"); !errors.Is(err, ErrRunConflict) {
+		t.Fatalf("stale launch changed retry: %v", err)
+	}
+	if _, err = store.MarkLaunchAttempted(ctx, input.OrchestrationType, input.WorkflowID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.MarkBlocked(ctx, claimed, "capacity"); err != nil {
+		t.Fatal(err)
+	}
+	if _, won, claimErr := store.ClaimBlocked(ctx, retry); claimErr != nil || won {
+		t.Fatalf("stale blocked snapshot claimed a newer retry: won=%v error=%v", won, claimErr)
+	}
 }
 
 func TestRunStore(t *testing.T) {

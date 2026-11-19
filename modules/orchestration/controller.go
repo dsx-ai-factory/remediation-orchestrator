@@ -191,7 +191,7 @@ func (c *Controller) ReconcileFactTriggers(ctx context.Context) error {
 
 // triggerFact requires a tenant runtime, a persisted registration, and a matching,
 // validated observation supplied by ReconcileFactTriggers.
-// Only the successful inserter may launch; retries recover through reconciliation.
+// Only a new run or the successful claimant of a blocked retry may launch.
 func (c *Controller) triggerFact(ctx context.Context, entrypoint *scriptrt.Entrypoint, trigger Trigger, fact *knowledge.Fact) (bool, error) {
 	runtime := c.config.Runtime
 	taskQueue := c.worker.TaskQueue()
@@ -211,16 +211,27 @@ func (c *Controller) triggerFact(ctx context.Context, entrypoint *scriptrt.Entry
 	if err != nil {
 		return false, err
 	}
-	run, inserted, err := runtime.Runs.Insert(ctx, Run{
+	candidate := Run{
 		OrchestrationType: c.orchestrationType, WorkflowID: workflowID,
 		ScriptID: entrypoint.ScriptID(), ScriptName: entrypoint.ScriptName(),
 		CallbackName: entrypoint.Name(), WorkflowName: entrypoint.WorkflowName(),
 		Source: fact.System, Fact: trigger.FactName, SystemKey: fact.SystemKey,
 		FactObservedAt:    fact.ValidFrom,
 		IngestionDeadline: time.Now().Add(c.config.IngestionTimeout),
-	})
-	if err != nil || !inserted {
+	}
+	run, inserted, err := runtime.Runs.Insert(ctx, candidate)
+	if err != nil {
 		return false, err
+	}
+	if !inserted {
+		if run.IngestionState != Blocked {
+			return false, nil
+		}
+		candidate.ID, candidate.UpdatedAt = run.ID, run.UpdatedAt
+		run, inserted, err = runtime.Runs.ClaimBlocked(ctx, candidate)
+		if err != nil || !inserted {
+			return false, err
+		}
 	}
 	prepared, err := c.lifecycle.PrepareFactLaunch(ctx, entrypoint, trigger, fact, workflowID)
 	if err != nil {
@@ -237,7 +248,7 @@ func (c *Controller) triggerFact(ctx context.Context, entrypoint *scriptrt.Entry
 		return false, err
 	}
 	if !available {
-		return false, c.deferLaunch(ctx, run, prepared, core.ErrEntrypointDisabled)
+		return false, c.blockLaunch(ctx, run, prepared, core.ErrEntrypointDisabled)
 	}
 	args := maps.Clone(prepared.Args)
 	scriptID := entrypoint.ScriptID()
@@ -259,7 +270,7 @@ func (c *Controller) triggerFact(ctx context.Context, entrypoint *scriptrt.Entry
 	execution, err := runtime.ExecuteWorkflow(startCtx, req)
 	if err != nil {
 		if errors.Is(err, core.ErrEntrypointDisabled) || errors.Is(err, core.ErrCircuitBreakerOpen) || errors.Is(err, core.ErrMaxConcurrencyExceeded) {
-			return false, c.deferLaunch(ctx, run, prepared, err)
+			return false, c.blockLaunch(ctx, run, prepared, err)
 		}
 		if uncertainStart(err) || errors.Is(err, core.ErrWorkflowAlreadyExists) {
 			return false, err
@@ -287,10 +298,10 @@ func (c *Controller) finishWithoutLaunch(ctx context.Context, run *Run, state In
 	return err
 }
 
-func (c *Controller) deferLaunch(ctx context.Context, run *Run, prepared *PreparedLaunch, cause error) error {
-	discardErr := c.config.Runtime.Runs.DiscardUnlaunched(ctx, c.orchestrationType, run.WorkflowID, run.ID)
+func (c *Controller) blockLaunch(ctx context.Context, run *Run, prepared *PreparedLaunch, cause error) error {
+	_, blockErr := c.config.Runtime.Runs.MarkBlocked(ctx, run, cause.Error())
 	reportErr := c.lifecycle.FactLaunchFailed(ctx, prepared, cause)
-	return errors.Join(discardErr, reportErr)
+	return errors.Join(blockErr, reportErr)
 }
 
 func (c *Controller) recordLaunched(ctx context.Context, run *Run, prepared *PreparedLaunch, execution client.WorkflowRun) error {

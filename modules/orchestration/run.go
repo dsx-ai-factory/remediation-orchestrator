@@ -29,6 +29,8 @@ type IngestionState string
 const (
 	// Ingesting is the initial state, before the flow accepts or skips a fact.
 	Ingesting IngestionState = "INGESTING"
+	// Blocked is a definite pre-start deferral awaiting another matching fact poll.
+	Blocked IngestionState = "BLOCKED"
 	// Accepted means admission committed, together with any initial flow-specific record.
 	Accepted IngestionState = "ACCEPTED"
 	// Skipped means admission ended without accepting the fact for module execution.
@@ -39,9 +41,8 @@ const (
 	IngestionTimeout IngestionState = "INGESTION_TIMEOUT"
 )
 
-// Run tracks one fact-triggered workflow attempt, beginning before Temporal
-// starts. Fact-driven workflow modules such as breakfix and screentest embed it
-// alongside their typed context. ID identifies this orchestration run, while
+// Run tracks a fact-triggered workflow and its pre-start retries. Fact-driven
+// modules embed it alongside their typed context. ID identifies this run, while
 // TemporalRunID identifies its Temporal execution after a confirmed start.
 // TenantUUID, OrchestrationType, and WorkflowID identify a run uniquely.
 //
@@ -75,11 +76,11 @@ type Run struct {
 	// before the call, so a non-nil value means a start may have been attempted.
 	LaunchAttemptedAt *time.Time `json:"launch_attempted_at,omitempty" db:"launch_attempted_at"`
 
-	// IngestionDeadline is an absolute cutoff, computed once from the ingestion
-	// start time plus its configured timeout duration, so retries keep the cutoff.
+	// IngestionDeadline bounds the active admission attempt. Claiming a blocked
+	// retry refreshes it; uncertain starts retain their original cutoff.
 	IngestionDeadline time.Time      `json:"ingestion_deadline" db:"ingestion_deadline"`
 	IngestionState    IngestionState `json:"ingestion_state" db:"ingestion_state"`
-	// IngestionReason explains the admission outcome. This contract imposes no
+	// IngestionReason explains the admission outcome or current blocking reason. This contract imposes no
 	// length limit; the run store persists it as PostgreSQL text.
 	IngestionReason string    `json:"ingestion_reason" db:"ingestion_reason"`
 	CreatedAt       time.Time `json:"created_at" db:"created_at"`
@@ -192,6 +193,74 @@ func (s *RunStore) get(ctx context.Context, orchestrationType, workflowID string
 	return run, nil
 }
 
+// MarkBlocked records a proven pre-start rejection, including one racing with
+// ingestion timeout. Callers must never use it for an uncertain start. The run's
+// ID and deadline protect completed decisions and newer retries from stale callers.
+func (s *RunStore) MarkBlocked(ctx context.Context, run *Run, reason string) (*Run, error) {
+	if run == nil || run.ID == uuid.Nil || strings.TrimSpace(reason) == "" {
+		return nil, fmt.Errorf("blocked run and reason are required")
+	}
+	args, err := runIdentityArgs(ctx, run.OrchestrationType, run.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	args["id"], args["deadline"], args["reason"] = run.ID, run.IngestionDeadline, reason
+	blocked, err := s.queryRun(ctx, `UPDATE orchestration_runs
+		SET ingestion_state = 'BLOCKED', ingestion_reason = @reason,
+		    launch_attempted_at = NULL, ingestion_completed_at = NULL, updated_at = clock_timestamp()
+		WHERE tenant_uuid = @tenant_uuid AND orchestration_type = @orchestration_type
+		  AND workflow_id = @workflow_id AND id = @id AND ingestion_deadline = @deadline
+		  AND temporal_run_id IS NULL AND ingestion_state IN ('INGESTING', 'INGESTION_TIMEOUT')
+		RETURNING *`, args)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: run cannot be blocked", ErrRunConflict)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mark run blocked: %w", err)
+	}
+	return blocked, nil
+}
+
+// ClaimBlocked claims a retry from a new-run candidate with refreshed registration
+// metadata and deadline. ID and UpdatedAt identify the observed blocked row.
+// A lost claim returns false; only the successful claimant may prepare and launch.
+func (s *RunStore) ClaimBlocked(ctx context.Context, run Run) (*Run, bool, error) {
+	args, err := runIdentityArgs(ctx, run.OrchestrationType, run.WorkflowID)
+	if err != nil {
+		return nil, false, err
+	}
+	if run.ID == uuid.Nil || run.UpdatedAt.IsZero() {
+		return nil, false, fmt.Errorf("blocked run ID and update time are required")
+	}
+	if err = validateNewRun(run); err != nil {
+		return nil, false, err
+	}
+	args["id"], args["updated_at"] = run.ID, run.UpdatedAt
+	args["script_id"], args["workflow_name"], args["fact"] = run.ScriptID, run.WorkflowName, run.Fact
+	args["script_name"], args["callback_name"] = run.ScriptName, run.CallbackName
+	args["source"], args["system_key"], args["observed_at"] = run.Source, run.SystemKey, run.FactObservedAt
+	args["deadline"] = run.IngestionDeadline
+	claimed, err := s.queryRun(ctx, `UPDATE orchestration_runs
+		SET ingestion_state = 'INGESTING', ingestion_reason = '', script_id = @script_id,
+		    workflow_name = @workflow_name, fact = @fact,
+		    ingestion_deadline = @deadline, updated_at = clock_timestamp()
+		WHERE tenant_uuid = @tenant_uuid AND orchestration_type = @orchestration_type
+		  AND workflow_id = @workflow_id AND id = @id AND updated_at = @updated_at
+		  AND script_name = @script_name AND callback_name = @callback_name
+		  AND source = @source AND system_key = @system_key AND fact_observed_at = @observed_at
+		  AND ingestion_state = 'BLOCKED' AND temporal_run_id IS NULL
+		  AND launch_attempted_at IS NULL AND @deadline > clock_timestamp()
+		  AND @deadline <> ingestion_deadline
+		RETURNING *`, args)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("claim blocked run: %w", err)
+	}
+	return claimed, true, nil
+}
+
 // MarkLaunchAttempted authorizes one executor call before the ingestion deadline.
 // Repeated attempts and runs no longer awaiting admission return ErrRunConflict;
 // an existing attempt must be reconciled rather than used to authorize a new call.
@@ -237,7 +306,7 @@ func (s *RunStore) SetTemporalRunID(ctx context.Context, orchestrationType, work
 		SET temporal_run_id = @temporal_run_id, updated_at = now()
 		WHERE tenant_uuid = @tenant_uuid
 		  AND orchestration_type = @orchestration_type AND workflow_id = @workflow_id
-		  AND temporal_run_id IS NULL
+		  AND temporal_run_id IS NULL AND ingestion_state <> 'BLOCKED'
 		RETURNING *`, args)
 	if errors.Is(err, pgx.ErrNoRows) {
 		run, err = s.Get(ctx, orchestrationType, workflowID)
@@ -301,7 +370,8 @@ func (s *RunStore) TransitionIngestion(ctx context.Context, orchestrationType, w
 // ListPending returns runs requiring admission or launch reconciliation for the
 // context tenant and orchestration type. It includes all INGESTING runs, plus
 // ACCEPTED runs without a confirmed Temporal run ID, and INGESTION_TIMEOUT runs
-// with an attempted but unconfirmed launch. Known-unlaunched timeouts are excluded.
+// with an attempted but unconfirmed launch. BLOCKED runs are retried by fact
+// polling; they and known-unlaunched timeouts are excluded from this list.
 // Results are ordered by creation time and ID; this method does not lock or
 // change runs, so callers must handle concurrent state changes.
 func (s *RunStore) ListPending(ctx context.Context, orchestrationType string) ([]*Run, error) {
@@ -374,20 +444,4 @@ func validateNewRun(run Run) error {
 		return fmt.Errorf("new runs must be INGESTING without a Temporal execution or admission outcome")
 	}
 	return nil
-}
-
-// DiscardUnlaunched releases the original claim after a definite pre-start deferral,
-// even if reconciliation timed it out. Callers must not use it for uncertain starts.
-// Accepted, skipped, confirmed, and replacement runs are preserved.
-func (s *RunStore) DiscardUnlaunched(ctx context.Context, orchestrationType, workflowID string, runID uuid.UUID) error {
-	args, err := runIdentityArgs(ctx, orchestrationType, workflowID)
-	if err != nil {
-		return err
-	}
-	args["id"] = runID
-	_, err = s.queryRun(ctx, `DELETE FROM orchestration_runs
-		WHERE tenant_uuid = @tenant_uuid AND orchestration_type = @orchestration_type
-		AND workflow_id = @workflow_id AND id = @id AND temporal_run_id IS NULL
-		AND ingestion_state IN ('INGESTING', 'INGESTION_TIMEOUT') RETURNING *`, args)
-	return err
 }
