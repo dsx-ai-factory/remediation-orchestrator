@@ -9,7 +9,7 @@ These signals cover the health of the Remediation Orchestrator database, Tempora
 
 ## Database (PostgreSQL)
 
-`/healthz` and `/readyz` are shallow process probes that return `200 OK` regardless of database state. `/status` checks that key PostgreSQL tables accept writes and that the Temporal connection is healthy, and returns `503` when a check fails. Monitor `/status` with an external probe, but do not use it for Kubernetes liveness or readiness probes. Also monitor PostgreSQL with a PostgreSQL exporter scraped by your Prometheus stack.
+`/healthz` and `/readyz` are shallow process probes that return `200 OK` regardless of database state. `/status` checks that write locks can be acquired on key PostgreSQL tables and that the Temporal connection is healthy, and returns `503` when a check fails. Monitor `/status` with an external probe, but do not use it for Kubernetes liveness or readiness probes. Also monitor PostgreSQL with a PostgreSQL exporter scraped by your Prometheus stack.
 
 Key signals to alert on:
 

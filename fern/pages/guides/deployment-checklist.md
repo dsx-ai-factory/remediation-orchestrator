@@ -165,7 +165,8 @@ API in the selected namespace.
 Module configuration for the default tenant lives in a TOML file set by
 `--config` or `MAESTRO_CONFIG_FILE` (default `config_files/local_config.toml`);
 `--config` wins when both are set. On every start, a nonempty file replaces the
-default tenant's configuration, including edits made in the UI.
+default tenant's configuration, including edits made in the UI. If the file is
+absent or empty, the configuration stored in the database stays active.
 
 Set these environment variables:
 
