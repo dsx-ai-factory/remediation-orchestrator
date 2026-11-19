@@ -46,7 +46,7 @@ scontrol_node_tag = "scontrol"
 // screentestTenantTOML for the standard dependency set, or a variant when a
 // test needs tenants whose configs differ.
 //
-// This is the shared primitive for the DCA-8672 screentest multi-tenant tests:
+// This is the shared primitive for the screentest multi-tenant tests:
 // compose it per tenant on one dynamic-loader env (NewTestEnvironment with
 // WithDynamicModuleLoading) so later phases (query isolation, end-to-end
 // orchestration) can register tenants with independent configs rather than a
