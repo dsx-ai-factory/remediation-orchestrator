@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"testing"
-	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
@@ -22,11 +21,14 @@ import (
 func TestExecuteFnRunsCallGuardAfterWait(t *testing.T) {
 	errRefused := errors.New("refused")
 	marked := 0
+	var started, release workflow.Channel
 	rt := NewRuntimeWithModules(slogt.New(t), NewModules(
 		WithModule("example", ModuleFunc("example", func(*Session, *slog.Logger) StarDict {
 			return StarDict{
-				"pause": MakeStarFn("Wait an hour.", []Param{}, []Return{}, func(ctx workflow.Context) error {
-					return workflow.Sleep(ctx, time.Hour)
+				"pause": MakeStarFn("Wait for release.", []Param{}, []Return{}, func(ctx workflow.Context) error {
+					started.Close()
+					release.Receive(ctx, nil)
+					return nil
 				}),
 				"mark": MakeStarFn("Count a call.", []Param{}, []Return{}, func(workflow.Context) error {
 					marked++
@@ -53,6 +55,8 @@ def id_fn():
 	env := suite.NewTestWorkflowEnvironment()
 	var callErr error
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		started = workflow.NewChannel(ctx)
+		release = workflow.NewChannel(ctx)
 		refusing := false
 		ctx = WithCallGuard(ctx, func() error {
 			if refusing {
@@ -65,10 +69,9 @@ def id_fn():
 			_, callErr = ExecuteFn(ctx, rt, fn, nil)
 			done = true
 		})
-		if err := workflow.Sleep(ctx, time.Minute); err != nil {
-			return err
-		}
+		started.Receive(ctx, nil)
 		refusing = true
+		release.Close()
 		return workflow.Await(ctx, func() bool { return done })
 	})
 	if err := env.GetWorkflowError(); err != nil {
