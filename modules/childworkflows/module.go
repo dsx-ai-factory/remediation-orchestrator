@@ -146,6 +146,11 @@ func (h *ChildWorkflowHandle) get(ctx workflow.Context) (*WorkflowResult, error)
 	if err := h.child.Future.Get(ctx, nil); err != nil {
 		return buildErrorResult(h.child.WorkflowID, h.child.RunID, err), nil
 	}
+	// The future does not watch ctx, so get() can resume after the run has
+	// retired; such a run looks up no result.
+	if err := core.RunRetired(ctx); err != nil {
+		return nil, err
+	}
 
 	data, err := queryData(ctx, h.maestro, h.child.WorkflowID, h.child.RunID, h.workflowName)
 	if err != nil {

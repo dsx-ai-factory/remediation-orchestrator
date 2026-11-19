@@ -30,6 +30,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
@@ -755,8 +756,11 @@ func replayFromHistoryEventsIntoLog(
 		EnableLoggingInReplay:    cfg.enableLoggingInReplay,
 		DisableDeadlockDetection: true,
 		ContextPropagators:       replayContextPropagators(),
+		// The command fence comes last, as on the worker, so that a command
+		// it refuses reaches no other interceptor.
 		Interceptors: []interceptor.WorkerInterceptor{
 			NewAnalysisInterceptor(analysisLog),
+			temporalutil.CommandFenceInterceptor(core.ScriptWorkflowName),
 		},
 	})
 	if err != nil {
@@ -994,7 +998,11 @@ func replayFromHistory(ctx context.Context, logger log.Logger, rt *scriptrt.Runt
 		EnableLoggingInReplay:    cfg.enableLoggingInReplay,
 		DisableDeadlockDetection: true,
 		ContextPropagators:       replayContextPropagators(),
-		Interceptors:             append([]interceptor.WorkerInterceptor{wi}, cfg.interceptors...),
+		// The command fence comes last, as on the worker, so that a command
+		// it refuses reaches neither the history check nor any other
+		// interceptor.
+		Interceptors: append(append([]interceptor.WorkerInterceptor{wi}, cfg.interceptors...),
+			temporalutil.CommandFenceInterceptor(core.ScriptWorkflowName)),
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to create workflow replayer: %w", err)

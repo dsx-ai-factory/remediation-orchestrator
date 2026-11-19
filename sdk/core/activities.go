@@ -440,24 +440,46 @@ type (
 	cancelWorkflowsResult struct{}
 )
 
-// cancelWorkflows requests cancellation of the running execution of each
-// workflow chain. The server accepts a request for a closed execution, and
-// reports not found when no execution of the chain is current.
+// cancelWorkflows is the remote activity with which runs that recorded version
+// 1 of cancelAttachedChildrenVersion still cancel their attached children. Its
+// input is recorded in the parent's history. Newer runs use
+// cancelAttachedChildWorkflows instead.
 func (a *activities) cancelWorkflows(ctx context.Context, args cancelWorkflowsArgs) (*cancelWorkflowsResult, error) {
-	temporalClient := activity.GetClient(ctx)
-	var errs []error
-	for _, w := range args.Workflows {
+	if err := requestWorkflowCancellations(ctx, activity.GetClient(ctx), activity.GetLogger(ctx), args.Workflows); err != nil {
+		return nil, err
+	}
+	return &cancelWorkflowsResult{}, nil
+}
+
+// cancelAttachedChildWorkflows runs as a local activity, by function value, so
+// no worker or replayer registers it. Its input is never recorded in history,
+// and it records no result, so its marker holds only its activity metadata and,
+// on failure, the bounded error from requestWorkflowCancellations.
+func cancelAttachedChildWorkflows(ctx context.Context, workflows []workflowToCancel) error {
+	return requestWorkflowCancellations(ctx, activity.GetClient(ctx), activity.GetLogger(ctx), workflows)
+}
+
+// requestWorkflowCancellations requests cancellation of the running execution
+// of each workflow chain. The server accepts a request for a closed execution,
+// and reports not found when no execution of the chain is current. Each
+// failure is logged with its workflow; the returned error counts them and
+// names none, so that a failure recorded in history stays small however many
+// workflows failed.
+func requestWorkflowCancellations(ctx context.Context, temporalClient client.Client, logger log.Logger, workflows []workflowToCancel) error {
+	failed := 0
+	for _, w := range workflows {
 		err := temporalClient.CancelWorkflowWithOptions(ctx, client.CancelWorkflowOptions{
 			WorkflowID:          w.WorkflowID,
 			FirstExecutionRunID: w.FirstExecutionRunID,
 		})
 		var notFound *serviceerror.NotFound
 		if err != nil && !errors.As(err, &notFound) {
-			errs = append(errs, fmt.Errorf("failed to cancel workflow %s: %w", w.WorkflowID, err))
+			failed++
+			logger.Warn("Failed to request workflow cancellation", "workflow_id", w.WorkflowID, "first_execution_run_id", w.FirstExecutionRunID, "error", err)
 		}
 	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
+	if failed > 0 {
+		return fmt.Errorf("failed to request cancellation of %d of %d workflows; the worker log names them", failed, len(workflows))
 	}
-	return &cancelWorkflowsResult{}, nil
+	return nil
 }

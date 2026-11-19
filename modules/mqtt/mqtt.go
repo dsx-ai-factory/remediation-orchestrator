@@ -32,9 +32,10 @@ type Module struct {
 	runtime              *Runtime
 	consumerHealthChecks metric.Int64Counter
 
-	registerFn           temporalutil.ExecuteActivityFunc[registerArgs, registerResult]
-	deregisterWorkflowFn temporalutil.ExecuteActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
-	ensureConnectedFn    temporalutil.ExecuteActivityFunc[ensureConnectedArgs, ensureConnectedResult]
+	registerFn                  temporalutil.ExecuteActivityFunc[registerArgs, registerResult]
+	deregisterWorkflowFn        temporalutil.ExecuteActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
+	deregisterWorkflowOnCloseFn temporalutil.ExecuteLocalActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
+	ensureConnectedFn           temporalutil.ExecuteActivityFunc[ensureConnectedArgs, ensureConnectedResult]
 }
 
 // NewModule creates the MQTT module without opening a broker connection.
@@ -71,10 +72,23 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 		return nil
 	}
 	info := workflow.GetInfo(ctx)
-	_, err := m.deregisterWorkflowFn(ctx, deregisterWorkflowArgs{
+	args := deregisterWorkflowArgs{
 		WorkflowID: info.WorkflowExecution.ID,
 		RunID:      info.WorkflowExecution.RunID,
-	}).Get(ctx)
+	}
+	// A closing run deregisters with a local activity, which needs no free
+	// slot under the limit on pending activities. Subscriptions are held in
+	// the memory of the worker process that registered them, and either
+	// deregistration removes only those held by the process that runs it:
+	// the remote activity's, any worker of the task queue, or the local
+	// activity's, the worker running the workflow task. A subscription held
+	// by another process stays registered there, and a matching message makes
+	// that process try to signal the closed run.
+	if temporalutil.ClosingRunCleanup(ctx) {
+		_, err := m.deregisterWorkflowOnCloseFn(ctx, args).Get(ctx)
+		return err
+	}
+	_, err := m.deregisterWorkflowFn(ctx, args).Get(ctx)
 	return err
 }
 

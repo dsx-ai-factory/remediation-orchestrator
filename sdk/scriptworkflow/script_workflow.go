@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
@@ -166,7 +167,7 @@ func NewWorkflowRunner(
 	if dynamicConfigFetcher != nil {
 		wr.getDynamicConfigFn = temporalutil.RegisterActivity(worker, "scriptserver", "get_dynamic_config", swa.getDynamicConfig, temporalutil.DefaultFastTimeout)
 	}
-	wr.selfCompleteSkipIndexingFn = temporalutil.RegisterActivity(worker, "scriptserver", "self_complete_skip_indexing_workflow_run", swa.selfCompleteSkipIndexingWorkflowRun, temporalutil.DefaultFastTimeout)
+	wr.selfCompleteSkipIndexingFn = temporalutil.RegisterActivity(worker, "scriptserver", selfCompleteSkipIndexingActivityName, swa.selfCompleteSkipIndexingWorkflowRun, temporalutil.DefaultFastTimeout)
 
 	return wr, nil
 }
@@ -271,7 +272,7 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	wr.selectScriptVersionFn = temporalutil.RegisterReplayerActivity("scriptserver", "select_script_version", swa.selectScriptVersion)
 	wr.resolveDependencyScriptsFn = temporalutil.RegisterReplayerActivity("scriptserver", resolveDependencyScripts, swa.resolveDependencyScripts)
 	wr.getDynamicConfigFn = temporalutil.RegisterReplayerActivity("scriptserver", "get_dynamic_config", swa.getDynamicConfig)
-	wr.selfCompleteSkipIndexingFn = temporalutil.RegisterReplayerActivity("scriptserver", "self_complete_skip_indexing_workflow_run", swa.selfCompleteSkipIndexingWorkflowRun)
+	wr.selfCompleteSkipIndexingFn = temporalutil.RegisterReplayerActivity("scriptserver", selfCompleteSkipIndexingActivityName, swa.selfCompleteSkipIndexingWorkflowRun)
 	// Provide a no-op runtime builder so the version-gated dynamic-module-loading
 	// code path executes during replay, matching the original workflow execution.
 	// The actual activity result comes from the replayed history.
@@ -283,6 +284,36 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	return wr, nil
 }
 
+// closeLifecycleVersion gates how a run closes and restarts. Version 1 runs
+// the skip-indexing finalizer as a local activity, then cancels attached
+// children, and retires a run that accepts a restart, even after
+// cancellation. Without it, a run cancels attached children when its script
+// returns, runs the finalizer remotely, and ignores a restart after
+// cancellation once it recorded ignore-restart-after-cancel.
+//
+// It is decided at the run's first close or restart decision, not at start,
+// so a run started before this release adopts version 1 then. A run that made
+// such a decision before its worker was upgraded replays DefaultVersion and
+// keeps the previous behavior until it closes.
+const closeLifecycleVersion = "script-workflow-close-lifecycle"
+
+// closesWithRetirement reports, deciding on first use, whether the run uses
+// closeLifecycleVersion 1.
+func closesWithRetirement(ctx workflow.Context) bool {
+	return workflow.GetVersion(ctx, closeLifecycleVersion, workflow.DefaultVersion, 1) != workflow.DefaultVersion
+}
+
+// selfCompleteSkipIndexingActivityName names the skip-indexing finalizer,
+// remote and local.
+const selfCompleteSkipIndexingActivityName = "self_complete_skip_indexing_workflow_run"
+
+// restartCompensationTimeout bounds how long a retiring run waits for
+// operations tracked by temporalutil.TrackCompensation, such as nico.ssh_bash
+// in a cancelled on_cancel handler, to clean up. It covers ssh_bash's
+// 3-minute heartbeat timeout and cancel_ssh_bash's 3-minute schedule-to-close
+// timeout.
+const restartCompensationTimeout = 10 * time.Minute
+
 func executeOnCancelHandler(
 	ctx workflow.Context,
 	s *scriptrt.Session,
@@ -290,11 +321,16 @@ func executeOnCancelHandler(
 	args *core.ScriptWorkflowArgs,
 	tm []scriptrt.ThreadModifier,
 ) error {
+	if err := core.RunRetired(ctx); err != nil {
+		return err
+	}
 	logger := s.Logger()
 	logger.Info("executing on_cancel handler")
 
-	// Create disconnected context since workflow is canceled
+	// The handler runs disconnected from the workflow's cancellation;
+	// retirement on restart cancels it.
 	disconnectedCtx, _ := workflow.NewDisconnectedContext(ctx)
+	disconnectedCtx = core.WithCancelOnRetire(disconnectedCtx)
 
 	// Override thread modifiers to use disconnected context
 	cancelTm := append([]scriptrt.ThreadModifier{}, tm...)
@@ -345,6 +381,34 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 		// activities so they build their modules from the draft config under
 		// validation rather than the tenant's active config. No-op when unset.
 		ctx = tenantcontext.WithConfigRef(ctx, args.ConfigRef)
+		// The script inherits one registry of its attached children.
+		ctx = core.WithAttachedChildren(ctx)
+		// A run that accepts a restart retires: its script and handlers start
+		// no work while it cleans up, and the retirement cancels its on_cancel
+		// handler's context. It then waits only for tracked native operations,
+		// such as nico.ssh_bash, to clean up. See the restart command below.
+		ctx = core.WithRunRetirement(ctx)
+		ctx = temporalutil.WithCompensationTracking(ctx)
+		// A cancelled or retired run is closing, so session cleanups such as
+		// signalstore's, claim's and mqtt's run as local activities, which
+		// need no pending-activity slot. They share one version,
+		// temporalutil's closing-run-cleanup-local-activity, which is decided
+		// independently of closeLifecycleVersion, so a history that cleaned up
+		// remotely before a later close decision replays as recorded.
+		root := ctx
+		ctx = temporalutil.WithClosingRun(ctx, func() bool {
+			return root.Err() != nil || core.RunRetired(root) != nil
+		})
+		// Deferred first, this runs last, after the skip-indexing finalizer,
+		// so it also sees a cancellation that arrives during the finalizer.
+		// Only cancellation cancels attached children; a normal return, or a
+		// restart of a run that was not cancelled, leaves them to their
+		// parent-close policy.
+		defer func() {
+			if ctx.Err() != nil && closesWithRetirement(ctx) {
+				core.CancelAttachedChildren(ctx)
+			}
+		}()
 
 		var previousRunID *string
 		if len(args.RestartReasons) > 0 {
@@ -358,18 +422,33 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			if !args.SkipIndexing {
 				return
 			}
-			if workflow.GetVersion(ctx, "self-complete-skip-indexing-run", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			local := closesWithRetirement(ctx)
+			if !local && workflow.GetVersion(ctx, "self-complete-skip-indexing-run", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 				return
 			}
 			completedAt := workflow.Now(ctx)
 			// Use a disconnected context so the activity can run when the workflow was canceled
 			// (the original ctx is canceled at that point).
 			disconnectedCtx, _ := workflow.NewDisconnectedContext(ctx)
-			if _, err := wr.selfCompleteSkipIndexingFn(disconnectedCtx, selfCompleteSkipIndexingWorkflowRunArgs{
+			finalizerArgs := selfCompleteSkipIndexingWorkflowRunArgs{
 				WorkflowID:  workflowID,
 				RunID:       runID,
 				CompletedAt: completedAt,
-			}).Get(disconnectedCtx); err != nil {
+			}
+			var err error
+			if local {
+				// A local activity needs no pending-activity slot, which a
+				// cancelled script's activities can hold, so the finalizer
+				// cannot block the child cleanup that follows.
+				localCtx := workflow.WithLocalActivityOptions(temporalutil.WithTrustedCleanup(disconnectedCtx), workflow.LocalActivityOptions{
+					StartToCloseTimeout:    temporalutil.DefaultFastTimeout.StartToClose,
+					ScheduleToCloseTimeout: temporalutil.DefaultFastTimeout.ScheduleToClose,
+				})
+				err = workflow.ExecuteLocalActivity(localCtx, "scriptserver/"+selfCompleteSkipIndexingActivityName, finalizerArgs).Get(localCtx, nil)
+			} else {
+				_, err = wr.selfCompleteSkipIndexingFn(disconnectedCtx, finalizerArgs).Get(disconnectedCtx)
+			}
+			if err != nil {
 				workflow.GetLogger(ctx).Warn("failed to record completion time for skip-indexing workflow run", "error", err)
 			}
 		}()
@@ -523,9 +602,12 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			tls.SetRunningWorkflow(scriptrt.RunningWorkflow{ScriptID: script.ID, ScriptName: script.Name, Workflow: args.FunctionName})
 			ctx = scriptrt.WithThreadLocalStorageInContext(ctx, tls)
 
-			// Set up thread modifiers
+			// Set up thread modifiers. The call guard runs before every other
+			// hook and again after them, since a hook, such as the ambient
+			// feature flag hook, can wait while the run retires.
 			tm := []scriptrt.ThreadModifier{
 				scriptrt.WithTemporalThreadModifier(ctx),
+				scriptrt.WithFunctionHooks(scriptrt.CallGuardHook),
 			}
 			if wr.hook != nil {
 				tm = append(tm, scriptrt.WithFunctionHooks(wr.hook))
@@ -576,6 +658,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			if len(functionHooks) > 0 {
 				tm = append(tm, scriptrt.WithFunctionHooks(functionHooks...))
 			}
+			tm = append(tm, scriptrt.WithFunctionHooks(scriptrt.CallGuardHook))
 			// Always install error metric handler
 			tm = append(tm, scriptrt.WithFunctionReturnHooks(CreateFunctionErrorMetricHook()))
 
@@ -611,6 +694,11 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			// History exhaustion must not re-enter a handler that can submit actions.
 			if args.BoundHistory && temporalutil.HistoryBudgetReached(ctx) {
 				return temporalutil.HistoryBudgetError()
+			}
+
+			// A retired run runs no handler; the new run carries on.
+			if retiredErr := core.RunRetired(ctx); retiredErr != nil {
+				return errors.Join(err, retiredErr)
 			}
 
 			// Error handling begins here
@@ -688,6 +776,11 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 						break
 					}
 
+					// A retired run retries no handler.
+					if retiredErr := core.RunRetired(ctx); retiredErr != nil {
+						return errors.Join(err, onErrorErr, retiredErr)
+					}
+
 					// Check if this is a cancellation event disguised as an error
 					if fn.OnCancelFn != nil && errors.Is(ctx.Err(), workflow.ErrCanceled) {
 						logger.Info("workflow cancelled during on_failure retry, calling on_cancel handler")
@@ -733,12 +826,11 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			return fmt.Errorf("error encountered while running starlark: %w", err)
 		}
 
+		// A cancelled run of the previous close lifecycle cancels attached
+		// children when its script returns, before the skip-indexing finalizer.
 		runScriptWorkflow := func(scriptCtx workflow.Context) error {
-			scriptCtx = core.WithAttachedChildren(scriptCtx, ctx)
 			err := runScript(scriptCtx)
-			// Only a cancelled workflow cancels its children. The control loop
-			// below also cancels scriptCtx when it restarts the workflow.
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && !closesWithRetirement(ctx) {
 				core.CancelAttachedChildren(scriptCtx)
 			}
 			return err
@@ -750,7 +842,14 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 		cctx, cancel := workflow.WithCancel(ctx)
 		fut, setter := workflow.NewFuture(cctx)
-		defer cancel()
+		// A retired run leaves its script's context uncancelled through its
+		// finalizers, so they cannot cancel its attached children or
+		// activities before it continues as new; retirement fences it instead.
+		defer func() {
+			if core.RunRetired(ctx) == nil {
+				cancel()
+			}
+		}()
 
 		workflow.Go(cctx, func(ctx workflow.Context) {
 			setter.SetError(runScriptWorkflow(ctx))
@@ -787,16 +886,34 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			case ScriptWorkflowControlCommandNop:
 				// do nothing
 			case ScriptWorkflowControlCommandRestartWithLatest:
-				// A cancelled workflow finishes its cancellation, including
-				// cancelling its attached children, instead of restarting.
-				// Runs that started earlier recorded no marker and restart.
-				if ctx.Err() != nil && workflow.GetVersion(ctx, "ignore-restart-after-cancel", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+				retires := closesWithRetirement(ctx)
+				// A cancelled run of the previous close lifecycle finishes its
+				// cancellation instead of restarting, unless it predates
+				// ignore-restart-after-cancel.
+				if !retires && ctx.Err() != nil && workflow.GetVersion(ctx, "ignore-restart-after-cancel", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
 					workflow.GetLogger(ctx).Info("ignoring workflow control signal after cancellation", "command", rawCommand)
 					rawCommand = ""
 					continue
 				}
 				if args.BoundHistory {
 					return fmt.Errorf("incident workflows cannot restart from the script entrypoint; retain claim ownership and use operator recovery")
+				}
+				if retires {
+					// Retire without yielding before the finalizers and child
+					// cleanup, so the old script and its handlers, even one
+					// disconnected from cancellation, start no work. The
+					// retirement cancels the on_cancel handler's context; the
+					// run does not wait for that handler, only for tracked
+					// native cleanup, such as nico.ssh_bash stopping its
+					// remote process, for a bounded time. Script code never
+					// delays the restart. The script's own context is not
+					// cancelled, so on a restart of a run that was not
+					// cancelled its operations are not cancelled and its
+					// attached children follow the parent-close policy.
+					core.Retire(ctx)
+					if !temporalutil.AwaitCompensations(ctx, restartCompensationTimeout) {
+						workflow.GetLogger(ctx).Warn("restarting before every cancelled operation finished its cleanup", "timeout", restartCompensationTimeout)
+					}
 				}
 				reason := commandArgs.Get("reason")
 				return fmt.Errorf("%s: %w", reason, workflow.NewContinueAsNewError(ctx,

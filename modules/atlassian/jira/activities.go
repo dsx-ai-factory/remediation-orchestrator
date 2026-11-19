@@ -73,10 +73,12 @@ func executeCreateWorkItemCaseJQLSignal(ctx workflow.Context, metadata map[strin
 	return signalstore.NewCreateSignalActivityFunc(ModuleName, workItemCaseJQLSignalKind)(ctx, signalstore.CreatePollerSignalArgs{Metadata: metadata}).Get(ctx)
 }
 
+// executeRemoveWorkItemCaseJQLSignal removes a case_jql waiter. A closing
+// run, such as a cancelled one, removes it with signalstore's local activity,
+// which needs no free slot under the limit on pending activities; any other
+// run, and every recorded history, uses the remote remove_signal activity.
 func executeRemoveWorkItemCaseJQLSignal(ctx workflow.Context, signalName string) (*signalstore.RemoveSignalResult, error) {
-	fn := temporalutil.NewExecuteActivityFunc[signalstore.RemoveSignalArgs, signalstore.RemoveSignalResult](
-		"signalstore", signalstore.ActivityNameRemoveSignal, nil, temporalutil.DefaultFastTimeout)
-	return fn(ctx, signalstore.RemoveSignalArgs{
+	return signalstore.RemoveWaiter(ctx, signalstore.RemoveSignalArgs{
 		SignalName: signalName,
 	}).Get(ctx)
 }

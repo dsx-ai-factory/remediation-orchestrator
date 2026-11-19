@@ -60,6 +60,9 @@ func (GlobalExecutor) SignalWithStart(ctx context.Context, temporalClient signal
 
 // ExecuteChild starts an explicitly global child workflow.
 func (GlobalExecutor) ExecuteChild(ctx workflow.Context, request GlobalChildRequest, workflowType any, args ...any) (workflow.ChildWorkflowFuture, error) {
+	if err := checkChildStart(ctx); err != nil {
+		return nil, err
+	}
 	if request.Options.WorkflowID != "" {
 		return nil, fmt.Errorf("ChildWorkflowOptions.WorkflowID must be empty; use GlobalChildRequest.ID")
 	}

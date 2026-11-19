@@ -102,7 +102,10 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		}
 		env.cleanups = append(env.cleanups, temporalServer.Close)
 	}
-	temporalInstance, namespaceErr := temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
+	clientOptions := append([]temporaltest.TemporalClientOption{
+		temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()),
+	}, env.Config.ClientOptions...)
+	temporalInstance, namespaceErr := temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, clientOptions...)
 	if namespaceErr != nil {
 		return namespaceErr
 	}
@@ -168,6 +171,9 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	if env.Config.ShortRetries {
 		interceptors = append(interceptors, &shortRetries{})
 	}
+	// The command fence comes last, so that a command it refuses reaches no
+	// other interceptor; the replayer of scriptworkflow.Replay adds it too.
+	interceptors = append(interceptors, temporalutil.CommandFenceInterceptor(core.ScriptWorkflowName))
 	env.TemporalWorker = worker.NewTemporalWorker(temporalInstance.GetClient(), core.ScriptWorkflowName, worker.WithEnableSessions(), worker.WithInterceptors(interceptors...))
 
 	// Register integration activities

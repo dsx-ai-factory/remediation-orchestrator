@@ -53,11 +53,23 @@ func (m *Module) executeVersionedBash(
 		return m.bashFn(ctx, legacyArgs).Get(ctx)
 	}
 
+	// A run whose command fence refuses, such as one that retired while this
+	// call waited, starts no command, so it has nothing to clean up either.
+	// Nothing yields between this check and the bash activity's command.
+	if err := temporalutil.CheckCommand(ctx); err != nil {
+		return nil, err
+	}
 	executionHandle, err := newBashExecutionHandle(ctx)
 	if err != nil {
 		return nil, err
 	}
 	args.ExecutionHandle = executionHandle
+	// When a script workflow that retires on a restart has cancelled the
+	// context this runs in, such as its on_cancel handler's, it waits, for a
+	// bounded time, for the cleanup below before it continues as new. Only
+	// that cleanup, of a command this call started, passes its command fence.
+	ctx, release := temporalutil.TrackCompensation(ctx)
+	defer release()
 	result, err := m.bashFn(ctx, args, waitForActivityCancellation).Get(ctx)
 	if err == nil {
 		return result, nil
@@ -67,6 +79,7 @@ func (m *Module) executeVersionedBash(
 	}
 
 	cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
+	cleanupCtx = temporalutil.WithTrustedCleanup(cleanupCtx)
 	cleanupResult, cleanupErr := m.cancelBashFn(cleanupCtx, cancelBashActivityArgs{
 		Host:                    args.Host,
 		ExecutionHandle:         executionHandle,

@@ -871,8 +871,36 @@ func (s *Session) Script() *Script {
 	return s.script
 }
 
+const callGuardKey = "starlark-call-guard"
+
+// WithCallGuard returns a context whose Starlark threads, when they run
+// CallGuardHook, refuse every call for which guard returns an error. Contexts
+// derived from it, including disconnected ones, keep the guard. guard must not
+// yield.
+func WithCallGuard(ctx workflow.Context, guard func() error) workflow.Context {
+	return workflow.WithValue(ctx, callGuardKey, guard)
+}
+
+// CallGuardHook is a FunctionHook that runs the call guard of the thread's
+// workflow context, if it has one. Clones of a thread keep it.
+func CallGuardHook(_ string, thread *starlark.Thread, _ starlark.Tuple, _ []starlark.Tuple, _ string) error {
+	ctx, ok := TemporalWorkflowContextFromThread(thread)
+	if !ok {
+		return nil
+	}
+	if guard, ok := ctx.Value(callGuardKey).(func() error); ok {
+		return guard()
+	}
+	return nil
+}
+
+// ExecuteFn calls fn from a workflow in a new thread that runs the call guard
+// of wctx, if it has one, before each call.
 func ExecuteFn(wctx workflow.Context, rt *Runtime, fn *starlark.Function, argsMap map[string]any) (*ExecuteHandle, error) {
-	return executeFn(workflow.GetLogger(wctx), workflow.GetMetricsHandler(wctx), rt, fn, argsMap, WithTemporalThreadModifier(wctx))
+	return executeFn(workflow.GetLogger(wctx), workflow.GetMetricsHandler(wctx), rt, fn, argsMap, func(t *starlark.Thread) {
+		WithTemporalThreadModifier(wctx)(t)
+		WithFunctionHooks(CallGuardHook)(t)
+	})
 }
 
 // ExecuteFnInActivity calls fn from an activity. fn keeps the globals of the

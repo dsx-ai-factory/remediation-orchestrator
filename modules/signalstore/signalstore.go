@@ -32,6 +32,11 @@ const (
 	ActivityNameMarkSignal        = "mark_signal"
 	ModuleName                    = "signalstore"
 	MetricSignalstoreRemoveErrors = "maestro_signalstore_remove_errors_total"
+
+	// Local activities with which a closing run removes one waiter or all of
+	// its waiters; see temporalutil.ClosingRunCleanup.
+	activityNameRemoveSignalOnClose     = "remove_signal_on_close"
+	activityNameRemoveRunSignalsOnClose = "remove_run_signals_on_close"
 )
 
 type SignalFilterFunc func(ctx workflow.Context, args SignalFilterArgs) (*SignalFilterResult, error)
@@ -43,12 +48,15 @@ type Module struct {
 	disableCleanup     bool
 	temporalUIBasePath string
 	Client             signalstore.Client
+	metrics            *metrics.Module
 
-	createSignalFn  temporalutil.ExecuteActivityFunc[createSignalArgs, CreateSignalResult]
-	querySignalsFn  temporalutil.ExecuteActivityFunc[querySignalsArgs, querySignalsResult]
-	removeSignalFn  temporalutil.ExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult]
-	removeSignalsFn temporalutil.ExecuteActivityFunc[RemoveSignalsArgs, RemoveSignalResult]
-	markSignalFn    temporalutil.ExecuteActivityFunc[MarkSignalArgs, MarkSignalResult]
+	createSignalFn        temporalutil.ExecuteActivityFunc[createSignalArgs, CreateSignalResult]
+	querySignalsFn        temporalutil.ExecuteActivityFunc[querySignalsArgs, querySignalsResult]
+	removeSignalFn        temporalutil.ExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult]
+	removeSignalsFn       temporalutil.ExecuteActivityFunc[RemoveSignalsArgs, RemoveSignalResult]
+	markSignalFn          temporalutil.ExecuteActivityFunc[MarkSignalArgs, MarkSignalResult]
+	removeSignalLocal     temporalutil.ExecuteLocalActivityFunc[RemoveSignalArgs, RemoveSignalResult]
+	removeRunSignalsLocal temporalutil.ExecuteLocalActivityFunc[removeRunSignalsArgs, removeRunSignalsResult]
 }
 
 func New(cfg *ModuleConfig, w worker.Worker, sc signalstore.Client, mm *metrics.Module, temporalUIBasePath string) *Module {
@@ -61,7 +69,8 @@ func New(cfg *ModuleConfig, w worker.Worker, sc signalstore.Client, mm *metrics.
 		registerQuerySignalsActivity(w).
 		registerRemoveSignalActivity(w, mm).
 		registerRemoveSignalsActivity(w).
-		registerMarkSignalActivity(w)
+		registerMarkSignalActivity(w).
+		registerRemoveRunSignalsOnClose(w)
 }
 
 func (m *Module) Doc() string {
@@ -178,31 +187,7 @@ type (
 
 func (m *Module) registerQuerySignalsActivity(w worker.Worker) *Module {
 	m.querySignalsFn = temporalutil.RegisterActivity(w, string(ModuleName), ActivityNameQuerySignals, func(ctx context.Context, args querySignalsArgs) (*querySignalsResult, error) {
-		var opts []signalstore.GetOption
-		for _, name := range args.SignalNames {
-			opts = append(opts, signalstore.WithName(name))
-		}
-		for _, kind := range args.Kinds {
-			opts = append(opts, signalstore.WithKind(kind))
-		}
-		if len(args.WorkflowIDs) > 0 {
-			opts = append(opts, signalstore.WithWorkflowIDFilter(pgxutil.MatchAnyExact(args.WorkflowIDs...)))
-		}
-		for _, runID := range args.RunIDs {
-			opts = append(opts, signalstore.WithRunID(runID))
-		}
-		if !args.NoAttemptLimit {
-			if args.AttemptLimit <= 0 {
-				// default to 5 signaling attempts
-				opts = append(opts, signalstore.WithAttemptLimit(5))
-			} else {
-				opts = append(opts, signalstore.WithAttemptLimit(args.AttemptLimit))
-			}
-		}
-		if args.PageSize > 0 {
-			opts = append(opts, signalstore.Paginated(1, args.PageSize))
-		}
-		signals, err := m.Client.Get(ctx, opts...)
+		signals, err := m.querySignals(ctx, args)
 		if err != nil {
 			return nil, err
 		}
@@ -211,6 +196,34 @@ func (m *Module) registerQuerySignalsActivity(w worker.Worker) *Module {
 		}, nil
 	}, temporalutil.DefaultFastTimeout)
 	return m
+}
+
+func (m *Module) querySignals(ctx context.Context, args querySignalsArgs) ([]signalstore.Signal, error) {
+	var opts []signalstore.GetOption
+	for _, name := range args.SignalNames {
+		opts = append(opts, signalstore.WithName(name))
+	}
+	for _, kind := range args.Kinds {
+		opts = append(opts, signalstore.WithKind(kind))
+	}
+	if len(args.WorkflowIDs) > 0 {
+		opts = append(opts, signalstore.WithWorkflowIDFilter(pgxutil.MatchAnyExact(args.WorkflowIDs...)))
+	}
+	for _, runID := range args.RunIDs {
+		opts = append(opts, signalstore.WithRunID(runID))
+	}
+	if !args.NoAttemptLimit {
+		if args.AttemptLimit <= 0 {
+			// default to 5 signaling attempts
+			opts = append(opts, signalstore.WithAttemptLimit(5))
+		} else {
+			opts = append(opts, signalstore.WithAttemptLimit(args.AttemptLimit))
+		}
+	}
+	if args.PageSize > 0 {
+		opts = append(opts, signalstore.Paginated(1, args.PageSize))
+	}
+	return m.Client.Get(ctx, opts...)
 }
 
 type (
@@ -225,31 +238,107 @@ func (m *Module) registerRemoveSignalActivity(w worker.Worker, mm *metrics.Modul
 	if mm != nil {
 		mm.DefineIntCounter(MetricSignalstoreRemoveErrors, "Number of signals that could not be removed")
 	}
-	m.removeSignalFn = temporalutil.RegisterActivity(w, ModuleName, ActivityNameRemoveSignal, func(ctx context.Context, args RemoveSignalArgs) (*RemoveSignalResult, error) {
-		err := m.Client.Remove(ctx, args.SignalName)
-		// If we fail to remove the signal, then update a metric
-		// tracking the failure and log the failure.
-		// we don't expect consumers to handle the error since that
-		// could result in unexpected behavior, like unhandlable errors
-		// being raised to operators.
-		if err != nil {
-			if mm != nil {
-				mm.IncrementIntCounter(ctx, metrics.IncrementIntCounterArgs{
-					CounterName:    MetricSignalstoreRemoveErrors,
-					IncrementValue: 1,
-					AttributeValues: map[string]string{
-						"error": "true",
-					},
-				})
-			}
-			if logger := activity.GetLogger(ctx); logger != nil {
-				logger.Warn("failed to remove signal", "signal", args.SignalName, "error", err)
-			}
-			return nil, err
-		}
-		return &RemoveSignalResult{}, nil
-	}, temporalutil.DefaultFastTimeout)
+	m.metrics = mm
+	m.removeSignalFn = temporalutil.RegisterActivity(w, ModuleName, ActivityNameRemoveSignal, m.removeSignalActivity, temporalutil.DefaultFastTimeout)
 	return m
+}
+
+func (m *Module) removeSignalActivity(ctx context.Context, args RemoveSignalArgs) (*RemoveSignalResult, error) {
+	if err := m.removeSignal(ctx, args.SignalName); err != nil {
+		return nil, err
+	}
+	return &RemoveSignalResult{}, nil
+}
+
+// removeWaiter removes one waiter. A closing run uses a local activity, which
+// needs no free slot under the pending-activity limit.
+func (m *Module) removeWaiter(ctx workflow.Context, args RemoveSignalArgs, options ...temporalutil.ActivityOption) temporalutil.Future[RemoveSignalResult] {
+	if temporalutil.ClosingRunCleanup(ctx) {
+		return m.removeSignalLocal(ctx, args)
+	}
+	return m.removeSignalFn(ctx, args, options...)
+}
+
+var (
+	removeSignalRemote = temporalutil.NewExecuteActivityFunc[RemoveSignalArgs, RemoveSignalResult](
+		ModuleName, ActivityNameRemoveSignal, nil, temporalutil.DefaultFastTimeout)
+	removeSignalOnClose = temporalutil.NewExecuteLocalActivityFunc[RemoveSignalArgs, RemoveSignalResult](
+		ModuleName, activityNameRemoveSignalOnClose)
+)
+
+// RemoveWaiter is removeWaiter for workflow code that holds no Module, such as
+// another module's poller.
+func RemoveWaiter(ctx workflow.Context, args RemoveSignalArgs) temporalutil.Future[RemoveSignalResult] {
+	if temporalutil.ClosingRunCleanup(ctx) {
+		return removeSignalOnClose(ctx, args)
+	}
+	return removeSignalRemote(ctx, args)
+}
+
+func (m *Module) removeSignal(ctx context.Context, signalName string) error {
+	err := m.Client.Remove(ctx, signalName)
+	// If we fail to remove the signal, then update a metric
+	// tracking the failure and log the failure.
+	// we don't expect consumers to handle the error since that
+	// could result in unexpected behavior, like unhandlable errors
+	// being raised to operators.
+	if err != nil {
+		if m.metrics != nil {
+			m.metrics.IncrementIntCounter(ctx, metrics.IncrementIntCounterArgs{
+				CounterName:    MetricSignalstoreRemoveErrors,
+				IncrementValue: 1,
+				AttributeValues: map[string]string{
+					"error": "true",
+				},
+			})
+		}
+		if logger := activity.GetLogger(ctx); logger != nil {
+			logger.Warn("failed to remove signal", "signal", signalName, "error", err)
+		}
+		return err
+	}
+	return nil
+}
+
+type (
+	// removeRunSignalsArgs names a run whose waiters to remove.
+	removeRunSignalsArgs struct {
+		WorkflowID string
+		RunID      string
+	}
+	// removeRunSignalsResult is only a count, so the local activity's marker
+	// stays small.
+	removeRunSignalsResult struct {
+		Removed int
+	}
+)
+
+func (m *Module) registerRemoveRunSignalsOnClose(w worker.Worker) *Module {
+	m.removeSignalLocal = temporalutil.RegisterLocalActivity(w, ModuleName, activityNameRemoveSignalOnClose, m.removeSignalActivity)
+	m.removeRunSignalsLocal = temporalutil.RegisterLocalActivity(w, ModuleName, activityNameRemoveRunSignalsOnClose, m.removeRunSignals)
+	return m
+}
+
+// removeRunSignals removes every waiter of the run that CleanupWorkflow's
+// query_signals would find. Its result and error name no waiter.
+func (m *Module) removeRunSignals(ctx context.Context, args removeRunSignalsArgs) (*removeRunSignalsResult, error) {
+	signals, err := m.querySignals(ctx, querySignalsArgs{
+		WorkflowIDs: []string{args.WorkflowID},
+		RunIDs:      []string{args.RunID},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to query the run's waiters: %w", err)
+	}
+	failed := 0
+	for _, signal := range signals {
+		if err := m.removeSignal(ctx, signal.ID.String()); err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return nil, fmt.Errorf("failed to remove %d of %d waiters; the worker log names them", failed, len(signals))
+	}
+	return &removeRunSignalsResult{Removed: len(signals)}, nil
 }
 
 type RemoveSignalsArgs struct {
@@ -388,7 +477,7 @@ func (m *Module) RegisterPollerWorkflow(w worker.Worker, module, kind string, fi
 				CreatePollerSignalArgs: args,
 			}, options...)
 		},
-		RemoveSignalFn:  RemovePollerSignalFunc(m.removeSignalFn),
+		RemoveSignalFn:  RemovePollerSignalFunc(m.removeWaiter),
 		WorkflowName:    workflowName,
 		ScheduleID:      scheduleID,
 		PollingInterval: pollingInterval,
@@ -439,6 +528,15 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 	v := workflow.GetVersion(ctx, "signalstore_cleanup", workflow.DefaultVersion, 1)
 	if v == 1 {
 		info := workflow.GetInfo(ctx)
+		// A closing run removes its waiters in one local activity, which
+		// records only a count.
+		if temporalutil.ClosingRunCleanup(ctx) {
+			_, err := m.removeRunSignalsLocal(ctx, removeRunSignalsArgs{
+				WorkflowID: info.WorkflowExecution.ID,
+				RunID:      info.WorkflowExecution.RunID,
+			}).Get(ctx)
+			return err
+		}
 		result, err := m.querySignalsFn(ctx, querySignalsArgs{
 			WorkflowIDs: []string{info.WorkflowExecution.ID},
 			RunIDs:      []string{info.WorkflowExecution.RunID},
