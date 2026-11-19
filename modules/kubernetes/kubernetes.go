@@ -452,9 +452,10 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to mark complete."},
 				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. Mutations without it fail.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, cluster, crName string, gvr *GVR) error {
+			func(t *starlark.Thread, cluster, crName string, gvr *GVR, expectedUID string) error {
 				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
 				if !ok {
 					return fmt.Errorf("cannot call mark_cr_complete from outside temporal workflow")
@@ -464,6 +465,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 
 				if _, err := m.markCRCompleteFn(ctx, markCRCompleteArgs{
+					ExpectedUID: expectedUID,
 					ClusterName: cluster,
 					CRName:      crName,
 					GVR:         gvr,
@@ -482,9 +484,10 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
 				{Name: "field", Doc: "The status field name to update (e.g. 'phase', 'trackingId')."},
 				{Name: "value", Doc: "The string value to set."},
+				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. Mutations without it fail.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, cluster, crName string, gvr *GVR, field, value string) error {
+			func(t *starlark.Thread, cluster, crName string, gvr *GVR, field, value string, expectedUID string) error {
 				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
 				if !ok {
 					return fmt.Errorf("cannot call update_cr_status from outside temporal workflow")
@@ -494,6 +497,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 
 				if _, err := m.updateCRStatusFn(ctx, updateCRStatusArgs{
+					ExpectedUID: expectedUID,
 					ClusterName: cluster,
 					CRName:      crName,
 					GVR:         gvr,
@@ -541,13 +545,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "status", Doc: "The condition status: 'True', 'False', or 'Unknown'."},
 				{Name: "reason", Doc: "Machine-readable reason (e.g. 'ActionFinished')."},
 				{Name: "message", Doc: "Human-readable message describing the condition."},
+				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. Mutations without it fail.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message string) error {
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message string, expectedUID string) error {
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
 					return validationErr
 				}
 				if _, err := m.setCRStatusConditionFn(ctx, setCRStatusConditionArgs{
+					ExpectedUID: expectedUID,
 					ClusterName: cluster,
 					CRName:      crName,
 					GVR:         gvr,
@@ -630,13 +636,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "remove_finalizers", Doc: "List of finalizers to remove.", Optional: true, Default: []string{}},
 				{Name: "labels", Doc: "Labels to add or update.", Optional: true, Default: map[string]string{}},
 				{Name: "annotations", Doc: "Annotations to add or update.", Optional: true, Default: map[string]string{}},
+				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. Mutations without it fail.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(ctx workflow.Context, cluster, crName string, gvr *GVR, addFinalizers, removeFinalizers []string, labels, annotations map[string]string) error {
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, addFinalizers, removeFinalizers []string, labels, annotations map[string]string, expectedUID string) error {
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
 					return validationErr
 				}
 				if _, err := m.updateCRMetadataFn(ctx, updateCRMetadataArgs{
+					ExpectedUID:      expectedUID,
 					ClusterName:      cluster,
 					CRName:           crName,
 					GVR:              gvr,
@@ -743,7 +751,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			"Trigger a workflow when an NVSentinel ExternalRemediationRequest is ready for external remediation. Cannot be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "A name for this on_external_remediation entrypoint. This will be used in the workflow ID."},
-				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "workflow", Doc: "The workflow object. Its callback must accept cr_uid and pass that original UID as expected_uid to CR mutation APIs."},
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "gvr", Doc: "The GroupVersionResource of the ExternalRemediationRequest CR (created via kubernetes.gvr() or kubernetes.external_remediation_gvr)."},
 				{Name: "args", Doc: "Additional arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
@@ -775,7 +783,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			"Trigger a workflow for ExternalRemediationRequests from every cluster configured for the Kubernetes module. Cannot be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "A name for this entrypoint. This will be used in the workflow ID."},
-				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "workflow", Doc: "The workflow object. Its callback must accept cr_uid and pass that original UID as expected_uid to CR mutation APIs."},
 				{Name: "gvr", Doc: "The GroupVersionResource of the ExternalRemediationRequest CR (created via kubernetes.gvr() or kubernetes.external_remediation_gvr)."},
 				{Name: "args", Doc: "Additional arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
 			},
