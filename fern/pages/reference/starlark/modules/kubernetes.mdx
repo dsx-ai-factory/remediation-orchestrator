@@ -58,12 +58,17 @@ This module provides functionality for interacting with Kubernetes clusters.
 - [exec_in_pod](#exec_in_pod)
 - [get_cr](#get_cr)
 - [get_node](#get_node)
+- [get_pod](#get_pod)
+- [get_pod_logs](#get_pod_logs)
 - [gvr](#gvr)
 - [list_crs](#list_crs)
+- [list_daemonsets](#list_daemonsets)
+- [list_events](#list_events)
 - [list_idle_blocker_pods](#list_idle_blocker_pods)
 - [list_node_details](#list_node_details)
 - [list_node_pods](#list_node_pods)
 - [list_nodes](#list_nodes)
+- [list_pod_resources](#list_pod_resources)
 - [list_pods](#list_pods)
 - [mark_cr_complete](#mark_cr_complete)
 - [on_cordon](#on_cordon)
@@ -336,6 +341,42 @@ Get a single node by name, including its provider ID, boot ID, and NodeCondition
 
 </StarlarkMember>
 
+## get_pod
+
+<StarlarkMember signature="kubernetes.get_pod(pod)">
+Read the complete Pod resource, including every container's spec and status, as a dict. Example: kubernetes.get\_pod(kubernetes.tenant\_pod\_handle("default", "worker-pod")). Requires get on pods. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Responses exceeding 256 KiB fail without truncating fields.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="pod" type="kubernetes.PodHandle">PodHandle selecting a pod in a configured cluster.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="pod" type="dict[string:any]">Complete Kubernetes Pod dict, including metadata, spec and status.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## get_pod_logs
+
+<StarlarkMember signature="kubernetes.get_pod_logs(pod, container, previous?, since_time?, tail_lines?, max_bytes?, timestamps?)">
+Prepare a lazy File for current or previous container logs. Example: f = kubernetes.get\_pod\_logs(kubernetes.tenant\_pod\_handle("default", "worker-pod"), "worker"); key = objectstore.upload\_file(f, "diagnostics/run-unique-id/"). Only reference metadata enters history; bytes stream when a File consumer opens it. Requires get on pods and pods/log. No content redaction. The observed Pod/container identity is checked at open time; retained logs can still grow or rotate. Upload promptly for a durable snapshot and use a distinct workflow/collection destination prefix for each snapshot.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="pod" type="kubernetes.PodHandle">PodHandle selecting the pod.</StarlarkParam>
+<StarlarkParam name="container" type="string">Explicit regular, init or ephemeral container name.</StarlarkParam>
+<StarlarkParam name="previous" type="bool" optional>Select the previous terminated container instance; default false.</StarlarkParam>
+<StarlarkParam name="since_time" type="string" optional>RFC3339 lower time bound; empty selects all retained history within the other filters.</StarlarkParam>
+<StarlarkParam name="tail_lines" type="int" optional>Positive line limit; zero leaves the line count unbounded.</StarlarkParam>
+<StarlarkParam name="max_bytes" type="int" optional>Artifact size limit, 1 through 67108864; default 4194304 (4 MiB). Exceeding it fails the consumer read instead of silently truncating; narrow the time/line window.</StarlarkParam>
+<StarlarkParam name="timestamps" type="bool" optional>Include Kubernetes log timestamps; default true.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="file" type="scriptrt.File">File with unknown size until consumed. Pass to objectstore.upload\_file or a File-based attachment API; no log text is returned to Starlark. Native retention and explicit time/line filters can omit history.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## gvr
 
 <StarlarkMember signature="kubernetes.gvr(group, version, resource)">
@@ -365,6 +406,44 @@ List all custom resources of a given type in a cluster. Can only be called from 
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="crs" type="kubernetes.CRList">List of CRDetail objects with name, node, status fields, and completion time.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list_daemonsets
+
+<StarlarkMember signature="kubernetes.list_daemonsets(namespace, label_selector?, limit?, continue_token?)">
+Read a bounded page of complete apps/v1 DaemonSet resources, including pod templates, using the tenant's single configured cluster. Example: kubernetes.list\_daemonsets("default"). Requires list on daemonsets in the namespace. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Follow continue\_token explicitly with unchanged filters.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string">Required namespace containing the DaemonSets.</StarlarkParam>
+<StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
+<StarlarkParam name="limit" type="int" optional>Page size 1 through 200, default 50. Responses over 256 KiB fail; reduce the page size.</StarlarkParam>
+<StarlarkParam name="continue_token" type="string" optional>Opaque token from the preceding page. Expired tokens fail; restart the list.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="page" type="dict[string:any]">Dict containing daemonsets (full DaemonSet dicts), continue\_token and resource\_version.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list_events
+
+<StarlarkMember signature="kubernetes.list_events(namespace?, object_name?, object_kind?, object_uid?, limit?, continue_token?)">
+Read a bounded page of core/v1 Kubernetes Events on the tenant's single configured cluster. Example: kubernetes.list\_events(object\_kind="Node", object\_name="worker-1"). Requires list on events in the selected scope. Optional object filters are combined. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Expired events cannot be recovered. Follow continue\_token explicitly with unchanged filters.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string" optional>Namespace; empty lists events across namespaces.</StarlarkParam>
+<StarlarkParam name="object_name" type="string" optional>Filter by involvedObject.name.</StarlarkParam>
+<StarlarkParam name="object_kind" type="string" optional>Filter by involvedObject.kind, such as Node or Pod.</StarlarkParam>
+<StarlarkParam name="object_uid" type="string" optional>Filter by involvedObject.uid to distinguish resource instances.</StarlarkParam>
+<StarlarkParam name="limit" type="int" optional>Page size 1 through 200, default 50. Responses over 256 KiB fail; reduce the page size.</StarlarkParam>
+<StarlarkParam name="continue_token" type="string" optional>Opaque token from the preceding page. Expired tokens fail; restart the list.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="page" type="dict[string:any]">Dict containing events (full Event dicts), continue\_token and resource\_version.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -432,6 +511,25 @@ List all nodes in a cluster, including provider IDs, boot IDs, and NodeCondition
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="nodes" type="kubernetes.NodeList">List of NodeInfo objects with name, cluster, provider ID, boot ID, taints, unschedulable status, and conditions.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list_pod_resources
+
+<StarlarkMember signature="kubernetes.list_pod_resources(namespace?, node?, label_selector?, limit?, continue_token?)">
+Read a bounded page of complete Pod resources for diagnostics using the tenant's single configured cluster. Unlike list\_pods summaries, these dicts retain full specs and status. Example: kubernetes.list\_pod\_resources(node="worker-1"). Requires list on pods in the selected scope. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Follow continue\_token explicitly with unchanged filters.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string" optional>Namespace; empty lists pods across namespaces.</StarlarkParam>
+<StarlarkParam name="node" type="string" optional>Only pods scheduled on this node; empty includes all nodes.</StarlarkParam>
+<StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
+<StarlarkParam name="limit" type="int" optional>Page size 1 through 200, default 50. Responses over 256 KiB fail; reduce the page size.</StarlarkParam>
+<StarlarkParam name="continue_token" type="string" optional>Opaque token from the preceding page. Expired tokens fail; restart the list.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="page" type="dict[string:any]">Dict containing pods (full Pod dicts), continue\_token and resource\_version.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
