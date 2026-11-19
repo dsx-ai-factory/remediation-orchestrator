@@ -1053,16 +1053,15 @@ func (a *Activities) syncNodesToDB(ctx context.Context, args syncNodesToDBArgs) 
 		}
 	}
 
-	pendingCRs, err := a.getPendingCRs(ctx, args.ClusterName)
+	pendingCRs, pollErrors, err := a.getPendingCRs(ctx, args.ClusterName)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get pending CRs: %w", err)
 	}
 
 	pendingExtRRs, err := a.getPendingExtRRs(ctx, args.ClusterName)
-	var pollErrors []string
 	if err != nil {
 		// ExtRR polling failures must not discard other successfully collected work.
-		pollErrors = []string{fmt.Sprintf("couldn't get pending ExtRRs for cluster %s: %v", args.ClusterName, err)}
+		pollErrors = append(pollErrors, fmt.Sprintf("couldn't get pending ExtRRs for cluster %s: %v", args.ClusterName, err))
 	}
 
 	return &syncNodesToDBResult{
@@ -1323,25 +1322,26 @@ func (a *Activities) nodeFromK8sNode(clusterName string, node coreV1.Node) *Node
 }
 
 // getPendingCRs gets all pending CRs that don't have completionTime set.
-// It fetches GVRs from registered on_cr_created entrypoints to support any CR type.
-func (a *Activities) getPendingCRs(ctx context.Context, clusterName string) ([]*CR, error) {
+// It reports invalid node fields separately so one CR cannot block discovery for the cluster.
+func (a *Activities) getPendingCRs(ctx context.Context, clusterName string) ([]*CR, []string, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String()
 	ctx = tenantcontext.WithTenantUUIDInContext(ctx, tenantUUID)
 
 	dynamicClient, err := a.DynamicClientForContext(clusterName)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
+		return nil, nil, fmt.Errorf("couldn't get dynamic client: %w", err)
 	}
 
 	// Get all registered on_cr_created entrypoints to discover which CR types to watch
 	entrypoints, err := a.store.GetLatestEntrypoints(ctx, scriptrt.EntrypointTypeOnCRCreated)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get on_cr_created entrypoints: %w", err)
+		return nil, nil, fmt.Errorf("couldn't get on_cr_created entrypoints: %w", err)
 	}
 
 	gvrMap := getWatchedCRTypes(entrypoints, clusterName)
 
 	crs := make([]*CR, 0)
+	var pollErrors []string
 
 	for _, gvrPtr := range gvrMap {
 		gvr := gvrPtr.GroupVersionResource
@@ -1364,7 +1364,12 @@ func (a *Activities) getPendingCRs(ctx context.Context, clusterName string) ([]*
 
 			nodeNames, err := crNodeNames(&item, gvrPtr)
 			if err != nil {
-				return nil, fmt.Errorf("couldn't read nodes for CR %s: %w", item.GetName(), err)
+				name := item.GetName()
+				if namespace := item.GetNamespace(); namespace != "" {
+					name = namespace + "/" + name
+				}
+				pollErrors = append(pollErrors, fmt.Sprintf("couldn't read nodes for %s %q: %v", gvr, name, err))
+				continue
 			}
 			if len(nodeNames) == 0 {
 				continue
@@ -1385,7 +1390,7 @@ func (a *Activities) getPendingCRs(ctx context.Context, clusterName string) ([]*
 		}
 	}
 
-	return crs, nil
+	return crs, pollErrors, nil
 }
 
 func (a *Activities) upsertNodes(ctx context.Context, nodes []*Node, clusterName string) error {

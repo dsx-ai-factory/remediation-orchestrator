@@ -27,6 +27,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
@@ -87,6 +88,7 @@ func loadCRCallbackScript(t *testing.T, contents string) (*scriptrt.Runtime, *sc
 func TestNativeCRDiscoveryDispatchesStarlarkCallbacks(t *testing.T) {
 	for _, tc := range []struct {
 		name, group, version, resource, spec, script, want string
+		malformedSpec, invalidField                        string
 	}{
 		{
 			name: "validation uses all node_names", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests",
@@ -95,42 +97,65 @@ func TestNativeCRDiscoveryDispatchesStarlarkCallbacks(t *testing.T) {
 		{
 			name: "validation uses singleton node_names", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests",
 			spec: `{"nodes":[{"name":"worker-1"}]}`, script: validationCRCallbackScript, want: "worker-1",
+			malformedSpec: `{"nodes":[{"name":"worker-3"},{"name":""}]}`, invalidField: "spec.nodes[1].name",
 		},
 		{
 			name: "maintenance uses node_name without declaring node_names", group: "nvsentinel.dgxc.nvidia.com", version: "v1", resource: "maintenancerequests",
 			spec: `{"healthEvent":{"nodeName":"worker-1"},"nodeName":"wrong"}`, script: maintenanceCRCallbackScript, want: "worker-1",
+			malformedSpec: `{"healthEvent":{"nodeName":42}}`, invalidField: "spec.healthEvent.nodeName",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt, _, entry := loadCRCallbackScript(t, tc.script)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes" {
+					fmt.Fprint(w, `{"apiVersion":"v1","kind":"NodeList","items":[]}`)
+					return
+				}
 				if r.Method != http.MethodGet || r.URL.Path != "/apis/"+tc.group+"/"+tc.version+"/"+tc.resource {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
 					return
 				}
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"apiVersion":%q,"kind":"List","items":[{"metadata":{"name":"request","uid":"request-uid"},"spec":%s}]}`, tc.group+"/"+tc.version, tc.spec)
+				fmt.Fprintf(w, `{"apiVersion":%q,"kind":"List","items":[`, tc.group+"/"+tc.version)
+				if tc.malformedSpec != "" {
+					fmt.Fprintf(w, `{"metadata":{"name":"malformed","uid":"malformed-uid"},"spec":%s},`, tc.malformedSpec)
+				}
+				fmt.Fprintf(w, `{"metadata":{"name":"request","uid":"request-uid"},"spec":%s}]}`, tc.spec)
 			}))
 			defer server.Close()
 			a := NewActivities(writeTestKubeconfig(t, server.URL))
+			a.p = dbtest.NewMaestroTestDB(t)
 			a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entry}}
 			var requests []core.WorkflowExecutionRequest
 			a.executeWorkflow = func(_ context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
 				requests = append(requests, req)
 				return nil, nil
 			}
-			discoverAndDispatch := func(ctx context.Context) (*triggerOnCRCreatedResult, error) {
-				pending, err := a.getPendingCRs(ctx, "test")
-				if err != nil {
-					return nil, err
-				}
-				return a.triggerOnCRCreatedWorkflows(ctx, triggerOnCRCreatedArgs{ClusterName: "test", PendingCRs: pending})
-			}
 			var suite testsuite.WorkflowTestSuite
 			activityEnv := suite.NewTestActivityEnvironment()
-			activityEnv.RegisterActivity(discoverAndDispatch)
-			value, err := activityEnv.ExecuteActivity(discoverAndDispatch)
+			activityEnv.RegisterActivity(a.syncNodesToDB)
+			activityEnv.RegisterActivity(a.triggerOnCRCreatedWorkflows)
+			syncValue, err := activityEnv.ExecuteActivity(a.syncNodesToDB, syncNodesToDBArgs{ClusterName: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var synced syncNodesToDBResult
+			if decodeErr := syncValue.Get(&synced); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			if tc.invalidField != "" {
+				if len(synced.Errors) != 1 || !strings.Contains(synced.Errors[0], tc.invalidField) || !strings.Contains(synced.Errors[0], "malformed") {
+					t.Fatalf("sync errors = %v, want %s for malformed", synced.Errors, tc.invalidField)
+				}
+			} else if len(synced.Errors) != 0 {
+				t.Fatalf("sync errors = %v, want none", synced.Errors)
+			}
+			value, err := activityEnv.ExecuteActivity(a.triggerOnCRCreatedWorkflows, triggerOnCRCreatedArgs{
+				ClusterName: "test",
+				PendingCRs:  synced.PendingCRs,
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

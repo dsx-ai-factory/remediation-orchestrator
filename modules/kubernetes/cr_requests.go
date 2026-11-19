@@ -35,8 +35,11 @@ func crNodeNames(item *unstructured.Unstructured, gvr *GVR) ([]string, error) {
 		}
 		return names, nil
 	}
-	name, _, err := unstructured.NestedString(item.Object, path...)
-	if err != nil || name == "" {
+	name, found, err := unstructured.NestedString(item.Object, path...)
+	if err != nil {
+		return nil, err
+	}
+	if !found || name == "" {
 		return nil, nil
 	}
 	return []string{name}, nil

@@ -24,15 +24,17 @@ func TestGetPendingNativeRequests(t *testing.T) {
 	tests := []struct {
 		name, group, version, resource, spec string
 		want                                 []string
-		wantErr                              bool
+		wantInvalidField                     string
 	}{
 		{name: "maintenance", group: "nvsentinel.dgxc.nvidia.com", version: "v1", resource: "maintenancerequests", spec: `{"healthEvent":{"nodeName":"worker-1"},"nodeName":"wrong"}`, want: []string{"worker-1"}},
 		{name: "validation single", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"}]}`, want: []string{"worker-1"}},
 		{name: "validation multiple", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"},{"name":"worker-2"}]}`, want: []string{"worker-1", "worker-2"}},
-		{name: "validation malformed", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"},{}]}`, wantErr: true},
+		{name: "validation malformed", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"},{}]}`, wantInvalidField: "spec.nodes[1].name"},
 		{name: "validation empty", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[]}`},
 		{name: "drain", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "drainrequests", spec: `{"nodeName":"worker-1"}`, want: []string{"worker-1"}},
 		{name: "existing custom resource", group: "example.com", version: "v1", resource: "requests", spec: `{"nodeName":"worker-1"}`, want: []string{"worker-1"}},
+		{name: "malformed scalar", group: "example.com", version: "v1", resource: "requests", spec: `{"nodeName":42}`, wantInvalidField: "spec.nodeName"},
+		{name: "missing scalar", group: "example.com", version: "v1", resource: "requests", spec: `{}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,12 +49,16 @@ func TestGetPendingNativeRequests(t *testing.T) {
 			_, _, entrypoint := crCallbackScript(t, tc.group, tc.version, tc.resource, false)
 			a := NewActivities(writeTestKubeconfig(t, server.URL))
 			a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entrypoint}}
-			got, err := a.getPendingCRs(t.Context(), "test")
-			if (err != nil) != tc.wantErr {
+			got, pollErrors, err := a.getPendingCRs(t.Context(), "test")
+			if err != nil {
 				t.Fatalf("getPendingCRs error = %v", err)
 			}
-			if tc.wantErr {
-				return
+			if tc.wantInvalidField != "" {
+				if len(pollErrors) != 1 || !strings.Contains(pollErrors[0], tc.wantInvalidField) || !strings.Contains(pollErrors[0], "team-a/pending") {
+					t.Fatalf("poll errors = %v, want %s for team-a/pending", pollErrors, tc.wantInvalidField)
+				}
+			} else if len(pollErrors) != 0 {
+				t.Fatalf("poll errors = %v, want none", pollErrors)
 			}
 			if len(tc.want) == 0 {
 				if len(got) != 0 {
