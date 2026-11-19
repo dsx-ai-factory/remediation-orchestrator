@@ -395,6 +395,7 @@ go_test(
         "//sdk/store/mockstore",
         "//sdk/store/pgxstore",
         "//sdk/temporalcodec",
+        "//sdk/temporaltest",
         "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",

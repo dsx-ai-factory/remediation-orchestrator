@@ -299,6 +299,10 @@ func (m *Maestro) ExecuteWorkflow(
 	return wfRun, nil
 }
 
+// errNoTaskQueue rejects a start that can run on no queue, before Temporal
+// does with a less specific error.
+var errNoTaskQueue = errors.New("no task queue: the start names none and its context carries none")
+
 // startTaskQueue picks the queue a client-side start runs on. A module built
 // by a tenant runtime holds a capturing worker with no queue, so a start that
 // names none takes the queue its caller runs on: the activity's own, or the
@@ -315,7 +319,7 @@ func startTaskQueue(ctx context.Context, requested string) (string, error) {
 	if rtc, ok := temporalutil.TemporalRuntimeContextFromContext(ctx); ok && rtc.TaskQueue != "" {
 		return rtc.TaskQueue, nil
 	}
-	return "", ErrNoTaskQueue
+	return "", errNoTaskQueue
 }
 
 func workflowIDPolicy(workflowID string) workflowexec.IDPolicy {

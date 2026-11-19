@@ -22,6 +22,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
@@ -92,39 +93,6 @@ func TestDispatchRunAnalysis_emptyWorkflowID(t *testing.T) {
 	}
 }
 
-// activityClientInterceptor hands activities a fixed Temporal client, so a test
-// can see the starts an activity makes through activity.GetClient.
-type activityClientInterceptor struct {
-	interceptor.WorkerInterceptorBase
-	client client.Client
-}
-
-func (i *activityClientInterceptor) InterceptActivity(_ context.Context, next interceptor.ActivityInboundInterceptor) interceptor.ActivityInboundInterceptor {
-	return &activityClientInbound{ActivityInboundInterceptorBase: interceptor.ActivityInboundInterceptorBase{Next: next}, client: i.client}
-}
-
-type activityClientInbound struct {
-	interceptor.ActivityInboundInterceptorBase
-	client client.Client
-}
-
-func (a *activityClientInbound) Init(outbound interceptor.ActivityOutboundInterceptor) error {
-	return a.Next.Init(newActivityClientOutbound(activity.GetClient, a.client, outbound))
-}
-
-// activityClientOutbound is generic because GetClient must return the SDK's
-// internal client type, which only activity.GetClient's signature can name.
-type activityClientOutbound[C any] struct {
-	interceptor.ActivityOutboundInterceptorBase
-	client C
-}
-
-func newActivityClientOutbound[C any](_ func(context.Context) C, c client.Client, next interceptor.ActivityOutboundInterceptor) *activityClientOutbound[C] {
-	return &activityClientOutbound[C]{ActivityOutboundInterceptorBase: interceptor.ActivityOutboundInterceptorBase{Next: next}, client: any(c).(C)}
-}
-
-func (a *activityClientOutbound[C]) GetClient(context.Context) C { return a.client }
-
 // A tenant runtime builds the module against a worker with no queue, so the
 // dispatch must start on the activity's own queue, never the module worker's.
 func TestDispatchRunAnalysis_startsOnTheActivityQueue(t *testing.T) {
@@ -144,7 +112,7 @@ func TestDispatchRunAnalysis_startsOnTheActivityQueue(t *testing.T) {
 
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestActivityEnvironment()
-	env.SetWorkerOptions(sdkworker.Options{Interceptors: []interceptor.WorkerInterceptor{&activityClientInterceptor{client: mc}}})
+	env.SetWorkerOptions(sdkworker.Options{Interceptors: []interceptor.WorkerInterceptor{temporaltest.ActivityClient(mc)}})
 	env.RegisterActivityWithOptions(sta.dispatchRunAnalysis, activity.RegisterOptions{Name: "dispatch_run_analysis"})
 
 	if _, err := env.ExecuteActivity("dispatch_run_analysis", dispatchRunAnalysisArgs{OrchestrationWorkflowID: "orch"}); err != nil {

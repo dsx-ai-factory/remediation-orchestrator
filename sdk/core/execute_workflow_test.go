@@ -19,13 +19,16 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	sdkworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -41,8 +44,19 @@ type fakeTemporalClient struct {
 	describeErr      error
 	executeCalls     int
 	startOptions     client.StartWorkflowOptions
+	executeRun       client.WorkflowRun
 	executeErr       error
 }
+
+// startedRun is the WorkflowRun a fake start returns when the caller reads its
+// IDs.
+type startedRun struct {
+	client.WorkflowRun
+	id, runID string
+}
+
+func (r startedRun) GetID() string    { return r.id }
+func (r startedRun) GetRunID() string { return r.runID }
 
 func (c *fakeTemporalClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	return c.describeResponse, c.describeErr
@@ -56,7 +70,7 @@ func (c *fakeTemporalClient) CountWorkflow(_ context.Context, request *workflows
 func (c *fakeTemporalClient) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ interface{}, _ ...interface{}) (client.WorkflowRun, error) {
 	c.executeCalls++
 	c.startOptions = opts
-	return nil, c.executeErr
+	return c.executeRun, c.executeErr
 }
 
 type tenantRecordingStore struct {
@@ -269,14 +283,14 @@ func TestExecuteWorkflowStartsOnTheContextQueue(t *testing.T) {
 		},
 		{
 			name:    "no queue anywhere fails before the start",
-			wantErr: ErrNoTaskQueue,
+			wantErr: errNoTaskQueue,
 		},
 		{
 			// validation counts a start against the circuit breaker, so the
 			// queue check has to fail first
 			name:       "no queue fails before the script is loaded",
 			scriptName: "missing.star",
-			wantErr:    ErrNoTaskQueue,
+			wantErr:    errNoTaskQueue,
 		},
 	}
 	for _, tc := range tests {
@@ -320,8 +334,8 @@ func TestStartTaskQueue(t *testing.T) {
 	}{
 		{name: "requested queue wins", ctx: withQueue("request-queue"), requested: "named-queue", want: "named-queue"},
 		{name: "request queue fills an empty request", ctx: withQueue("request-queue"), want: "request-queue"},
-		{name: "request context without a queue is no queue", ctx: withQueue(""), wantErr: ErrNoTaskQueue},
-		{name: "bare context is no queue", ctx: context.Background(), wantErr: ErrNoTaskQueue},
+		{name: "request context without a queue is no queue", ctx: withQueue(""), wantErr: errNoTaskQueue},
+		{name: "bare context is no queue", ctx: context.Background(), wantErr: errNoTaskQueue},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -355,6 +369,69 @@ func TestStartTaskQueueInActivityTakesTheActivityQueue(t *testing.T) {
 	}
 	if got != "default-test-taskqueue" {
 		t.Fatalf("startTaskQueue() in an activity = %q, want the activity queue %q", got, "default-test-taskqueue")
+	}
+}
+
+// nautobot's callback launcher and the private modules start from an activity
+// with no queue, so the start takes the activity's queue.
+func TestExecuteWorkflowFromAnActivityStartsOnTheActivityQueue(t *testing.T) {
+	temporalClient := &fakeTemporalClient{describeErr: serviceerror.NewNotFound("workflow not found")}
+	maestro := newScriptMaestro(t, temporalutil.WithTemporalRuntimeContext(t.Context(), temporalutil.TemporalRuntimeContext{Client: temporalClient}))
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivityWithOptions(func(ctx context.Context) error {
+		_, err := maestro.ExecuteWorkflow(ctx, WorkflowExecutionRequest{ScriptName: "script.star", WorkflowName: "workflow"})
+		return err
+	}, activity.RegisterOptions{Name: "start_from_activity"})
+
+	if _, err := env.ExecuteActivity("start_from_activity"); err != nil {
+		t.Fatalf("ExecuteActivity() error = %v", err)
+	}
+	if temporalClient.executeCalls != 1 {
+		t.Fatalf("ExecuteWorkflow calls = %d, want 1", temporalClient.executeCalls)
+	}
+	if got := temporalClient.startOptions.TaskQueue; got != "default-test-taskqueue" {
+		t.Fatalf("start TaskQueue = %q, want the activity queue %q", got, "default-test-taskqueue")
+	}
+}
+
+// A workflow built by a tenant runtime calls execute_workflow with no queue, so
+// the activity starts on its own queue, the calling workflow's.
+func TestExecuteWorkflowActivityStartsOnTheCallingWorkflowsQueue(t *testing.T) {
+	tests := []struct {
+		name      string
+		requested string
+		wantQueue string
+	}{
+		{name: "no requested queue takes the activity queue", wantQueue: "default-test-taskqueue"},
+		{name: "requested queue wins", requested: "named-queue", wantQueue: "named-queue"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			temporalClient := &fakeTemporalClient{executeRun: startedRun{id: "wf-id", runID: "run-id"}}
+			a := &activities{maestro: &Maestro{TenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle)}}
+
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.SetWorkerOptions(sdkworker.Options{Interceptors: []interceptor.WorkerInterceptor{temporaltest.ActivityClient(temporalClient)}})
+			env.RegisterActivityWithOptions(a.executeWorkflow, activity.RegisterOptions{Name: "execute_workflow"})
+
+			val, err := env.ExecuteActivity("execute_workflow", executeWorkflowArgs{TaskQueue: tc.requested, ScriptName: "script.star", FunctionName: "workflow"})
+			if err != nil {
+				t.Fatalf("ExecuteActivity() error = %v", err)
+			}
+			var got executeWorkflowResult
+			if err := val.Get(&got); err != nil {
+				t.Fatalf("Get() error = %v", err)
+			}
+			if got.WorkflowID != "wf-id" || got.RunID != "run-id" {
+				t.Fatalf("result = %+v, want the started run's IDs", got)
+			}
+			if q := temporalClient.startOptions.TaskQueue; q != tc.wantQueue {
+				t.Fatalf("start TaskQueue = %q, want %q", q, tc.wantQueue)
+			}
+		})
 	}
 }
 
