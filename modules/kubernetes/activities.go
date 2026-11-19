@@ -35,7 +35,6 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
@@ -158,6 +157,7 @@ const (
 	nonRetryableErrorTypeExecExceedsPodLifetime = "KubernetesExecTimeoutExceedsPodLifetime"
 	nonRetryableErrorTypePodNotRunning          = "KubernetesPodNotRunningError"
 	nonRetryableErrorTypeInvalidArgs            = "KubernetesInvalidArgsError"
+	nonRetryableErrorTypeCRIdentity             = "KubernetesCRIdentityError"
 	nonRetryableErrorTypeExecSecretNotFound     = "KubernetesExecSecretNotFoundError"
 )
 
@@ -611,11 +611,43 @@ func (a *Activities) uncordon(ctx context.Context, args uncordonArgs) (*uncordon
 	}, nil
 }
 
+// getCRForMutation checks the original identity on every activity attempt.
+// Legacy activities lack that identity and must fail closed, never adopt a UID
+// from a later GET. Callers retain the fetched UID and resourceVersion on writes
+// so the API server also rejects replacement or concurrent changes after GET.
+func (a *Activities) getCRForMutation(ctx context.Context, clusterName, crName string, gvr *GVR, expectedUID, namespace string) (dynamic.ResourceInterface, *unstructured.Unstructured, error) {
+	if expectedUID == "" {
+		return nil, nil, temporal.NewNonRetryableApplicationError(
+			"expected_uid is required for CR mutations; pass the original request UID",
+			nonRetryableErrorTypeInvalidArgs, nil)
+	}
+	if gvr == nil {
+		return nil, nil, temporal.NewNonRetryableApplicationError(
+			"GVR is required but was nil", nonRetryableErrorTypeInvalidArgs, nil)
+	}
+	dynamicClient, err := a.DynamicClientForContext(clusterName)
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't get dynamic client: %w", err)
+	}
+	resource := dynamicClient.Resource(gvr.GroupVersionResource).Namespace(namespace)
+	cr, err := resource.Get(ctx, crName, metaV1.GetOptions{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't get CR %s: %w", crName, err)
+	}
+	if string(cr.GetUID()) != expectedUID {
+		return nil, nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("CR %q in cluster %q has UID %q; expected %q", crName, clusterName, cr.GetUID(), expectedUID),
+			nonRetryableErrorTypeCRIdentity, nil)
+	}
+	return resource, cr, nil
+}
+
 type (
 	markCRCompleteArgs struct {
 		ClusterName string `json:"cluster_name"`
 		CRName      string `json:"cr_name"`
 		GVR         *GVR   `json:"gvr"` // The GroupVersionResource for the CR type
+		ExpectedUID string `json:"expected_uid,omitempty"`
 	}
 	markCRCompleteResult struct {
 		markCRCompleteArgs
@@ -624,23 +656,9 @@ type (
 )
 
 func (a *Activities) markCRComplete(ctx context.Context, args markCRCompleteArgs) (*markCRCompleteResult, error) {
-	dynamicClient, err := a.DynamicClientForContext(args.ClusterName)
+	resource, cr, err := a.getCRForMutation(ctx, args.ClusterName, args.CRName, args.GVR, args.ExpectedUID, "")
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
-	}
-
-	if args.GVR == nil {
-		return nil, temporal.NewNonRetryableApplicationError(
-			"GVR is required but was nil",
-			nonRetryableErrorTypeInvalidArgs,
-			nil)
-	}
-
-	gvr := args.GVR.GroupVersionResource
-
-	cr, err := dynamicClient.Resource(gvr).Get(ctx, args.CRName, metaV1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
+		return nil, err
 	}
 
 	_, alreadyComplete, err := unstructured.NestedFieldNoCopy(cr.Object, "status", "completionTime")
@@ -658,7 +676,7 @@ func (a *Activities) markCRComplete(ctx context.Context, args markCRCompleteArgs
 		return nil, fmt.Errorf("couldn't set completionTime: %w", setErr)
 	}
 
-	_, err = dynamicClient.Resource(gvr).UpdateStatus(ctx, cr, metaV1.UpdateOptions{})
+	_, err = resource.UpdateStatus(ctx, cr, metaV1.UpdateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("couldn't update CR status: %w", err)
 	}
@@ -678,6 +696,7 @@ type (
 		RemoveFinalizers []string          `json:"remove_finalizers,omitempty"`
 		Labels           map[string]string `json:"labels,omitempty"`
 		Annotations      map[string]string `json:"annotations,omitempty"`
+		ExpectedUID      string            `json:"expected_uid,omitempty"`
 	}
 	updateCRMetadataResult struct {
 		updateCRMetadataArgs
@@ -686,19 +705,10 @@ type (
 )
 
 func (a *Activities) updateCRMetadata(ctx context.Context, args updateCRMetadataArgs) (*updateCRMetadataResult, error) {
-	dynamicClient, err := a.DynamicClientForContext(args.ClusterName)
+	resource, cr, err := a.getCRForMutation(ctx, args.ClusterName, args.CRName, args.GVR, args.ExpectedUID, "")
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
+		return nil, err
 	}
-
-	if args.GVR == nil {
-		return nil, temporal.NewNonRetryableApplicationError(
-			"GVR is required but was nil",
-			nonRetryableErrorTypeInvalidArgs,
-			nil)
-	}
-
-	gvr := args.GVR.GroupVersionResource
 
 	hasFinalizerChanges := len(args.AddFinalizers) > 0 || len(args.RemoveFinalizers) > 0
 	hasLabelChanges := len(args.Labels) > 0
@@ -708,11 +718,6 @@ func (a *Activities) updateCRMetadata(ctx context.Context, args updateCRMetadata
 			updateCRMetadataArgs: args,
 			Success:              true,
 		}, nil
-	}
-
-	cr, err := dynamicClient.Resource(gvr).Get(ctx, args.CRName, metaV1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
 	}
 
 	if hasFinalizerChanges {
@@ -768,7 +773,7 @@ func (a *Activities) updateCRMetadata(ctx context.Context, args updateCRMetadata
 		cr.SetAnnotations(annotations)
 	}
 
-	if _, err = dynamicClient.Resource(gvr).Update(ctx, cr, metaV1.UpdateOptions{}); err != nil {
+	if _, err = resource.Update(ctx, cr, metaV1.UpdateOptions{}); err != nil {
 		return nil, fmt.Errorf("couldn't update CR metadata: %w", err)
 	}
 
@@ -785,6 +790,7 @@ type (
 		GVR         *GVR   `json:"gvr"`
 		Field       string `json:"field"` // Status field name (e.g. "phase", "trackingId")
 		Value       string `json:"value"` // Value to set
+		ExpectedUID string `json:"expected_uid,omitempty"`
 	}
 	updateCRStatusResult struct {
 		updateCRStatusArgs
@@ -793,18 +799,6 @@ type (
 )
 
 func (a *Activities) updateCRStatus(ctx context.Context, args updateCRStatusArgs) (*updateCRStatusResult, error) {
-	dynamicClient, err := a.DynamicClientForContext(args.ClusterName)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
-	}
-
-	if args.GVR == nil {
-		return nil, temporal.NewNonRetryableApplicationError(
-			"GVR is required but was nil",
-			nonRetryableErrorTypeInvalidArgs,
-			nil)
-	}
-
 	if args.Field == "" {
 		return nil, temporal.NewNonRetryableApplicationError(
 			"field is required but was empty",
@@ -812,18 +806,16 @@ func (a *Activities) updateCRStatus(ctx context.Context, args updateCRStatusArgs
 			nil)
 	}
 
-	gvr := args.GVR.GroupVersionResource
-
-	cr, err := dynamicClient.Resource(gvr).Get(ctx, args.CRName, metaV1.GetOptions{})
+	resource, cr, err := a.getCRForMutation(ctx, args.ClusterName, args.CRName, args.GVR, args.ExpectedUID, "")
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
+		return nil, err
 	}
 
 	if setErr := unstructured.SetNestedField(cr.Object, args.Value, "status", args.Field); setErr != nil {
 		return nil, fmt.Errorf("couldn't set status.%s: %w", args.Field, setErr)
 	}
 
-	_, err = dynamicClient.Resource(gvr).UpdateStatus(ctx, cr, metaV1.UpdateOptions{})
+	_, err = resource.UpdateStatus(ctx, cr, metaV1.UpdateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("couldn't update CR status: %w", err)
 	}
@@ -943,21 +935,6 @@ func (a *Activities) getCR(ctx context.Context, args getCRArgs) (*getCRResult, e
 }
 
 func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusConditionArgs) (*setCRStatusConditionResult, error) {
-	dynamicClient, err := a.DynamicClientForContext(args.ClusterName)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
-	}
-
-	if args.GVR == nil {
-		return nil, temporal.NewNonRetryableApplicationError(
-			"GVR is required but was nil",
-			nonRetryableErrorTypeInvalidArgs,
-			nil)
-	}
-	if args.Namespace != "" && args.ExpectedUID == "" {
-		return nil, temporal.NewNonRetryableApplicationError("expected_uid is required for a namespaced condition write", nonRetryableErrorTypeInvalidArgs, nil)
-	}
-
 	cond := args.Condition
 	if cond.Type == "" {
 		return nil, temporal.NewNonRetryableApplicationError(
@@ -972,17 +949,12 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 			nil)
 	}
 
-	gvr := args.GVR.GroupVersionResource
-
-	cr, err := dynamicClient.Resource(gvr).Namespace(args.Namespace).Get(ctx, args.CRName, metaV1.GetOptions{})
+	resource, cr, err := a.getCRForMutation(ctx, args.ClusterName, args.CRName, args.GVR, args.ExpectedUID, args.Namespace)
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
+		return nil, err
 	}
 
-	if identityErr := checkCRIdentity(cr, args.ExpectedUID); identityErr != nil {
-		return nil, identityErr
-	}
-	if args.ExpectedUID != "" && cr.GetResourceVersion() == "" {
+	if cr.GetResourceVersion() == "" {
 		return nil, temporal.NewNonRetryableApplicationError("resource version is required for a guarded condition write", nonRetryableErrorTypeInvalidArgs, nil)
 	}
 
@@ -1026,23 +998,7 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 		return nil, fmt.Errorf("couldn't set status.conditions: %w", setErr)
 	}
 
-	resource := dynamicClient.Resource(gvr).Namespace(args.Namespace)
-	if args.ExpectedUID == "" {
-		_, err = resource.UpdateStatus(ctx, cr, metaV1.UpdateOptions{})
-	} else {
-		// Test identity and version atomically so replacement or concurrent status
-		// changes between the read and write cannot be acknowledged.
-		patch, marshalErr := json.Marshal([]map[string]any{
-			{"op": "test", "path": "/metadata/uid", "value": args.ExpectedUID},
-			{"op": "test", "path": "/metadata/resourceVersion", "value": cr.GetResourceVersion()},
-			{"op": "add", "path": "/status", "value": cr.Object["status"]},
-		})
-		if marshalErr != nil {
-			return nil, fmt.Errorf("couldn't encode condition patch: %w", marshalErr)
-		}
-		_, err = resource.Patch(ctx, args.CRName, types.JSONPatchType, patch, metaV1.PatchOptions{}, "status")
-	}
-	if err != nil {
+	if _, err = resource.UpdateStatus(ctx, cr, metaV1.UpdateOptions{}); err != nil {
 		return nil, fmt.Errorf("couldn't update CR status: %w", err)
 	}
 
@@ -1063,6 +1019,7 @@ type (
 		NumCordonedNodes   int      `json:"num_cordoned_nodes"`
 		PendingCRs         []*CR    `json:"pending_crs"`
 		PendingExtRRs      []*ExtRR `json:"pending_extrrs"`
+		Errors             []string `json:"errors,omitempty"`
 
 		// Keep these snapshots so Temporal can replay histories written before compact
 		// sync results without changing workflow decisions or activity inputs.
@@ -1102,8 +1059,10 @@ func (a *Activities) syncNodesToDB(ctx context.Context, args syncNodesToDBArgs) 
 	}
 
 	pendingExtRRs, err := a.getPendingExtRRs(ctx, args.ClusterName)
+	var pollErrors []string
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get pending ExtRRs: %w", err)
+		// ExtRR polling failures must not discard other successfully collected work.
+		pollErrors = []string{fmt.Sprintf("couldn't get pending ExtRRs for cluster %s: %v", args.ClusterName, err)}
 	}
 
 	return &syncNodesToDBResult{
@@ -1113,6 +1072,7 @@ func (a *Activities) syncNodesToDB(ctx context.Context, args syncNodesToDBArgs) 
 		NumCordonedNodes:   numCordonedNodes,
 		PendingCRs:         pendingCRs,
 		PendingExtRRs:      pendingExtRRs,
+		Errors:             pollErrors,
 	}, nil
 }
 

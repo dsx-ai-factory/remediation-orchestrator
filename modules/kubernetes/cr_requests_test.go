@@ -86,7 +86,7 @@ func TestCRNamespaceReadAndGuardedConditionWrite(t *testing.T) {
 		{name: "namespace a", namespace: "team-a", expectedUID: "uid-team-a"},
 		{name: "namespace b", namespace: "team-b", expectedUID: "uid-team-b"},
 		{name: "cluster scoped guarded", expectedUID: "uid-"},
-		{name: "cluster scoped legacy"},
+		{name: "cluster scoped requires UID", wantErr: true},
 		{name: "stale UID before read", namespace: "team-a", expectedUID: "old-uid", wantErr: true},
 		{name: "replacement after read", namespace: "team-a", expectedUID: "uid-team-a", change: "uid", wantErr: true},
 		{name: "version changed after read", namespace: "team-a", expectedUID: "uid-team-a", change: "resourceVersion", wantErr: true},
@@ -131,47 +131,29 @@ func TestCRNamespaceReadAndGuardedConditionWrite(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if tc.expectedUID == "" {
-					if r.Method != "PUT" {
-						t.Errorf("legacy method = %s", r.Method)
-					}
-					if err := json.Unmarshal(body, &obj); err != nil {
-						t.Error(err)
-						return
-					}
-				} else {
-					if r.Method != "PATCH" || r.Header.Get("Content-Type") != "application/json-patch+json" {
-						t.Errorf("guarded request = %s %s", r.Method, r.Header.Get("Content-Type"))
-					}
-					metadata := obj["metadata"].(map[string]any)
-					if tc.change == "uid" {
-						metadata["uid"] = "replacement-uid"
-						metadata["resourceVersion"] = "7"
-					}
-					if tc.change == "resourceVersion" {
-						metadata["resourceVersion"] = "8"
-					}
-					var patch []struct {
-						Op    string `json:"op"`
-						Path  string `json:"path"`
-						Value any    `json:"value"`
-					}
-					if err := json.Unmarshal(body, &patch); err != nil {
-						t.Error(err)
-						return
-					}
-					if len(patch) != 3 || patch[0].Op != "test" || patch[0].Path != "/metadata/uid" || patch[1].Op != "test" || patch[1].Path != "/metadata/resourceVersion" || patch[2].Op != "add" || patch[2].Path != "/status" {
-						t.Errorf("unguarded patch: %s", body)
-						http.Error(w, "invalid patch", http.StatusBadRequest)
-						return
-					}
-					if patch[0].Value != metadata["uid"] || patch[1].Value != metadata["resourceVersion"] {
-						w.WriteHeader(http.StatusConflict)
-						fmt.Fprint(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","code":409}`)
-						return
-					}
-					obj["status"] = patch[2].Value
+				if r.Method != "PUT" {
+					t.Errorf("condition write method = %s, want PUT", r.Method)
 				}
+				var submitted map[string]any
+				if err := json.Unmarshal(body, &submitted); err != nil {
+					t.Error(err)
+					return
+				}
+				metadata := obj["metadata"].(map[string]any)
+				if tc.change == "uid" {
+					metadata["uid"] = "replacement-uid"
+					metadata["resourceVersion"] = "7"
+				}
+				if tc.change == "resourceVersion" {
+					metadata["resourceVersion"] = "8"
+				}
+				submittedMetadata := submitted["metadata"].(map[string]any)
+				if submittedMetadata["uid"] != metadata["uid"] || submittedMetadata["resourceVersion"] != metadata["resourceVersion"] {
+					w.WriteHeader(http.StatusConflict)
+					fmt.Fprint(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","code":409}`)
+					return
+				}
+				obj = submitted
 				objects[ns] = obj
 				json.NewEncoder(w).Encode(obj)
 			}))
