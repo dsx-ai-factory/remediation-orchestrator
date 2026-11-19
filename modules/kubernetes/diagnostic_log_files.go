@@ -21,6 +21,7 @@ type podLogFileSource struct{ activities *Activities }
 type podLogFileReader struct {
 	body      io.ReadCloser
 	remaining int64
+	limited   bool
 }
 
 // FileSourceSpecs keeps log bytes inside File-consuming activities rather than recorded workflow results.
@@ -83,12 +84,16 @@ func (s *podLogFileSource) OpenFile(ctx context.Context, _ string, internalID st
 		body.Close()
 		return nil, identityErr
 	}
-	return &podLogFileReader{body: body, remaining: ref.Args.MaxBytes}, nil
+	return &podLogFileReader{body: body, remaining: ref.Args.MaxBytes, limited: ref.Args.MaxBytes > 0}, nil
 }
 
 func (r *podLogFileReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
+	}
+	if !r.limited {
+		n, err := r.body.Read(p)
+		return n, podLogStreamError(err)
 	}
 	if r.remaining == 0 {
 		var probe [1]byte

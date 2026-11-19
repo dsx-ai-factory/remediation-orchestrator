@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,12 +17,48 @@ import (
 	"testing"
 
 	"go.temporal.io/sdk/temporal"
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 func diagnosticLogPodJSON() string {
-	return `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"worker-pod","namespace":"default","uid":"pod-instance"},"status":{"containerStatuses":[{"name":"worker","containerID":"containerd://current","lastState":{"terminated":{"containerID":"containerd://previous"}}}],"initContainerStatuses":[{"name":"init-worker","containerID":"containerd://init"}],"ephemeralContainerStatuses":[{"name":"debug-worker","containerID":"containerd://debug"}]}}`
+	return `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"worker-pod","namespace":"default","uid":"pod-instance"},"status":{"containerStatuses":[{"name":"worker","containerID":"containerd://current","state":{"running":{}},"lastState":{"terminated":{"containerID":"containerd://previous"}}}],"initContainerStatuses":[{"name":"init-worker","containerID":"containerd://init","state":{"terminated":{"containerID":"containerd://init"}}}],"ephemeralContainerStatuses":[{"name":"debug-worker","containerID":"containerd://debug","state":{"running":{}}}]}}`
+}
+
+func TestDiagnosticLogContainerSelection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, want string
+		state      corev1.ContainerState
+		last       string
+		previous   bool
+	}{
+		{name: "running", state: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, last: "old", want: "new"},
+		{name: "terminated", state: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "terminated"}}, last: "old", want: "terminated"},
+		{name: "waiting after restart", state: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{}}, last: "old", want: "old"},
+		{name: "terminated without new instance", state: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}, last: "old", want: "old"},
+		{name: "previous", state: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, last: "old", previous: true, want: "old"},
+		{name: "waiting without prior instance", state: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{}}},
+		{name: "unidentified state"},
+		{name: "previous unavailable", state: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}, previous: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := corev1.ContainerStatus{Name: "worker", ContainerID: "new", State: tc.state}
+			if tc.last != "" {
+				status.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: tc.last}
+			}
+			pod := &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{status}}}
+			id, err := podLogContainerID(pod, "worker", tc.previous)
+			if tc.want == "" {
+				if err == nil {
+					t.Fatal("unidentified log instance must fail")
+				}
+			} else if err != nil || id != tc.want {
+				t.Fatalf("selected %q, want %q: %v", id, tc.want, err)
+			}
+		})
+	}
 }
 
 func TestDiagnosticLogFileStreamsOnlyWhenConsumed(t *testing.T) {
@@ -98,7 +135,10 @@ func TestDiagnosticLogFileByteBoundsAndOptions(t *testing.T) {
 					return
 				}
 				q := r.URL.Query()
-				for key, want := range map[string]string{"container": "worker", "previous": "true", "timestamps": "true", "sinceTime": "2026-01-01T00:00:00Z", "tailLines": "20", "limitBytes": "5"} {
+				if q.Has("limitBytes") {
+					t.Error("server byte limit can silently truncate selected logs")
+				}
+				for key, want := range map[string]string{"container": "worker", "previous": "true", "timestamps": "true", "sinceTime": "2026-01-01T00:00:00Z", "tailLines": "20"} {
 					if q.Get(key) != want {
 						t.Errorf("%s=%q, want %q", key, q.Get(key), want)
 					}
@@ -129,6 +169,58 @@ func TestDiagnosticLogFileByteBoundsAndOptions(t *testing.T) {
 	}
 }
 
+func TestDiagnosticLogFileWithoutByteCeiling(t *testing.T) {
+	t.Parallel()
+	const size = 65 * 1024 * 1024
+	chunk := strings.Repeat("x", 32*1024)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/log") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, diagnosticLogPodJSON())
+			return
+		}
+		if r.URL.Query().Has("limitBytes") {
+			t.Error("unbounded log request included limitBytes")
+		}
+		for sent := 0; sent < size; sent += len(chunk) {
+			if _, err := io.WriteString(w, chunk); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	acts := &Activities{kubeConfigPath: writeTestKubeconfig(t, server.URL)}
+	file, err := acts.preparePodLogs(context.Background(), readPodLogsArgs{ClusterName: "test", Namespace: "default", PodName: "worker-pod", Container: "worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := (&podLogFileSource{activities: acts}).OpenFile(context.Background(), file.Name, file.FileSourceInternalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	n, err := io.Copy(io.Discard, reader)
+	if err != nil || n != size {
+		t.Fatalf("streamed %d bytes, want %d: %v", n, size, err)
+	}
+}
+
+func TestDiagnosticPodLogByteOptions(t *testing.T) {
+	t.Parallel()
+	for _, maxBytes := range []int64{0, 65 * 1024 * 1024, math.MaxInt64} {
+		t.Run(fmt.Sprint(maxBytes), func(t *testing.T) {
+			options, err := podLogOptions(readPodLogsArgs{ClusterName: "test", Namespace: "default", PodName: "worker-pod", Container: "worker", MaxBytes: maxBytes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if options.LimitBytes != nil {
+				t.Errorf("unexpected API byte limit %d", *options.LimitBytes)
+			}
+		})
+	}
+}
+
 func TestDiagnosticPodLogValidation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -139,8 +231,7 @@ func TestDiagnosticPodLogValidation(t *testing.T) {
 		{"container required", func(a *readPodLogsArgs) { a.Container = "" }},
 		{"namespace required", func(a *readPodLogsArgs) { a.Namespace = "" }},
 		{"invalid pod", func(a *readPodLogsArgs) { a.PodName = "../pod" }},
-		{"zero bytes", func(a *readPodLogsArgs) { a.MaxBytes = 0 }},
-		{"too many bytes", func(a *readPodLogsArgs) { a.MaxBytes = maxPodLogBytes + 1 }},
+		{"negative bytes", func(a *readPodLogsArgs) { a.MaxBytes = -1 }},
 		{"negative lines", func(a *readPodLogsArgs) { a.TailLines = -1 }},
 		{"invalid time", func(a *readPodLogsArgs) { a.SinceTime = "yesterday" }},
 	} {
@@ -226,7 +317,7 @@ func TestDiagnosticLogFileConsumerFailures(t *testing.T) {
 			}))
 			defer server.Close()
 			acts := &Activities{kubeConfigPath: writeTestKubeconfig(t, server.URL)}
-			file, err := acts.preparePodLogs(context.Background(), readPodLogsArgs{ClusterName: "test", Namespace: "default", PodName: "worker-pod", Container: "worker", MaxBytes: 100})
+			file, err := acts.preparePodLogs(context.Background(), readPodLogsArgs{ClusterName: "test", Namespace: "default", PodName: "worker-pod", Container: "worker"})
 			if err != nil {
 				t.Fatal(err)
 			}

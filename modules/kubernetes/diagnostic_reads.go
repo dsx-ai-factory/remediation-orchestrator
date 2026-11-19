@@ -23,8 +23,6 @@ import (
 
 const (
 	maxDiagnosticResultBytes = 256 * 1024
-	defaultPodLogBytes       = 4 * 1024 * 1024
-	maxPodLogBytes           = 64 * 1024 * 1024
 	podLogFileSourceName     = "kubernetes-pod-logs"
 )
 
@@ -69,13 +67,12 @@ func podLogOptions(args readPodLogsArgs) (*corev1.PodLogOptions, error) {
 	if len(validation.IsDNS1123Label(args.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(args.PodName)) != 0 || len(validation.IsDNS1123Label(args.Container)) != 0 {
 		return nil, invalidDiagnosticArgs("valid namespace, pod name and explicit container are required")
 	}
-	if args.MaxBytes < 1 || args.MaxBytes > maxPodLogBytes || args.TailLines < 0 {
-		return nil, invalidDiagnosticArgs("max_bytes must be between 1 and 67108864; tail_lines must be nonnegative")
+	if args.MaxBytes < 0 || args.TailLines < 0 {
+		return nil, invalidDiagnosticArgs("max_bytes and tail_lines must be nonnegative")
 	}
 	options := &corev1.PodLogOptions{Container: args.Container, Previous: args.Previous, Timestamps: args.Timestamps}
-	// The extra byte lets the consuming activity detect an oversized artifact instead of accepting a partial log.
-	limit := args.MaxBytes + 1
-	options.LimitBytes = &limit
+	// Kubernetes permits short responses for LimitBytes; only the consuming reader
+	// can enforce the caller's bound without accepting server-truncated logs.
 	if args.TailLines > 0 {
 		options.TailLines = &args.TailLines
 	}
@@ -95,11 +92,20 @@ func podLogContainerID(pod *corev1.Pod, container string, previous bool) (string
 			if status.Name != container {
 				continue
 			}
-			id := status.ContainerID
-			if previous {
+			var id string
+			// Match kubelet's state-based log selection so restart transitions do not
+			// attribute the last terminated instance's logs to a newly created container.
+			switch {
+			case previous:
 				if status.LastTerminationState.Terminated == nil {
 					return "", invalidDiagnosticArgs("previous container instance is unavailable")
 				}
+				id = status.LastTerminationState.Terminated.ContainerID
+			case status.State.Running != nil:
+				id = status.ContainerID
+			case status.State.Terminated != nil && status.State.Terminated.ContainerID != "":
+				id = status.State.Terminated.ContainerID
+			case status.LastTerminationState.Terminated != nil:
 				id = status.LastTerminationState.Terminated.ContainerID
 			}
 			if id == "" {
@@ -154,7 +160,7 @@ func (m *Module) addDiagnosticReadFunctions(members scriptrt.StarDict) {
 			{Name: "previous", Doc: "Select the previous terminated container instance; default false.", Optional: true, Default: false},
 			{Name: "since_time", Doc: "RFC3339 lower time bound; empty selects all retained history within the other filters.", Optional: true, Default: ""},
 			{Name: "tail_lines", Doc: "Positive line limit; zero leaves the line count unbounded.", Optional: true, Default: int64(0)},
-			{Name: "max_bytes", Doc: "Artifact size limit, 1 through 67108864; default 4194304 (4 MiB). Exceeding it fails the consumer read instead of silently truncating; narrow the time/line window.", Optional: true, Default: int64(defaultPodLogBytes)},
+			{Name: "max_bytes", Doc: "Optional byte limit; zero (the default) adds no byte limit. A positive value fails the consumer read if exceeded instead of silently truncating.", Optional: true, Default: int64(0)},
 			{Name: "timestamps", Doc: "Include Kubernetes log timestamps; default true.", Optional: true, Default: true},
 		},
 		[]scriptrt.Return{{Name: "file", Doc: "File with unknown size until consumed. Pass to objectstore.upload_file or a File-based attachment API; no log text is returned to Starlark. Native retention and explicit time/line filters can omit history."}},

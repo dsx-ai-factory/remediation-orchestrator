@@ -95,7 +95,7 @@ func TestDiagnosticStarlarkBindings(t *testing.T) {
 	if logs.ClusterName != "test" || logs.PodName != "worker-pod" || logs.Namespace != "default" || logs.Container != "worker" || !logs.Previous || logs.SinceTime != "2026-01-01T00:00:00Z" || logs.TailLines != 20 || logs.MaxBytes != 4096 || logs.Timestamps {
 		t.Fatalf("log args %#v", logs)
 	}
-	if logReads[1].MaxBytes != defaultPodLogBytes || logReads[1].Previous || logReads[1].TailLines != 0 || logReads[1].SinceTime != "" || !logReads[1].Timestamps {
+	if logReads[1].MaxBytes != 0 || logReads[1].Previous || logReads[1].TailLines != 0 || logReads[1].SinceTime != "" || !logReads[1].Timestamps {
 		t.Fatalf("default log args %#v", logReads[1])
 	}
 }

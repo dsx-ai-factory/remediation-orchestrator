@@ -367,7 +367,7 @@ Prepare a lazy File for current or previous container logs. Example: f = kuberne
 <StarlarkParam name="previous" type="bool" optional>Select the previous terminated container instance; default false.</StarlarkParam>
 <StarlarkParam name="since_time" type="string" optional>RFC3339 lower time bound; empty selects all retained history within the other filters.</StarlarkParam>
 <StarlarkParam name="tail_lines" type="int" optional>Positive line limit; zero leaves the line count unbounded.</StarlarkParam>
-<StarlarkParam name="max_bytes" type="int" optional>Artifact size limit, 1 through 67108864; default 4194304 (4 MiB). Exceeding it fails the consumer read instead of silently truncating; narrow the time/line window.</StarlarkParam>
+<StarlarkParam name="max_bytes" type="int" optional>Optional byte limit; zero (the default) adds no byte limit. A positive value fails the consumer read if exceeded instead of silently truncating.</StarlarkParam>
 <StarlarkParam name="timestamps" type="bool" optional>Include Kubernetes log timestamps; default true.</StarlarkParam>
 </StarlarkParams>
 
