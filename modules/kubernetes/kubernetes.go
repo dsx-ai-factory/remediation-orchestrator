@@ -512,11 +512,13 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to read."},
 				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "namespace", Doc: "The CR namespace. Empty for cluster-scoped CRs.", Optional: true, Default: ""},
+				{Name: "expected_uid", Doc: "The request UID from the callback. If supplied, a different UID fails the read.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "cr", Doc: "The CR as a dict (e.g. cr['spec']['action'], cr['status']['phase'])."},
 			},
-			func(ctx workflow.Context, cluster, crName string, gvr *GVR) (map[string]any, error) {
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, namespace, expectedUID string) (map[string]any, error) {
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
 					return nil, validationErr
 				}
@@ -524,6 +526,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					ClusterName: cluster,
 					CRName:      crName,
 					GVR:         gvr,
+					Namespace:   namespace,
+					ExpectedUID: expectedUID,
 				}).Get(ctx)
 				if err != nil {
 					return nil, err
@@ -541,9 +545,11 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "status", Doc: "The condition status: 'True', 'False', or 'Unknown'."},
 				{Name: "reason", Doc: "Machine-readable reason (e.g. 'ActionFinished')."},
 				{Name: "message", Doc: "Human-readable message describing the condition."},
+				{Name: "namespace", Doc: "The CR namespace. Empty for cluster-scoped CRs.", Optional: true, Default: ""},
+				{Name: "expected_uid", Doc: "The request UID from the callback. Required for namespaced condition writes. A different UID fails the operation.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message string) error {
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message, namespace, expectedUID string) error {
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
 					return validationErr
 				}
@@ -551,6 +557,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					ClusterName: cluster,
 					CRName:      crName,
 					GVR:         gvr,
+					Namespace:   namespace,
+					ExpectedUID: expectedUID,
 					Condition: metaV1.Condition{
 						Type:    condType,
 						Status:  metaV1.ConditionStatus(status),
@@ -708,7 +716,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			scriptrt.AllowDuringValidation(),
 		),
 		"on_cr_created": scriptrt.MakeStarFn(
-			"Trigger a workflow when a CR is created. Cannot be called from within a Temporal workflow.",
+			"Trigger one workflow per CR. Receives cr_name, node_name, cluster_name, gvr_group, gvr_version, and gvr_resource. Document cr_namespace and cr_uid in the callback Args or Kwargs to receive request identity. Document node_names (list[string]) to handle requests with multiple nodes; node_name is empty for those requests. Cannot be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "A name for this on_cr_created entrypoint. This will be used in the workflow ID."},
 				{Name: "workflow", Doc: "The workflow object."},

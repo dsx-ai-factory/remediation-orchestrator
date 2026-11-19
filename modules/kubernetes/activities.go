@@ -35,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
@@ -851,6 +852,8 @@ type (
 		ClusterName string `json:"cluster_name"`
 		CRName      string `json:"cr_name"`
 		GVR         *GVR   `json:"gvr"`
+		Namespace   string `json:"namespace,omitempty"`
+		ExpectedUID string `json:"expected_uid,omitempty"`
 	}
 	getCRResult struct {
 		Object map[string]interface{} `json:"object"`
@@ -863,6 +866,8 @@ type (
 		CRName      string           `json:"cr_name"`
 		GVR         *GVR             `json:"gvr"`
 		Condition   metaV1.Condition `json:"condition"`
+		Namespace   string           `json:"namespace,omitempty"`
+		ExpectedUID string           `json:"expected_uid,omitempty"`
 	}
 	setCRStatusConditionResult struct {
 		setCRStatusConditionArgs
@@ -923,9 +928,13 @@ func (a *Activities) getCR(ctx context.Context, args getCRArgs) (*getCRResult, e
 
 	gvr := args.GVR.GroupVersionResource
 
-	cr, err := dynamicClient.Resource(gvr).Get(ctx, args.CRName, metaV1.GetOptions{})
+	cr, err := dynamicClient.Resource(gvr).Namespace(args.Namespace).Get(ctx, args.CRName, metaV1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
+	}
+
+	if identityErr := checkCRIdentity(cr, args.ExpectedUID); identityErr != nil {
+		return nil, identityErr
 	}
 
 	return &getCRResult{
@@ -945,6 +954,10 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 			nonRetryableErrorTypeInvalidArgs,
 			nil)
 	}
+	if args.Namespace != "" && args.ExpectedUID == "" {
+		return nil, temporal.NewNonRetryableApplicationError("expected_uid is required for a namespaced condition write", nonRetryableErrorTypeInvalidArgs, nil)
+	}
+
 	cond := args.Condition
 	if cond.Type == "" {
 		return nil, temporal.NewNonRetryableApplicationError(
@@ -961,9 +974,16 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 
 	gvr := args.GVR.GroupVersionResource
 
-	cr, err := dynamicClient.Resource(gvr).Get(ctx, args.CRName, metaV1.GetOptions{})
+	cr, err := dynamicClient.Resource(gvr).Namespace(args.Namespace).Get(ctx, args.CRName, metaV1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
+	}
+
+	if identityErr := checkCRIdentity(cr, args.ExpectedUID); identityErr != nil {
+		return nil, identityErr
+	}
+	if args.ExpectedUID != "" && cr.GetResourceVersion() == "" {
+		return nil, temporal.NewNonRetryableApplicationError("resource version is required for a guarded condition write", nonRetryableErrorTypeInvalidArgs, nil)
 	}
 
 	conditions, _, err := unstructured.NestedSlice(cr.Object, "status", "conditions")
@@ -1006,7 +1026,23 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 		return nil, fmt.Errorf("couldn't set status.conditions: %w", setErr)
 	}
 
-	if _, err = dynamicClient.Resource(gvr).UpdateStatus(ctx, cr, metaV1.UpdateOptions{}); err != nil {
+	resource := dynamicClient.Resource(gvr).Namespace(args.Namespace)
+	if args.ExpectedUID == "" {
+		_, err = resource.UpdateStatus(ctx, cr, metaV1.UpdateOptions{})
+	} else {
+		// Test identity and version atomically so replacement or concurrent status
+		// changes between the read and write cannot be acknowledged.
+		patch, marshalErr := json.Marshal([]map[string]any{
+			{"op": "test", "path": "/metadata/uid", "value": args.ExpectedUID},
+			{"op": "test", "path": "/metadata/resourceVersion", "value": cr.GetResourceVersion()},
+			{"op": "add", "path": "/status", "value": cr.Object["status"]},
+		})
+		if marshalErr != nil {
+			return nil, fmt.Errorf("couldn't encode condition patch: %w", marshalErr)
+		}
+		_, err = resource.Patch(ctx, args.CRName, types.JSONPatchType, patch, metaV1.PatchOptions{}, "status")
+	}
+	if err != nil {
 		return nil, fmt.Errorf("couldn't update CR status: %w", err)
 	}
 
@@ -1366,18 +1402,25 @@ func (a *Activities) getPendingCRs(ctx context.Context, clusterName string) ([]*
 				continue
 			}
 
-			crName := item.GetName()
-			nodeName, found, err := unstructured.NestedString(item.Object, "spec", "nodeName")
-			if err != nil || !found || nodeName == "" {
-				// Skip CRs without nodeName - breakfix is node-specific for now
+			nodeNames, err := crNodeNames(&item, gvrPtr)
+			if err != nil {
+				return nil, fmt.Errorf("couldn't read nodes for CR %s: %w", item.GetName(), err)
+			}
+			if len(nodeNames) == 0 {
 				continue
+			}
+			nodeName := ""
+			if len(nodeNames) == 1 {
+				nodeName = nodeNames[0]
 			}
 
 			crs = append(crs, &CR{
-				Name:     crName,
-				NodeName: nodeName,
-				UID:      string(item.GetUID()),
-				GVR:      gvrPtr,
+				Name:      item.GetName(),
+				Namespace: item.GetNamespace(),
+				NodeName:  nodeName,
+				NodeNames: nodeNames,
+				UID:       string(item.GetUID()),
+				GVR:       gvrPtr,
 			})
 		}
 	}
