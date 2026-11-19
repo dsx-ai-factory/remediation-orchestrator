@@ -17,11 +17,11 @@ Emits structured script logs through the session logger and inherits its log fil
 
 ### Prerequisites
 
-No additional module-specific services, credentials, binaries, or permissions are required. Uses the existing NRO session logger; workflow calls use the shared Temporal workflow logger. No separate logging backend is required.
+- None.
 
 ### Setup
 
-Automatically loaded with no module settings; no [modules.logging] table is needed. Call `logging.info("message", fields={"items": 42})` from a script. Read output through the deployment's existing application logs.
+- Loads automatically; no configuration needed.
 
 Emit structured script logs through the session logger. Custom fields are emitted as top-level slog attributes. Workflow logs use Temporal's replay-aware logger without scheduling activities.
 

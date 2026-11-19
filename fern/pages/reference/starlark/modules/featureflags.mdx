@@ -17,11 +17,11 @@ Manages tenant-scoped boolean flags persisted in the NRO store. Missing stored f
 
 ### Prerequisites
 
-No additional external flag service, credentials, or binaries are required. The module uses the shared NRO database and Temporal runtime; its metrics dependency loads automatically. UI/API access requires featureflag:read for viewing, featureflag:update for updates, and featureflag:admin for creation, deletion, or system-flag updates. Optional ambient flag broadcasts require the configured Temporal service and client to support and authorize batch signal operations.
+- None.
 
 ### Setup
 
-The module loads automatically; no featureflags or metrics table is required. Manage flags through `System > Feature Flags` or featureflags.set_flag in a workflow. To enable ambient behavior, set use_ambient_featureflags = true under [modules.featureflags]; the default is false. Workflow-local overrides require this setting and ambient workflow state. System flags cannot be deleted, and other flags must be disabled before deletion.
+- Loads automatically; no configuration required.
 
 This module provides functionality for managing feature flags.
 

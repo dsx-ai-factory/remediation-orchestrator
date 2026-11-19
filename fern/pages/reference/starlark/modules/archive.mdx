@@ -17,11 +17,11 @@ Creates and reads tar.gz archives using File references. Archive creation is def
 
 ### Prerequisites
 
-No additional module-specific service, credentials, or command-line tools are required. Archive operations use the shared NRO workflow/activity runtime. Input File references must have an available file source and remain readable when consumed; configure any credentials and access required by that source. Reading an existing archive requires gzip-compressed tar data.
+- None.
 
 ### Setup
 
-The module loads automatically; no [modules.archive] configuration is needed. Create a builder with archive.new(), add at least one File with builder.add(file), then obtain the archive File with builder.to_file(). Pass it to a configured file consumer; configure objectstore separately if you choose it for persistence. Use archive.open(archive_file) for reading an existing archive.
+- Loads automatically; no configuration needed.
 
 This module provides functionality for creating and extracting file archives.
 

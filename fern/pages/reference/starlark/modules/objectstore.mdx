@@ -17,11 +17,29 @@ Stores workflow files and creates signed download/upload requests using S3-compa
 
 ### Prerequisites
 
-Requires an existing S3-compatible or Google Cloud Storage bucket, worker access to the storage service, and credentials authorized for the selected operations. Reads need object metadata/content access; listing needs bucket-list access; S3 uploads use multipart upload and abort permissions. S3 requires configured static access and secret keys; optional role_arn additionally requires STS access and permission to assume that role. GCS uses application-default credentials or a readable credentials_file. Presigning needs a signing-capable identity with the corresponding object permissions and a storage endpoint reachable by the request consumer. With GCS signer_service_account_email, the worker needs IAM Credentials API access and permission to sign blobs for that service account. No other module must be enabled.
+- Existing S3-compatible or GCS bucket reachable by the worker.
+- S3 access keys or GCS application-default credentials with access to the bucket.
 
 ### Setup
 
-Add [modules.objectstore] with bucket_name. For the default backend = "s3", also set access_key_id, secret_access_key and base_endpoint; use a path-style-compatible endpoint. Set region when the service requires it (otherwise "auto" is used), and always when setting role_arn. For backend = "gcs", provide application-default credentials or set credentials_file to an absolute non-root file path accessible to the worker. For GCS signed requests, configure a signing-capable service account credential or signer_service_account_email with the IAM permissions above.
+- For S3-compatible storage:
+
+```toml
+[modules.objectstore]
+bucket_name = "workflow-files"
+base_endpoint = "https://s3.example.com"
+access_key_id = "<access-key>"
+secret_access_key = "<secret-key>"
+```
+
+- Set `region` if required by the storage service.
+- For GCS with application-default credentials:
+
+```toml
+[modules.objectstore]
+backend = "gcs"
+bucket_name = "workflow-files"
+```
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

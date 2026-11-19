@@ -27,10 +27,6 @@ go_test(
     deps = [
         "//modules",
         "//modules/all",
-        "//modules/llm",
-        "//modules/workflows",
-        "//sdk/scriptrt",
-        "@com_github_neilotoole_slogt//:slogt",
         "@rules_go//go/runfiles",
     ],
 )

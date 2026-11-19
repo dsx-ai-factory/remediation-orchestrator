@@ -17,11 +17,12 @@ Launches child workflows and returns a handle for waiting or use with patterns.s
 
 ### Prerequisites
 
-No additional module-specific services, credentials, or binaries are required beyond the shared Remediation Orchestrator Temporal worker and script database. Execution requires an active child script in the same tenant, a registered workflow function, compatible arguments, and all scripts and configured modules that the child uses.
+- Active child workflow script in the same tenant.
 
 ### Setup
 
-Automatically loaded; no [modules.childworkflow] table is needed. Upload the child script and any load() dependencies to the tenant, register its function with register_workflow, and configure integrations used by that script. From a running workflow or the REPL, call `childworkflow.run_workflow("child.star", "child_function", {"argument": "value"})` with names and arguments matching the uploaded workflow. Await the returned handle with get(); result.data is the decoded return value. For a child that should continue after the REPL cell exits, set detached=True.
+- Loads automatically; no configuration needed.
+- See the [child workflow guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/childworkflows/MODULE_DOCUMENTATION.md) for registering and launching child workflows.
 
 Launch child workflows. Returns a handle that can be awaited directly via get() or used as an event source with patterns.select().
 

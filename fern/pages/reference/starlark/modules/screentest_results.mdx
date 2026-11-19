@@ -13,11 +13,12 @@ Unavailable for public use as part of screentest: the public source does not pro
 
 ### Prerequisites
 
-Requires the shared PostgreSQL/Temporal runtime and [modules.screentest]; follow screentest prerequisites for its callable workflow integration. Parsing requires a compatible Screen Test results JSON file and a registered file source with read access to that file. Reparsing additionally requires configured objectstore access to the previously recorded result file. No separate module credentials, diagnostic binaries or schema downloads are required by the parser.
+- Existing [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#screentest) integration.
+- Compatible results JSON accessible through a registered file source.
 
 ### Setup
 
-For an existing operator integration, configure [modules.screentest] and its prerequisites; screentest_results loads automatically and has no configuration fields. Supply schema-compatible results through a readable file source, then call screentest.parse_results(result_file) from the validator workflow. For screentest.reparse_results(run_id), configure objectstore and retain the original result object and stored summary. Follow the file-source module prerequisites for backend credentials and permissions. No complete public end-to-end setup is supplied.
+- Loads automatically with screentest; no configuration needed.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

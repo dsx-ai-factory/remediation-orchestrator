@@ -13,11 +13,16 @@ Provides the /monitor breakfix overview and node investigation pages; exposes no
 
 ### Prerequisites
 
-Enable history and satisfy its shared PostgreSQL and Temporal runtime prerequisites. Monitor pages require node:view access and recorded history for meaningful breakfix data. Node Registry loads automatically; Slurm is optional and supplies stored node details when configured and populated. Basic monitoring needs no additional service credentials, external binary, or monitoring script. Optional node actions require repl:write for command execution or draining, repl:read to view the resulting REPL session, and workflow:operate plus a valid recorded workflow ID for cancellation/restart. Bash execution additionally needs a registered node and configured command/SSH integration; draining needs the slurm integration and its write permissions, and the current Monitor UI requires a nonempty cluster ID from recorded history even though the Slurm API ignores that deprecated argument. Follow those modules' prerequisites.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
+- `node:view` access.
 
 ### Setup
 
-Add empty [modules.history] and [modules.monitor] tables to the tenant TOML; no monitor-specific fields are required. Record node events through history, including breakfix lifecycle events, then open /monitor. Configure Slurm only for its details/actions. For optional Teleport console links, set [modules.monitor.teleport_console] proxy_address and identifier_key, and populate matching Node Registry identifiers. Links require a history-derived cluster ID, a signed-in viewer with repl:write, and Teleport access; the URL assumes the proxy hostname equals the Teleport cluster name and uses the viewer identity before @ as the login. See [`modules/monitor/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/monitor/README.md) for link configuration.
+- Enable in tenant TOML, then open `/monitor`:
+
+```toml
+[modules.monitor]
+```
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

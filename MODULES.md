@@ -90,22 +90,17 @@ Runs a bounded LLM-driven Starlark tool loop and returns a decision to its calli
 
 #### Prerequisites
 
-Configure the exact llm module with a reachable OpenAI-compatible chat-completions endpoint, a nonempty API key accepted by that endpoint, and access to a usable model. Named llm clients alone do not satisfy this dependency. Agent execution uses NRO's shared Temporal worker/executor and PostgreSQL-backed runtime storage; metrics loads automatically. Each supplied tool additionally needs its own integration configuration, credentials, target access, and any external tools it invokes. These tool-specific dependencies are not required for every agent.
+- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
 
 #### Setup
 
-Set LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL in the NRO process environment, choosing an endpoint and model available to your account, then add:
+- Enable the module in tenant TOML:
 
 ```toml
-[modules.llm]
-base_url = "{env:LLM_BASE_URL}"
-api_key = "{env:LLM_API_KEY}"
-default_model = "{env:LLM_MODEL}"
-
 [modules.agent]
 ```
 
-The LLM client appends /chat/completions to base_url and sends the key as a Bearer token. The empty agent table uses defaults: 20 iterations, a four-hour workflow timeout, and approvals disabled. Call agent.execute(prompt, choices, tools, tool_params) from a loaded workflow script. Function tools must take no arguments and start with a nonempty docstring; supply their param() values through tool_params. Enable and configure the modules those tools call. Agent default_capability defaults to standard and default_model is unset. LLM resolution uses the requested capability ladder, falls back to llm.default_capability when that ladder is unavailable, and uses llm.default_model when no ladder supplies a model. Inspect runs at /system/agents with workflow:view access.
+- See the [agent guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/agent/README.md) for tools and workflow examples.
 
 ### akamai
 
@@ -115,18 +110,19 @@ Provides Linode inventory, power actions, LKE worker resolution/recycling, and s
 
 #### Prerequisites
 
-Network access from NRO workers to the Akamai Linode API and a bearer token authorized for the resources and operations used. Instance actions require existing Linode instance IDs. LKE resolution requires Linode instance and LKE node/pool reads. Recycling requires Linode instance and LKE node reads plus recycle permission. Support operations require access to the relevant tickets; ticket creation targets exactly one existing Linode instance or LKE cluster. Attachments additionally require an open ticket and an NRO file reference whose registered file source is readable by the worker. No other module is a loader dependency, and no provider CLI is required.
+- Access to the Akamai Linode API
+- API token with permissions for your operations
 
 #### Setup
 
-Set AKAMAI_API_TOKEN in the NRO process environment and enable the module in tenant TOML:
+- Set `AKAMAI_API_TOKEN` and add:
 
 ```toml
 [modules.akamai]
 token = "{env:AKAMAI_API_TOKEN}"
 ```
 
-The optional base_url defaults to https://api.linode.com/v4; overrides must include the API version path and use HTTPS, except loopback test servers. Credentials are sent to the configured endpoint. The optional request_timeout defaults to "30s" and must be positive and below "1m"; attachment uploads use the shared slow activity timeout instead. Grant provider access for the calls your workflows use, including the read preflight for recycling. For uploads, configure the source supplying the NRO file reference and confirm provider-supported formats and size limits.
+- See the [Akamai guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/akamai/README.md) for operation details.
 
 ### analysis
 
@@ -136,11 +132,17 @@ Provides LLM-backed log and workflow-history analysis, causal graph views, and b
 
 #### Prerequisites
 
-Configure the exact llm module with a reachable chat-completions endpoint, a provider-accepted API key, and an available model or capability ladder. The loader resolves this required dependency; a named llm client alone does not satisfy it. Node-history operations use the shared NRO PostgreSQL database and recorded node history. Summarizing workflow history and producing causal graph evidence additionally require the optional causalgraph module and corresponding indexed workflow runs/events; graph and summary caching require database writes. Log analysis does not require causalgraph.
+- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
 
 #### Setup
 
-Configure [modules.llm] using its setup instructions, then add [modules.analysis]; no analysis-specific fields are required. default_capability defaults to "standard"; default_model optionally overrides model selection, and logs_prompt_template optionally replaces the built-in log prompt. For workflow summaries or causal graph evidence, also add [modules.causalgraph] and ensure the target node has recorded history linked to indexed workflow runs/events. Use the node hostname as node_id. For chronology, record ENTERED_BREAKFIX and EXITED_BREAKFIX history events; causalgraph is unnecessary for that operation.
+- Enable the module:
+
+```toml
+[modules.analysis]
+```
+
+- See the [analysis guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/analysis/README.md) for workflow-history and graph setup.
 
 ### archive
 
@@ -150,11 +152,11 @@ Creates and reads tar.gz archives using File references. Archive creation is def
 
 #### Prerequisites
 
-No additional module-specific service, credentials, or command-line tools are required. Archive operations use the shared NRO workflow/activity runtime. Input File references must have an available file source and remain readable when consumed; configure any credentials and access required by that source. Reading an existing archive requires gzip-compressed tar data.
+- None.
 
 #### Setup
 
-The module loads automatically; no [modules.archive] configuration is needed. Create a builder with archive.new(), add at least one File with builder.add(file), then obtain the archive File with builder.to_file(). Pass it to a configured file consumer; configure objectstore separately if you choose it for persistence. Use archive.open(archive_file) for reading an existing archive.
+- Loads automatically; no configuration needed.
 
 ### bcm
 
@@ -164,13 +166,20 @@ Inspects BCM inventory and status and performs node lifecycle operations. Grant 
 
 #### Prerequisites
 
-A reachable NVIDIA Base Command Manager JSON RPC service and authorization for the selected read or node-management operations. For a service requiring mutual TLS, provide a client certificate and matching private-key files readable by the NRO worker; HTTPS also needs a trusted server certificate. Direct RPC calls use the Go HTTP client and need no BCM CLI. The loader automatically supplies featureflags and its metrics dependency. Optional SSH tunneling requires a configured ssh module, its authentication prerequisites, and a tunnel host able to reach BCM. Optional command-based reboot verification requires command with its ssh executor and permission to read /proc/uptime on the target node. OCI health filtering requires an enabled, configured ocicompute integration with OCI API credentials and permission to list compute hosts. Fabric discovery additionally requires permission to list GPU memory fabrics. Ordinary BCM operations do not require OCI.
+- URL for a reachable NVIDIA Base Command Manager service.
+- Client certificate and private key if the service requires mutual TLS.
 
 #### Setup
 
-Add [modules.bcm] with url set to the BCM base URL, including the service port when needed; the module appends /json. For mutual TLS set both cert_file and cert_key_file to mounted certificate/key paths. Keep disable_ssl_verification at its default false and make the server CA trusted by the worker. Test access with bcm.get_node_status using a hostname known to BCM. For a local simulator example, see [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) and [`examples/starlark/breakfix/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/README.md).
+- Set `BCM_URL` and add:
 
-For a tunnel, configure [modules.ssh], set use_ssh_tunnel = true, and set ssh_tunnel_host or use the SSH module's jumpbox. slurm_cluster_id is optional metadata used by metrics and OCI-node event payloads; it does not load Slurm. Set poll_oci_nodes_interval only to enable OCI-node polling and register an on_available_oci_node entrypoint to handle its events. OCI-node entrypoints are shared within the tenant, regardless of which BCM namespace registers them: every BCM poller can send its nodes to every such entrypoint. Independent routing per instance is not provided, and workflow IDs collide for the same script, entrypoint name, and hostname across instances. To add OCI health filtering, configure [modules.ocicompute] and set enable_oci_compute_integration = true. Scheduled fabric discovery additionally needs enable_oci_fabric_discovery_schedule = true and a positive oci_fabric_discovery_interval, and writes to the shared NRO PostgreSQL store.
+```toml
+[modules.bcm]
+url = "{env:BCM_URL}"
+```
+
+- For mutual TLS, set `cert_file` and `cert_key_file` to mounted certificate and key files.
+- See the [BCM example](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/README.md) for a local simulator.
 
 ### bcm_ (named instances)
 
@@ -180,13 +189,16 @@ Named BCM instances use the same configuration and constructor as bcm. Each inst
 
 #### Prerequisites
 
-A reachable NVIDIA Base Command Manager JSON RPC service and authorization for the selected read or node-management operations. For a service requiring mutual TLS, provide a client certificate and matching private-key files readable by the NRO worker; HTTPS also needs a trusted server certificate. Direct RPC calls use the Go HTTP client and need no BCM CLI. The loader automatically supplies featureflags and its metrics dependency. Optional SSH tunneling requires a configured ssh module, its authentication prerequisites, and a tunnel host able to reach BCM. Optional command-based reboot verification requires command with its ssh executor and permission to read /proc/uptime on the target node. OCI health filtering requires an enabled, configured ocicompute integration with OCI API credentials and permission to list compute hosts. Fabric discovery additionally requires permission to list GPU memory fabrics. Ordinary BCM operations do not require OCI.
+- Same [BCM prerequisites](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#bcm).
 
 #### Setup
 
-Add a named table such as [modules.bcm_example] with url set to the BCM base URL, including the service port when needed; the module appends /json. For mutual TLS set both cert_file and cert_key_file to mounted certificate/key paths. Keep disable_ssl_verification at its default false and make the server CA trusted by the worker. Test access with bcm_example.get_node_status using a hostname known to BCM. For a local simulator example, see [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) and [`examples/starlark/breakfix/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/README.md).
+- Use a named table with the [BCM configuration](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#bcm):
 
-For a tunnel, configure [modules.ssh], set use_ssh_tunnel = true, and set ssh_tunnel_host or use the SSH module's jumpbox. slurm_cluster_id is optional metadata used by metrics and OCI-node event payloads; it does not load Slurm. Set poll_oci_nodes_interval only to enable OCI-node polling and register an on_available_oci_node entrypoint to handle its events. OCI-node entrypoints are shared within the tenant, regardless of which BCM namespace registers them: every BCM poller can send its nodes to every such entrypoint. Independent routing per instance is not provided, and workflow IDs collide for the same script, entrypoint name, and hostname across instances. To add OCI health filtering, configure [modules.ocicompute] and set enable_oci_compute_integration = true. Scheduled fabric discovery additionally needs enable_oci_fabric_discovery_schedule = true and a positive oci_fabric_discovery_interval, and writes to the shared NRO PostgreSQL store. Configure each named instance with its own BCM endpoint and certificate paths as needed. The optional OCI fabric-discovery workflow and schedule use fixed names; avoid enabling that schedule on multiple BCM instances in the same tenant.
+```toml
+[modules.bcm_example]
+url = "{env:BCM_URL}"
+```
 
 ### builtins
 
@@ -196,11 +208,11 @@ Provides top-level runtime helpers for printing, sleeping, hashing, and context 
 
 #### Prerequisites
 
-No additional module-specific services, credentials, binaries, or permissions are required. Workflow printing and sleeping use the shared Temporal runtime. Tenant identity helpers require the corresponding identity in the workflow context. Slurm is optional; when configured, its loading requirements also apply.
+- None.
 
 #### Setup
 
-Automatically loaded with no module settings; no [modules.builtins] table is needed. Call helpers directly, for example print("hello") or sleep("1s"), inside a workflow. Use tenant_id() and tenant_uuid() in a tenant workflow context. Workflow print output is recorded through a Temporal activity; current REPL output is captured in the REPL.
+- Loads automatically; no configuration needed.
 
 ### causalgraph
 
@@ -210,11 +222,15 @@ Builds semantic causal graphs from indexed workflow history. It exposes a Go bui
 
 #### Prerequisites
 
-Configure the plain [modules.llm] module; causalgraph loads it as a required dependency, and a named llm client alone does not satisfy it. The shared NRO PostgreSQL database must contain the target tenant's indexed workflow run and function events, with read/write access to the causal-graph and role-cache tables. Uncached role classification needs a reachable chat-completions provider, its accepted API key, and access to a suitable model through llm. Cached or deterministic classifications can avoid provider calls, but do not remove the llm configuration requirement.
+- Configured [LLM module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
 
 #### Setup
 
-Configure [modules.llm] with base_url, api_key, and either default_model or a usable capabilities model ladder, then add [modules.causalgraph] to the tenant TOML. The LLM endpoint uses Bearer authentication and receives POST requests at base_url plus /chat/completions. Confirm that the target workflow has been indexed and the standard database migrations are applied. For analysis integration, also configure [modules.analysis]. The causalgraph settings are optional: llm_capability defaults to "standard", and role_cache_min_hits defaults to 3. Leave classify_prompt_template unset to use the bundled prompt. A custom template must contain exactly one %s placeholder, every supported role, and the JSON response fields "calls", "seq", and "role"; other format verbs are rejected. The low_signal_functions, low_signal_subcommands, and low_signal_function_prefixes lists extend the built-in pruning rules.
+- Enable the module in tenant TOML:
+
+```toml
+[modules.causalgraph]
+```
 
 ### childworkflow
 
@@ -224,11 +240,12 @@ Launches child workflows and returns a handle for waiting or use with patterns.s
 
 #### Prerequisites
 
-No additional module-specific services, credentials, or binaries are required beyond the shared Remediation Orchestrator Temporal worker and script database. Execution requires an active child script in the same tenant, a registered workflow function, compatible arguments, and all scripts and configured modules that the child uses.
+- Active child workflow script in the same tenant.
 
 #### Setup
 
-Automatically loaded; no [modules.childworkflow] table is needed. Upload the child script and any load() dependencies to the tenant, register its function with register_workflow, and configure integrations used by that script. From a running workflow or the REPL, call `childworkflow.run_workflow("child.star", "child_function", {"argument": "value"})` with names and arguments matching the uploaded workflow. Await the returned handle with get(); result.data is the decoded return value. For a child that should continue after the REPL cell exits, set detached=True.
+- Loads automatically; no configuration needed.
+- See the [child workflow guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/childworkflows/MODULE_DOCUMENTATION.md) for registering and launching child workflows.
 
 ### claim
 
@@ -238,11 +255,15 @@ Coordinates tenant-scoped resource limits. Counter claims are released by workfl
 
 #### Prerequisites
 
-The shared NRO PostgreSQL database with current schema migrations and read/write access, plus the Temporal worker runtime and permission to inspect workflow executions and manage cleanup schedules. Both counter and durable claims use PostgreSQL; no separate claim service, credentials, or executable is required. Optional durable completion requires a separately configured nico integration with working REST and site-bound admin gRPC access, enabled DPU remediation, and a reviewed recovery policy.
+- None.
 
 #### Setup
 
-After configuring the shared database and Temporal runtime, enable counter claims with an empty [modules.claim] table; no other module is required for this mode. In a workflow, check the boolean returned by claim.up_to(limit, pool="repairs") before proceeding. Durable mode is disabled by default. Enable enable_durable_claims = true under [modules.claim] only with a usable NICo recovery and operator recovery procedure. Durable calls require retain_on_failure=True, limit=1, one stable `nico-host/<host-machine-id>` pool per host shared across repair types, identity matching `<data-hall>/<site-id>`, and a stable incident_key. Supply positive max_attempts and Go-duration attempt_window and cooldown values of at least one microsecond; pool identity and policy cannot change after creation. Complete through claim.complete_dpu_recovery using the successful typed result from nico.wait_for_dpu_recovery in the same workflow run.
+- Enable counter claims in tenant TOML:
+
+```toml
+[modules.claim]
+```
 
 ### command
 
@@ -252,11 +273,18 @@ Runs remote shell commands and polls for reachability or successful execution th
 
 #### Prerequisites
 
-Configure the ssh module and provide network access and a permitted login to the target SSH service, directly or through the configured jumpbox/Teleport route. Native SSH requires a usable private key (optionally an SSH certificate), password, or enabled SSH agent; host verification uses the configured known_hosts file. Teleport routing additionally needs a reachable proxy and valid identity-file or profile credentials authorizing the selected login and nodes; a Teleport jumpbox route also needs native SSH credentials for its target hop. The target needs Bash, sg, nohup, setsid, compatible process/file utilities, access to the configured execution group, and writable execution-management storage. Install any programs and grant any privileges required by the commands themselves. featureflags and noderegistry are required dependencies supplied automatically by the runtime; node_id addressing requires an existing registry entry, and the selected transport needs a resolvable target address or identity.
+- Configured [SSH module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#ssh).
+- Target hosts with the tools and permissions needed by your commands.
 
 #### Setup
 
-Add [modules.command] with execution_method = "ssh" and default_timeout = "1m" (a Go duration of at least one second). Configure [modules.ssh] with the required user and credentials/host verification. Override the defaulted group_name and execution_management_directory when needed; the effective group must permit noninteractive sg and the storage must be writable on targets. For a native SSH setup, set use_teleport = false and use_teleport_direct = false, and configure private_key_path plus known_hosts_file, or the equivalent client_options.default profile. For Teleport, configure ssh.teleport.proxy_address and identity_path (or a valid local Teleport profile), select use_teleport, and configure any jumpbox route; label-based discovery additionally requires permission to list Teleport nodes. Supply a registered node_id, or use an empty node_id with hostname/ip. Native SSH can use supplied hostname/ip when a registry entry lacks an address. Teleport normally uses a hostname and ignores IP-only input; direct Teleport routing can instead use a cached registry Teleport node identifier.
+- Add to tenant TOML:
+
+```toml
+[modules.command]
+execution_method = "ssh"
+default_timeout = "1m"
+```
 
 ### cycletracker
 
@@ -266,11 +294,11 @@ Tracks an explicitly incremented counter within a script session. A newly constr
 
 #### Prerequisites
 
-No additional module-specific prerequisites beyond the NRO script runtime. The counter runs in memory and needs no external service, credentials, database, or operator-enabled dependency module.
+- None.
 
 #### Setup
 
-The module loads automatically for tenants; no [modules.cycletracker] table is required. Call cycletracker.increment() where a cycle should be counted, and cycletracker.fail_if(limit) where the script should enforce its limit. Use cycletracker.reset() to begin counting again within the same session.
+- Loads automatically; no configuration required.
 
 ### datainsight
 
@@ -280,11 +308,13 @@ Deprecated because its scheduled PostgreSQL-to-Databricks snapshot pipeline coup
 
 #### Prerequisites
 
-Loading an empty module adds no external integration requirement beyond the shared NRO runtime. Actual snapshots require readable public-schema tables in the NRO PostgreSQL database, its Temporal worker/schedule infrastructure, and a reachable Databricks workspace with compatible Zerobus REST ingestion, Unity Catalog, and a SQL warehouse. Ingestion uses a service-principal OAuth client ID/secret with USE CATALOG, USE SCHEMA, and SELECT/MODIFY on destination tables. SQL operations use a separate configured PAT with warehouse access. Existing destinations require DESCRIBE/TRUNCATE access; adding missing columns additionally requires ALTER TABLE access. The table-creation path instead executes CREATE SCHEMA IF NOT EXISTS, GRANT USE CATALOG/USE SCHEMA, and CREATE TABLE IF NOT EXISTS, propagating errors from those operations. It also attempts GRANT SELECT/MODIFY on the created table, but logs and ignores that grant failure. Existing tables receive no automatic grants; ensure the ingestion principal has effective privileges, whether inherited or explicitly provisioned. The destination catalog must already exist. No other NRO module is loaded as a dependency.
+- Databricks workspace with Zerobus ingestion, Unity Catalog, an existing catalog, and a SQL warehouse.
+- OAuth service principal for ingestion; warehouse PAT with destination schema/table management access.
 
 #### Setup
 
-Add [modules.datainsight] and set zerobus_endpoint, databricks_workspace_url, databricks_workspace_id, databricks_catalog, databricks_schema, databricks_client_id, and databricks_client_secret to values for your Databricks service. Also set databricks_http_path to the warehouse HTTP path and databricks_pat for SQL operations. Keep credentials in the configured secret provider; the public README demonstrates `{env:DATABRICKS_CLIENT_SECRET}` and `{env:DATABRICKS_PAT}`. Snapshot registration requires zerobus_endpoint, databricks_http_path, and databricks_pat together; setting zerobus_endpoint additionally makes the workspace, catalog/schema, and OAuth fields mandatory. Add [[modules.datainsight.snapshot_tables]] entries with table set to an existing public-schema table name. Optional max_rows defaults to 10000 when omitted or zero; a negative value removes the limit. Optional order_by accepts one column with optional ASC/DESC. No targets means no export. The schedule runs at 01:00 America/Los_Angeles; pause the existing Temporal schedule to stop future scheduled runs. See [`modules/datainsight/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/datainsight/README.md) for the public configuration and optional operator smoke check; that helper needs Python 3.11+, and live mode additionally needs the Temporal CLI, psql, curl, database credentials, and DATABRICKS_PAT. Those binaries are not module runtime prerequisites.
+- Retained for existing deployments; avoid new adoption.
+- Existing configuration: [Databricks snapshot setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/datainsight/README.md#toml-config).
 
 ### domains
 
@@ -294,11 +324,11 @@ Coordinates operations across nodes sharing a domain and stores domain state. Sl
 
 #### Prerequisites
 
-An explicitly configured Slurm or Kubernetes module is required for domains to load; domains has no configuration or credentials of its own. Slurm is currently required for get_nodes, perform, cancel_workflows, get, list, and set because only the Slurm adapter supplies the cluster resolver. Topology operations need populated provider topology. Persistence uses the shared NRO PostgreSQL database and migrated domains table; workflow operations use the shared Temporal runtime. Cancellation needs Temporal visibility, cancellation, and workflow-description access. Functions passed to perform and optional coordinator scripts retain their own integration and access requirements.
+- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slurm) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes) with populated topology.
 
 #### Setup
 
-No [modules.domains] table is needed; it loads automatically with a configured provider. Configure Slurm and satisfy its module prerequisites, including history, command, and SSH; metrics, node registry, and feature flags load automatically. For ongoing synchronization, enable sync_enabled and provide a registered, reachable execution host with bash, gzip, and scontrol supporting the required node/reservation/partition JSON queries. The SSH account must be able to read that Slurm state. The default topology_source = "slurm" requires compatible block topology output (BlockName, Nodes, positive BlockSize; optional BlockIndex), not switch/tree records. Enable topology_enabled and select topology_name when needed. Topology commands default to sudo: provide execution permission, or set use_sudo = false when direct access suffices. For clusters without compatible block topology, topology_source = "rack_naming" derives membership from synchronized Slurm nodes and requires a valid rack_naming_pattern. get_racks requires a pattern resolving domain and rack placement with either source. Confirm topology population before calling get_nodes or get_racks; reads use stored data and do not require live SSH. Stored domain state is separate: set upserts a row; get fails if absent. Optional coordinator functions require their loaded script name.
+- Loads automatically with a configured provider; no `[modules.domains]` table is needed.
 
 ### enroot
 
@@ -308,11 +338,16 @@ Imports and runs OCI images through Enroot. The wrapper rejects native registry#
 
 #### Prerequisites
 
-Configure command with its SSH executor and authenticated access to target Linux nodes. The loader supplies noderegistry and featureflags automatically; each node_id must resolve to a reachable host in noderegistry. Targets need an Enroot installation that supports the wrapper's Docker-style registry/repository URI, Bash, GNU-compatible core utilities (including timeout, mv -T, dd with nofollow/count_bytes, and rm --one-file-system), grep, readable /proc/self/mountinfo, and writable space for imported images, runtime state, and logs. The selected registry/image must be reachable and pullable from the node, and the image must contain the requested executable. Optional bind mounts need accessible source paths. For credentials passed through enroot.run, the password must be an NRO secret placeholder and the username may be literal or a secret placeholder. Without those arguments, node-side Enroot credentials remain available. run_as_root requires non-interactive sudo for Enroot with ENROOT_ALLOW_SUPERUSER preserved, plus bash and test/dd for cleanup and result reads. Optional log uploads require configured filetransfer and its objectstore backend, write authorization, node access to the upload endpoint, curl/find, and readable log files.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) module.
+- Linux target nodes with Enroot and container-registry access.
 
 #### Setup
 
-Configure [modules.ssh] using its authentication, host-verification, remote-account and node-registry setup, and [modules.command] with execution_method = "ssh" and default_timeout of at least "1s". Add [modules.enroot]; its optional image_import_timeout and image_import_retry_allowance both default to "10m" and must be positive durations when set. Provision Enroot and its dependencies on each target, and allow the SSH user to create run directories beneath output_root (default /tmp/maestro-container-runs). Call enroot.run with a registered node_id, registry/repository image reference using an FQDN or host:port for the registry (optionally prefixed docker://), executable argument list, and timeout of at least one second. To supply registry credentials through enroot.run, map credentials in top-level [secrets] and pass `registry_password_secret = "{secret:REGISTRY_PASSWORD}"` with either registry_username or registry_username_secret; credential values must contain no whitespace. To upload logs, configure [modules.filetransfer] and its objectstore backend before setting log_upload_prefix. Root-mode uploads also use sudo bash to change log ownership and permissions for the SSH user.
+- Enable the module:
+
+```toml
+[modules.enroot]
+```
 
 ### featureflags
 
@@ -322,11 +357,11 @@ Manages tenant-scoped boolean flags persisted in the NRO store. Missing stored f
 
 #### Prerequisites
 
-No additional external flag service, credentials, or binaries are required. The module uses the shared NRO database and Temporal runtime; its metrics dependency loads automatically. UI/API access requires featureflag:read for viewing, featureflag:update for updates, and featureflag:admin for creation, deletion, or system-flag updates. Optional ambient flag broadcasts require the configured Temporal service and client to support and authorize batch signal operations.
+- None.
 
 #### Setup
 
-The module loads automatically; no featureflags or metrics table is required. Manage flags through `System > Feature Flags` or featureflags.set_flag in a workflow. To enable ambient behavior, set use_ambient_featureflags = true under [modules.featureflags]; the default is false. Workflow-local overrides require this setting and ambient workflow state. System flags cannot be deleted, and other flags must be disabled before deletion.
+- Loads automatically; no configuration required.
 
 ### filetransfer
 
@@ -336,11 +371,16 @@ Uploads node-local files using short-lived objectstore requests; storage credent
 
 #### Prerequisites
 
-Configure command and its SSH transport, plus objectstore or a selected `objectstore_<name>`; their prerequisites apply. noderegistry and featureflags load automatically. Transfers require a registered node with working command access, readable source files, an existing storage bucket, upload-authorized signing credentials, and node access to the signed upload endpoint. Both operations need Bash, curl, base64 and sleep; directory uploads also need find and /dev/fd support. Verified gzip uploads require the GCS backend, worker access and credentials to read object metadata/content, and node-side GNU-compatible stat, gzip, grep, sha256sum and awk. Optional source cleanup also needs rm and permission to remove directory children.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) and [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore) modules.
+- Target-node access to the storage endpoint, with Bash and curl installed.
 
 #### Setup
 
-Follow the command/ssh and objectstore setup instructions, including bucket upload permissions and working presigning. For GCS, provide application-default credentials or objectstore.credentials_file; if signer_service_account_email is set, grant the worker identity permission to sign blobs for that service account and access to the IAM Credentials API. Verified gzip also needs worker object-read permission. Add [modules.filetransfer]; it selects objectstore by default. To select an already configured named store, set objectstore_module = "objectstore_uploads" in that table. Ensure the target node is present in noderegistry and install the operation-specific tools on its command execution host. Directory sources must be absolute non-root directories, not symlinks; source cleanup additionally rejects top-level directories. Transfer scripts are embedded in NRO and need no separate installation.
+- Enable with the default object store:
+
+```toml
+[modules.filetransfer]
+```
 
 ### firebird
 
@@ -350,22 +390,20 @@ Provides bare-metal inventory, power operations, and maintenance-event integrati
 
 #### Prerequisites
 
-An operator-provided Firebird-compatible gRPC service reachable from NRO workers over TLS, with a certificate trusted by the worker, and a service-account client ID and secret accepted by its Token API. The account needs access to the selected resources and RPCs: power actions also read BM state; name resolution lists projects/BMs, and BM IDs without an explicit project require tenant-wide inventory reads. Maintenance callbacks and optional knowledge-graph sync also need tenant-wide inventory reads; maintenance functions require the corresponding event permissions. Enable signalstore and satisfy its prerequisites; its metrics dependency loads automatically. This repository supplies the client integration, not a Firebird service deployment or account provisioning workflow.
+- Firebird gRPC URL and service-account client ID/secret.
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore) module.
 
 #### Setup
 
-Obtain the service endpoint and credentials from your service operator, expose FIREBIRD_GRPC_ENDPOINT, FIREBIRD_CLIENT_ID, and FIREBIRD_CLIENT_SECRET to NRO, and add:
+- Set the referenced environment variables; use an HTTPS endpoint without an API path.
+- Add:
 
 ```toml
-[modules.signalstore]
-
 [modules.firebird]
 grpc_endpoint = "{env:FIREBIRD_GRPC_ENDPOINT}"
 client_id = "{env:FIREBIRD_CLIENT_ID}"
 client_secret = "{env:FIREBIRD_CLIENT_SECRET}"
 ```
-
-Use an HTTPS endpoint without credentials, query, fragment, or an API path. Set default_project to your project name or ID when using project-scoped calls without an explicit project.
 
 ### gcp
 
@@ -375,13 +413,19 @@ Inspects Compute Engine instances and reservation domains and performs maintenan
 
 #### Prerequisites
 
-For live operations, a Google Cloud project and zone with the Compute Engine API enabled, worker network access to Google APIs, and Application Default Credentials authorizing the selected resources and operations. Instance describe/status reads need instance-get access; instance enumeration needs instance-list access; reset, start, maintenance, and fault reporting need their corresponding write permissions, plus zonal operation-status reads where the call waits on an operation. Reservation reads need the corresponding get/list permissions on reservation/block/sub-block resources in the reservation-owning project; reservation mutations need their corresponding write permissions. Repair calls with use_repair_event=True also require Cloud Logging API access and permission to read the project's system-event audit logs. list_orphan_instances requires a configured BCM module and its prerequisites, with readable node cloud settings. Scheduled reservation discovery uses the shared NRO PostgreSQL store and Temporal schedules.
+- Google Cloud project and zone with Compute Engine API access.
+- Application Default Credentials authorized for your operations.
 
 #### Setup
 
-Add [modules.gcp] with project = "your-project-id" and zone = "us-central1-a". Leave endpoint unset for Google Cloud. Provide ADC to the worker through its attached Google Cloud identity, a mounted credential configuration selected by GOOGLE_APPLICATION_CREDENTIALS (including workload identity federation), or an available local ADC file. Grant access for the intended calls and verify a known instance with gcp.describe_instance("instance-name").
+- Provide worker ADC through an attached identity or `GOOGLE_APPLICATION_CREDENTIALS`.
+- Enable:
 
-For reservation operations, set reservation_project to the reservation-owning project, or supply the operation's explicit project argument; it does not default to project. Domain-maintenance polling also needs reservation_project_id matching the project component of instance reservation-affinity values and permission to list instances. For list_orphan_instances, set bcm_module_name to the configured BCM namespace. To persist scheduled reservation discovery, set reservation_project, enable_reservation_sub_block_discovery_schedule = true, and a positive reservation_sub_block_discovery_interval such as "15m"; BCM topology enrichment is optional and also needs instance-list access. Register maintenance callbacks through gcp.on_maintenance_event or gcp.on_domain_maintenance_event; their polling intervals default to 5m and 15m respectively.
+```toml
+[modules.gcp]
+project = "your-project-id"
+zone = "us-central1-a"
+```
 
 ### globals
 
@@ -391,11 +435,11 @@ Stores values shared by functions within the current workflow context. Values be
 
 #### Prerequisites
 
-No additional module-specific services, credentials, binaries, or module dependencies are required. Calls require NRO's Temporal workflow context with initialized thread-local storage, supplied by normal script workflows and the server REPL.
+- None.
 
 #### Setup
 
-The module loads automatically; no [modules.globals] configuration is needed. Inside a workflow or server REPL session, use globals.set("key", value), globals.get("key"), and globals.unset("key").
+- Loads automatically; no configuration required.
 
 ### history
 
@@ -405,11 +449,15 @@ Records and queries node events and breakfix timelines. Results depend on events
 
 #### Prerequisites
 
-Explicitly enable history in the tenant configuration. It uses the shared NRO PostgreSQL database with current schema migrations and the Temporal worker for Starlark activities; the runtime database identity needs access appropriate to history reads and writes. No other module, separate service credentials, or external binary is required. History UI/API access requires the node:view scope.
+- None.
 
 #### Setup
 
-Add an empty [modules.history] table to the tenant TOML; no history-specific fields are required. Record events from workflows with history.record_v2, supplying its required cluster_id, hostname, and state arguments; state must be a supported event constant. Record ENTERED_BREAKFIX and EXITED_BREAKFIX around a breakfix cycle for its timeline. Optionally configure jira_issue_base_url with jira_issue_projects, or provider_issue_base_url with an optional provider_issue_prefix, to link recorded ticket IDs.
+- Add to tenant TOML:
+
+```toml
+[modules.history]
+```
 
 ### http
 
@@ -419,11 +467,16 @@ HTTP requests, polling, and file transfers execute from the worker; http.file cr
 
 #### Prerequisites
 
-Enable [modules.http]; no other module or external binary is required. Requests and downloads require worker network access to their destinations and trusted certificates for HTTPS. Authentication and endpoint permissions are required only by the services called. File uploads also require a readable NRO File and its registered source's prerequisites. Local helpers require no external service.
+- Target endpoint URLs.
+- Credentials required by those endpoints.
 
 #### Setup
 
-Add an empty [modules.http] table to tenant TOML; the module is not automatically loaded. For protected endpoints, supply the service's required credentials and permissions. Header placeholders such as `{secret:API_TOKEN}` require a corresponding top-level [secrets] mapping. For OAuth2 client credentials, add [modules.http.auth.service] with token_url, client_id, and client_secret (for example, `{env:HTTP_CLIENT_SECRET}`), then pass auth="service". Ensure the worker can reach the token endpoint; configure scope and auth_style only as required by that provider. For uploads, enable and configure the module producing the File, or use http.file with a reachable source URL.
+- Enable in tenant TOML:
+
+```toml
+[modules.http]
+```
 
 ### insights
 
@@ -433,11 +486,17 @@ Deprecated because it combines Slurm state, breakfix history, deployment rules, 
 
 #### Prerequisites
 
-Enable history and satisfy its shared PostgreSQL/runtime prerequisites; metrics loads automatically. Scheduled insights use the shared Temporal worker and schedule management. History-only host coverage, breakfix lifecycle effectiveness, and recorded ownership require corresponding node-history events. Slurm-based fleet coverage requires a configured slurm integration with populated, current node data. Slurm and recidivism are optional and retain their own prerequisites. Inventory coverage requires an additional registered hostinventory.Provider implementation; no production provider is bundled in this repository, and at most one can be configured. Insights adds no separate credentials or command-line tools. Workflow-presence irregularity checks need Temporal visibility reads. Its pages and APIs require node:view access.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
 
 #### Setup
 
-Add [modules.history] and [modules.insights] to the tenant TOML; both accept empty tables, and insights defaults to interval_secs = 300. For lifecycle effectiveness and ownership reporting, record the corresponding breakfix events through history. For Slurm fleet coverage, follow the slurm setup and keep its synchronization running. Inspect /insights/host-determination or /dashboards/operator. Set unattendance_rules and, when needed, allowed_slurm_reason_tags and automation_policy.reason_markers; no attendance exclusions or reason markers are supplied by default. For exported metrics, use the shared NRO telemetry configuration. Optional domain metrics require positive nvl_hosts_per_domain and nvl_gpu_per_host, a nonempty domain_policy.group_delimiter, and current Slurm knowledge-graph facts. See [`modules/insights/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/insights/README.md) for policy syntax and inventory status mapping.
+- For existing deployments only:
+
+```toml
+[modules.insights]
+```
+
+- See [configuration guidance](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/insights/README.md#configuration).
 
 ### jira
 
@@ -447,11 +506,12 @@ Provides Jira work items, JSM customer requests, and Assets lookups through name
 
 #### Prerequisites
 
-A worker-reachable Jira REST endpoint and a named connection with service-accepted Basic credentials (username and password/API token) or a Bearer token. Standard Jira calls also require access to serverInfo for API-version detection. Grant access to the target projects and the read or write operations used; creates need a valid project, issue type, and required fields. JSM operations additionally need access to the service desk and requested portal actions; request creation needs a request type, its field metadata and required values, and standard Jira read access to the created issue. Assets lookups need Assets API access, a workspace ID, and permission to read its objects. Attachments require readable NRO File sources and Jira attachment permission. JQL polling waits require the configured signalstore module and its prerequisites; ordinary issue operations do not. No Atlassian CLI is required.
+- Jira URL.
+- Basic or Bearer credentials with access to the target projects.
 
 #### Setup
 
-Set JIRA_API_TOKEN in the NRO process environment and add tenant TOML, replacing the example URL and account with your Jira endpoint and identity:
+- Set `JIRA_API_TOKEN` in the worker environment; add tenant TOML:
 
 ```toml
 [modules.jira.connections.example]
@@ -460,7 +520,7 @@ authentication.basic.username = "svc@example.com"
 authentication.basic.password = "{env:JIRA_API_TOKEN}"
 ```
 
-For an endpoint accepting Bearer authentication, replace both basic fields with `authentication.bearer.token = "{env:JIRA_API_TOKEN}"`. In a workflow or REPL, call jira.open("example").info() to check standard Jira access. Scope operations to your project with space(project_key), JSM with service_desk(service_desk_id).request_type(request_type_id), or Assets with assets(workspace_id); use integer JSM IDs. For case_jql and legacy polling waits, also enable [modules.signalstore] using its setup instructions. See [`modules/atlassian/jira/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/atlassian/jira/README.md) for operation examples.
+- [Configuration and examples](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/atlassian/jira/README.md).
 
 ### kubernetes
 
@@ -470,11 +530,12 @@ Synchronizes node inventory and exposes node, pod and custom-resource operations
 
 #### Prerequisites
 
-A reachable Kubernetes API and a worker-readable kubeconfig containing usable contexts, credentials and TLS trust. Mount any referenced credential files and install any authentication executable that the kubeconfig uses. Scheduled inventory requires cluster-scoped nodes list permission and the shared NRO PostgreSQL/Temporal runtime. Grant additional RBAC only for operations used: nodes get/update for taints and uncordon, nodes patch for labels, and nodes/status patch for conditions (setting conditions also reads the node). Pod execution requires an existing namespace, runnable/pullable images, admission permission for the generated pods, and pods get/create/list/watch/delete plus pods/log get for one-shot execution or pods/exec create for session commands. All execution images need /bin/sh; session images additionally need sleep; exec cleanup additionally uses Linux /proc, grep and process-signaling permission (tr when preserving descendants). GPU requests need available nvidia.com/gpu resources. Custom-resource operations require the relevant CRDs and resource/status permissions; NVSentinel workflows additionally need its corresponding controller. There are no mandatory module loader dependencies; signalstore is optional except for wait_for_cr_change. No kubectl or cluster-admin role is inherently required.
+- Kubernetes API access.
+- Worker-readable kubeconfig with credentials and node-list permission.
 
 #### Setup
 
-Mount a kubeconfig in each worker and add tenant TOML, replacing the path and context with your values:
+- Mount the kubeconfig and add tenant TOML:
 
 ```toml
 [modules.kubernetes]
@@ -483,7 +544,7 @@ sync_nodes_interval = "5m"
 cluster_names = ["example-context"]
 ```
 
-Both kube_config_path and sync_nodes_interval are required. Omitting cluster_names includes every kubeconfig context. Start with nodes list access and verify kubernetes.list_nodes("example-context") from a workflow; add permissions for the operations you enable. The connectivity smoke test additionally reads server version and lists pods across all namespaces. Enable [modules.signalstore] for CR status waits. To populate the Node Registry, also configure noderegistry and syncnoderegistry with populator = "kubernetes" using their prerequisites. For idle blockers, grant nodes get and pod lifecycle permissions, set idle_blocker_enabled = true and provide an existing idle_blocker_namespace (default "default") able to pull registry.k8s.io/pause:3.9 for automatic reconciliation.
+- Replace the path and context with your own.
 
 ### kv
 
@@ -493,11 +554,15 @@ Stores tenant-scoped JSON values in case-sensitive collections for workflow stat
 
 #### Prerequisites
 
-No additional module-specific service, credentials, or command-line tools are required. Operations use NRO's shared Temporal worker and PostgreSQL database with the current schema, including kv_stores, and database access for the selected reads or writes. No other module is a loader dependency.
+- None.
 
 #### Setup
 
-Add [modules.kv] to the tenant TOML; the module has no configuration fields. Apply the normal NRO database migrations before use. Collections are created implicitly by kv.set; no separate collection provisioning is needed. Use a nonempty collection such as sync_state and nonempty keys, and supply JSON-serializable values.
+- Enable in tenant TOML:
+
+```toml
+[modules.kv]
+```
 
 ### lakehouse
 
@@ -507,11 +572,19 @@ Replicates selected PostgreSQL public tables into Databricks tables and current-
 
 #### Prerequisites
 
-Loading with CDC disabled needs only the shared NRO runtime, including its tenant workflow executor; no other module is loaded as a dependency. Enabled CDC requires a reachable PostgreSQL primary configured for logical replication and a streaming standby of that same source for seed reads. Database credentials must permit source reads, publication and replica-identity changes, replication-slot management and termination of its active replication session; both connections need access to pg_control_system(). It also requires a Databricks workspace with a SQL warehouse and Zerobus ingestion, a PAT authorized for schema/table/view DDL, truncation and grants, and a service principal client ID/secret for ingestion. Provide a shared change-log/state bucket with object read, write, list and delete access: S3 uses CDC_CHANGELOG_ACCESS_KEY_ID and CDC_CHANGELOG_SECRET_ACCESS_KEY in the worker environment; the alternative GCS backend uses Application Default Credentials.
+- PostgreSQL source with logical replication and a streaming standby.
+- Databricks SQL/Zerobus credentials and access to an S3 or GCS bucket.
 
 #### Setup
 
-Add [modules.lakehouse] with cdc_enabled = true. Set cdc_replication_connection_string to the primary DSN including replication=database, cdc_read_only_connection_string to its standby DSN, and cdc_allowed_source_hosts to the exact hosts used by both DSNs, including fallbacks. Set databricks_workspace_url, databricks_http_path to the SQL warehouse HTTP path, databricks_catalog, cdc_databricks_schema, databricks_pat, databricks_client_id, databricks_client_secret and zerobus_endpoint. databricks_schema is accepted as a fallback when cdc_databricks_schema is unset. Select either cdc_all_tables = true or a nonempty cdc_source_tables list, never both. For the default S3 backend set cdc_changelog_s3_bucket and supply the environment credentials; set cdc_changelog_s3_endpoint_url only for a custom S3-compatible endpoint. The S3 client fixes its region/signing configuration to us-east-1 with no module override; the bucket/endpoint must accept that configuration. Alternatively set cdc_changelog_backend = "gcs" and cdc_changelog_gcs_bucket with worker ADC. cdc_changelog_s3_prefix scopes either backend and must be shared by replicas of the same pipeline. With the pipeline stopped, POST /lakehouse/cdc/prepare-source and wait for its workflow to succeed before POST /lakehouse/cdc/start. Inspect GET /lakehouse/cdc/status; use POST /lakehouse/cdc/stop before disabling cdc_enabled.
+- Load the module; CDC stays disabled:
+
+```toml
+[modules.lakehouse]
+```
+
+- For CDC, configure source DSNs, Databricks credentials and bucket settings using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go).
+- POST `/lakehouse/cdc/prepare-source`; wait for success, then POST `/lakehouse/cdc/start`.
 
 ### llm
 
@@ -521,37 +594,20 @@ Sends prompt content and the configured API key to the chosen endpoint. Endpoint
 
 #### Prerequisites
 
-Configure an explicit base_url for a reachable OpenAI-compatible chat-completions API, a nonempty api_key, and either default_model or a usable capabilities model ladder. Requests always send api_key as a Bearer token; authenticated providers require a valid credential with access to the chosen model. An endpoint that ignores authentication still requires a nonempty configured api_key. Workflow calls use NRO's shared Temporal worker. No NVIDIA-hosted service or additional integration module is required.
+- URL for an OpenAI-compatible chat-completions API
+- API key for that URL
 
 #### Setup
 
-Set LLM_API_KEY in the NRO process environment and add this tenant configuration (choose a model available to your provider account):
+- Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in the worker environment.
+- Add tenant configuration:
 
 ```toml
 [modules.llm]
-base_url = "https://api.openai.com/v1/"
+base_url = "{env:LLM_BASE_URL}"
 api_key = "{env:LLM_API_KEY}"
-default_model = "gpt-4.1"
+default_model = "{env:LLM_MODEL}"
 ```
-
-The module appends `/chat/completions` to `base_url`. In a loaded workflow script:
-
-```starlark
-def ask_llm(message):
-    """Ask the configured model.
-
-    Args:
-        message: string, Prompt text.
-
-    Returns:
-        string: Model response.
-    """
-    return llm.chat(message = message)
-
-register_workflow(ask_llm)
-```
-
-If the request still fails after retries and any configured model fallbacks, the call fails. Check endpoint reachability, provider credentials, and model availability. Optional capability ladders configure model fallbacks; default_capability defaults to "standard" and must name a configured ladder when capabilities are present. Named clients use their configured table name, for example `llm_fast.chat` for `[modules.llm_fast]`.
 
 ### llm (named instances)
 
@@ -561,11 +617,11 @@ Provides independently configured chat clients under table names beginning with 
 
 #### Prerequisites
 
-Each named client has the same endpoint, nonempty api_key, and model requirements as the exact llm module. Each client is configured independently; the plain [modules.llm] table is not required to use a named client.
+- Same prerequisites as [llm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm).
 
 #### Setup
 
-Use the exact llm setup with [modules.llm_fast] in place of [modules.llm], and call llm_fast.chat(message = message) from the workflow. If using capability ladders, put them under [modules.llm_fast.capabilities]. Configure [modules.llm] separately when another enabled module requires it.
+- Follow the [llm setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#llm), replacing `[modules.llm]` with `[modules.llm_fast]`.
 
 ### logging
 
@@ -575,11 +631,11 @@ Emits structured script logs through the session logger and inherits its log fil
 
 #### Prerequisites
 
-No additional module-specific services, credentials, binaries, or permissions are required. Uses the existing NRO session logger; workflow calls use the shared Temporal workflow logger. No separate logging backend is required.
+- None.
 
 #### Setup
 
-Automatically loaded with no module settings; no [modules.logging] table is needed. Call `logging.info("message", fields={"items": 42})` from a script. Read output through the deployment's existing application logs.
+- Loads automatically; no configuration needed.
 
 ### messaging
 
@@ -589,11 +645,11 @@ Builds typed revisions describing changes to messages and work items. Constructo
 
 #### Prerequisites
 
-No additional module-specific prerequisites beyond the NRO script runtime. Revision construction needs no external service, credentials, command-line tools, or dependency modules. Applying revisions through another integration requires that integration and its prerequisites.
+- None.
 
 #### Setup
 
-The module loads automatically; no [modules.messaging] table or module-specific settings are required. Create a revision directly, for example messaging.comment("Diagnostic check completed."). To apply it to an external work item, configure a compatible consumer such as jira using that module's setup and pass the revision to its write operation. See [`modules/messaging/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/messaging/README.md) for revision examples.
+- Loads automatically; no configuration needed.
 
 ### metrics
 
@@ -603,11 +659,11 @@ Records workflow metrics through the shared telemetry pipeline. Declare metrics 
 
 #### Prerequisites
 
-No additional module-specific service, credentials, or binaries are required to record metrics. The module uses NRO’s shared Temporal workflow runtime and OpenTelemetry meter provider. External collection requires a scraper that can reach NRO’s /metrics endpoint or an OTLP/HTTP receiver reachable from the NRO process.
+- None.
 
 #### Setup
 
-The module loads automatically; no [modules.metrics] table is required. For example, declare metrics.define_int_counter("workflow_runs", "Workflow runs") at script top level, then call metrics.increment_int_counter("workflow_runs", 1) inside a workflow. For collection, scrape /metrics or set MAESTRO_OPEN_TELEMETRY_METRICS_DESTINATION to an OTLP/HTTP receiver as host:port. The process defaults to 127.0.0.1:4318 and configures its OTLP metrics exporter for plain HTTP.
+- Loads automatically; no configuration needed.
 
 ### monitor
 
@@ -617,11 +673,16 @@ Provides the /monitor breakfix overview and node investigation pages; exposes no
 
 #### Prerequisites
 
-Enable history and satisfy its shared PostgreSQL and Temporal runtime prerequisites. Monitor pages require node:view access and recorded history for meaningful breakfix data. Node Registry loads automatically; Slurm is optional and supplies stored node details when configured and populated. Basic monitoring needs no additional service credentials, external binary, or monitoring script. Optional node actions require repl:write for command execution or draining, repl:read to view the resulting REPL session, and workflow:operate plus a valid recorded workflow ID for cancellation/restart. Bash execution additionally needs a registered node and configured command/SSH integration; draining needs the slurm integration and its write permissions, and the current Monitor UI requires a nonempty cluster ID from recorded history even though the Slurm API ignores that deprecated argument. Follow those modules' prerequisites.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
+- `node:view` access.
 
 #### Setup
 
-Add empty [modules.history] and [modules.monitor] tables to the tenant TOML; no monitor-specific fields are required. Record node events through history, including breakfix lifecycle events, then open /monitor. Configure Slurm only for its details/actions. For optional Teleport console links, set [modules.monitor.teleport_console] proxy_address and identifier_key, and populate matching Node Registry identifiers. Links require a history-derived cluster ID, a signed-in viewer with repl:write, and Teleport access; the URL assumes the proxy hostname equals the Teleport cluster name and uses the viewer identity before @ as the login. See [`modules/monitor/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/monitor/README.md) for link configuration.
+- Enable in tenant TOML, then open `/monitor`:
+
+```toml
+[modules.monitor]
+```
 
 ### mqtt
 
@@ -631,11 +692,20 @@ Provides mqtt.on_topic event sources for patterns.select() and on_machine_state 
 
 #### Prerequisites
 
-A reachable MQTT 3.1.1 broker and a configured signalstore module with its PostgreSQL and Temporal prerequisites; metrics loads automatically. Consuming topics requires broker permission to subscribe and receive on the selected topic filters. Anonymous brokers are supported. OAuth2 mode additionally requires a reachable client-credentials token endpoint, an authorized client ID/scope, and a nonempty client-secret file readable by the worker; the broker must accept username oauthtoken with the access token as password. ssl:// and tls:// brokers require a readable PEM CA bundle that trusts the broker. Machine-state workflow starts additionally need matching NICo version 1 failure events and the shared tenant workflow executor.
+- MQTT 3.1.1 broker URL with subscribe/receive access.
+- Configured [signalstore module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
 
 #### Setup
 
-Enable [modules.signalstore] and [modules.mqtt], setting broker_url to your broker URL. Set auth_method explicitly to none or oauth2. Plaintext URLs default to none; ssl:// and tls:// default to oauth2. For TLS set root_ca_path. For OAuth2 set ssa_token_url, client_id, and client_secret_path; scope defaults to mqtt. mqtt_client_id is optional and defaults to a tenant-derived ID (maestro-mqtt for the default tenant); use distinct explicit IDs for tenants sharing a broker. Register on_machine_state at script load with register_workflow and permit its topic filter (default NICO/v1/machine/+/state); the callback receives only validated failure incidents. See [`modules/mqtt/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/mqtt/README.md) for the local anonymous Mosquitto example.
+- Enable MQTT for an anonymous broker:
+
+```toml
+[modules.mqtt]
+broker_url = "tcp://mqtt.example.com:1883"
+auth_method = "none"
+```
+
+- For TLS or OAuth2, see the [MQTT guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/mqtt/README.md).
 
 ### nautobot
 
@@ -645,11 +715,18 @@ Queries inventory and updates object status/tags; optionally supplies topology a
 
 #### Prerequisites
 
-A reachable Nautobot origin with REST and GraphQL APIs and a 40-character API token authorized to read the queried objects. Status/tag changes additionally require object update access and existing status/tag records. NVLink operations and topology require an operator-provided compatible NVLink-domain extension/API. The automatic callback poller also queries NVLink domains even without registered callbacks. No other module must be enabled for basic API use. Topology and registry providers require nonempty vlans, matching device models, and modeled untagged VLAN interfaces with connected-device relationships; topology uses the shared NRO PostgreSQL database.
+- Existing Nautobot URL with REST/GraphQL APIs and a compatible NVLink-domain extension.
+- 40-character API token with read access.
 
 #### Setup
 
-Configure [modules.nautobot] with url set to the Nautobot origin (scheme and host, without an API path) and token set to the API token. For topology, add vlans and [modules.nautobot.topology]; ensure the GraphQL schema exposes NVLink membership. For inventory sync, add vlans and [modules.nautobot.registry], then configure syncnoderegistry with populator = "nautobot" and a sync_interval, following that module's prerequisites. Set compute_models when the fleet differs from the built-in compute-tray models; inventory devices need unique names and serials.
+- Configure the existing installation's origin URL and token:
+
+```toml
+[modules.nautobot]
+url = "https://nautobot.example.com"
+token = "{env:NAUTOBOT_TOKEN}"
+```
 
 ### nebius
 
@@ -659,11 +736,13 @@ Manages Nebius compute instances and polls maintenance events. TenantID is the N
 
 #### Prerequisites
 
-Worker access over trusted TLS to Nebius Compute and IAM token-exchange APIs, a Nebius project ID, and service-account credentials: a PEM-encoded RSA PrivateKey with its matching PublicKeyId and ServiceAccountId. Configure Domain as the API domain and port. The account needs permission to list instances in the configured project because the automatic maintenance poller lists them even without callbacks. Grant additional access for operations used: instance reads, start/stop and operation-status reads, or Node.SetUnhealthy. Enable signalstore and satisfy its prerequisites; its metrics dependency loads automatically. No Nebius CLI is required.
+- Nebius Compute and IAM API access over trusted TLS, with a project ID.
+- Service-account RSA private key, matching public-key ID, and service-account ID; permission to list project instances.
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
 
 #### Setup
 
-Enable [modules.signalstore] using its setup instructions. Supply NEBIUS_PRIVATE_KEY in the NRO process environment, then add tenant TOML with your API endpoint and identifiers:
+- Set `NEBIUS_PRIVATE_KEY` to the PEM private key and configure:
 
 ```toml
 [modules.nebius]
@@ -674,8 +753,6 @@ Domain = "<api-domain>:443"
 TenantID = "<project-id>"
 ```
 
-PrivateKey accepts PEM newlines or literal \n sequences. Verify nebius.list_instances() from a workflow. Register on_maintenance_event at script load with a workflow handle when callbacks are needed. Set EnableKnowledgeGraphSync = true only when wanted; choose HostnameLabel and KnowledgeGraphLabels to match your instance labels. See [`modules/nebius/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nebius/README.md).
-
 ### nico
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
@@ -684,11 +761,27 @@ Provides NICo inventory, infrastructure operations, and generated REST/unary gRP
 
 #### Prerequisites
 
-An existing NICo service reachable through at least one REST or gRPC route per configured data hall, with credentials authorized for the requested operations. Direct REST requires an organization and SSA OAuth2 client credentials; direct gRPC requires a server authority, client certificate/key, and trusted CA files. Agent ingress routes instead require Agent mTLS credentials and locally configured NICo access. Agent call-home requires the process call-home service and an authenticated Agent session for the tenant and site. Optional SSH requires an Agent call-home hall with tunnel capability and target CIDR/port authorization, a mounted nonempty JWT accepted by the Vault auth role with SSH signing permissions, and a reachable target trusting the signing CA. The target needs Bash, setsid/nohup, compatible ps and standard shell utilities, plus a writable execution directory; passing environment values also requires base64. Optional screening image reconciliation requires an operator-supplied HTTPS image manifest and boot assets, Vault CA-read access, and REST plus site_id on every hall.
+- Reachable NICo REST endpoint and organization.
+- SSA token URL and OAuth2 client credentials authorized for NICo.
 
 #### Setup
 
-For direct REST, configure [modules.nico] with org, ssa_token_url, client_id, and exactly one of client_secret or client_secret_path; mount a readable nonempty secret file for the latter. Add [[modules.nico.data_halls]] with a unique cluster label and rest_base_url. For direct gRPC, use admin_grpc_addr on the hall and admin_grpc_authority, admin_client_cert_path, admin_client_key_path, and admin_root_ca_path at module or hall level. REST-only and gRPC-only configurations are supported. Follow [`modules/nico/rest/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/rest/README.md) or [`modules/nico/grpc/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/grpc/README.md) for public examples. For optional SSH, configure addr and auth_mount_path under [modules.nico.ssh.vault_config] after provisioning Vault and Agent tunnels; mount the JWT accepted by the Vault auth role at service_account_token_path (default /var/run/secrets/vault/token). Set enable_dpu_remediation = true only when using the guarded remediation helpers with their required safety context.
+- Configure direct REST access:
+
+```toml
+[modules.nico]
+org = "example-org"
+ssa_token_url = "https://auth.example.com/token"
+client_id = "maestro"
+client_secret_path = "/run/secrets/nico-client-secret"
+
+[[modules.nico.data_halls]]
+cluster = "hall-one"
+rest_base_url = "https://nico.example.com"
+```
+
+- Mount the client secret at `client_secret_path`.
+- [Connection guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/rest/README.md).
 
 ### noderegistry
 
@@ -698,11 +791,11 @@ Stores node identities and inventory for workflows and the Node Registry UI. Loa
 
 #### Prerequisites
 
-No additional module-specific services, credentials or binaries are required beyond the shared NRO PostgreSQL and Temporal runtime. noderegistry and its metrics dependency load automatically. Node lookups require inventory records; periodic collection requires a configured syncnoderegistry collector and that collector's integration prerequisites. wait_for_noderegistry_update requires the population schedule supplied by syncnoderegistry.
+- None.
 
 #### Setup
 
-No [modules.noderegistry] table is needed for the default configuration. For inventory ingestion, follow syncnoderegistry setup and the selected collector's prerequisites, then confirm populated nodes in `System > Node Registry` or a workflow calling noderegistry.list_nodes(). See [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) and [`examples/starlark/breakfix/example_inventory.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_inventory.star) for a public script-collector example. Add [modules.noderegistry] only to override optional registry settings.
+- Loads automatically; no configuration needed.
 
 ### objectstore
 
@@ -712,11 +805,29 @@ Stores workflow files and creates signed download/upload requests using S3-compa
 
 #### Prerequisites
 
-Requires an existing S3-compatible or Google Cloud Storage bucket, worker access to the storage service, and credentials authorized for the selected operations. Reads need object metadata/content access; listing needs bucket-list access; S3 uploads use multipart upload and abort permissions. S3 requires configured static access and secret keys; optional role_arn additionally requires STS access and permission to assume that role. GCS uses application-default credentials or a readable credentials_file. Presigning needs a signing-capable identity with the corresponding object permissions and a storage endpoint reachable by the request consumer. With GCS signer_service_account_email, the worker needs IAM Credentials API access and permission to sign blobs for that service account. No other module must be enabled.
+- Existing S3-compatible or GCS bucket reachable by the worker.
+- S3 access keys or GCS application-default credentials with access to the bucket.
 
 #### Setup
 
-Add [modules.objectstore] with bucket_name. For the default backend = "s3", also set access_key_id, secret_access_key and base_endpoint; use a path-style-compatible endpoint. Set region when the service requires it (otherwise "auto" is used), and always when setting role_arn. For backend = "gcs", provide application-default credentials or set credentials_file to an absolute non-root file path accessible to the worker. For GCS signed requests, configure a signing-capable service account credential or signer_service_account_email with the IAM permissions above.
+- For S3-compatible storage:
+
+```toml
+[modules.objectstore]
+bucket_name = "workflow-files"
+base_endpoint = "https://s3.example.com"
+access_key_id = "<access-key>"
+secret_access_key = "<secret-key>"
+```
+
+- Set `region` if required by the storage service.
+- For GCS with application-default credentials:
+
+```toml
+[modules.objectstore]
+backend = "gcs"
+bucket_name = "workflow-files"
+```
 
 ### objectstore_ (named instances)
 
@@ -726,11 +837,11 @@ Creates independently configured object stores under operator-selected names suc
 
 #### Prerequisites
 
-Each named instance has the same backend, bucket, credential, network and operation-specific prerequisites as objectstore. The exact objectstore module does not need to be enabled.
+- Same bucket and credential requirements as [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore).
 
 #### Setup
 
-Follow objectstore setup in a separate [modules.objectstore_reports] table for each instance, supplying that instance's complete backend configuration. Call it through objectstore_reports in Starlark; configure consumers that support a selectable objectstore module to use this exact name.
+- Follow [objectstore setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore), using `[modules.objectstore_reports]` for a store named `objectstore_reports`.
 
 ### ocicompute
 
@@ -740,11 +851,27 @@ Provides OCI instance, maintenance, compute-host and GPU fabric operations. Cred
 
 #### Prerequisites
 
-Reachable OCI Compute APIs and API-key authentication: user_ocid, tenancy_ocid, region, fingerprint, and a matching private key file readable by the worker. Supply private_key_passphrase only for an encrypted key. Enable signalstore and meet its shared PostgreSQL/Temporal prerequisites; its metrics dependency loads automatically. The scheduled maintenance poller needs permission to list instance maintenance events in every configured instance compartment, even without maintenance entrypoints. Other calls need read or mutation permissions for their target resources: instances, compute hosts, GPU memory clusters/fabrics, maintenance events, or firmware bundles. Compute-host lookup uses the tenancy root compartment. GPU/fabric operations require the corresponding OCI resources and API access; ordinary instance reads do not require a GPU fabric. No OCI CLI is used.
+- OCI region and instance compartment OCIDs.
+- OCI API credentials: user/tenancy OCIDs, fingerprint, and a readable signing key.
+- OCI Compute API access, including listing maintenance events in those compartments.
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
 
 #### Setup
 
-Add [modules.signalstore] and [modules.ocicompute]. In ocicompute set user_ocid, tenancy_ocid, region, fingerprint, private_key_file_path, a nonempty instance_compartment_ocids list, and poll_interval (for example, "1m"). Mount the API signing key at that path and grant the required OCI access. The compartment list and poll interval have no defaults. The region selects the normal SDK endpoint; compute_api_endpoint_override is optional. Verify a known instance with ocicompute.get_instance_strict from a workflow or REPL. Register ocicompute.on_maintenance only when maintenance events should start workflows.
+- Mount the signing key and configure:
+
+```toml
+[modules.ocicompute]
+user_ocid = "<user-ocid>"
+tenancy_ocid = "<tenancy-ocid>"
+region = "<region>"
+fingerprint = "<key-fingerprint>"
+private_key_file_path = "/keys/oci.pem"
+instance_compartment_ocids = ["<compartment-ocid>"]
+poll_interval = "1m"
+```
+
+- For an encrypted key, also set `private_key_passphrase`.
 
 ### ociobjectstorage
 
@@ -754,11 +881,24 @@ Creates OCI Object Storage preauthenticated request URLs with a fixed 30-day exp
 
 #### Prerequisites
 
-Loading requires user_ocid, tenancy_ocid, region, and the Object Storage namespace. Creating preauthenticated request URLs additionally requires a reachable OCI Object Storage API, a target bucket, and an OCI API-signing identity authorized to create the requested preauthenticated access. Supply its fingerprint and a private_key_file_path readable by the worker; encrypted keys also need private_key_passphrase. No other NRO module or OCI CLI is required.
+- OCI Object Storage bucket and namespace, with API access.
+- OCI API-signing credentials authorized to create preauthenticated requests; private key readable by the worker.
 
 #### Setup
 
-Add [modules.ociobjectstorage] with user_ocid, tenancy_ocid, region, and namespace. Mount the OCI signing key in the worker and set private_key_file_path and fingerprint; set private_key_passphrase only when the key requires it. Grant the identity access for the target bucket and requested PAR operation, including listing when using AnyObjectRead or AnyObjectReadWrite. Call create_preauthenticated_request_url with a nonempty name, bucket_name, object_path, and supported access_type.
+- Configure the OCI identity and namespace:
+
+```toml
+[modules.ociobjectstorage]
+user_ocid = "<user-ocid>"
+tenancy_ocid = "<tenancy-ocid>"
+region = "<region>"
+namespace = "<namespace>"
+fingerprint = "<key-fingerprint>"
+private_key_file_path = "/secrets/oci-key.pem"
+```
+
+- Set `private_key_passphrase` for an encrypted key.
 
 ### ocisr
 
@@ -768,11 +908,26 @@ Creates and closes OCI technical support requests and monitors subscribed incide
 
 #### Prerequisites
 
-Enable signalstore and satisfy its shared PostgreSQL and Temporal prerequisites; its metrics dependency loads automatically. Loading ocisr requires user_ocid, tenancy_ocid, region, and customer_support_id. Support-request operations additionally need a reachable OCI Customer Incident Management Service, an authorized support identity for the configured customer support ID, and API signing credentials: fingerprint and a worker-readable private_key_file_path, with private_key_passphrase for an encrypted key. Grant permission to create incidents, update them for closing, and list incidents for subscriptions according to the operations used. observe_termination uses the shared PostgreSQL store without calling OCI; it still requires the module configuration and signalstore dependency.
+- Configured [signalstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#signalstore).
+- OCI user OCID, tenancy OCID, region, and customer support ID.
+- OCI Customer Incident Management API access for that support identity.
+- API signing fingerprint and worker-readable private key.
 
 #### Setup
 
-Add [modules.signalstore], then [modules.ocisr] with user_ocid, tenancy_ocid, region, and customer_support_id. For support requests, mount the OCI API signing key in the worker and set private_key_file_path and fingerprint; set private_key_passphrase only when needed. Leave cims_api_endpoint_override unset to use the SDK endpoint. Apply the standard NRO database migrations and run the shared Temporal worker and schedules. Invoke create_request and request subscription/close methods inside workflows. For observation-only use, API credentials are unnecessary; supply a verified immutable instance ID, lifecycle state (or UNKNOWN for an unavailable read), and an RFC3339 observation timestamp. See [`docs/docs/reference/oci-termination.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/docs/docs/reference/oci-termination.md).
+- Enable the module:
+
+```toml
+[modules.ocisr]
+user_ocid = "ocid1.user..."
+tenancy_ocid = "ocid1.tenancy..."
+region = "us-ashburn-1"
+customer_support_id = "<support-id>"
+fingerprint = "<key-fingerprint>"
+private_key_file_path = "/run/secrets/oci.pem"
+```
+
+- Set `private_key_passphrase` for an encrypted key.
 
 ### patterns
 
@@ -782,11 +937,11 @@ Provides workflow control flow and event-driven concurrency. Execute control and
 
 #### Prerequisites
 
-No additional module-specific services, credentials, or command-line tools are required. Workflow control and concurrency operations use the shared NRO Temporal workflow runtime. Event sources and callbacks supplied by other modules require those modules and their own prerequisites only when used.
+- None.
 
 #### Setup
 
-The module loads automatically; no [modules.patterns] table or module-specific settings are needed. Call patterns functions from a workflow script. Configure any integration used by your event sources or handlers separately; built-in timeout event sources need no additional integration.
+- Loads automatically; no configuration needed.
 
 ### providerrecidivism
 
@@ -796,11 +951,17 @@ Provides a tenant-scoped provider-assignment dashboard and CSV export, with no S
 
 #### Prerequisites
 
-Uses the shared NRO PostgreSQL database and indexed workflow runs/events; no additional service, credentials, command-line tools, or loader module dependencies are required. Viewing the page requires node:view access. A populated report requires indexed ASSIGNED_TO_PROVIDER function-call events in the positional argument shapes recognized by the query.
+- node:view access to the dashboard.
 
 #### Setup
 
-Add an empty [modules.providerrecidivism] table to the tenant TOML; there are no module-specific settings. Open /provider_recidivism with node:view access. Confirm the shared workflow indexer has stored compatible assignment events for that tenant before relying on report contents. Enabling history alone does not resolve the current argument-shape mismatch.
+- Enable in tenant TOML:
+
+```toml
+[modules.providerrecidivism]
+```
+
+- Open `/provider_recidivism`.
 
 ### recidivism
 
@@ -810,11 +971,16 @@ Detects repeated failures for nodes and domains. Unresolved stable IDs fall back
 
 #### Prerequisites
 
-Enable history and satisfy its shared PostgreSQL/runtime prerequisites. Node registry and its metrics dependency load automatically. Meaningful checks need ENTERED_BREAKFIX history for the relevant hosts and time window; class-based checks need triage_class tags. Stable-ID checks need matching history tags. Slurm is optional for domain membership and retains its own prerequisites. Starlark checks require a Temporal workflow. No additional module-specific credentials or binaries are required.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) module.
 
 #### Setup
 
-Add [modules.history] and [modules.recidivism] with repeat_failures = 3 explicitly; loader validation runs before the constructor default. time_window defaults to "48h"; overrides use positive Go durations such as "72h". Record breakfix events through history before checking recurrence. For stable-ID queries, supply stable_id_field and optionally stable_id, or ensure registry/history resolution yields the value stored in event tags. Configure Slurm only when topology-based domain membership is needed.
+- Add to tenant TOML:
+
+```toml
+[modules.recidivism]
+repeat_failures = 3
+```
 
 ### redfish
 
@@ -824,11 +990,19 @@ Queries Redfish and issues generic API requests. Console extraction depends on t
 
 #### Prerequisites
 
-A reachable BMC HTTPS Redfish service and a BMC account authorized for the requested operations. The registered module requires a nonempty secrets.REDFISH_PASSWORD, shared across BMC targets; supply the username in each call. SSH is optional for direct connections. Setting tunnel_host requires a configured ssh module, its prerequisites, and a tunnel host that can reach the BMC. get_console_text additionally requires the Supermicro OEM screen-capture API, Tesseract with English language data on the worker PATH, and writable temporary storage.
+- Reachable BMC HTTPS Redfish service.
+- BMC username and password authorized for the requested operations.
 
 #### Setup
 
-Add [modules.redfish] with `secrets = { REDFISH_PASSWORD = "{env:REDFISH_PASSWORD}" }`, and inject that environment variable into each worker. Leave tunnel_host unset for direct access. Pass the BMC username and hostname or IP to calls; use an empty bmc_network for a complete address. The default HTTPS port is 443; a host:port target can select another port. To tunnel, configure [modules.ssh] following its setup and set redfish tunnel_host to the reachable SSH host. For console OCR, install Tesseract and its English language data in the worker environment as described in the deployment checklist.
+- Set REDFISH_PASSWORD in the worker environment and enable:
+
+```toml
+[modules.redfish]
+secrets = { REDFISH_PASSWORD = "{env:REDFISH_PASSWORD}" }
+```
+
+- Pass the BMC address and username to calls.
 
 ### runbooks
 
@@ -838,11 +1012,18 @@ Deprecated because it bundles infrastructure-specific diagnostic and recovery pr
 
 #### Prerequisites
 
-Existing installations require configured command and ssh modules; follow their authentication, node-inventory and access prerequisites. The loader also requires automatically loaded noderegistry and featureflags. Requirements depend on the selected operation: health checks need the installed script and sudo access; direct DCGM needs host dcgmi and timeout; remote BMC operations need a reachable control host, ipmitool and BMC credentials. Runner-based diagnostics need operator-supplied wfrun, accessible images, profiles or test configuration, and the runner's named secrets. Field diagnostics need operator-supplied diagnostic files and filetransfer for uploads. Hobbits-backed tests need the installed repository on a control node, a Slurm reservation and objectstore presigned uploads; direct EUD result publication also needs objectstore. Multinode tests need their orchestrator, images and operation-specific container/Slurm runtime. These external diagnostic tools and assets are not distributed here; this is not a complete public diagnostic deployment.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) module.
+- Operator-supplied diagnostic tools, assets and access for the selected procedures.
 
 #### Setup
 
-For an existing installation, configure command and ssh, then add [modules.runbooks]. Set only the inputs used by its operations: healthcheck_script_path, gpu_field_diag_source, nvssvt_profile and runner/script settings are documented in [`modules/runbooks/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/runbooks/README.md). Set maestro_group to an existing node-side group for directory-creating operations and grant their required sudo access. Construct runbooks.cluster_config(...) in operator-owned workflows with the selected feature_flags, images/profiles, runner artifact name/version and control-node settings. Supply referenced RUNBOOKS_* secrets through tenant secret configuration; wfrun execution resolves the full RUNBOOKS_WFRUN_* set in [`wfrun.go`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/runbooks/wfrun.go), including entries for unused backends. Configure filetransfer or objectstore for selected upload/publication paths, following those modules' prerequisites. Override multinode_screen_test defaults with operator-owned resources. Keep constructor-captured defaults consistent between workers and replayers; loading the module does not validate these external prerequisites.
+- For existing installations, enable the module:
+
+```toml
+[modules.runbooks]
+```
+
+- Follow the [existing-installation guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/runbooks/README.md#existing-installation-configuration) for procedure configuration.
 
 ### screentest
 
@@ -852,11 +1033,13 @@ Unavailable for public use. The public source does not provide a complete, suppo
 
 #### Prerequisites
 
-Requires the shared PostgreSQL/Temporal runtime, populated node inventory, and a topology source: configured Slurm, Nautobot topology, or explicit noderegistry topology_provider = "per_node". noderegistry loads automatically; screentest_results loads with screentest. Running tests requires operator-provided workflows registered with screentest.validator(), plus the diagnostic tools, images, credentials and target-node access those workflows use. Slurm reservation/state selection and NICo claim selection require their respective integrations. Artifact downloads require objectstore access to the recorded objects. Shared-result publication requires http and an HTTPS posting endpoint, with an HTTP auth profile when authentication is needed. Optional history sync requires a reachable source; token-authenticated sync additionally needs an Entra tenant, client ID/secret and app scope. Completion notifications require Slack with direct-send support; agent analysis requires the corresponding operator-supplied scripts and their dependencies.
+- Populated [noderegistry](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#noderegistry) and a configured topology provider.
+- Operator-supplied validator workflows, diagnostic assets and target-node access.
 
 #### Setup
 
-For an existing operator integration, enable [modules.screentest], configure the selected topology provider and populate noderegistry. Register the operator's validator workflow and configure its execution dependencies. Follow the selected integration modules' prerequisites for access and credentials. UI/API readers need screentest:view; starting or cancelling tests needs screentest:manage. Configure optional integrations only for the operations used. No complete public end-to-end setup is supplied.
+- No complete public screening setup is supplied.
+- Existing installations: enable `[modules.screentest]` and register validators using the [operator guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentest/README.md).
 
 ### screentest_results
 
@@ -866,11 +1049,12 @@ Unavailable for public use as part of screentest: the public source does not pro
 
 #### Prerequisites
 
-Requires the shared PostgreSQL/Temporal runtime and [modules.screentest]; follow screentest prerequisites for its callable workflow integration. Parsing requires a compatible Screen Test results JSON file and a registered file source with read access to that file. Reparsing additionally requires configured objectstore access to the previously recorded result file. No separate module credentials, diagnostic binaries or schema downloads are required by the parser.
+- Existing [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#screentest) integration.
+- Compatible results JSON accessible through a registered file source.
 
 #### Setup
 
-For an existing operator integration, configure [modules.screentest] and its prerequisites; screentest_results loads automatically and has no configuration fields. Supply schema-compatible results through a readable file source, then call screentest.parse_results(result_file) from the validator workflow. For screentest.reparse_results(run_id), configure objectstore and retain the original result object and stored summary. Follow the file-source module prerequisites for backend credentials and permissions. No complete public end-to-end setup is supplied.
+- Loads automatically with screentest; no configuration needed.
 
 ### scriptnoderegistrypopulator
 
@@ -880,11 +1064,21 @@ Supplies node inventory from a Starlark workflow to syncnoderegistry. The popula
 
 #### Prerequisites
 
-No additional module-specific service, credential, or binary is required beyond the shared NRO script store and Temporal worker. Inventory collection requires exactly one registered populator entrypoint and the integrations, access, and credentials used by its script. To synchronize the registry, enable syncnoderegistry with populator = "script" and satisfy its prerequisites; noderegistry and metrics are automatically loaded.
+- Inventory collection script.
 
 #### Setup
 
-Add [modules.scriptnoderegistrypopulator] with no settings, then [modules.syncnoderegistry] with populator = "script" and sync_interval = "2m". Upload a script whose no-argument function returns the inventory, register it with register_workflow, and pass that workflow to scriptnoderegistrypopulator.set_noderegistry_populator("inventory", workflow). Register exactly one such entrypoint in the tenant. Use [`examples/starlark/breakfix/example_inventory.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_inventory.star) for the return-value and registration pattern, replacing its example inventory with your own. Configure any integrations called by the script; data_source is an optional display label.
+- Enable the module and select script inventory:
+
+```toml
+[modules.scriptnoderegistrypopulator]
+
+[modules.syncnoderegistry]
+populator = "script"
+sync_interval = "2m"
+```
+
+- Upload exactly one inventory populator using the [inventory example](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_inventory.star); replace its inventory with your own.
 
 ### signalstore
 
@@ -894,11 +1088,15 @@ Stores tenant-scoped durable workflow waiters for polling integrations and Starl
 
 #### Prerequisites
 
-Enable signalstore in tenant configuration. It uses the shared NRO PostgreSQL database with current schema migrations and access to read and write workflow_signals, plus the shared Temporal workflow worker for activities and signal delivery. Its required metrics dependency loads automatically. No separate service, module-specific credentials, or external binary is required.
+- None.
 
 #### Setup
 
-With the shared PostgreSQL and Temporal runtime configured, add an empty [modules.signalstore] table to tenant TOML. No module fields or explicit metrics table are required. Keep the default cleanup behavior. Configure the consuming integration using its own prerequisites, or use register and wait in a workflow with a separate workflow that queries matching waiters and delivers their signals.
+- Add to tenant TOML:
+
+```toml
+[modules.signalstore]
+```
 
 ### slack
 
@@ -908,18 +1106,19 @@ Sends Slack notifications through configured webhooks or the Slack Web API. Thre
 
 #### Prerequisites
 
-Outbound access to Slack and either an incoming webhook authorized for the destination channel or a bot token authorized to call chat.postMessage for the target channel. Configure at least one destination in default or channels; any channel-ID destination requires bot_token. Email-based user lookup additionally requires bot_token and permission to call users.lookupByEmail, including when message delivery uses webhooks. Starlark sends use the shared Temporal worker runtime. No other module, external executable, or inbound callback endpoint is required.
+- Slack incoming webhook URL for the destination channel.
+- Outbound access to Slack.
 
 #### Setup
 
-For webhook delivery, create an incoming webhook for the intended channel, provide its URL as SLACK_ALERTS_WEBHOOK_URL in the NRO process environment, and add:
+- Set `SLACK_ALERTS_WEBHOOK_URL` and add:
 
 ```toml
 [modules.slack.channels]
 alerts = "{env:SLACK_ALERTS_WEBHOOK_URL}"
 ```
 
-Call slack.send_message("Health check complete", channel="alerts") from a workflow. For API delivery and threading, instead set [modules.slack].bot_token to `"{env:SLACK_BOT_TOKEN}"` and map alerts to the Slack channel ID; provide a token with posting permission and access to that channel. Set default to a webhook URL or channel ID only when calls should omit channel.
+- Send with `slack.send_message("Health check complete", channel="alerts")`.
 
 ### slurm
 
@@ -929,13 +1128,24 @@ Synchronizes Slurm state into NRO's PostgreSQL store and exposes node and reserv
 
 #### Prerequisites
 
-Configure history, command, and ssh and satisfy their prerequisites; metrics, noderegistry, and featureflags load automatically. Live operations require a registered, SSH-reachable Slurm execution host with which and scontrol. Node synchronization and bulk state changes additionally need bash, gzip, and scontrol supporting node --json --future reads. Synchronization also requires reservation --json and partitions --json queries. The SSH identity must read these queries directly without sudo; bulk state changes perform direct node reads before and after the update even when scheduled synchronization is disabled. State/reservation changes require Slurm modification privileges; command-based scontrol calls, including topology reads, default to sudo unless use_sudo = false. Drain-event history additionally needs timedatectl and sacctmgr with access to Slurm accounting events.
+- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history) and [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) modules.
+- Slurm control host with `scontrol` JSON support and management permissions.
 
 #### Setup
 
-Enable [modules.history], configure [modules.command] with default_timeout = "1m" and execution_method = "ssh", and configure [modules.ssh] credentials, host verification, and remote execution permissions as described by SSH. Add [modules.slurm] with cluster_id = "example", sync_interval = "1m", breakfix_batch_size = 5, scontrol_node_tag = "scontrol-host", and sync_enabled = true. Register a current node in noderegistry with the matching cluster ID and tag plus a resolvable hostname/IP; populate it through your inventory source before the first Slurm sync. Configure use_sudo = false only when the account can execute the requested scontrol operations directly. Confirm synchronized nodes appear before relying on reads or state-change waits. See [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) and [`examples/starlark/breakfix/example_inventory.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_inventory.star) for public configuration/inventory examples; [`third_party/slurm/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/third_party/slurm/README.md) provides a source-built local Slurm fixture. Other modules in the full breakfix example are not Slurm prerequisites.
+- Enable Slurm:
 
-For Slurm topology, set topology_enabled = true with the default topology_source = "slurm" and supply topology_name when required by the cluster. Output must contain BlockName, Nodes, and positive BlockSize fields (optional BlockIndex); switch/tree topology is unsupported. Alternatively set topology_source = "rack_naming" and configure rack_naming_pattern with node_id_pattern, positive valid rack_name_match_group and node_index_match_group capture indices, and positive nodes_per_rack; domain_name_match_group is optional. Leave topology_enabled = false for this alternative unless Slurm block topology synchronization is also wanted.
+```toml
+[modules.slurm]
+cluster_id = "example"
+scontrol_node_tag = "scontrol-host"
+breakfix_batch_size = 5
+sync_enabled = true
+sync_interval = "1m"
+```
+
+- Register the execution host in noderegistry with the matching cluster ID and tag.
+- See [configuration and inventory examples](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml).
 
 ### ssh
 
@@ -945,11 +1155,23 @@ Executes remote commands, manages detached Bash runs, transfers files, and suppl
 
 #### Prerequisites
 
-A reachable SSH endpoint and an authorized remote login. Native SSH accepts a worker-readable private key (optionally with an SSH certificate), password, or an accessible SSH agent with an accepted key. Configure trusted known_hosts files for native host verification. Teleport proxy transport instead needs a reachable TLS-routing Teleport proxy, a readable valid Teleport identity file or worker-local authenticated profile, and permission to connect as the selected login to the target resource. Label-based resolution additionally needs node-list access. Jumpboxes and tunnels require SSH forwarding permission and reachability to the onward destination; a Teleport jumpbox still uses native authentication for the target hop. The loader supplies noderegistry, featureflags, and metrics; their shared database/runtime prerequisites apply. For bash and command execution, targets need Bash, sg, setsid, nohup, compatible ps and standard shell utilities, noninteractive access to group_name, and writable execution-management storage. Environment decoding uses base64 -d; cancellation also uses awk, sed, stat and permission to signal the launched processes. write_file needs SFTP and permission to create destination directories/files. Requested commands need their own installed tools and permissions; root or sudo is not universally required.
+- Reachable SSH hosts and an authorized login.
+- Worker-readable private key and trusted `known_hosts` file.
 
 #### Setup
 
-For native SSH, add [modules.ssh] with user, use_teleport = false and use_teleport_direct = false. Add [modules.ssh.client_options.default] with identity_file and known_hosts_file pointing to mounted worker-readable files; port defaults to 22. Alternatively use password, or set use_ssh_agent = true with SSH_AUTH_SOCK available to the worker. certificate_file requires identity_file; password supplies an encrypted key passphrase when a key is configured. Set known_hosts_file on every native client profile: omission or an empty value disables verification and does not inherit the top-level file. For bash/command, set group_name to a group the login can use through sg (default maestro-svc-users), and execution_management_directory to writable remote storage. For Teleport proxy transport, set use_teleport = true and [modules.ssh.teleport].proxy_address plus identity_path, or supply the worker-local Teleport profile; native target credentials remain necessary when using its jumpbox path. For command consumers, configure [modules.command] with execution_method = "ssh" and default_timeout = "1m". Onboarding requires explicit command and noderegistry entries and smoke_test_host for its connectivity check; these are not all prerequisites for direct runtime SSH calls. See [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) for a local simulator configuration.
+- Configure native SSH:
+
+```toml
+[modules.ssh]
+user = "automation"
+use_teleport = false
+use_teleport_direct = false
+
+[modules.ssh.client_options.default]
+identity_file = "/etc/ssh/automation_key"
+known_hosts_file = "/etc/ssh/known_hosts"
+```
 
 ### stringutils
 
@@ -959,11 +1181,11 @@ Provides string case conversion, Base64 encoding/decoding, URL path escaping, an
 
 #### Prerequisites
 
-No additional module-specific prerequisites beyond the NRO script runtime. These in-process helpers require no external services, credentials, command-line tools, or dependency modules.
+- None.
 
 #### Setup
 
-The module loads automatically; no [modules.stringutils] table or module-specific settings are required. Call the stringutils namespace directly, for example stringutils.to_lower("HELLO").
+- Loads automatically; no configuration needed.
 
 ### syncnoderegistry
 
@@ -973,11 +1195,17 @@ Periodically collects an authoritative inventory into the Node Registry. Both po
 
 #### Prerequisites
 
-Requires the shared NRO PostgreSQL and Temporal runtime, an explicit sync_interval, and a populator selection. Enable and configure the selected collector: scriptnoderegistrypopulator for script, kubernetes for kubernetes, or nautobot with [modules.nautobot.registry] for nautobot; follow that module's integration and access prerequisites. Script collection requires exactly one registered inventory populator entrypoint. noderegistry and metrics load automatically; no separate service, credential or binary is required by the synchronizer itself.
+- Configured [scriptnoderegistrypopulator](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#scriptnoderegistrypopulator) with one registered inventory populator.
 
 #### Setup
 
-Configure the chosen collector first. For the public script example, add [modules.scriptnoderegistrypopulator], upload an inventory workflow following [`examples/starlark/breakfix/example_inventory.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_inventory.star), and register exactly one populator through scriptnoderegistrypopulator.set_noderegistry_populator. Add [modules.syncnoderegistry] with populator = "script" and sync_interval = "2m". For another collector, use populator = "kubernetes" or "nautobot" and follow its prerequisites instead. The runtime manages the Temporal population schedule from sync_interval; a separate cron job is unnecessary. Confirm populated records with noderegistry.list_nodes().
+- Add to tenant TOML:
+
+```toml
+[modules.syncnoderegistry]
+populator = "script"
+sync_interval = "2m"
+```
 
 ### teleport
 
@@ -987,11 +1215,20 @@ Lists Teleport nodes and optionally syncs them into the knowledge graph. Identit
 
 #### Prerequisites
 
-A reachable Teleport proxy and a valid, worker-readable Teleport identity file whose roles permit listing the intended nodes. Keep the identity renewed externally. The metrics dependency loads automatically; optional knowledge graph sync uses the shared PostgreSQL and Temporal runtime.
+- Reachable Teleport proxy address and port.
+- Worker-readable Teleport identity file with node-listing access and external renewal.
 
 #### Setup
 
-Mount the identity file and add [modules.teleport] with identity_path set to its worker-visible path and proxy_address set to the proxy host and port. Arrange identity renewal, for example with tbot; no Teleport CLI is invoked by the module. Optionally configure [modules.teleport.labels] to restrict every query. For scheduled sync, set enable_knowledge_graph_sync = true and provide nonempty labels or knowledge_graph_labels; verify that scope with get_nodes before enabling it. See [`modules/teleport/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/teleport/README.md) for public configuration and mount examples.
+- Mount the identity file and configure:
+
+```toml
+[modules.teleport]
+identity_path = "/etc/tbot/identity/identity"
+proxy_address = "teleport.example.com:443"
+```
+
+- [Configuration and identity mounts](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/teleport/README.md).
 
 ### temporal
 
@@ -1001,11 +1238,11 @@ Provides workflow identifiers and links, schedule and event-entrypoint registrat
 
 #### Prerequisites
 
-No additional module-specific service, credentials, or binaries are required beyond NRO's shared Temporal client/worker and PostgreSQL-backed runtime. The Temporal namespace must have NRO's required search attributes and access for the operations used. Scheduling requires schedule management access; host cancellation requires workflow visibility and cancellation access, plus describe access when waiting. Only workflows carrying the matching Hostname search attribute are eligible for host cancellation. Viewing the schedules page also requires the shared Temporal client to list and describe schedules and list workflow executions for recent runs.
+- None.
 
 #### Setup
 
-The temporal namespace loads automatically; no [modules.temporal] table is needed. Configure shared runtime connectivity with MAESTRO_TEMPORAL_URI and MAESTRO_TEMPORAL_NAMESPACE, following the deployment checklist for namespace/search-attribute provisioning. Use MAESTRO_TEMPORAL_API_KEY for API-key authentication with TLS, or enable MAESTRO_TEMPORAL_TLS_ENABLED with readable MAESTRO_TEMPORAL_TLS_CERT_FILE and MAESTRO_TEMPORAL_TLS_KEY_FILE for mTLS; mTLS takes precedence. An unauthenticated local server needs neither. For schedules, pass the workflow object returned by the automatically available register_workflow() to temporal.schedule() in a loaded script; the shared reconciler creates the schedule. See [`examples/starlark/breakfix/example_poller.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_poller.star). Optionally set top-level temporal_ui_base_url to the Temporal UI namespace URL ending in / for usable workflow links; it is not the Temporal service address. The schedules page requires workflow:view access.
+- Loads automatically; no configuration needed.
 
 ### testing
 
@@ -1015,11 +1252,15 @@ Provides assertions and process-local test utilities. Use for controlled tests: 
 
 #### Prerequisites
 
-No additional module-specific external service, credentials, or binaries are required for the basic test helpers. File helpers require explicitly enabled file sources. Activity-backed file helpers additionally require the single-tenant static loader and shared Temporal workflow/worker runtime. Disk reads require existing readable files under the worker process temporary directory; other file sources retain their own access requirements.
+- None.
 
 #### Setup
 
-Add [modules.testing] for basic helpers; no fields are required. Set register_memory_file_source = true in that table to enable test_files and test_files_pattern for generated files. Optionally set register_disk_file_source = true to enable test_files_disk for existing temporary files. Both flags default to false. Enable the memory source when using create_file or create_large_file: their returned files use memory sources even if only the disk flag enables the bindings. Call activity-backed helpers from a workflow using the single-tenant static loader, and keep process-local file data available to the worker that consumes it.
+- Enable the test helpers:
+
+```toml
+[modules.testing]
+```
 
 ### touchless
 
@@ -1029,11 +1270,21 @@ Unavailable for public use as part of screentest: no complete external screening
 
 #### Prerequisites
 
-Requires screentest and its shared runtime, inventory, topology and operator-provided validator/tool prerequisites, plus explicitly enabled history and the selected slurm, nico or kubernetes module. noderegistry and metrics load automatically. Platform access must permit the placement operations used. Pipeline execution requires an operator-provided workflow matching a registered pipeline scope, a valid spec with suite references and role bindings, and an eligible-node scope. A notification_channel binding is mandatory; sending conditions requires Slack direct-send support and channel access. BCM access is required only when check_bcm is enabled, through the configured bcm_module.
+- Existing operator integration; unavailable for public use.
+- Configured [screentest](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#screentest) and [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#history).
+- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slurm), [NICo](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#nico) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes) with node-placement access.
+- [Slack](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slack) channel for notifications.
 
 #### Setup
 
-For an existing operator integration, enable [modules.screentest], [modules.history] and the selected platform module with its prerequisites; set [modules.touchless] platform to "slurm", "nico" or "kubernetes". Load the operator's registered pipeline workflow and validators, author the spec using [`modules/screentest/touchless/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentest/touchless/README.md), and set its eligible-node filter before running ticks. Match roles to platform placements and grant their read/write permissions. Slurm requires hostname naming rules that resolve domains and any required racks. Kubernetes requires ready GPU nodes, role labels and a fence_taint_key tolerated by validator pods; fence nodes before assigning a testing role. Configure Slack for condition delivery. Set bcm_module only when used; leave fitness_policy absent unless the endpoint supports the fitness API and referenced policy.
+- For an existing Slurm integration:
+
+```toml
+[modules.touchless]
+platform = "slurm"
+```
+
+- Supply the pipeline workflow, spec and eligible-node scope using the [pipeline guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentest/touchless/README.md).
 
 ### validation
 
@@ -1043,11 +1294,15 @@ Aggregates existing validation result files into a stored report; it does not ru
 
 #### Prerequisites
 
-The shared NRO Temporal worker. Using aggregate_results_to_file additionally requires the plain objectstore module, its configured backend and credentials, and permission to write output objects and read their metadata. Source File references need a registered, accessible file source with read access; follow the objectstore prerequisites when using it for source files. No validation-specific service or executable is required.
+- Configured [objectstore](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#objectstore) module for result aggregation.
 
 #### Setup
 
-Configure [modules.objectstore] using its setup instructions, then add an empty [modules.validation] table; validation has no configuration fields. From a workflow, call validation.aggregate_results_to_file(src_files, results_dir, workflow_url, target, members) with readable File references and a nonempty results_dir. Supply results.json files matching the Result schema in [`modules/validation/validation_types.go`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/validation/validation_types.go); extended_results.json files can provide additional failure details. The returned results_file references the combined report in the configured objectstore bucket.
+- Enable the module:
+
+```toml
+[modules.validation]
+```
 
 ### workflows
 
@@ -1057,9 +1312,9 @@ Registers Starlark functions as HTTP-triggerable workflows. The module loads aut
 
 #### Prerequisites
 
-No additional module-specific services, credentials, binaries, or module dependencies are required. Deployed workflow execution uses NRO's shared Temporal/PostgreSQL runtime; integrations called by the workflow retain their own prerequisites.
+- None.
 
 #### Setup
 
-No [modules.workflows] table is needed. Define a workflow function with the required docstring sections and call register_workflow(your_function) at script top level, then load the script through the normal NRO script workflow. See [`examples/starlark/local_demo/maintenance.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/local_demo/maintenance.star) for a public example. Configure any integrations used by your function separately.
+- Loads automatically; no configuration needed.
 

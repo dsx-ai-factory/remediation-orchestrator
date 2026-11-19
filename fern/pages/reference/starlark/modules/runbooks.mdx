@@ -17,11 +17,18 @@ Deprecated because it bundles infrastructure-specific diagnostic and recovery pr
 
 ### Prerequisites
 
-Existing installations require configured command and ssh modules; follow their authentication, node-inventory and access prerequisites. The loader also requires automatically loaded noderegistry and featureflags. Requirements depend on the selected operation: health checks need the installed script and sudo access; direct DCGM needs host dcgmi and timeout; remote BMC operations need a reachable control host, ipmitool and BMC credentials. Runner-based diagnostics need operator-supplied wfrun, accessible images, profiles or test configuration, and the runner's named secrets. Field diagnostics need operator-supplied diagnostic files and filetransfer for uploads. Hobbits-backed tests need the installed repository on a control node, a Slurm reservation and objectstore presigned uploads; direct EUD result publication also needs objectstore. Multinode tests need their orchestrator, images and operation-specific container/Slurm runtime. These external diagnostic tools and assets are not distributed here; this is not a complete public diagnostic deployment.
+- Configured [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#command) module.
+- Operator-supplied diagnostic tools, assets and access for the selected procedures.
 
 ### Setup
 
-For an existing installation, configure command and ssh, then add [modules.runbooks]. Set only the inputs used by its operations: healthcheck_script_path, gpu_field_diag_source, nvssvt_profile and runner/script settings are documented in [`modules/runbooks/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/runbooks/README.md). Set maestro_group to an existing node-side group for directory-creating operations and grant their required sudo access. Construct runbooks.cluster_config(...) in operator-owned workflows with the selected feature_flags, images/profiles, runner artifact name/version and control-node settings. Supply referenced RUNBOOKS_* secrets through tenant secret configuration; wfrun execution resolves the full RUNBOOKS_WFRUN_* set in [`wfrun.go`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/runbooks/wfrun.go), including entries for unused backends. Configure filetransfer or objectstore for selected upload/publication paths, following those modules' prerequisites. Override multinode_screen_test defaults with operator-owned resources. Keep constructor-captured defaults consistent between workers and replayers; loading the module does not validate these external prerequisites.
+- For existing installations, enable the module:
+
+```toml
+[modules.runbooks]
+```
+
+- Follow the [existing-installation guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/runbooks/README.md#existing-installation-configuration) for procedure configuration.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

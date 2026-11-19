@@ -11,13 +11,9 @@ import (
 	"testing"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
-	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 func TestPublicInventoryHasEffectiveLifecycle(t *testing.T) {
@@ -154,44 +150,6 @@ func TestMetadataJSONRoundTripAndSharedNotice(t *testing.T) {
 		if entry.Lifecycle != Deprecated || !strings.Contains(Markdown(restored), entry.Guidance) || !strings.Contains(notice, "Retained as an implementation reference for future replacement modules.") || !strings.Contains(notice, "No removal release is scheduled.") {
 			t.Errorf("%s catalog entry lost shared deprecation guidance", name)
 		}
-	}
-}
-
-func TestDocumentedLLMWorkflowActivates(t *testing.T) {
-	entries, err := Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry, ok := Lookup(entries, "llm")
-	if !ok {
-		t.Fatal("LLM module guidance is missing")
-	}
-	_, after, ok := strings.Cut(entry.Setup, "```starlark\n")
-	if !ok {
-		t.Fatal("LLM setup must include a complete Starlark workflow")
-	}
-	source, _, ok := strings.Cut(after, "\n```")
-	if !ok {
-		t.Fatal("LLM workflow code fence is not closed")
-	}
-	// Activation validates registration without invoking the model provider.
-	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
-		scriptrt.WithModule("llm", &llm.Module{}),
-		scriptrt.WithBuiltin(workflows.NewModule(nil)),
-	))
-	session, err := rt.LoadScript(
-		&scriptrt.Script{Name: "llm_setup.star", Contents: source},
-		scriptrt.WithMetadataValidationSession(),
-	)
-	if err != nil {
-		t.Fatalf("documented LLM workflow cannot be activated: %v", err)
-	}
-	wf, err := session.GetWorkflow("ask_llm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := scriptrt.ParseReturnType(wf.MainFn); got != "string" {
-		t.Fatalf("documented LLM workflow returns %q, want string", got)
 	}
 }
 

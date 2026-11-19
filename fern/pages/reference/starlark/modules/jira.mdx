@@ -17,11 +17,12 @@ Provides Jira work items, JSM customer requests, and Assets lookups through name
 
 ### Prerequisites
 
-A worker-reachable Jira REST endpoint and a named connection with service-accepted Basic credentials (username and password/API token) or a Bearer token. Standard Jira calls also require access to serverInfo for API-version detection. Grant access to the target projects and the read or write operations used; creates need a valid project, issue type, and required fields. JSM operations additionally need access to the service desk and requested portal actions; request creation needs a request type, its field metadata and required values, and standard Jira read access to the created issue. Assets lookups need Assets API access, a workspace ID, and permission to read its objects. Attachments require readable NRO File sources and Jira attachment permission. JQL polling waits require the configured signalstore module and its prerequisites; ordinary issue operations do not. No Atlassian CLI is required.
+- Jira URL.
+- Basic or Bearer credentials with access to the target projects.
 
 ### Setup
 
-Set JIRA_API_TOKEN in the NRO process environment and add tenant TOML, replacing the example URL and account with your Jira endpoint and identity:
+- Set `JIRA_API_TOKEN` in the worker environment; add tenant TOML:
 
 ```toml
 [modules.jira.connections.example]
@@ -30,7 +31,7 @@ authentication.basic.username = "svc@example.com"
 authentication.basic.password = "{env:JIRA_API_TOKEN}"
 ```
 
-For an endpoint accepting Bearer authentication, replace both basic fields with `authentication.bearer.token = "{env:JIRA_API_TOKEN}"`. In a workflow or REPL, call jira.open("example").info() to check standard Jira access. Scope operations to your project with space(project_key), JSM with service_desk(service_desk_id).request_type(request_type_id), or Assets with assets(workspace_id); use integer JSM IDs. For case_jql and legacy polling waits, also enable [modules.signalstore] using its setup instructions. See [`modules/atlassian/jira/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/atlassian/jira/README.md) for operation examples.
+- [Configuration and examples](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/atlassian/jira/README.md).
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

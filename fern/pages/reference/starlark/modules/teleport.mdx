@@ -17,11 +17,20 @@ Lists Teleport nodes and optionally syncs them into the knowledge graph. Identit
 
 ### Prerequisites
 
-A reachable Teleport proxy and a valid, worker-readable Teleport identity file whose roles permit listing the intended nodes. Keep the identity renewed externally. The metrics dependency loads automatically; optional knowledge graph sync uses the shared PostgreSQL and Temporal runtime.
+- Reachable Teleport proxy address and port.
+- Worker-readable Teleport identity file with node-listing access and external renewal.
 
 ### Setup
 
-Mount the identity file and add [modules.teleport] with identity_path set to its worker-visible path and proxy_address set to the proxy host and port. Arrange identity renewal, for example with tbot; no Teleport CLI is invoked by the module. Optionally configure [modules.teleport.labels] to restrict every query. For scheduled sync, set enable_knowledge_graph_sync = true and provide nonempty labels or knowledge_graph_labels; verify that scope with get_nodes before enabling it. See [`modules/teleport/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/teleport/README.md) for public configuration and mount examples.
+- Mount the identity file and configure:
+
+```toml
+[modules.teleport]
+identity_path = "/etc/tbot/identity/identity"
+proxy_address = "teleport.example.com:443"
+```
+
+- [Configuration and identity mounts](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/teleport/README.md).
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

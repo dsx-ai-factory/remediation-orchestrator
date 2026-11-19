@@ -17,11 +17,11 @@ Tracks an explicitly incremented counter within a script session. A newly constr
 
 ### Prerequisites
 
-No additional module-specific prerequisites beyond the NRO script runtime. The counter runs in memory and needs no external service, credentials, database, or operator-enabled dependency module.
+- None.
 
 ### Setup
 
-The module loads automatically for tenants; no [modules.cycletracker] table is required. Call cycletracker.increment() where a cycle should be counted, and cycletracker.fail_if(limit) where the script should enforce its limit. Use cycletracker.reset() to begin counting again within the same session.
+- Loads automatically; no configuration required.
 
 A module for tracking cycles.
 

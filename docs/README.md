@@ -98,6 +98,11 @@ brackets (`&lt;` and `&gt;`) in prose; JSON strings need doubled backslashes.
 Use closed fenced blocks instead of indented code. Escape a paragraph-leading
 `import ` or `export ` when it is prose rather than a code example.
 
+Keep prerequisites and setup scannable: short bullets and small code blocks.
+List the services, credentials, tools, or configured modules a user must supply.
+Link to dependent modules for their setup instead of repeating it. Leave runtime
+internals and optional features to the detailed module documentation.
+
 After changing registrations or metadata, regenerate the root catalog and run
 the focused tests in addition to refreshing Fern below:
 

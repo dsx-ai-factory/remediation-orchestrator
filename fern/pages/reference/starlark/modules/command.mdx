@@ -17,11 +17,18 @@ Runs remote shell commands and polls for reachability or successful execution th
 
 ### Prerequisites
 
-Configure the ssh module and provide network access and a permitted login to the target SSH service, directly or through the configured jumpbox/Teleport route. Native SSH requires a usable private key (optionally an SSH certificate), password, or enabled SSH agent; host verification uses the configured known_hosts file. Teleport routing additionally needs a reachable proxy and valid identity-file or profile credentials authorizing the selected login and nodes; a Teleport jumpbox route also needs native SSH credentials for its target hop. The target needs Bash, sg, nohup, setsid, compatible process/file utilities, access to the configured execution group, and writable execution-management storage. Install any programs and grant any privileges required by the commands themselves. featureflags and noderegistry are required dependencies supplied automatically by the runtime; node_id addressing requires an existing registry entry, and the selected transport needs a resolvable target address or identity.
+- Configured [SSH module](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#ssh).
+- Target hosts with the tools and permissions needed by your commands.
 
 ### Setup
 
-Add [modules.command] with execution_method = "ssh" and default_timeout = "1m" (a Go duration of at least one second). Configure [modules.ssh] with the required user and credentials/host verification. Override the defaulted group_name and execution_management_directory when needed; the effective group must permit noninteractive sg and the storage must be writable on targets. For a native SSH setup, set use_teleport = false and use_teleport_direct = false, and configure private_key_path plus known_hosts_file, or the equivalent client_options.default profile. For Teleport, configure ssh.teleport.proxy_address and identity_path (or a valid local Teleport profile), select use_teleport, and configure any jumpbox route; label-based discovery additionally requires permission to list Teleport nodes. Supply a registered node_id, or use an empty node_id with hostname/ip. Native SSH can use supplied hostname/ip when a registry entry lacks an address. Teleport normally uses a hostname and ignores IP-only input; direct Teleport routing can instead use a cached registry Teleport node identifier.
+- Add to tenant TOML:
+
+```toml
+[modules.command]
+execution_method = "ssh"
+default_timeout = "1m"
+```
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

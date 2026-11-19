@@ -17,11 +17,23 @@ Executes remote commands, manages detached Bash runs, transfers files, and suppl
 
 ### Prerequisites
 
-A reachable SSH endpoint and an authorized remote login. Native SSH accepts a worker-readable private key (optionally with an SSH certificate), password, or an accessible SSH agent with an accepted key. Configure trusted known_hosts files for native host verification. Teleport proxy transport instead needs a reachable TLS-routing Teleport proxy, a readable valid Teleport identity file or worker-local authenticated profile, and permission to connect as the selected login to the target resource. Label-based resolution additionally needs node-list access. Jumpboxes and tunnels require SSH forwarding permission and reachability to the onward destination; a Teleport jumpbox still uses native authentication for the target hop. The loader supplies noderegistry, featureflags, and metrics; their shared database/runtime prerequisites apply. For bash and command execution, targets need Bash, sg, setsid, nohup, compatible ps and standard shell utilities, noninteractive access to group_name, and writable execution-management storage. Environment decoding uses base64 -d; cancellation also uses awk, sed, stat and permission to signal the launched processes. write_file needs SFTP and permission to create destination directories/files. Requested commands need their own installed tools and permissions; root or sudo is not universally required.
+- Reachable SSH hosts and an authorized login.
+- Worker-readable private key and trusted `known_hosts` file.
 
 ### Setup
 
-For native SSH, add [modules.ssh] with user, use_teleport = false and use_teleport_direct = false. Add [modules.ssh.client_options.default] with identity_file and known_hosts_file pointing to mounted worker-readable files; port defaults to 22. Alternatively use password, or set use_ssh_agent = true with SSH_AUTH_SOCK available to the worker. certificate_file requires identity_file; password supplies an encrypted key passphrase when a key is configured. Set known_hosts_file on every native client profile: omission or an empty value disables verification and does not inherit the top-level file. For bash/command, set group_name to a group the login can use through sg (default maestro-svc-users), and execution_management_directory to writable remote storage. For Teleport proxy transport, set use_teleport = true and [modules.ssh.teleport].proxy_address plus identity_path, or supply the worker-local Teleport profile; native target credentials remain necessary when using its jumpbox path. For command consumers, configure [modules.command] with execution_method = "ssh" and default_timeout = "1m". Onboarding requires explicit command and noderegistry entries and smoke_test_host for its connectivity check; these are not all prerequisites for direct runtime SSH calls. See [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) for a local simulator configuration.
+- Configure native SSH:
+
+```toml
+[modules.ssh]
+user = "automation"
+use_teleport = false
+use_teleport_direct = false
+
+[modules.ssh.client_options.default]
+identity_file = "/etc/ssh/automation_key"
+known_hosts_file = "/etc/ssh/known_hosts"
+```
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

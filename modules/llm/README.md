@@ -2,13 +2,14 @@
 
 The LLM module sends requests to a configured `/chat/completions` API and exposes them to workflows through `llm.chat`. The provider can be any service that implements the request and response contract expected by the module.
 
-## Prerequisites and first call
+## Setup
 
-The [module catalog](../../MODULES.md#llm) supplies the lifecycle, prerequisites,
-minimal endpoint/key/model configuration, and a complete `llm.chat` workflow.
-No NVIDIA-hosted service is required. Set `LLM_API_KEY` in the NRO process
-before loading that configuration. The configured endpoint receives the API key
-and prompt content.
+See the [module catalog](../../MODULES.md#llm) for prerequisites and minimal configuration.
+Call from a workflow:
+
+```starlark
+response = llm.chat(message = "Summarize this diagnostic output...")
+```
 
 ## Optional capability ladders
 

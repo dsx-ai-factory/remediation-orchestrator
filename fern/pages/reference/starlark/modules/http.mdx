@@ -17,11 +17,16 @@ HTTP requests, polling, and file transfers execute from the worker; http.file cr
 
 ### Prerequisites
 
-Enable [modules.http]; no other module or external binary is required. Requests and downloads require worker network access to their destinations and trusted certificates for HTTPS. Authentication and endpoint permissions are required only by the services called. File uploads also require a readable NRO File and its registered source's prerequisites. Local helpers require no external service.
+- Target endpoint URLs.
+- Credentials required by those endpoints.
 
 ### Setup
 
-Add an empty [modules.http] table to tenant TOML; the module is not automatically loaded. For protected endpoints, supply the service's required credentials and permissions. Header placeholders such as `{secret:API_TOKEN}` require a corresponding top-level [secrets] mapping. For OAuth2 client credentials, add [modules.http.auth.service] with token_url, client_id, and client_secret (for example, `{env:HTTP_CLIENT_SECRET}`), then pass auth="service". Ensure the worker can reach the token endpoint; configure scope and auth_style only as required by that provider. For uploads, enable and configure the module producing the File, or use http.file with a reachable source URL.
+- Enable in tenant TOML:
+
+```toml
+[modules.http]
+```
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

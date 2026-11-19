@@ -17,11 +17,11 @@ Builds typed revisions describing changes to messages and work items. Constructo
 
 ### Prerequisites
 
-No additional module-specific prerequisites beyond the NRO script runtime. Revision construction needs no external service, credentials, command-line tools, or dependency modules. Applying revisions through another integration requires that integration and its prerequisites.
+- None.
 
 ### Setup
 
-The module loads automatically; no [modules.messaging] table or module-specific settings are required. Create a revision directly, for example messaging.comment("Diagnostic check completed."). To apply it to an external work item, configure a compatible consumer such as jira using that module's setup and pass the revision to its write operation. See [`modules/messaging/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/messaging/README.md) for revision examples.
+- Loads automatically; no configuration needed.
 
 messaging module
 

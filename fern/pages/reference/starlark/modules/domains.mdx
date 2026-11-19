@@ -17,11 +17,11 @@ Coordinates operations across nodes sharing a domain and stores domain state. Sl
 
 ### Prerequisites
 
-An explicitly configured Slurm or Kubernetes module is required for domains to load; domains has no configuration or credentials of its own. Slurm is currently required for get_nodes, perform, cancel_workflows, get, list, and set because only the Slurm adapter supplies the cluster resolver. Topology operations need populated provider topology. Persistence uses the shared NRO PostgreSQL database and migrated domains table; workflow operations use the shared Temporal runtime. Cancellation needs Temporal visibility, cancellation, and workflow-description access. Functions passed to perform and optional coordinator scripts retain their own integration and access requirements.
+- Configured [Slurm](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#slurm) or [Kubernetes](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/MODULES.md#kubernetes) with populated topology.
 
 ### Setup
 
-No [modules.domains] table is needed; it loads automatically with a configured provider. Configure Slurm and satisfy its module prerequisites, including history, command, and SSH; metrics, node registry, and feature flags load automatically. For ongoing synchronization, enable sync_enabled and provide a registered, reachable execution host with bash, gzip, and scontrol supporting the required node/reservation/partition JSON queries. The SSH account must be able to read that Slurm state. The default topology_source = "slurm" requires compatible block topology output (BlockName, Nodes, positive BlockSize; optional BlockIndex), not switch/tree records. Enable topology_enabled and select topology_name when needed. Topology commands default to sudo: provide execution permission, or set use_sudo = false when direct access suffices. For clusters without compatible block topology, topology_source = "rack_naming" derives membership from synchronized Slurm nodes and requires a valid rack_naming_pattern. get_racks requires a pattern resolving domain and rack placement with either source. Confirm topology population before calling get_nodes or get_racks; reads use stored data and do not require live SSH. Stored domain state is separate: set upserts a row; get fails if absent. Optional coordinator functions require their loaded script name.
+- Loads automatically with a configured provider; no `[modules.domains]` table is needed.
 
 Domain-level operations for managing groups of nodes that share infrastructure (e.g., NVSwitch domains).
 

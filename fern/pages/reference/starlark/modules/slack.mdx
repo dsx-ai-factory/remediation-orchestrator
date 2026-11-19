@@ -17,18 +17,19 @@ Sends Slack notifications through configured webhooks or the Slack Web API. Thre
 
 ### Prerequisites
 
-Outbound access to Slack and either an incoming webhook authorized for the destination channel or a bot token authorized to call chat.postMessage for the target channel. Configure at least one destination in default or channels; any channel-ID destination requires bot_token. Email-based user lookup additionally requires bot_token and permission to call users.lookupByEmail, including when message delivery uses webhooks. Starlark sends use the shared Temporal worker runtime. No other module, external executable, or inbound callback endpoint is required.
+- Slack incoming webhook URL for the destination channel.
+- Outbound access to Slack.
 
 ### Setup
 
-For webhook delivery, create an incoming webhook for the intended channel, provide its URL as SLACK_ALERTS_WEBHOOK_URL in the NRO process environment, and add:
+- Set `SLACK_ALERTS_WEBHOOK_URL` and add:
 
 ```toml
 [modules.slack.channels]
 alerts = "{env:SLACK_ALERTS_WEBHOOK_URL}"
 ```
 
-Call slack.send_message("Health check complete", channel="alerts") from a workflow. For API delivery and threading, instead set [modules.slack].bot_token to `"{env:SLACK_BOT_TOKEN}"` and map alerts to the Slack channel ID; provide a token with posting permission and access to that channel. Set default to a webhook URL or channel ID only when calls should omit channel.
+- Send with `slack.send_message("Health check complete", channel="alerts")`.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
