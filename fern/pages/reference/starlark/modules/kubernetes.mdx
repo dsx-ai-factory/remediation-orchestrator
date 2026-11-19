@@ -13,6 +13,26 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Synchronizes Kubernetes node inventory and supports node, pod and custom-resource operations. Workflows must supply their own draining and eviction integration.
+
+### Prerequisites
+
+- Kubernetes API access.
+- Worker-readable kubeconfig with credentials and node-list permission.
+
+### Setup
+
+- Mount the kubeconfig and add tenant TOML:
+
+```toml
+[modules.kubernetes]
+kube_config_path = "/etc/nro/kubeconfig"
+sync_nodes_interval = "5m"
+cluster_names = ["example-context"]
+```
+
+- Replace the path and context with your own.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>
