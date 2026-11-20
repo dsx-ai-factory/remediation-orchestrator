@@ -26,14 +26,15 @@ type ModuleConfig struct {
 	// results. The default is false.
 	SkipNoWorkflow bool `toml:"skip_no_workflow"`
 
-	// JiraIssueBaseURL is the base URL that Jira issue keys in node history
-	// link to, such as the tracker's browse URL.
+	// JiraIssueBaseURL is the base URL that Jira issue keys in the Ticket
+	// column of the Host Determination page link to, such as the tracker's
+	// browse URL.
 	JiraIssueBaseURL string `toml:"jira_issue_base_url"`
-	// JiraIssueProjects are the Jira project keys whose issue keys in node
-	// history become links.
+	// JiraIssueProjects are the Jira project keys whose issue keys the Ticket
+	// column turns into links.
 	JiraIssueProjects []string `toml:"jira_issue_projects"`
-	// ProviderIssueBaseURL is the base URL that provider ticket IDs in node
-	// history link to.
+	// ProviderIssueBaseURL is the base URL that provider ticket IDs in the
+	// Ticket column link to.
 	ProviderIssueBaseURL string `toml:"provider_issue_base_url"`
 	// ProviderIssuePrefix is the prefix of provider ticket IDs. Leave it blank
 	// when they are numeric or UUIDs.
@@ -166,10 +167,9 @@ func (nc *NodeRoutedConfig) SetDefaults() {
 
 	if nc.TimeoutHours <= 0 {
 		nc.TimeoutHours = 6 // Default to 6 hours
-	} else if nc.TimeoutHours > nc.QueryWindowHours {
-		// timeout window cannot be longer than the query window
-		nc.TimeoutHours = nc.QueryWindowHours
 	}
+	// The timeout window cannot be longer than the query window, defaulted or not.
+	nc.TimeoutHours = min(nc.TimeoutHours, nc.QueryWindowHours)
 
 	if len(nc.InitialEvents) == 0 {
 		nc.InitialEvents = []string{

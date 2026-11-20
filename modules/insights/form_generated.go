@@ -36,7 +36,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "jira_issue_base_url",
 							Label:    "Jira Issue Base URL",
 							Type:     "text",
-							HelpText: "The base URL that Jira issue keys in node history link to, such as the tracker's browse URL.",
+							HelpText: "The base URL that Jira issue keys in the Ticket column of the Host Determination page link to, such as the tracker's browse URL.",
 						},
 					}},
 					{Fields: []modules.FormField{
@@ -44,7 +44,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "jira_issue_projects",
 							Label:    "Jira Issue Projects",
 							Type:     "text_list",
-							HelpText: "The Jira project keys whose issue keys in node history become links.",
+							HelpText: "The Jira project keys whose issue keys the Ticket column turns into links.",
 						},
 					}},
 					{Fields: []modules.FormField{
@@ -52,7 +52,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "provider_issue_base_url",
 							Label:    "Provider Issue Base URL",
 							Type:     "text",
-							HelpText: "The base URL that provider ticket IDs in node history link to.",
+							HelpText: "The base URL that provider ticket IDs in the Ticket column link to.",
 						},
 					}},
 					{Fields: []modules.FormField{

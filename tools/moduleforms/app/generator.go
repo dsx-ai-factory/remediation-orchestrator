@@ -251,6 +251,7 @@ func (g *generator) checkUnreachedTags() {
 // struct becomes a labelled group in into, its paths under the nested
 // table's key, and prefix is that table's dotted path inside a group.
 func (g *generator) fields(sc scope, st *ast.StructType, prefix string, into *form) []formField {
+	direct := directPaths(st, prefix)
 	var out []formField
 	for _, f := range st.Fields.List {
 		tag := structTag(f)
@@ -263,7 +264,13 @@ func (g *generator) fields(sc scope, st *ast.StructType, prefix string, into *fo
 			continue
 		}
 		if len(f.Names) == 0 {
-			out = append(out, g.embedded(sc, f, tomlKey(tag, ""), prefix, opts, into)...)
+			// A promoted field loses to a direct field with the same key in the
+			// decoder, so a control for it would set nothing.
+			for _, ff := range g.embedded(sc, f, tomlKey(tag, ""), prefix, opts, into) {
+				if !direct[ff.path] {
+					out = append(out, ff)
+				}
+			}
 			continue
 		}
 		for _, name := range f.Names {
@@ -284,6 +291,21 @@ func (g *generator) fields(sc scope, st *ast.StructType, prefix string, into *fo
 		}
 	}
 	return out
+}
+
+// directPaths returns the paths st's own named fields decode into, form tag
+// or not, since the decoder fills them either way.
+func directPaths(st *ast.StructType, prefix string) map[string]bool {
+	paths := map[string]bool{}
+	for _, f := range st.Fields.List {
+		tag := structTag(f)
+		for _, name := range f.Names {
+			if key := tomlKey(tag, name.Name); name.IsExported() && key != "-" {
+				paths[prefix+key] = true
+			}
+		}
+	}
+	return paths
 }
 
 // embedded returns the fields of an embedded struct, which the TOML decoder
