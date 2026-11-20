@@ -532,31 +532,44 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 	v := workflow.GetVersion(ctx, "signalstore_cleanup", workflow.DefaultVersion, 1)
 	if v == 1 {
 		info := workflow.GetInfo(ctx)
+		// A restart that retires the run while this cleanup is in progress
+		// waits for it, on a worker whose command fence lets the cleanup see
+		// the retirement.
+		defer temporalutil.TrackSessionCleanup(ctx)()
 		// A closing run removes its waiters in one local activity, which
 		// records only a count.
 		if temporalutil.ClosingRunCleanup(ctx) {
 			return m.removeRunWaiters(ctx, info)
 		}
-		result, err := m.querySignalsFn(ctx, querySignalsArgs{
+		query := m.querySignalsFn(ctx, querySignalsArgs{
 			WorkflowIDs: []string{info.WorkflowExecution.ID},
 			RunIDs:      []string{info.WorkflowExecution.RunID},
-		},
-		).Get(ctx)
-		if fencedDuringCleanup(ctx) {
+		})
+		// The query only reads, and it may be stalled, so the cleanup stops
+		// waiting for it once the fence refuses and removes the waiters
+		// locally.
+		if readyOrFenced(ctx, query) {
 			return m.removeRunWaiters(ctx, info)
 		}
+		result, err := query.Get(ctx)
 		if err != nil {
 			return err
 		}
 		var errs []error
 		for _, signal := range result.Signals {
-			_, err := m.removeSignalFn(ctx, RemoveSignalArgs{SignalName: signal.ID.String()}).Get(ctx)
-			if fencedDuringCleanup(ctx) {
-				// The fence may have refused this removal and would refuse
-				// the rest. The local cleanup removes every waiter the run
-				// still has, so its outcome replaces the earlier ones.
+			removal := m.removeSignalFn(ctx, RemoveSignalArgs{SignalName: signal.ID.String()})
+			// Once the fence refuses, the cleanup stops waiting for this
+			// removal, which a disconnected context would otherwise wait
+			// for however long it stalls, and removes every waiter the run
+			// still has locally, so that outcome replaces the earlier ones.
+			// The fence would refuse the remaining removals. A cancelled run
+			// also stops waiting for the removal at once. Either way the
+			// removal may still run alongside the local removal; removing a
+			// waiter twice has no further effect.
+			if readyOrFenced(ctx, removal) {
 				return m.removeRunWaiters(ctx, info)
 			}
+			_, err := removal.Get(ctx)
 			errs = append(errs, err)
 		}
 		return errors.Join(errs...)
@@ -566,30 +579,29 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 	return nil
 }
 
-// fencedDuringCleanupVersion gates switching a remote cleanup to
-// removeRunWaiters once the command fence refuses. A run that recorded its
-// fence before this version existed issued no command after the refusal, so
-// it replays without the switch.
-const fencedDuringCleanupVersion = "signalstore-cleanup-fenced-local"
-
-// fencedDuringCleanup reports whether the command fence began to refuse, as
-// it does once a restart retires the run, while a remote cleanup was in
-// flight. It records its version only then, and checks the fence first,
-// without recording anything, so that a version another cleanup records
-// later in the run is not decided here early.
-func fencedDuringCleanup(ctx workflow.Context) bool {
-	return temporalutil.CheckCommand(ctx) != nil &&
-		workflow.GetVersion(ctx, fencedDuringCleanupVersion, workflow.DefaultVersion, 1) != workflow.DefaultVersion
+// readyOrFenced waits, recording nothing, until future is ready, ctx is
+// cancelled or the command fence of ctx refuses, as it does only in a run
+// that recorded its fence at retirement, and reports whether the fence
+// refuses. Without a refusal, the caller's Get then returns as it would
+// have without this wait.
+func readyOrFenced(ctx workflow.Context, future interface{ IsReady() bool }) bool {
+	_ = workflow.Await(ctx, func() bool { return future.IsReady() || temporalutil.CheckCommand(ctx) != nil })
+	return temporalutil.CheckCommand(ctx) != nil
 }
 
 // removeRunWaiters removes every waiter of the run in one trusted local
-// activity.
+// activity, even if the run is cancelled while it runs. The run's session
+// cleanups run it one at a time, each scanning afresh, as
+// temporalutil.RunSessionSweep describes.
 func (m *Module) removeRunWaiters(ctx workflow.Context, info *workflow.Info) error {
-	_, err := m.removeRunSignalsLocal(ctx, removeRunSignalsArgs{
-		WorkflowID: info.WorkflowExecution.ID,
-		RunID:      info.WorkflowExecution.RunID,
-	}).Get(ctx)
-	return err
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	return temporalutil.RunSessionSweep(ctx, func() error {
+		_, err := m.removeRunSignalsLocal(ctx, removeRunSignalsArgs{
+			WorkflowID: info.WorkflowExecution.ID,
+			RunID:      info.WorkflowExecution.RunID,
+		}).Get(ctx)
+		return err
+	})
 }
 
 func NewCreateSignalActivityFunc(module, kind string) CreatePollerSignalFunc {

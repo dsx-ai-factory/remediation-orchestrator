@@ -285,10 +285,11 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 }
 
 // closeLifecycleVersion gates how a run closes and restarts. Version 1 runs
-// the skip-indexing finalizer as a local activity, then cancels attached
-// children, and retires a run that accepts a restart, even after
-// cancellation. Without it, a run that accepts a restart continues as new
-// without retiring, even after cancellation, and runs the finalizer remotely.
+// the skip-indexing finalizer as a local activity, and a run already
+// cancelled cancels its attached children before it, and retires a run that
+// accepts a restart, even after cancellation. Without it, a run that accepts
+// a restart continues as new without retiring, even after cancellation, and
+// runs the finalizer remotely.
 //
 // It is decided at the run's first close or restart decision, not at start,
 // so a run started before this release adopts version 1 then.
@@ -404,14 +405,22 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 		// Both compensation waits share a deadline measured from retirement.
 		var retirementDeadline time.Time
 		var cleanupTimeoutReported bool
-		// Run last so cancellation during skip-indexing finalization is
-		// visible. Only a canceled run explicitly requests child cleanup;
-		// normal return can still propagate cancellation via the script context.
-		defer func() {
-			cancelledChildren := ctx.Err() != nil && closesWithRetirement(ctx)
-			if cancelledChildren {
+		// A cancelled run decides once, as it closes, to request cancellation
+		// of its attached children: before the skip-indexing finalizer, which
+		// can block, if it is already cancelled then, and otherwise when it
+		// last checks. A retried workflow task can still repeat the request.
+		// Normal return can still propagate cancellation via the script context.
+		childrenCancelled := false
+		cancelChildrenIfCancelled := func() {
+			if !childrenCancelled && ctx.Err() != nil && closesWithRetirement(ctx) {
+				childrenCancelled = true
 				core.CancelAttachedChildren(ctx)
 			}
+		}
+		// Run last so cancellation during skip-indexing finalization is
+		// visible.
+		defer func() {
+			cancelChildrenIfCancelled()
 			// A retired run already decided closesWithRetirement.
 			if core.RunRetired(ctx) == nil ||
 				workflow.GetVersion(ctx, restartCancelCleanupVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
@@ -422,9 +431,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				workflow.GetLogger(ctx).Warn("restarting before every cancelled operation finished its cleanup", "timeout", remaining)
 			}
 			// The wait can yield, so the run may have been canceled during it.
-			if !cancelledChildren && ctx.Err() != nil {
-				core.CancelAttachedChildren(ctx)
-			}
+			cancelChildrenIfCancelled()
 		}()
 
 		var previousRunID *string
@@ -444,6 +451,8 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				return
 			}
 			completedAt := workflow.Now(ctx)
+			// The time is taken before the child cleanup, which can yield.
+			cancelChildrenIfCancelled()
 			// Use a disconnected context so the activity can run when the workflow was canceled
 			// (the original ctx is canceled at that point).
 			disconnectedCtx, _ := workflow.NewDisconnectedContext(ctx)
@@ -456,7 +465,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			if local {
 				// A local activity needs no pending-activity slot, which a
 				// cancelled script's activities can hold, so the finalizer
-				// cannot block the child cleanup that follows.
+				// cannot wait for one.
 				localCtx := workflow.WithLocalActivityOptions(temporalutil.WithTrustedCleanup(disconnectedCtx), workflow.LocalActivityOptions{
 					StartToCloseTimeout:    temporalutil.DefaultFastTimeout.StartToClose,
 					ScheduleToCloseTimeout: temporalutil.DefaultFastTimeout.ScheduleToClose,

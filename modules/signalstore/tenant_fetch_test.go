@@ -6,7 +6,6 @@ package signalstore
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -28,12 +27,19 @@ func TestTemplatesUseTenantAwareFetch(t *testing.T) {
 }
 
 // TestRemoveRunSignalsRemovesExhaustedWaiter checks that closing cleanup
-// removes a waiter after the poller has used all its delivery attempts.
+// removes a waiter after the poller has used all its delivery attempts, and
+// leaves the waiter of another run of the same workflow. A remote removal of
+// the same waiter that the old worker completes only after the closing
+// cleanup, as one a cancelled run stopped waiting for can, also succeeds and
+// deletes nothing more.
 func TestRemoveRunSignalsRemovesExhaustedWaiter(t *testing.T) {
 	ctx := t.Context()
 	client := store.New(dbtest.NewMaestroTestDB(t))
 	id, err := client.Create(ctx, "kind", "workflow", "run", nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.Create(ctx, "kind", "workflow", "other-run", nil); err != nil {
 		t.Fatal(err)
 	}
 	// The poller's default query stops returning a waiter after five attempts.
@@ -57,48 +63,54 @@ func TestRemoveRunSignalsRemovesExhaustedWaiter(t *testing.T) {
 	if result.Removed != 1 {
 		t.Errorf("Removed = %d, want 1", result.Removed)
 	}
-	left, err := client.Get(ctx, store.WithRunID("run"))
+	absent := func(when string) {
+		t.Helper()
+		left, getErr := client.Get(ctx, store.WithRunID("run"))
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		if len(left) != 0 {
+			t.Fatalf("%d waiters remain %s", len(left), when)
+		}
+	}
+	absent("after closing cleanup")
+	if _, err = m.removeSignalActivity(ctx, RemoveSignalArgs{SignalName: id}); err != nil {
+		t.Fatalf("late remote removal: %v", err)
+	}
+	absent("after the late remote removal")
+	other, err := client.Get(ctx, store.WithRunID("other-run"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(left) != 0 {
-		t.Fatalf("%d waiters remain after closing cleanup", len(left))
+	if len(other) != 1 {
+		t.Fatalf("%d waiters of another run remain after closing cleanup, want 1", len(other))
 	}
 }
 
 // TestCleanupWorkflowFencedInFlight retires a run, as a plain restart does,
-// while its remote cleanup waits on the query or on a removal. The current
-// version removes the remaining waiters in one trusted local activity; a
-// history from before it replays the refused remote removals.
+// while its remote cleanup runs the query or a removal, which raises the
+// fence. The cleanup then removes the remaining waiters in one trusted local
+// activity.
 func TestCleanupWorkflowFencedInFlight(t *testing.T) {
 	const workflowName = "signalstore-fenced-cleanup-test"
-	refused := errors.New("refused by the test fence")
-	for _, tc := range []struct {
-		name    string
-		during  string
-		version workflow.Version
-	}{
-		{"query current", "query", 1},
-		{"query default", "query", workflow.DefaultVersion},
-		{"removal current", "removal", 1},
-		{"removal default", "removal", workflow.DefaultVersion},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, during := range []string{"query", "removal"} {
+		t.Run(during, func(t *testing.T) {
 			var fenced atomic.Bool
-			var remoteRemovals, localCleanups int
+			var queries, remoteRemovals, localCleanups int
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			var options worker.Options
 			options.Interceptors = append(options.Interceptors, temporalutil.CommandFenceInterceptor(workflowName))
 			env.SetWorkerOptions(options)
 			env.RegisterActivityWithOptions(func(context.Context, querySignalsArgs) (*querySignalsResult, error) {
-				if tc.during == "query" {
+				queries++
+				if during == "query" {
 					fenced.Store(true)
 				}
 				return &querySignalsResult{Signals: []Signal{{ID: uuid.New()}, {ID: uuid.New()}}}, nil
 			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityNameQuerySignals})
 			env.RegisterActivityWithOptions(func(context.Context, RemoveSignalArgs) (*RemoveSignalResult, error) {
 				remoteRemovals++
-				if tc.during == "removal" {
+				if during == "removal" {
 					fenced.Store(true)
 				}
 				return &RemoveSignalResult{}, nil
@@ -113,40 +125,23 @@ func TestCleanupWorkflowFencedInFlight(t *testing.T) {
 			env.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
 				ctx = temporalutil.WithCommandFence(ctx, func() error {
 					if fenced.Load() {
-						return refused
+						return errors.New("refused by the test fence")
 					}
 					return nil
 				})
 				return m.CleanupWorkflow(ctx)
 			}, workflow.RegisterOptions{Name: workflowName})
-			env.OnGetVersion(fencedDuringCleanupVersion, workflow.DefaultVersion, 1).Return(tc.version)
 			env.ExecuteWorkflow(workflowName)
 
-			err := env.GetWorkflowError()
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
 			wantRemote := 0
-			if tc.during == "removal" {
+			if during == "removal" {
 				wantRemote = 1
 			}
-			if tc.version == workflow.DefaultVersion {
-				if !fenced.Load() {
-					t.Errorf("%s activity did not raise the fence", tc.during)
-				}
-				if err == nil || !strings.Contains(err.Error(), refused.Error()) {
-					t.Errorf("cleanup error = %v, want fence refusal %q", err, refused)
-				}
-				if localCleanups != 0 {
-					t.Errorf("local cleanups = %d, want 0", localCleanups)
-				}
-			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if localCleanups != 1 {
-					t.Errorf("local cleanups = %d, want 1", localCleanups)
-				}
-			}
-			if remoteRemovals != wantRemote {
-				t.Errorf("remote removals = %d, want %d", remoteRemovals, wantRemote)
+			if queries != 1 || remoteRemovals != wantRemote || localCleanups != 1 {
+				t.Errorf("%d queries, %d remote removals and %d local cleanups ran, want 1, %d and 1", queries, remoteRemovals, localCleanups, wantRemote)
 			}
 		})
 	}
