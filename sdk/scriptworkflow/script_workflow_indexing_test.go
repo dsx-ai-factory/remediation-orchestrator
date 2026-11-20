@@ -616,6 +616,8 @@ func TestCancelDoesNotWaitForRemoteRemoval(t *testing.T) {
 	removeSignal := recorded.Activities[remove].(func(context.Context, signalstoremodule.RemoveSignalArgs) (*signalstoremodule.RemoveSignalResult, error))
 	dispatched, release, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	var dispatchOnce sync.Once
+	releaseRemoval := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseRemoval)
 	env.OnActivity(remove, mock.Anything, mock.Anything).Return(func(ctx context.Context, args signalstoremodule.RemoveSignalArgs) (*signalstoremodule.RemoveSignalResult, error) {
 		// The worker is running this removal when the run is cancelled.
 		dispatchOnce.Do(func() { close(dispatched) })
@@ -660,7 +662,7 @@ func TestCancelDoesNotWaitForRemoteRemoval(t *testing.T) {
 			left, deleted, requests, want)
 	}
 
-	close(release)
+	releaseRemoval()
 	if err := <-finished; err != nil {
 		t.Fatalf("remote removal after the run closed: %v", err)
 	}
@@ -703,7 +705,7 @@ func TestRestartDoesNotWaitForRemoteRemovalInDisconnectedContext(t *testing.T) {
 		})))
 	env := f.env
 	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{temporalutil.CommandFenceInterceptor(core.ScriptWorkflowName)}})
-	// A run that waits for each removal's guard below still finishes.
+	// Allow a slow worker to dispatch the restart; this deadline never releases the removal.
 	env.SetTestTimeout(time.Minute)
 	env.OnGetVersion("child-prepare-load-dependency-scripts", workflow.Version(1), 2).Return(workflow.Version(1))
 	for name, fn := range recorded.Activities {
@@ -714,17 +716,15 @@ func TestRestartDoesNotWaitForRemoteRemovalInDisconnectedContext(t *testing.T) {
 	removeSignal := recorded.Activities[remove].(func(context.Context, signalstoremodule.RemoveSignalArgs) (*signalstoremodule.RemoveSignalResult, error))
 	dispatched, release, finished := make(chan struct{}), make(chan struct{}), make(chan error, 2)
 	var dispatchOnce sync.Once
+	releaseRemoval := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseRemoval)
 	env.OnActivity(remove, mock.Anything, mock.Anything).Return(func(ctx context.Context, args signalstoremodule.RemoveSignalArgs) (*signalstoremodule.RemoveSignalResult, error) {
 		// The worker is running this removal when the run retires.
 		dispatchOnce.Do(func() {
 			close(dispatched)
 			env.SignalWorkflow(ScriptWorkflowControlSignalName, restartCommand)
 		})
-		// A run that waited for the removal would otherwise never close.
-		select {
-		case <-release:
-		case <-time.After(5 * time.Second):
-		}
+		<-release
 		result, err := removeSignal(ctx, args)
 		finished <- err
 		return result, err
@@ -749,11 +749,6 @@ func TestRestartDoesNotWaitForRemoteRemovalInDisconnectedContext(t *testing.T) {
 	if closed != 0 {
 		t.Errorf("run continued as new after %v, want at once", closed)
 	}
-	select {
-	case <-finished:
-		t.Fatal("the run waited for the remote removal to end")
-	default:
-	}
 	// The run has closed while the worker still runs the remote removal:
 	// its local removal alone deleted every waiter.
 	waiters.mu.Lock()
@@ -767,7 +762,7 @@ func TestRestartDoesNotWaitForRemoteRemovalInDisconnectedContext(t *testing.T) {
 			left, deleted, requests, want)
 	}
 
-	close(release)
+	releaseRemoval()
 	if err := <-finished; err != nil {
 		t.Fatalf("remote removal after the run closed: %v", err)
 	}
@@ -785,7 +780,8 @@ func TestRestartDoesNotWaitForRemoteRemovalInDisconnectedContext(t *testing.T) {
 // child's cancellation once, and the finalizer only after it, and the
 // finalizer still records the time the run closed, not the time that request
 // ended. A run cancelled while the finalizer is blocked starts the request
-// once, afterwards. A normal return or a plain restart starts none.
+// once, afterwards, without changing the script's successful return. A
+// normal return or a plain restart starts no child cancellation.
 func TestCancelledSkipIndexingCloseCancelsChildrenFirst(t *testing.T) {
 	const (
 		closeAt        = time.Minute
@@ -805,11 +801,12 @@ func TestCancelledSkipIndexingCloseCancelsChildrenFirst(t *testing.T) {
 		// want lists the starts of the close's activities.
 		want            []string
 		wantCompletedAt time.Duration
+		wantOutcome     string
 	}{
-		{name: "cancelled before close", hold: true, cancelAt: closeAt, want: []string{"cancel [child-id] at 1m0s", "finalize at 1m30s"}, wantCompletedAt: closeAt},
-		{name: "cancelled during the finalizer", cancelAt: closeAt, want: []string{"finalize at 0s", "cancel [child-id] at 2m0s"}},
-		{name: "normal return", want: []string{"finalize at 0s"}},
-		{name: "plain restart", hold: true, restartAt: closeAt, want: []string{"finalize at 1m0s"}, wantCompletedAt: closeAt},
+		{name: "cancelled before close", hold: true, cancelAt: closeAt, want: []string{"cancel [child-id] at 1m0s", "finalize at 1m30s"}, wantCompletedAt: closeAt, wantOutcome: "cancelled"},
+		{name: "cancelled during the finalizer", cancelAt: closeAt, want: []string{"finalize at 0s", "cancel [child-id] at 2m0s"}, wantOutcome: "completed"},
+		{name: "normal return", want: []string{"finalize at 0s"}, wantOutcome: "completed"},
+		{name: "plain restart", hold: true, restartAt: closeAt, want: []string{"finalize at 1m0s"}, wantCompletedAt: closeAt, wantOutcome: "continued as new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var f *closeFixture
@@ -878,6 +875,20 @@ func TestCancelledSkipIndexingCloseCancelsChildrenFirst(t *testing.T) {
 
 			if !env.IsWorkflowCompleted() {
 				t.Fatal("workflow did not complete")
+			}
+			err := env.GetWorkflowError()
+			var continued *workflow.ContinueAsNewError
+			outcome := "failed"
+			switch {
+			case err == nil:
+				outcome = "completed"
+			case temporal.IsCanceledError(err):
+				outcome = "cancelled"
+			case errors.As(err, &continued):
+				outcome = "continued as new"
+			}
+			if outcome != tc.wantOutcome {
+				t.Errorf("run %s with error %v, want it %s", outcome, err, tc.wantOutcome)
 			}
 			if !slices.Equal(events, tc.want) {
 				t.Errorf("close activities started %v, want %v", events, tc.want)
