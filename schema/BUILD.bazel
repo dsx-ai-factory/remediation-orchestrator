@@ -299,6 +299,7 @@ go_library(
         "275_add_screentestfact_requests.sql",
         "276_add_screentestfact_runs.sql",
         "277_add_screentest_reset_phase.sql",
+        "278_add_datacenter_node_identifiers_lookup_index.sql",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],
