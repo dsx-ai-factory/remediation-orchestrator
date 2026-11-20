@@ -168,7 +168,8 @@ endpoint = "https://broker.example.com"
 }
 
 // The http form has no auth controls, so its summary sends operators to
-// Advanced Config, which the wizard appends to the form's [http] table. A
+// Advanced Config, whose [http.auth.<name>] tables join the form's [http]
+// table when the wizard appends them after the form tables. A
 // resumed or edited wizard hands a stored profile to the http card, which
 // sends it back, so it must not also return in Advanced Config, where its
 // table would be defined twice.
