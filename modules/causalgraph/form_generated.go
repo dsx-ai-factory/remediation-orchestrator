@@ -28,7 +28,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "call_path_depth",
 							Label:    "Call Path Depth",
 							Type:     "number",
-							HelpText: "How many callers of a function its role identity includes. The default is 3.",
+							HelpText: "How many named functions a role identity's call path includes, counting the classified function itself. The default of 3 is that function and its two nearest named callers.",
 						},
 					}},
 					{Fields: []modules.FormField{

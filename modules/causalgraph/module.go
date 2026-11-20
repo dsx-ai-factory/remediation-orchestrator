@@ -27,8 +27,9 @@ type ModuleConfig struct {
 	// LLMCapability is the llm capability that classifies function roles.
 	// The default is standard.
 	LLMCapability string `toml:"llm_capability" form:"label=LLM Capability"`
-	// CallPathDepth is how many callers of a function its role identity
-	// includes. The default is 3.
+	// CallPathDepth is how many named functions a role identity's call path
+	// includes, counting the classified function itself. The default of 3 is
+	// that function and its two nearest named callers.
 	CallPathDepth int `toml:"call_path_depth"`
 	// RoleCacheMinHits is how many times a classified role must repeat before
 	// the graph reuses it without asking the llm. The default is 3.
