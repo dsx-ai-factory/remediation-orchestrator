@@ -41,12 +41,12 @@ func TestRegistrationAndOnboarding(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"base_url", "token", "request_timeout"} {
+	for _, name := range []string{"base_url", "token", "request_timeout", "capacity_base_url", "capacity_token"} {
 		if !paths[name] {
 			t.Errorf("form is missing %s", name)
 		}
 	}
-	if len(paths) != 3 || len(modules.ModuleDependencies(ModuleName)) != 0 {
+	if len(paths) != 5 || len(modules.ModuleDependencies(ModuleName)) != 0 {
 		t.Fatal("unexpected configuration fields or stack dependency")
 	}
 	reg, ok := modules.LookupConstruct(ModuleName)

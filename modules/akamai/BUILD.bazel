@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "akamai.go",
         "attachment.go",
+        "capacity.go",
         "client.go",
         "star_functions.go",
         "types.go",
@@ -32,6 +33,7 @@ go_test(
     name = "akamai_test",
     srcs = [
         "attachment_test.go",
+        "capacity_test.go",
         "client_test.go",
         "init_test.go",
         "workflows_test.go",

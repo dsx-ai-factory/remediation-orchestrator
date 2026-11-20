@@ -29,6 +29,9 @@ import (
 
 type request struct {
 	Action       string
+	Region       string
+	HostUUID     string
+	Params       map[string]string
 	InstanceID   int64
 	ClusterID    int64
 	PoolID       int64
@@ -46,13 +49,15 @@ type request struct {
 }
 
 type result struct {
-	Instances *InstancePage      `json:"instances,omitempty"`
-	Instance  *Instance          `json:"instance,omitempty"`
-	Pool      *LKENodePool       `json:"pool,omitempty"`
-	Pools     *LKENodePoolPage   `json:"pools,omitempty"`
-	Node      *LKENode           `json:"node,omitempty"`
-	Ticket    *Ticket            `json:"ticket,omitempty"`
-	Receipt   *SubmissionReceipt `json:"receipt,omitempty"`
+	CapacityHost *CapacityHost      `json:"capacity_host,omitempty"`
+	Capacity     *CapacityHostPage  `json:"capacity,omitempty"`
+	Instances    *InstancePage      `json:"instances,omitempty"`
+	Instance     *Instance          `json:"instance,omitempty"`
+	Pool         *LKENodePool       `json:"pool,omitempty"`
+	Pools        *LKENodePoolPage   `json:"pools,omitempty"`
+	Node         *LKENode           `json:"node,omitempty"`
+	Ticket       *Ticket            `json:"ticket,omitempty"`
+	Receipt      *SubmissionReceipt `json:"receipt,omitempty"`
 }
 
 type requestSpec struct {
@@ -104,6 +109,12 @@ func (r request) spec() (requestSpec, error) {
 		return get(fmt.Sprintf("%s?page=%d&page_size=%d", p, r.Page, r.PageSize))
 	}
 	switch r.Action {
+	case "list_capacity_hosts", "get_capacity_host":
+		path, err := capacityRequestPath(r)
+		if err != nil {
+			return requestSpec{}, err
+		}
+		return get(path)
 	case "list_instances":
 		return paginated("/linode/instances")
 	case "get_instance", "reboot_instance", "start_instance", "stop_instance":
@@ -288,11 +299,18 @@ func (c *apiClient) attempt(ctx context.Context, r request) (*result, error) {
 		}
 		body = bytes.NewReader(b)
 	}
-	req, e := http.NewRequestWithContext(ctx, spec.method, c.config.BaseURL+spec.path, body)
+	baseURL, token := c.config.BaseURL, c.config.Token
+	if r.Action == "list_capacity_hosts" || r.Action == "get_capacity_host" {
+		if c.config.CapacityToken == "" {
+			return nil, failure("NotConfigured", "capacity_token is required for capacity reads")
+		}
+		baseURL, token = c.config.CapacityBaseURL, c.config.CapacityToken
+	}
+	req, e := http.NewRequestWithContext(ctx, spec.method, baseURL+spec.path, body)
 	if e != nil {
 		return nil, failure("NotSubmitted", "could not construct provider request")
 	}
-	req.Header.Set("Authorization", "Bearer "+c.config.Token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -437,6 +455,10 @@ func decodeResponse(r request, b []byte) (*result, error) {
 	v := &result{}
 	var e error
 	switch r.Action {
+	case "list_capacity_hosts":
+		v.Capacity, e = decodeCapacityPage(r, b)
+	case "get_capacity_host":
+		v.CapacityHost, e = decodeCapacityHostResponse(r, b)
 	case "list_instances":
 		p, err := readPage(r, b, validateInstance)
 		v.Instances, e = (*InstancePage)(p), err

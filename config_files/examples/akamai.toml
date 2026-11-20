@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[modules.akamai]
+token = "{env:AKAMAI_API_TOKEN}"
+request_timeout = "30s"
+# Omit capacity_token when host-capacity reads are not needed.
+capacity_token = "{env:AKAMAI_CAPACITY_TOKEN}"
+capacity_base_url = "https://extapi.linode.com"

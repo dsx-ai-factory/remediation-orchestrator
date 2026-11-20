@@ -7,8 +7,8 @@
     },
     {
         "name": "akamai",
-        "prerequisites": "- Access to the Akamai Linode API\n- API token with permissions for your operations",
-        "guidance": "Manages Linode instances, LKE workers and support tickets. Recycling deletes local storage, and workflows must verify recovery after provider actions.",
+        "prerequisites": "- Access to the Akamai Linode API\n- API token with permissions for your operations\n- Separate capacity API bearer token for optional host-capacity reads",
+        "guidance": "Manages Linode instances, LKE workers and support tickets, and reads host capacity. Recycling deletes local storage, and workflows must verify recovery after provider actions.",
         "setup": "- Set `AKAMAI_API_TOKEN` and add:\n\n```toml\n[modules.akamai]\ntoken = \"{env:AKAMAI_API_TOKEN}\"\n```\n\n- See the [Akamai guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/akamai/README.md) for operation details."
     },
     {

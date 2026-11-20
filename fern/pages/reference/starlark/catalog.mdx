@@ -113,12 +113,13 @@ Runs an LLM-driven tool loop to help workflows choose remediation actions. Promp
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Manages Linode instances, LKE workers and support tickets. Recycling deletes local storage, and workflows must verify recovery after provider actions.
+Manages Linode instances, LKE workers and support tickets, and reads host capacity. Recycling deletes local storage, and workflows must verify recovery after provider actions.
 
 #### Prerequisites
 
 - Access to the Akamai Linode API
 - API token with permissions for your operations
+- Separate capacity API bearer token for optional host-capacity reads
 
 #### Setup
 

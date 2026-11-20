@@ -24,17 +24,20 @@ import (
 
 // ModuleName is the Starlark namespace and activity prefix.
 const (
-	ModuleName     = "akamai"
-	defaultBaseURL = "https://api.linode.com/v4"
-	maxJSONBytes   = 8 << 20
-	maxResultBytes = 1 << 20
+	ModuleName             = "akamai"
+	defaultBaseURL         = "https://api.linode.com/v4"
+	defaultCapacityBaseURL = "https://extapi.linode.com"
+	maxJSONBytes           = 8 << 20
+	maxResultBytes         = 1 << 20
 )
 
 // ModuleConfig configures authentication and local request limits.
 type ModuleConfig struct {
-	BaseURL        string `json:"base_url,omitempty" toml:"base_url"`
-	Token          string `json:"token,omitempty" toml:"token"`
-	RequestTimeout string `json:"request_timeout,omitempty" toml:"request_timeout"`
+	CapacityBaseURL string `json:"capacity_base_url,omitempty" toml:"capacity_base_url"`
+	CapacityToken   string `json:"capacity_token,omitempty" toml:"capacity_token"`
+	BaseURL         string `json:"base_url,omitempty" toml:"base_url"`
+	Token           string `json:"token,omitempty" toml:"token"`
+	RequestTimeout  string `json:"request_timeout,omitempty" toml:"request_timeout"`
 }
 
 // Dependencies reports that no other module is required.
@@ -46,6 +49,10 @@ func (c ModuleConfig) WithDefaults() ModuleConfig {
 		c.BaseURL = defaultBaseURL
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
+	if c.CapacityBaseURL == "" {
+		c.CapacityBaseURL = defaultCapacityBaseURL
+	}
+	c.CapacityBaseURL = strings.TrimRight(c.CapacityBaseURL, "/")
 	if c.RequestTimeout == "" {
 		c.RequestTimeout = "30s"
 	}
@@ -55,14 +62,14 @@ func (c ModuleConfig) WithDefaults() ModuleConfig {
 // Validate checks local limits without requiring write access to the provider.
 func (c ModuleConfig) Validate() error {
 	c = c.WithDefaults()
-	u, err := url.Parse(c.BaseURL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
-		return errors.New("base_url must be an absolute API URL without credentials, query or fragment")
+	if err := validateAPIBaseURL("base_url", c.BaseURL); err != nil {
+		return err
 	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	localHTTP := u.Scheme == "http" && (u.Hostname() == "localhost" || ip.IsLoopback())
-	if u.Scheme != "https" && !localHTTP {
-		return errors.New("base_url must use HTTPS; HTTP is allowed only for loopback test servers")
+	if err := validateAPIBaseURL("capacity_base_url", c.CapacityBaseURL); err != nil {
+		return err
+	}
+	if c.CapacityToken != "" && (strings.TrimSpace(c.CapacityToken) == "" || strings.ContainsAny(c.CapacityToken, "\r\n")) {
+		return errors.New("capacity_token must not be blank or contain line breaks")
 	}
 	if strings.TrimSpace(c.Token) == "" || strings.ContainsAny(c.Token, "\r\n") {
 		return errors.New("token is required and must not contain line breaks")
@@ -70,6 +77,19 @@ func (c ModuleConfig) Validate() error {
 	timeout, err := time.ParseDuration(c.RequestTimeout)
 	if err != nil || timeout <= 0 || timeout >= time.Minute {
 		return errors.New("request_timeout must be positive and less than 1m")
+	}
+	return nil
+}
+
+func validateAPIBaseURL(field, value string) error {
+	u, err := url.Parse(value)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return fmt.Errorf("%s must be an absolute API URL without credentials, query or fragment", field)
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	localHTTP := u.Scheme == "http" && (u.Hostname() == "localhost" || ip.IsLoopback())
+	if u.Scheme != "https" && !localHTTP {
+		return fmt.Errorf("%s must use HTTPS; HTTP is allowed only for loopback test servers", field)
 	}
 	return nil
 }
@@ -87,9 +107,11 @@ func init() {
 			c = c.WithDefaults()
 			return &c, nil
 		},
-		ConfigDescriptor: &modules.ModuleConfigDescriptor{DisplayName: "Akamai", Description: "Linode breakfix power, managed-node recycling, and support-ticket operations", FieldGroups: []modules.FormFieldGroup{{Rows: []modules.FormRow{
+		ConfigDescriptor: &modules.ModuleConfigDescriptor{DisplayName: "Akamai", Description: "Linode breakfix operations and optional host-capacity reads", FieldGroups: []modules.FormFieldGroup{{Rows: []modules.FormRow{
 			{Fields: []modules.FormField{{ID: "akamai-base-url", JSONPath: "base_url", Label: "API Base URL", Type: "text", Placeholder: defaultBaseURL, HelpText: "Include the API version path. HTTPS required except loopback test servers; credentials are sent to this endpoint."}}},
 			{Fields: []modules.FormField{{ID: "akamai-token", JSONPath: "token", Label: "API Token", Type: "text", Required: true, Placeholder: "{env:AKAMAI_API_TOKEN}", HelpText: "Bearer token; provider IAM controls accessible resources and actions."}}},
+			{Fields: []modules.FormField{{ID: "akamai-capacity-base-url", JSONPath: "capacity_base_url", Label: "Capacity API Base URL", Type: "text", Placeholder: defaultCapacityBaseURL, HelpText: "Separate capacity endpoint, without /capacity. HTTPS required except loopback test servers; capacity credentials are sent here."}}},
+			{Fields: []modules.FormField{{ID: "akamai-capacity-token", JSONPath: "capacity_token", Label: "Capacity API Token", Type: "text", Placeholder: "{env:AKAMAI_CAPACITY_TOKEN}", HelpText: "Optional separate bearer token. Required only for capacity reads; the Linode API token is never substituted."}}},
 			{Fields: []modules.FormField{{ID: "akamai-request-timeout", JSONPath: "request_timeout", Label: "Request Timeout", Type: "text", Placeholder: "30s", HelpText: "Positive duration below 1m."}}},
 		}}}},
 	})
@@ -121,7 +143,7 @@ func NewModule(config *ModuleConfig, w worker.Worker) (*module, error) {
 }
 
 func (*module) Doc() string {
-	return "Breakfix for an existing Linode instance: power actions, guarded LKE node recycling, repair tickets. Uncertain mutations require reconciliation before retrying."
+	return "Breakfix for an existing Linode instance: power actions, guarded LKE node recycling, repair tickets, and host capacity reads. Uncertain mutations require reconciliation before retrying."
 }
 
 func (m *module) execute(ctx workflow.Context, r request) (*result, error) {

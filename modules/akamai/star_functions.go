@@ -14,6 +14,26 @@ import (
 
 func (m *module) ToStarDict(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"list_capacity_hosts": scriptrt.MakeStarFn("Read one page of host capacity for an explicit region. Requires capacity_token. Example: akamai.list_capacity_hosts(region=\"us-east\", page=1). Missing health flags or malformed rows fail the whole page; callers must fetch all pages and verify ownership before acting.",
+			[]scriptrt.Param{{Name: "region", Doc: "Provider region slug; required to scope the scan."}, {Name: "page", Doc: "One-based page number.", Optional: true, Default: int64(1)}, {Name: "params", Doc: "Additional non-secret query parameters as string values. Cannot override region or page. Unknown parameters are passed to the provider, which may ignore them.", Optional: true, Default: map[string]string{}}},
+			[]scriptrt.Return{{Name: "page", Doc: "Host records and provider page/pages metadata; no total count is provided."}},
+			func(ctx workflow.Context, region string, page int64, params map[string]string) (*CapacityHostPage, error) {
+				v, err := m.execute(ctx, request{Action: "list_capacity_hosts", Region: region, Page: page, Params: params})
+				if err != nil {
+					return nil, err
+				}
+				return v.Capacity, nil
+			}),
+		"get_capacity_host": scriptrt.MakeStarFn("Read capacity for one host UUID. Example: akamai.get_capacity_host(\"host-uuid\"). Requires capacity_token; the returned identity must match the requested host.",
+			[]scriptrt.Param{{Name: "uuid", Doc: "Host UUID matching instance.host_uuid, not a Linode ID or node hostname."}, {Name: "params", Doc: "Additional non-secret query parameters as string values. Unknown parameters are passed to the provider, which may ignore them.", Optional: true, Default: map[string]string{}}},
+			[]scriptrt.Return{{Name: "host", Doc: "One validated host record. HTTP 404 produces NotFound; malformed or mismatched host objects fail."}},
+			func(ctx workflow.Context, uuid string, params map[string]string) (*CapacityHost, error) {
+				v, err := m.execute(ctx, request{Action: "get_capacity_host", HostUUID: uuid, Params: params})
+				if err != nil {
+					return nil, err
+				}
+				return v.CapacityHost, nil
+			}),
 		"list_instances": scriptrt.MakeStarFn("Read one page of Linode inventory for a stack-owned registry collector; inspect page issues before publishing.", pageParams, []scriptrt.Return{{Name: "page", Doc: "Instances, pagination metadata, and rejected rows."}},
 			func(ctx workflow.Context, pageNumber, pageSize int64) (*InstancePage, error) {
 				v, err := m.execute(ctx, request{Action: "list_instances", Page: pageNumber, PageSize: pageSize})
@@ -159,6 +179,9 @@ func (m *module) ToStarDict(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 
 func (*module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
+		scriptrt.MakeStarTypeWithName("Host health and placement reported by the capacity API.", &CapacityHost{}, ModuleName+".CapacityHost"),
+		scriptrt.MakeStarTypeWithName("One page of host capacity; callers explicitly traverse pages.", &CapacityHostPage{}, ModuleName+".CapacityHostPage"),
+		scriptrt.MakeStarTypeWithName("VPC placement used to help identify an allocation.", &CapacityVPC{}, ModuleName+".CapacityVPC"),
 		scriptrt.MakeStarTypeWithName("Rejected inventory row.", &PageIssue{}, ModuleName+".PageIssue"),
 		scriptrt.MakeStarTypeWithName("One page of Linode inventory.", &InstancePage{}, ModuleName+".InstancePage"),
 		scriptrt.MakeStarTypeWithName("Current managed worker.", &LKENode{}, ModuleName+".LKENode"),
