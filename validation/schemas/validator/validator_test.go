@@ -349,6 +349,14 @@ func TestDefinitionErrors(t *testing.T) {
 			[]string{"condition_then@/firmware/0", "required@/firmware/0/component_identifier"},
 		},
 		{
+			"a blank component identifier", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "GPU_VBIOS", "version": "1", "component_identifier": {"target_id": "", "target_id_type": "PCI_BUS_ID"}}]}`,
+			[]string{"string_gte@/firmware/0/component_identifier/target_id", "pattern@/firmware/0/component_identifier/target_id", "number_all_of@/firmware/0/component_identifier"},
+		},
+		{
+			"a whitespace-only component identifier", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "GPU_VBIOS", "version": "1", "component_identifier": {"target_id": " ", "target_id_type": "PCI_BUS_ID"}}]}`,
+			[]string{"pattern@/firmware/0/component_identifier/target_id", "number_all_of@/firmware/0/component_identifier"},
+		},
+		{
 			"an unknown firmware component", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "bios", "version": "1"}]}`,
 			[]string{"enum@/firmware/0/component"},
 		},

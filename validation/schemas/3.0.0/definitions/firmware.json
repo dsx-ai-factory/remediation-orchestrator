@@ -29,7 +29,17 @@
         },
         "component_identifier": {
             "description": "Which instance of the component this entry describes, when the unit carries more than one, such as one GPU among eight named by its PCI bus ID or serial number. Without it, the entry describes the target itself.",
-            "$ref": "target_identifier.json"
+            "allOf": [
+                { "$ref": "target_identifier.json" },
+                {
+                    "properties": {
+                        "target_id": {
+                            "minLength": 1,
+                            "pattern": "\\S"
+                        }
+                    }
+                }
+            ]
         }
     },
     "if": {
