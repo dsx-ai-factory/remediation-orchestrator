@@ -627,11 +627,7 @@ func computePhaseRunnerWorkflowID(parentID string, phaseNum, maxLen int) string 
 	sum := sha256.Sum256([]byte(parentID))
 	digest := fmt.Sprintf("%x", sum[:])[:16] // 64 bits of the full-parent digest
 	prefixBudget := maxLen - len(suffix) - len(digest) - 1
-	prefix := parentID
-	if len(prefix) > prefixBudget {
-		prefix = prefix[:prefixBudget]
-	}
-	return prefix + "-" + digest + suffix
+	return runeBoundaryPrefix(parentID, prefixBudget) + "-" + digest + suffix
 }
 
 // computeNodeStatuses returns a map of node -> status based on validator result and phase error.

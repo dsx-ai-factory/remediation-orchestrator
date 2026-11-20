@@ -6,6 +6,7 @@ package screentest
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker"
@@ -537,6 +538,16 @@ func TestComputePhaseRunnerWorkflowID_PostgresBound(t *testing.T) {
 		}
 		if !strings.HasSuffix(got, "-phase-3") {
 			t.Errorf("phase suffix dropped: %q", got)
+		}
+	})
+	t.Run("new bound keeps runes whole", func(t *testing.T) {
+		t.Parallel()
+		got := computePhaseRunnerWorkflowID(strings.Repeat("a", 229)+strings.Repeat("é", 10), 3, MaxWorkflowIDLength)
+		if !utf8.ValidString(got) {
+			t.Errorf("phase ID is not valid UTF-8: %q", got)
+		}
+		if len(got) > MaxWorkflowIDLength || !strings.HasSuffix(got, "-phase-3") {
+			t.Errorf("phase ID %q is over %d bytes or lost its suffix", got, MaxWorkflowIDLength)
 		}
 	})
 	t.Run("legacy bound", func(t *testing.T) {

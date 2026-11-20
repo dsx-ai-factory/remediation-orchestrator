@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
@@ -362,6 +363,24 @@ func TestGenerateWorkflowIDWithSlurmNodes_ClampsLongNodeLists(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, generateWorkflowIDWithSlurmNodesTestBase+"-") {
 		t.Fatalf("clamped ID %q does not retain base prefix", got)
+	}
+}
+
+// A cut through a multi-byte rune leaves invalid UTF-8, which Temporal cannot
+// serialize in a start command
+func TestClampWorkflowIDKeepsRunesWhole(t *testing.T) {
+	t.Parallel()
+
+	id := strings.Repeat("a", 189) + strings.Repeat("é", 40)
+	got := ClampWorkflowID(id, MaxWorkflowIDLength)
+	if !utf8.ValidString(got) {
+		t.Fatalf("clamped ID is not valid UTF-8: %q", got)
+	}
+	if len(got) > MaxWorkflowIDLength {
+		t.Fatalf("clamped ID length %d exceeds %d", len(got), MaxWorkflowIDLength)
+	}
+	if hashSuffix := fmt.Sprintf("-%x", sha256.Sum256([]byte(id))); !strings.HasSuffix(got, hashSuffix) {
+		t.Fatalf("clamped ID %q lost the full-input hash %q", got, hashSuffix)
 	}
 }
 

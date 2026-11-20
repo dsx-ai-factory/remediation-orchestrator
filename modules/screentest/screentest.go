@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -3674,7 +3675,19 @@ func ClampWorkflowID(workflowID string, maxLen int) string {
 		return workflowID
 	}
 	hashSuffix := fmt.Sprintf("-%x", sha256.Sum256([]byte(workflowID)))
-	return workflowID[:maxLen-len(hashSuffix)] + hashSuffix
+	return runeBoundaryPrefix(workflowID, maxLen-len(hashSuffix)) + hashSuffix
+}
+
+// runeBoundaryPrefix cuts s to at most n bytes without splitting a rune: a
+// split rune is invalid UTF-8, which Temporal cannot serialize in a start command
+func runeBoundaryPrefix(s string, n int) string {
+	if n >= len(s) {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // clampWorkflowIDLegacy is the plain truncation that histories recorded before
