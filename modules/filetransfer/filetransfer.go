@@ -41,8 +41,8 @@ type immutableObjectStore interface {
 type ModuleConfig struct {
 	// ObjectStoreModule selects a configured objectstore module, objectstore
 	// or one named objectstore_<name>. The default is objectstore. A named
-	// store can be chosen only when editing a tenant, since creating one
-	// cannot add an objectstore_<name> table.
+	// store works only when editing a tenant, with its [objectstore_<name>]
+	// table in Advanced Config, since tenant creation cannot add that table.
 	ObjectStoreModule string `toml:"objectstore_module" form:"label=Object Store Module"`
 }
 
