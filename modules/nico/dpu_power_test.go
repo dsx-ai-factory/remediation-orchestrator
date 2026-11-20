@@ -42,6 +42,8 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		expectedTenantID    string
 		restTenantOrg       string
 		noRest              bool
+		unprotected         bool
+		otherHold           bool
 		powerErr            error
 		wantError           string
 		wantDispatch        int
@@ -49,7 +51,10 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		wantStage           string
 	}{
 		{name: "admin transport required", wantOutcome: "configuration_failure", wantStage: "configuration", siteID: dpuTestSiteID, noAdmin: true, wantError: "admin gRPC client not configured"},
-		{name: "unassigned DPU via gRPC only", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, wantDispatch: 1},
+		{name: "unassigned protected host via gRPC only", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, noRest: true, wantDispatch: 1},
+		{name: "unprotected unassigned host", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, unprotected: true, wantDispatch: 1},
+		{name: "unprotected attached host blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, unprotected: true, wantError: "HostUpdateInProgress"},
+		{name: "attached host with another PreventAllocations alert blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, otherHold: true, wantError: "HostUpdateInProgress"},
 		{name: "attached instance blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, wantError: "attached or ambiguous instance"},
 		{name: "acknowledged attached instance", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantDispatch: 1},
 		{name: "mismatched expected instance", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, expectedInstanceID: "instance-2", wantError: "matching instance and tenant IDs"},
@@ -81,8 +86,19 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 						if tt.wrongRelation {
 							hostID = "other-host"
 						}
+						health := &nicopb.HealthReport{Alerts: []*nicopb.HealthProbeAlert{
+							{Id: "HostUpdateInProgress", Classifications: []string{"SuppressExternalAlerting"}},
+							{Id: "PoweredOff", Classifications: []string{"PreventAllocations"}},
+							{Id: "HostUpdateInProgress", Classifications: []string{"PreventAllocations"}},
+						}}
+						switch {
+						case tt.unprotected:
+							health.Alerts = health.Alerts[:1]
+						case tt.otherHold:
+							health.Alerts = health.Alerts[:2]
+						}
 						response.(*nicopb.MachineList).Machines = []*nicopb.Machine{
-							{Id: &nicopb.MachineId{Id: "host-1"}, MachineType: nicopb.MachineType_HOST},
+							{Id: &nicopb.MachineId{Id: "host-1"}, MachineType: nicopb.MachineType_HOST, Health: health},
 							{Id: &nicopb.MachineId{Id: "dpu-1"}, MachineType: nicopb.MachineType_DPU, Status: &nicopb.MachineStatus{AssociatedHostMachineId: &nicopb.MachineId{Id: hostID}}},
 						}
 						if tt.missingDpu {
