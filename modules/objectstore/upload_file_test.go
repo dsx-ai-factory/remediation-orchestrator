@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/temporal"
@@ -104,6 +105,53 @@ func TestUploadFilePreservesRetryClassification(t *testing.T) {
 			}
 			if !strings.Contains(appErr.Error(), operation) {
 				t.Errorf("missing operation context: %v", appErr)
+			}
+			provider.AssertExpectations(t)
+		})
+	}
+}
+
+func TestUploadFileClosesSourceWithoutProviderCleanup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "success"},
+		{name: "destination rejected before reading", err: errors.New("bucket name is required")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			t.Cleanup(func() { reader.Close(); writer.Close() })
+			provider := new(MockObjectStoreProvider)
+			provider.On("GetObjectReader", mock.Anything, "source", "evidence.txt", mock.Anything, mock.Anything).Return(reader, nil).Once()
+			// A provider may reject the destination before taking ownership of
+			// the reader; the activity must still release a blocked producer.
+			provider.On("Upload", mock.Anything, "bucket", "diagnostics/evidence.txt", mock.Anything).Return(tc.err).Once()
+			registry := scriptrt.NewFileSourceRegistry()
+			registry.Register("fixture", newFileSource(provider))
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.SetWorkerOptions(worker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(context.Background(), registry)})
+			activity := newActivity(provider, "bucket", "objectstore")
+			env.RegisterActivity(activity.uploadFile)
+			finished := make(chan error, 1)
+			go func() {
+				_, err := writer.Write([]byte("diagnostic evidence"))
+				finished <- err
+			}()
+			_, err := env.ExecuteActivity(activity.uploadFile, UploadFileArgs{File: scriptrt.NewFile("evidence.txt", "fixture", "s3://source/evidence.txt"), Prefix: "diagnostics"})
+			if (err != nil) != (tc.err != nil) {
+				t.Errorf("upload error = %v, want error = %v", err, tc.err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			select {
+			case err := <-finished:
+				if !errors.Is(err, io.ErrClosedPipe) {
+					t.Errorf("producer error = %v, want closed pipe", err)
+				}
+			case <-ctx.Done():
+				t.Error("upload left the source producer blocked")
 			}
 			provider.AssertExpectations(t)
 		})

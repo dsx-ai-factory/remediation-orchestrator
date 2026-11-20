@@ -35,11 +35,13 @@ func TestResourceExportWorkflowKeepsContentsOutOfHistory(t *testing.T) {
 		kind, version := "Pod", "v1"
 		if strings.Contains(r.URL.Path, "/daemonsets") {
 			kind, version = "DaemonSet", "apps/v1"
+		} else if strings.HasSuffix(r.URL.Path, "/events") {
+			kind = "Event"
 		} else if strings.Contains(r.URL.Path, "/nodes/") {
 			kind = "Node"
 		}
-		object := map[string]any{"apiVersion": version, "kind": kind, "metadata": map[string]any{"name": "worker", "uid": "instance-1", "annotations": map[string]any{"example.test/data": marker + strings.Repeat("x", maxDiagnosticResultBytes)}}}
-		if strings.HasSuffix(r.URL.Path, "/pods") || strings.HasSuffix(r.URL.Path, "/daemonsets") {
+		object := map[string]any{"apiVersion": version, "kind": kind, "metadata": map[string]any{"name": "worker", "uid": "instance-1", "annotations": map[string]any{"example.test/data": marker + strings.Repeat("x", largeResourceFixtureBytes)}}}
+		if strings.HasSuffix(r.URL.Path, "/pods") || strings.HasSuffix(r.URL.Path, "/daemonsets") || strings.HasSuffix(r.URL.Path, "/events") {
 			json.NewEncoder(w).Encode(map[string]any{"apiVersion": version, "kind": kind + "List", "metadata": map[string]any{"resourceVersion": "42"}, "items": []any{object}})
 		} else {
 			json.NewEncoder(w).Encode(object)
@@ -57,7 +59,10 @@ func TestResourceExportWorkflowKeepsContentsOutOfHistory(t *testing.T) {
         kubernetes.export_node("test", "worker-1"),
         kubernetes.export_pods(namespace="default", node="worker-1", label_selector="app=worker"),
         kubernetes.export_daemonsets("agents", label_selector="app=agent"),
-        kubernetes.export_pods(),
+        kubernetes.export_pods(namespace="default"),
+        kubernetes.export_pods(node="worker-1"),
+        kubernetes.export_events(namespace="default", object_name="worker", object_kind="Pod", object_uid="instance-1"),
+        kubernetes.export_events(object_kind="Node", object_uid="node-1"),
     ]
 `)
 	want := []resourceExportArgs{
@@ -65,7 +70,10 @@ func TestResourceExportWorkflowKeepsContentsOutOfHistory(t *testing.T) {
 		{ClusterName: "test", Resource: "nodes", Name: "worker-1"},
 		{ClusterName: "test", Resource: "pods", Namespace: "default", NodeName: "worker-1", LabelSelector: "app=worker"},
 		{ClusterName: "test", Resource: "daemonsets", Namespace: "agents", LabelSelector: "app=agent"},
-		{ClusterName: "test", Resource: "pods"},
+		{ClusterName: "test", Resource: "pods", Namespace: "default"},
+		{ClusterName: "test", Resource: "pods", NodeName: "worker-1"},
+		{ClusterName: "test", Resource: "events", Namespace: "default", ObjectName: "worker", ObjectKind: "Pod", ObjectUID: "instance-1"},
+		{ClusterName: "test", Resource: "events", ObjectKind: "Node", ObjectUID: "node-1"},
 	}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
@@ -79,7 +87,7 @@ func TestResourceExportWorkflowKeepsContentsOutOfHistory(t *testing.T) {
 		if err != nil {
 			return 0, err
 		}
-		if !json.Valid(contents) || !strings.Contains(string(contents), marker) || len(contents) <= maxDiagnosticResultBytes {
+		if !json.Valid(contents) || !strings.Contains(string(contents), marker) || len(contents) <= largeResourceFixtureBytes {
 			return 0, fmt.Errorf("export did not deliver the complete large resource")
 		}
 		return len(contents), nil
@@ -153,5 +161,26 @@ func TestResourceExportWorkflowKeepsContentsOutOfHistory(t *testing.T) {
 	}
 	if completed != len(want) || calls.Load() != int32(len(want)) {
 		t.Errorf("completed %d activities, %d Kubernetes reads; want %d", completed, calls.Load(), len(want))
+	}
+}
+
+func TestResourceExportBindingsRejectUnscopedCalls(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, call, message string }{
+		{"Pods without filters", `kubernetes.export_pods()`, "Pod export requires a namespace or node"},
+		{"Pods with labels only", `kubernetes.export_pods(label_selector="app=worker")`, "Pod export requires a namespace or node"},
+		{"events without filters", `kubernetes.export_events()`, "event export requires a namespace or object_uid"},
+		{"events with name and kind only", `kubernetes.export_events(object_name="worker", object_kind="Node")`, "event export requires a namespace or object_uid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			module := &Module{config: &ModuleConfig{ClusterNames: []string{"test"}}}
+			runtime, session := nodeMutationScript(t, module, "    "+tc.call)
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.ExecuteWorkflow(func(ctx workflow.Context) error { return executeNodeMutationScript(ctx, runtime, session) })
+			if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Errorf("expected scope rejection, got %v", err)
+			}
+		})
 	}
 }

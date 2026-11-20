@@ -20,7 +20,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-const resourceExportFileSourceName = "kubernetes-resource-export"
+const (
+	resourceExportFileSourceName = "kubernetes-resource-export"
+	resourceExportPageSize       = 50
+)
 
 type resourceExportArgs struct {
 	ClusterName   string `json:"cluster_name"`
@@ -29,6 +32,9 @@ type resourceExportArgs struct {
 	Name          string `json:"name,omitempty"`
 	NodeName      string `json:"node_name,omitempty"`
 	LabelSelector string `json:"label_selector,omitempty"`
+	ObjectName    string `json:"object_name,omitempty"`
+	ObjectKind    string `json:"object_kind,omitempty"`
+	ObjectUID     string `json:"object_uid,omitempty"`
 }
 
 type resourceExportFileSource struct{ activities *Activities }
@@ -68,14 +74,16 @@ func validateResourceExport(args resourceExportArgs) (schema.GroupVersionResourc
 		gvr, kind = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, "DaemonSet"
 	case "nodes":
 		gvr, kind = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}, "Node"
+	case "events":
+		gvr, kind = schema.GroupVersionResource{Version: "v1", Resource: "events"}, "Event"
 	default:
 		return gvr, kind, invalidDiagnosticArgs("unsupported resource export")
 	}
 	if args.ClusterName == "" {
 		return gvr, kind, invalidDiagnosticArgs("cluster context is required")
 	}
-	if err := validateDiagnosticNamespace(args.Namespace); err != nil {
-		return gvr, kind, err
+	if args.Namespace != "" && len(validation.IsDNS1123Label(args.Namespace)) != 0 {
+		return gvr, kind, invalidDiagnosticArgs("invalid namespace")
 	}
 	if args.Name != "" && len(validation.IsDNS1123Subdomain(args.Name)) != 0 {
 		return gvr, kind, invalidDiagnosticArgs("invalid resource name")
@@ -89,11 +97,28 @@ func validateResourceExport(args resourceExportArgs) (schema.GroupVersionResourc
 	if args.Resource == "pods" && args.Name != "" && args.Namespace == "" {
 		return gvr, kind, invalidDiagnosticArgs("single Pod export requires a namespace")
 	}
+	// A label selector alone can still match the whole cluster; require a
+	// namespace or node to make cross-workload collection an explicit scope.
+	if args.Resource == "pods" && args.Namespace == "" && args.NodeName == "" {
+		return gvr, kind, invalidDiagnosticArgs("Pod export requires a namespace or node")
+	}
 	if args.NodeName != "" && (args.Resource != "pods" || args.Name != "" || len(validation.IsDNS1123Subdomain(args.NodeName)) != 0) {
 		return gvr, kind, invalidDiagnosticArgs("node filter requires a valid node name and a Pod list export")
 	}
 	if args.Name != "" && args.LabelSelector != "" {
 		return gvr, kind, invalidDiagnosticArgs("label_selector is only supported for list exports")
+	}
+	if args.Resource == "events" {
+		// Node events can span namespaces, but must still identify one resource
+		// instance. Namespace-scoped exports also support incident discovery.
+		if args.Namespace == "" && args.ObjectUID == "" {
+			return gvr, kind, invalidDiagnosticArgs("event export requires a namespace or object_uid")
+		}
+		if args.Name != "" || args.LabelSelector != "" {
+			return gvr, kind, invalidDiagnosticArgs("event export requires involved-object filters instead of resource names or labels")
+		}
+	} else if args.ObjectName != "" || args.ObjectKind != "" || args.ObjectUID != "" {
+		return gvr, kind, invalidDiagnosticArgs("involved-object filters require an event export")
 	}
 	return gvr, kind, nil
 }
@@ -152,9 +177,22 @@ func writeResourceExport(ctx context.Context, writer io.Writer, resource dynamic
 		}
 		return json.NewEncoder(writer).Encode(object.Object)
 	}
-	options := metav1.ListOptions{LabelSelector: args.LabelSelector, Limit: defaultResourcePageSize}
+	options := metav1.ListOptions{LabelSelector: args.LabelSelector, Limit: resourceExportPageSize}
 	if args.NodeName != "" {
 		options.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", args.NodeName).String()
+	}
+	if args.Resource == "events" {
+		selectors := []fields.Selector{}
+		for _, filter := range []struct{ key, value string }{
+			{"involvedObject.name", args.ObjectName},
+			{"involvedObject.kind", args.ObjectKind},
+			{"involvedObject.uid", args.ObjectUID},
+		} {
+			if filter.value != "" {
+				selectors = append(selectors, fields.OneTermEqualSelector(filter.key, filter.value))
+			}
+		}
+		options.FieldSelector = fields.AndSelectors(selectors...).String()
 	}
 	started := false
 	firstItem := true

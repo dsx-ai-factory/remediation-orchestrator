@@ -57,6 +57,7 @@ This module provides functionality for interacting with Kubernetes clusters.
 - [describe_pod](#describe_pod)
 - [exec_in_pod](#exec_in_pod)
 - [export_daemonsets](#export_daemonsets)
+- [export_events](#export_events)
 - [export_node](#export_node)
 - [export_pod](#export_pod)
 - [export_pods](#export_pods)
@@ -65,7 +66,6 @@ This module provides functionality for interacting with Kubernetes clusters.
 - [get_pod_logs](#get_pod_logs)
 - [gvr](#gvr)
 - [list_crs](#list_crs)
-- [list_events](#list_events)
 - [list_idle_blocker_pods](#list_idle_blocker_pods)
 - [list_node_details](#list_node_details)
 - [list_node_pods](#list_node_pods)
@@ -325,6 +325,24 @@ Prepare a lazy JSON DaemonSetList File using the tenant's single configured clus
 
 </StarlarkMember>
 
+## export_events
+
+<StarlarkMember signature="kubernetes.export_events(namespace?, object_name?, object_kind?, object_uid?)">
+Prepare a lazy JSON EventList File using the tenant's single configured cluster. Example: f = kubernetes.export\_events(object\_kind="Node", object\_uid="node-instance-uid"); key = objectstore.upload\_file(f, "diagnostics/collection"). Requires a namespace or object\_uid; object name or kind alone is insufficient across namespaces. Object filters are combined. Follows all Kubernetes pages inside the consuming activity. Expired pages or inconsistent resource versions fail the consumer; retry collection. Requires list on events in the selected scope. Expired events cannot be recovered. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string" optional>Namespace; empty requires object\_uid and includes matching events across namespaces.</StarlarkParam>
+<StarlarkParam name="object_name" type="string" optional>Filter by involvedObject.name.</StarlarkParam>
+<StarlarkParam name="object_kind" type="string" optional>Filter by involvedObject.kind, such as Node or Pod.</StarlarkParam>
+<StarlarkParam name="object_uid" type="string" optional>Filter by involvedObject.uid to distinguish resource instances. Required when namespace is empty.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="file" type="scriptrt.File">JSON File containing a complete EventList for the selection; size is unknown until consumed. No event bodies return to Starlark.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## export_node
 
 <StarlarkMember signature="kubernetes.export_node(cluster, node)">
@@ -359,11 +377,11 @@ Prepare a lazy JSON File containing one complete Pod resource. Example: f = kube
 ## export_pods
 
 <StarlarkMember signature="kubernetes.export_pods(namespace?, node?, label_selector?)">
-Prepare a lazy JSON PodList File using the tenant's single configured cluster. Example: f = kubernetes.export\_pods(node="worker-1"); key = objectstore.upload\_file(f, "diagnostics/collection"). Follows all Kubernetes pages inside the consuming activity; no resource bodies or continuation tokens return to Starlark. Expired continuation tokens or inconsistent resource versions fail the consumer; retry collection. Requires list on pods in the selected scope when consumed. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
+Prepare a lazy JSON PodList File using the tenant's single configured cluster. Example: f = kubernetes.export\_pods(node="worker-1"); key = objectstore.upload\_file(f, "diagnostics/collection"). Requires a namespace or node; a label selector alone is insufficient. Follows all Kubernetes pages inside the consuming activity; no resource bodies or continuation tokens return to Starlark. Expired continuation tokens or inconsistent resource versions fail the consumer; retry collection. Requires list on pods in the selected scope when consumed. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="namespace" type="string" optional>Namespace; empty includes all namespaces.</StarlarkParam>
-<StarlarkParam name="node" type="string" optional>Only Pods scheduled on this node; empty includes all nodes.</StarlarkParam>
+<StarlarkParam name="namespace" type="string" optional>Namespace; empty requires node and includes matching Pods across namespaces.</StarlarkParam>
+<StarlarkParam name="node" type="string" optional>Only Pods scheduled on this node; empty requires namespace and includes all nodes in that namespace.</StarlarkParam>
 <StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
 </StarlarkParams>
 
@@ -456,26 +474,6 @@ List all custom resources of a given type in a cluster. Can only be called from 
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="crs" type="kubernetes.CRList">List of CRDetail objects with name, node, status fields, and completion time.</StarlarkParam>
-</StarlarkParams>
-
-</StarlarkMember>
-
-## list_events
-
-<StarlarkMember signature="kubernetes.list_events(namespace?, object_name?, object_kind?, object_uid?, limit?, continue_token?)">
-Read a bounded page of core/v1 Kubernetes Events on the tenant's single configured cluster. Example: kubernetes.list\_events(object\_kind="Node", object\_name="worker-1"). Requires list on events in the selected scope. Optional object filters are combined. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Expired events cannot be recovered. Follow continue\_token explicitly with unchanged filters.
-
-<StarlarkParams label="Parameters">
-<StarlarkParam name="namespace" type="string" optional>Namespace; empty lists events across namespaces.</StarlarkParam>
-<StarlarkParam name="object_name" type="string" optional>Filter by involvedObject.name.</StarlarkParam>
-<StarlarkParam name="object_kind" type="string" optional>Filter by involvedObject.kind, such as Node or Pod.</StarlarkParam>
-<StarlarkParam name="object_uid" type="string" optional>Filter by involvedObject.uid to distinguish resource instances.</StarlarkParam>
-<StarlarkParam name="limit" type="int" optional>Page size 1 through 200, default 50. Responses over 256 KiB fail; reduce the page size.</StarlarkParam>
-<StarlarkParam name="continue_token" type="string" optional>Opaque token from the preceding page. Expired tokens fail; restart the list.</StarlarkParam>
-</StarlarkParams>
-
-<StarlarkParams label="Returns">
-<StarlarkParam name="page" type="dict[string:any]">Dict containing events (full Event dicts), continue\_token and resource\_version.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

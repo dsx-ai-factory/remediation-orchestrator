@@ -161,6 +161,7 @@ func (sa *objectStoreActivities) uploadFile(ctx context.Context, args UploadFile
 	if err != nil {
 		return nil, wrapFileUploadError(err, "reading file")
 	}
+	defer reader.Close()
 
 	l.Info("uploading file")
 	err = sa.objectStoreProvider.Upload(ctx, bucketName, filePath, reader)

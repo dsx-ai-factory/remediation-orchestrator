@@ -19,6 +19,23 @@ func (m *Module) resourceExportFile(ctx workflow.Context, args resourceExportArg
 }
 
 func (m *Module) addDiagnosticExportFunctions(members scriptrt.StarDict) {
+	members["export_events"] = scriptrt.MakeStarFn(
+		"Prepare a lazy JSON EventList File using the tenant's single configured cluster. Example: f = kubernetes.export_events(object_kind=\"Node\", object_uid=\"node-instance-uid\"); key = objectstore.upload_file(f, \"diagnostics/collection\"). Requires a namespace or object_uid; object name or kind alone is insufficient across namespaces. Object filters are combined. Follows all Kubernetes pages inside the consuming activity. Expired pages or inconsistent resource versions fail the consumer; retry collection. Requires list on events in the selected scope. Expired events cannot be recovered."+resourceExportDoc,
+		[]scriptrt.Param{
+			{Name: "namespace", Doc: "Namespace; empty requires object_uid and includes matching events across namespaces.", Optional: true, Default: ""},
+			{Name: "object_name", Doc: "Filter by involvedObject.name.", Optional: true, Default: ""},
+			{Name: "object_kind", Doc: "Filter by involvedObject.kind, such as Node or Pod.", Optional: true, Default: ""},
+			{Name: "object_uid", Doc: "Filter by involvedObject.uid to distinguish resource instances. Required when namespace is empty.", Optional: true, Default: ""},
+		},
+		[]scriptrt.Return{{Name: "file", Doc: "JSON File containing a complete EventList for the selection; size is unknown until consumed. No event bodies return to Starlark."}},
+		func(ctx workflow.Context, namespace, objectName, objectKind, objectUID string) (*scriptrt.File, error) {
+			cluster, err := m.tenantClusterName(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return m.resourceExportFile(ctx, resourceExportArgs{ClusterName: cluster, Resource: "events", Namespace: namespace, ObjectName: objectName, ObjectKind: objectKind, ObjectUID: objectUID})
+		},
+	)
 	members["export_pod"] = scriptrt.MakeStarFn(
 		"Prepare a lazy JSON File containing one complete Pod resource. Example: f = kubernetes.export_pod(kubernetes.tenant_pod_handle(\"default\", \"worker-pod\")); key = objectstore.upload_file(f, \"diagnostics/collection\"). Requires get on pods when consumed."+resourceExportDoc,
 		[]scriptrt.Param{{Name: "pod", Doc: "PodHandle selecting the pod."}},
@@ -39,10 +56,10 @@ func (m *Module) addDiagnosticExportFunctions(members scriptrt.StarDict) {
 		},
 	)
 	members["export_pods"] = scriptrt.MakeStarFn(
-		"Prepare a lazy JSON PodList File using the tenant's single configured cluster. Example: f = kubernetes.export_pods(node=\"worker-1\"); key = objectstore.upload_file(f, \"diagnostics/collection\"). Follows all Kubernetes pages inside the consuming activity; no resource bodies or continuation tokens return to Starlark. Expired continuation tokens or inconsistent resource versions fail the consumer; retry collection. Requires list on pods in the selected scope when consumed."+resourceExportDoc,
+		"Prepare a lazy JSON PodList File using the tenant's single configured cluster. Example: f = kubernetes.export_pods(node=\"worker-1\"); key = objectstore.upload_file(f, \"diagnostics/collection\"). Requires a namespace or node; a label selector alone is insufficient. Follows all Kubernetes pages inside the consuming activity; no resource bodies or continuation tokens return to Starlark. Expired continuation tokens or inconsistent resource versions fail the consumer; retry collection. Requires list on pods in the selected scope when consumed."+resourceExportDoc,
 		[]scriptrt.Param{
-			{Name: "namespace", Doc: "Namespace; empty includes all namespaces.", Optional: true, Default: ""},
-			{Name: "node", Doc: "Only Pods scheduled on this node; empty includes all nodes.", Optional: true, Default: ""},
+			{Name: "namespace", Doc: "Namespace; empty requires node and includes matching Pods across namespaces.", Optional: true, Default: ""},
+			{Name: "node", Doc: "Only Pods scheduled on this node; empty requires namespace and includes all nodes in that namespace.", Optional: true, Default: ""},
 			{Name: "label_selector", Doc: "Kubernetes label selector.", Optional: true, Default: ""},
 		},
 		[]scriptrt.Return{{Name: "file", Doc: "JSON File containing a complete PodList for the selection, including full Pod specs and status; size is unknown until consumed."}},

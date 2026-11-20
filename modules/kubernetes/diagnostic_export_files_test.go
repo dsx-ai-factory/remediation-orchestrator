@@ -21,6 +21,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
+const largeResourceFixtureBytes = 256 * 1024
+
 func TestResourceExportCompleteJSON(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -28,12 +30,12 @@ func TestResourceExportCompleteJSON(t *testing.T) {
 	}{
 		{"single Pod", "pods", "Pod", "default", "worker", "", "/api/v1/namespaces/default/pods/worker"},
 		{"single Node", "nodes", "Node", "", "worker-1", "", "/api/v1/nodes/worker-1"},
-		{"namespaced Pods", "pods", "Pod", "default", "", "worker-1", "/api/v1/namespaces/default/pods"},
+		{"namespaced Pods", "pods", "Pod", "default", "", "", "/api/v1/namespaces/default/pods"},
 		{"Pods across namespaces", "pods", "Pod", "", "", "worker-1", "/api/v1/pods"},
 		{"DaemonSets", "daemonsets", "DaemonSet", "agents", "", "", "/apis/apps/v1/namespaces/agents/daemonsets"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			payload := strings.Repeat("x", maxDiagnosticResultBytes+1)
+			payload := strings.Repeat("x", largeResourceFixtureBytes+1)
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
@@ -117,7 +119,7 @@ func TestResourceExportCompleteJSON(t *testing.T) {
 			if err := json.Unmarshal(contents, &exported); err != nil {
 				t.Fatalf("invalid export JSON: %v", err)
 			}
-			if len(contents) <= maxDiagnosticResultBytes {
+			if len(contents) <= largeResourceFixtureBytes {
 				t.Fatal("export did not exercise data larger than structured response cap")
 			}
 			objects := []any{exported}
@@ -150,15 +152,18 @@ func TestResourceExportConsumerErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		status       int
+		resource     string
 		version      string
 		token        string
 		nonRetryable bool
 	}{
-		{name: "forbidden", status: http.StatusForbidden, nonRetryable: true},
-		{name: "expired page", status: http.StatusGone, nonRetryable: true},
-		{name: "temporary provider failure", status: http.StatusInternalServerError},
-		{name: "changed snapshot", version: "43", nonRetryable: true},
-		{name: "repeated cursor", version: "42", token: "next", nonRetryable: true},
+		{name: "forbidden", resource: "pods", status: http.StatusForbidden, nonRetryable: true},
+		{name: "expired page", resource: "pods", status: http.StatusGone, nonRetryable: true},
+		{name: "temporary provider failure", resource: "pods", status: http.StatusInternalServerError},
+		{name: "changed snapshot", resource: "pods", version: "43", nonRetryable: true},
+		{name: "repeated cursor", resource: "pods", version: "42", token: "next", nonRetryable: true},
+		{name: "event read forbidden", resource: "events", status: http.StatusForbidden, nonRetryable: true},
+		{name: "event page expired", resource: "events", status: http.StatusGone, nonRetryable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +180,7 @@ func TestResourceExportConsumerErrors(t *testing.T) {
 				fmt.Fprintf(w, `{"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":%q,"continue":%q},"items":[]}`, tc.version, tc.token)
 			}))
 			defer server.Close()
-			file, err := newResourceExportFile(resourceExportArgs{ClusterName: "test", Resource: "pods"})
+			file, err := newResourceExportFile(resourceExportArgs{ClusterName: "test", Resource: tc.resource, Namespace: "default"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -206,9 +211,13 @@ func TestResourceExportRejectsInvalidReferences(t *testing.T) {
 		{ClusterName: "test", Resource: "pods", Name: "worker"},
 		{ClusterName: "test", Resource: "pods", Namespace: "../default"},
 		{ClusterName: "test", Resource: "pods", NodeName: "worker,other"},
-		{ClusterName: "test", Resource: "pods", LabelSelector: "app in ("},
+		{ClusterName: "test", Resource: "pods", Namespace: "default", LabelSelector: "app in ("},
 		{ClusterName: "test", Resource: "daemonsets"},
 		{ClusterName: "test", Resource: "daemonsets", Namespace: "agents", NodeName: "worker"},
+		{ClusterName: "test", Resource: "events", Namespace: "default", Name: "event"},
+		{ClusterName: "test", Resource: "events", Namespace: "default", LabelSelector: "app=worker"},
+		{ClusterName: "test", Resource: "events", Namespace: "default", NodeName: "worker"},
+		{ClusterName: "test", Resource: "pods", Namespace: "default", ObjectUID: "pod-1"},
 		{Resource: "pods"},
 	} {
 		raw, err := json.Marshal(args)
@@ -221,7 +230,7 @@ func TestResourceExportRejectsInvalidReferences(t *testing.T) {
 			t.Errorf("invalid reference did not fail argument validation: %#v: %v", args, openErr)
 		}
 	}
-	file := scriptrt.NewFile("export.json", resourceExportFileSourceName, `{"cluster_name":"other","resource":"pods"}`)
+	file := scriptrt.NewFile("export.json", resourceExportFileSourceName, `{"cluster_name":"other","resource":"pods","namespace":"default"}`)
 	source := &resourceExportFileSource{activities: &Activities{allowedClusterNames: newAllowedClusterNames([]string{"test"})}}
 	if _, err := source.OpenFile(t.Context(), file.Name, file.FileSourceInternalID); err == nil {
 		t.Error("export bypassed configured cluster allowlist")

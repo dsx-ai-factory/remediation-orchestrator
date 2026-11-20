@@ -21,10 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-const (
-	maxDiagnosticResultBytes = 256 * 1024
-	podLogFileSourceName     = "kubernetes-pod-logs"
-)
+const podLogFileSourceName = "kubernetes-pod-logs"
 
 type readPodLogsArgs struct {
 	ClusterName string
@@ -151,7 +148,7 @@ func (a *Activities) preparePodLogs(ctx context.Context, args readPodLogsArgs) (
 }
 
 func (m *Module) addDiagnosticReadFunctions(members scriptrt.StarDict) {
-	m.addDiagnosticResourceFunctions(members)
+	m.addDiagnosticExportFunctions(members)
 	members["get_pod_logs"] = scriptrt.MakeStarFn(
 		"Prepare a lazy File for current or previous container logs. Example: f = kubernetes.get_pod_logs(kubernetes.tenant_pod_handle(\"default\", \"worker-pod\"), \"worker\"); key = objectstore.upload_file(f, \"diagnostics/run-unique-id\"). Only reference metadata enters history; bytes stream when a File consumer opens it. Requires get on pods and pods/log. No content redaction. The observed Pod/container identity is checked at open time; retained logs can still grow or rotate. Upload promptly for a durable snapshot and use a distinct workflow/collection destination prefix for each snapshot.",
 		[]scriptrt.Param{
