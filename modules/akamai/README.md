@@ -12,7 +12,7 @@ token = "{env:AKAMAI_API_TOKEN}"
 # Optional: request_timeout = "30s"
 ```
 
-`token` is required for the Linode API. `capacity_token` is optional and is used only by capacity operations, which require separately provisioned API access. Without it, capacity calls fail with `NotConfigured`; other operations remain available. Credentials stay in module configuration; either can use a mounted JSON secret reference instead of an environment variable. The deployment must synchronize and mount that secret.
+`token` is required for the Linode API. `capacity_token` is optional and is used only by capacity operations, which require separately provisioned API access. Without it, capacity calls fail with `NotConfigured`; other operations remain available.
 
 ## Operations
 
@@ -46,7 +46,7 @@ page = akamai.list_capacity_hosts(region="us-east")
 host = akamai.get_capacity_host(uuid="host-uuid")
 ```
 
-Both capacity operations accept an optional `params` dictionary of additional, non-secret query parameters with string values, such as `params={"param": "example-param"}` once the provider supports that parameter. Values are URL-encoded; `params` cannot override the list call's `region` or `page`. The provider may ignore unsupported parameters, so filters cannot establish ownership. Parameters are recorded in workflow history; credentials belong in module configuration.
+Both capacity operations accept an optional `params` dictionary of additional, non-secret query parameters with string values, such as `params={"param": "example-param"}` once the provider supports that parameter. Values are URL-encoded; `params` cannot override the list call's `region` or `page`. The provider may ignore unsupported parameters, so filters cannot establish ownership.
 
 ## Safety and retries
 
