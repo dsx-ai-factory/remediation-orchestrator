@@ -650,8 +650,9 @@ func TestGenerateFlattensALocalEmbeddedStruct(t *testing.T) {
 // An embedded struct whose every field is left out adds no control and no
 // group, and the config's own fields keep their places around it.
 func TestGenerateAddsNothingForAnEmbeddedStructWithEveryFieldLeftOut(t *testing.T) {
-	const decls = "type Base struct {\n\tRules []string `toml:\"rules\" form:\"-\"`\n\tTunnel Tunnel `toml:\"tunnel\" form:\"-\"`\n}\n\n" +
-		"type Tunnel struct {\n\t// Address is the tunnel address.\n\tAddress string `toml:\"address\"`\n}\n"
+	const decls = "type Base struct {\n\tRules []string `toml:\"rules\" form:\"-\"`\n\tTunnel Tunnel `toml:\"tunnel\" form:\"-\"`\n\tProxy Proxy `toml:\"proxy\"`\n}\n\n" +
+		"type Tunnel struct {\n\t// Address is the tunnel address.\n\tAddress string `toml:\"address\"`\n}\n\n" +
+		"type Proxy struct {\n\tURL string `toml:\"url\" form:\"-\"`\n}\n"
 	const host, zone = "\t// Host is the host.\n\tHost string `toml:\"host\"`\n", "\t// Zone is the zone.\n\tZone string `toml:\"zone\"`\n"
 	for name, files := range map[string]map[string]string{
 		"a local embedded struct": {alphaPath: configSrc(host+"\tBase\n"+zone, decls)},

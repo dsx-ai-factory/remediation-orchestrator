@@ -25,6 +25,8 @@ type ModuleConfig struct {
 	DisableHTTP2 bool `toml:"disable_http2,omitempty" json:"disable_http2,omitempty"`
 	// Auth holds named OAuth2 client-credentials profiles selected by name; the
 	// token is minted inside the activity, so it never enters workflow history.
+	// TODO: put the profiles on the form once a control can edit a map of
+	// tables; until then the summary sends operators to Advanced Config.
 	Auth map[string]OAuthClientCredentials `toml:"auth,omitempty" json:"auth,omitempty" form:"-"`
 }
 

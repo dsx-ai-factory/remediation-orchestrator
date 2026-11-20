@@ -21,6 +21,7 @@ type ModuleConfig struct {
 	// UnattendanceRules decide which hosts automation does not handle. They
 	// stay in raw TOML, since a rule's regular expression can hold a comma and
 	// the form splits a list on commas.
+	// TODO: return them to the form once a list control keeps commas.
 	UnattendanceRules []string `toml:"unattendance_rules" form:"-"`
 	// SkipNoWorkflow leaves NO_WORKFLOW hosts out of the irregular-host
 	// results. The default is false.
@@ -66,17 +67,17 @@ type ModuleConfig struct {
 }
 
 // AutomationPolicy configures drain-reason eligibility and automation markers.
+// Its lists stay in raw TOML, since a prefix or marker can hold a comma and
+// the form splits a list on commas.
+//
+// TODO: return the lists to the form once a list control keeps commas.
 type AutomationPolicy struct {
 	// ExcludedReasonPrefixes are drain reason prefixes that automation does
 	// not pick up. Used only when allowed_slurm_reason_tags is empty, and then
-	// every reason without one of these prefixes is eligible. They stay in
-	// raw TOML, since a prefix can hold a comma and the form splits a list on
-	// commas.
+	// every reason without one of these prefixes is eligible.
 	ExcludedReasonPrefixes []string `toml:"excluded_reason_prefixes" form:"-"`
 	// ReasonMarkers are drain reason substrings that show automation owns a
-	// node. With none, the missing and residual marker checks are off. They
-	// stay in raw TOML, since a marker can hold a comma and the form splits a
-	// list on commas.
+	// node. With none, the missing and residual marker checks are off.
 	ReasonMarkers []string `toml:"reason_markers" form:"-"`
 }
 
