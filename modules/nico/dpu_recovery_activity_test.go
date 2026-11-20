@@ -7,12 +7,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	nicopb "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
+	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -26,6 +28,8 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 		lostRestTenant                                                                                                 bool
 		confirmed, onlyInstanceID                                                                                      bool
 		attachedInstance, restTenantID                                                                                 string
+		restOnlyInstance                                                                                               string
+		wantRetryable                                                                                                  bool
 	}{
 		{name: "restart snapshot", action: "restart"},
 		{name: "top-level association", action: "restart", topOnly: true},
@@ -46,6 +50,8 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 		{name: "attached restart with confirmed IDs", action: "restart", confirmed: true, attachedInstance: "instance-1"},
 		{name: "attached restart continues after instance release", action: "restart", confirmed: true},
 		{name: "attached restart rejects changed tenant", action: "restart", confirmed: true, attachedInstance: "instance-1", restTenantID: "tenant-2", wantError: "matching instance and tenant IDs"},
+		{name: "attached restart retries while REST lags release", action: "restart", confirmed: true, restOnlyInstance: "instance-1", wantError: "released recovery instance", wantRetryable: true},
+		{name: "attached restart rejects REST-only replaced instance", action: "restart", confirmed: true, restOnlyInstance: "instance-2", wantError: "matching instance and tenant IDs"},
 		{name: "attached restart rejects replaced instance", action: "restart", confirmed: true, attachedInstance: "instance-2", wantError: "matching instance and tenant IDs"},
 		{name: "attached restart requires confirmed IDs", action: "restart", attachedInstance: "instance-1", wantError: "assigned-host recovery"},
 		{name: "confirmed IDs are restart only", action: "firmware", pending: true, confirmed: true, wantError: "only supported for restart"},
@@ -132,6 +138,10 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 					if tt.assigned {
 						host.InstanceID = "instance-1"
 					}
+					if tt.restOnlyInstance != "" {
+						host.InstanceID = tt.restOnlyInstance
+						host.TenantID = "tenant-1"
+					}
 					if tt.attachedInstance != "" {
 						host.InstanceID = tt.attachedInstance
 						host.TenantID = "tenant-1"
@@ -188,6 +198,10 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 			if tt.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
 					t.Fatalf("error=%v want=%s", err, tt.wantError)
+				}
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) || appErr.NonRetryable() == tt.wantRetryable {
+					t.Fatalf("error=%v retryable=%v", err, tt.wantRetryable)
 				}
 				return
 			}
