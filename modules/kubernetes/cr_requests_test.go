@@ -5,6 +5,7 @@ package kubernetes
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,35 +16,56 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 func TestGetPendingNativeRequests(t *testing.T) {
+	worker1 := map[string]any{"name": "worker-1"}
+	worker2 := map[string]any{"name": "worker-2"}
+	singleNode := map[string]any{"nodeName": "worker-1"}
 	tests := []struct {
-		name, group, version, resource, spec string
-		want                                 []string
-		wantInvalidField                     string
+		name, group, version, resource string
+		spec                           map[string]any
+		want                           []string
+		wantInvalidField               string
 	}{
-		{name: "maintenance", group: "nvsentinel.dgxc.nvidia.com", version: "v1", resource: "maintenancerequests", spec: `{"healthEvent":{"nodeName":"worker-1"},"nodeName":"wrong"}`, want: []string{"worker-1"}},
-		{name: "validation single", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"}]}`, want: []string{"worker-1"}},
-		{name: "validation multiple", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"},{"name":"worker-2"}]}`, want: []string{"worker-1", "worker-2"}},
-		{name: "validation malformed", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[{"name":"worker-1"},{}]}`, wantInvalidField: "spec.nodes[1].name"},
-		{name: "validation empty", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: `{"nodes":[]}`},
-		{name: "drain", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "drainrequests", spec: `{"nodeName":"worker-1"}`, want: []string{"worker-1"}},
-		{name: "existing custom resource", group: "example.com", version: "v1", resource: "requests", spec: `{"nodeName":"worker-1"}`, want: []string{"worker-1"}},
-		{name: "malformed scalar", group: "example.com", version: "v1", resource: "requests", spec: `{"nodeName":42}`, wantInvalidField: "spec.nodeName"},
-		{name: "missing scalar", group: "example.com", version: "v1", resource: "requests", spec: `{}`},
+		{name: "maintenance", group: "nvsentinel.dgxc.nvidia.com", version: "v1", resource: "maintenancerequests", spec: map[string]any{"healthEvent": singleNode, "nodeName": "wrong"}, want: []string{"worker-1"}},
+		{name: "validation single", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: map[string]any{"nodes": []any{worker1}}, want: []string{"worker-1"}},
+		{name: "validation multiple", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: map[string]any{"nodes": []any{worker1, worker2}}, want: []string{"worker-1", "worker-2"}},
+		{name: "validation malformed", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: map[string]any{"nodes": []any{worker1, map[string]any{}}}, wantInvalidField: "spec.nodes[1].name"},
+		{name: "validation empty", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "validationrequests", spec: map[string]any{"nodes": []any{}}},
+		{name: "drain", group: "nvsentinel.nvidia.com", version: "v1alpha1", resource: "drainrequests", spec: singleNode, want: []string{"worker-1"}},
+		{name: "existing custom resource", group: "example.com", version: "v1", resource: "requests", spec: singleNode, want: []string{"worker-1"}},
+		{name: "malformed scalar", group: "example.com", version: "v1", resource: "requests", spec: map[string]any{"nodeName": 42}, wantInvalidField: "spec.nodeName"},
+		{name: "missing scalar", group: "example.com", version: "v1", resource: "requests", spec: map[string]any{}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			list := &unstructured.UnstructuredList{
+				Object: map[string]any{"apiVersion": tc.group + "/" + tc.version, "kind": "List"},
+				Items: []unstructured.Unstructured{
+					{Object: map[string]any{
+						"metadata": map[string]any{"name": "pending", "namespace": "team-a", "uid": "request-uid"},
+						"spec":     tc.spec,
+					}},
+					{Object: map[string]any{
+						"metadata": map[string]any{"name": "complete"},
+						"spec":     tc.spec,
+						"status":   map[string]any{"completionTime": "2026-01-01T00:00:00Z"},
+					}},
+				},
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" || r.URL.Path != "/apis/"+tc.group+"/"+tc.version+"/"+tc.resource {
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"apiVersion":%q,"kind":"List","items":[{"metadata":{"name":"pending","namespace":"team-a","uid":"request-uid"},"spec":%s},{"metadata":{"name":"complete"},"spec":%s,"status":{"completionTime":"2026-01-01T00:00:00Z"}}]}`, tc.group+"/"+tc.version, tc.spec, tc.spec)
+				if err := json.NewEncoder(w).Encode(list); err != nil {
+					t.Errorf("encode CR list: %v", err)
+				}
 			}))
 			defer server.Close()
 			_, _, entrypoint := crCallbackScript(t, tc.group, tc.version, tc.resource, false)
@@ -168,8 +190,9 @@ func TestCRNamespaceReadAndGuardedConditionWrite(t *testing.T) {
 			gvr := &GVR{GroupVersionResource: schema.GroupVersionResource{Group: "nvsentinel.nvidia.com", Version: "v1alpha1", Resource: "drainrequests"}}
 			read, readErr := a.getCR(t.Context(), getCRArgs{ClusterName: "test", CRName: "same-name", GVR: gvr, Namespace: tc.namespace, ExpectedUID: tc.expectedUID})
 			if tc.name == "stale UID before read" {
-				if readErr == nil || !temporal.IsApplicationError(readErr) {
-					t.Fatalf("stale read error = %v", readErr)
+				var appErr *temporal.ApplicationError
+				if !errors.As(readErr, &appErr) || !appErr.NonRetryable() || appErr.Type() != nonRetryableErrorTypeCRIdentity {
+					t.Fatalf("stale read error = %v, want non-retryable CR identity error", readErr)
 				}
 			} else if readErr != nil {
 				t.Fatal(readErr)

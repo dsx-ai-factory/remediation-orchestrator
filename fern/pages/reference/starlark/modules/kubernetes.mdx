@@ -645,7 +645,7 @@ Set a Kubernetes-style status condition on a CR. Upserts by condition type. Can 
 ## set_node_label
 
 <StarlarkMember signature="kubernetes.set_node_label(cluster, node, key, value, expected_uid?, expected_value?)">
-Add or update a label on a Kubernetes Node. Pass both expected\_uid and expected\_value to require the same node UID and prior label value in the update. Can only be called from within a Temporal workflow.
+Add or update a label on a Kubernetes Node. Pass both expected\_uid and expected\_value to require the same node UID and prior label value in the update. On a retry, the expected node UID and desired label value count as success. Can only be called from within a Temporal workflow.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>

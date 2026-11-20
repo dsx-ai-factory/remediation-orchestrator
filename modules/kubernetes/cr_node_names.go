@@ -6,12 +6,12 @@ package kubernetes
 import (
 	"fmt"
 
-	"go.temporal.io/sdk/temporal"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-func crNodeNames(item *unstructured.Unstructured, gvr *GVR) ([]string, error) {
+// nodeNamesForWatchedCR handles the NVSentinel request fields and uses spec.nodeName for other watched CRs.
+func nodeNamesForWatchedCR(item *unstructured.Unstructured, gvr *GVR) ([]string, error) {
 	path := []string{"spec", "nodeName"}
 	switch gvr.GroupVersionResource {
 	case schema.GroupVersionResource{Group: "nvsentinel.dgxc.nvidia.com", Version: "v1", Resource: "maintenancerequests"}:
@@ -43,13 +43,4 @@ func crNodeNames(item *unstructured.Unstructured, gvr *GVR) ([]string, error) {
 		return nil, nil
 	}
 	return []string{name}, nil
-}
-
-func checkCRIdentity(cr *unstructured.Unstructured, expectedUID string) error {
-	if expectedUID != "" && string(cr.GetUID()) != expectedUID {
-		return temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("CR %s/%s UID changed: expected %q, got %q", cr.GetNamespace(), cr.GetName(), expectedUID, cr.GetUID()),
-			nonRetryableErrorTypeInvalidArgs, nil)
-	}
-	return nil
 }

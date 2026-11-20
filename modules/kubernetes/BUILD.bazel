@@ -11,7 +11,7 @@ go_library(
         "activities.go",
         "bulk_node_mutations.go",
         "config.go",
-        "cr_requests.go",
+        "cr_node_names.go",
         "extrr.go",
         "idle_blocker.go",
         "idle_blocker_intent.go",

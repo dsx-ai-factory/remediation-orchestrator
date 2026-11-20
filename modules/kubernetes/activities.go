@@ -634,12 +634,23 @@ func (a *Activities) getCRForMutation(ctx context.Context, clusterName, crName s
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't get CR %s: %w", crName, err)
 	}
-	if expectedUID != "" && string(cr.GetUID()) != expectedUID {
-		return nil, nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("CR %q in cluster %q has UID %q; expected %q", crName, clusterName, cr.GetUID(), expectedUID),
-			nonRetryableErrorTypeCRIdentity, nil)
+	if err := checkCRIdentity(cr, clusterName, expectedUID); err != nil {
+		return nil, nil, err
 	}
 	return resource, cr, nil
+}
+
+func checkCRIdentity(cr *unstructured.Unstructured, clusterName, expectedUID string) error {
+	if expectedUID == "" || string(cr.GetUID()) == expectedUID {
+		return nil
+	}
+	name := cr.GetName()
+	if namespace := cr.GetNamespace(); namespace != "" {
+		name = namespace + "/" + name
+	}
+	return temporal.NewNonRetryableApplicationError(
+		fmt.Sprintf("CR %q in cluster %q has UID %q; expected %q", name, clusterName, cr.GetUID(), expectedUID),
+		nonRetryableErrorTypeCRIdentity, nil)
 }
 
 type (
@@ -925,7 +936,7 @@ func (a *Activities) getCR(ctx context.Context, args getCRArgs) (*getCRResult, e
 		return nil, fmt.Errorf("couldn't get CR %s: %w", args.CRName, err)
 	}
 
-	if identityErr := checkCRIdentity(cr, args.ExpectedUID); identityErr != nil {
+	if identityErr := checkCRIdentity(cr, args.ClusterName, args.ExpectedUID); identityErr != nil {
 		return nil, identityErr
 	}
 
@@ -1362,7 +1373,7 @@ func (a *Activities) getPendingCRs(ctx context.Context, clusterName string) ([]*
 				continue
 			}
 
-			nodeNames, err := crNodeNames(&item, gvrPtr)
+			nodeNames, err := nodeNamesForWatchedCR(&item, gvrPtr)
 			if err != nil {
 				name := item.GetName()
 				if namespace := item.GetNamespace(); namespace != "" {

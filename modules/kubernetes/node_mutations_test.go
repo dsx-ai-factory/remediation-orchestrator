@@ -20,6 +20,7 @@ import (
 	coreV1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
@@ -293,6 +294,7 @@ func TestSetNodeLabelChecksUIDAndPriorValueInPatch(t *testing.T) {
 		{name: "matching", nodeUID: uid, priorValue: "draining", labels: map[string]string{key: "draining"}},
 		{name: "replacement node", nodeUID: "replacement-uid", priorValue: "draining", labels: map[string]string{key: "draining"}, wantErr: true},
 		{name: "changed label", nodeUID: uid, priorValue: "draining", labels: map[string]string{key: "other"}, wantErr: true},
+		{name: "desired value on first attempt", nodeUID: uid, priorValue: "draining", labels: map[string]string{key: "ready"}, wantErr: true},
 		{name: "matching empty value", nodeUID: uid, labels: map[string]string{key: ""}},
 		{name: "absent label differs from an empty value", nodeUID: uid, labels: map[string]string{}, wantErr: true},
 	} {
@@ -329,6 +331,77 @@ func TestSetNodeLabelChecksUIDAndPriorValueInPatch(t *testing.T) {
 			got, exists := node.Labels[key]
 			if got != want || exists != present || node.Labels["other"] != "preserved" {
 				t.Fatalf("labels after patch = %v, want %q present=%v and other label preserved", node.Labels, want, present)
+			}
+		})
+	}
+}
+
+func TestSetNodeLabelRetriesAfterLostPatchResponse(t *testing.T) {
+	t.Parallel()
+	const (
+		key = "node.example.com/state"
+		uid = "original-uid"
+	)
+	for _, tc := range []struct {
+		name        string
+		replaceNode bool
+		wantActions []string
+	}{
+		{name: "same node", wantActions: []string{"patch", "get"}},
+		{name: "replacement node with desired label", replaceNode: true, wantActions: []string{"patch", "get", "patch"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			priorValue := "draining"
+			args := setNodeLabelArgs{NodeName: "worker-1", Key: key, Value: "ready", ExpectedUID: uid, ExpectedValue: &priorValue}
+			clientset := fake.NewSimpleClientset(&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{
+				Name: args.NodeName, UID: uid, Labels: map[string]string{key: priorValue},
+			}})
+			applyPatch := clienttesting.ObjectReaction(clientset.Tracker())
+			clientset.PrependReactor("patch", "nodes", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				handled, updated, err := applyPatch(action)
+				if err != nil {
+					return handled, updated, err
+				}
+				if tc.replaceNode {
+					replacement := updated.(*coreV1.Node).DeepCopy()
+					replacement.UID = "replacement-uid"
+					if err := clientset.Tracker().Update(action.GetResource(), replacement, action.GetNamespace()); err != nil {
+						return true, nil, err
+					}
+				}
+				return true, nil, errors.New("patch response lost")
+			})
+
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			setLabel := activitiesWithNodeClient(clientset).setNodeLabel
+			env.RegisterActivity(setLabel)
+			env.ExecuteWorkflow(func(ctx workflow.Context) (bool, error) {
+				ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+					StartToCloseTimeout: time.Minute,
+					RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 2},
+				})
+				var result setNodeLabelResult
+				err := workflow.ExecuteActivity(ctx, setLabel, args).Get(ctx, &result)
+				return result.Success, err
+			})
+			if err := env.GetWorkflowError(); (err != nil) != tc.replaceNode {
+				t.Fatalf("workflow error = %v, want error %t", err, tc.replaceNode)
+			}
+			if !tc.replaceNode {
+				var success bool
+				if err := env.GetWorkflowResult(&success); err != nil || !success {
+					t.Fatalf("workflow success = %t, error = %v", success, err)
+				}
+			}
+			actions := clientset.Actions()
+			if len(actions) != len(tc.wantActions) {
+				t.Fatalf("got %d Kubernetes calls, want %v", len(actions), tc.wantActions)
+			}
+			for i, want := range tc.wantActions {
+				if got := actions[i].GetVerb(); got != want {
+					t.Errorf("Kubernetes call %d = %q, want %q", i, got, want)
+				}
 			}
 		})
 	}

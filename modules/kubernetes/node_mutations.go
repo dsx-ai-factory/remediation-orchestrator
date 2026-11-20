@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	coreV1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -179,6 +180,16 @@ func (a *Activities) setNodeLabel(ctx context.Context, args setNodeLabelArgs) (*
 	var patch []byte
 	patchType := types.StrategicMergePatchType
 	if args.ExpectedValue != nil {
+		// An earlier attempt may have applied the patch before losing its response.
+		if activity.IsActivity(ctx) && activity.GetInfo(ctx).Attempt > 1 {
+			node, readErr := nodes.Get(ctx, args.NodeName, metaV1.GetOptions{})
+			if readErr != nil {
+				return nil, wrapNodeMutationError(readErr, "couldn't verify label %q on node %q after retry", args.Key, args.NodeName)
+			}
+			if value, present := node.Labels[args.Key]; string(node.UID) == args.ExpectedUID && present && value == args.Value {
+				return &setNodeLabelResult{Success: true}, nil
+			}
+		}
 		patchType = types.JSONPatchType
 		labelPath := "/metadata/labels/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(args.Key)
 		// An API-side test prevents the write if the node or label changes after the caller inspects it.
