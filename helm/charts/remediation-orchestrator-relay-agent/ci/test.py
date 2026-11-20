@@ -216,7 +216,6 @@ def test_policy_scope_names_and_configurable_certificate_names():
             issuer = selector["issuerRef"]
             check.eq(issuer["kind"], "Issuer")
             check.eq(issuer["group"], "cert-manager.io")
-            check.true(issuer["name"] in [d["metadata"]["name"] for d in docs if d["kind"] == "Issuer"])
             name = policy["metadata"]["name"]
             role = next(d for d in docs if d["kind"] == "ClusterRole" and d["rules"][0]["resourceNames"] == [name])
             check.true(
@@ -224,13 +223,17 @@ def test_policy_scope_names_and_configurable_certificate_names():
                     d["kind"] == "ClusterRoleBinding" and d["roleRef"]["name"] == role["metadata"]["name"] for d in docs
                 )
             )
+        expected_issuers = {}
         for cert, number in ((values["certificates"][mode], 120), (values["certificates"]["callHome"][peer], 130)):
             cert.update(secretName=str(number), issuerName=str(number + 1), approvalPolicyName=str(number + 2))
             cert["auth"]["serviceAccountName"] = str(number + 3)
+            expected_issuers[cert["approvalPolicyName"]] = cert["issuerName"]
         docs = helm(values, defaults=True)
         check.eq(sorted(d["metadata"]["name"] for d in docs if d["kind"] == "CertificateRequestPolicy"), ["122", "132"])
         for doc in docs:
             check.true(isinstance(doc["metadata"]["name"], str), doc)
+            if doc["kind"] == "CertificateRequestPolicy":
+                check.eq(doc["spec"]["selector"]["issuerRef"]["name"], expected_issuers[doc["metadata"]["name"]])
             if doc["kind"] == "Certificate":
                 check.true(isinstance(doc["spec"]["secretName"], str), doc)
                 check.true(isinstance(doc["spec"]["issuerRef"]["name"], str), doc)
@@ -273,6 +276,35 @@ def test_call_home_issued_secret_and_site_id_validation():
         v for v in deployment["spec"]["template"]["spec"]["volumes"] if v["name"] == "maestro-call-home-client-tls"
     )
     check.eq(volume["secret"]["secretName"], "external-client")
+
+
+def test_call_home_certificate_filenames():
+    values = call_home_certificate_values()
+    values["callHome"] = {
+        "enabled": True,
+        "address": "server.example.com:9444",
+        "authority": "server.example.com",
+        "siteID": "site-a",
+    }
+    for filenames in (("tls.crt", "tls.key", "ca.crt"), ("relay.pem", "relay.key", "relay-ca.pem")):
+        values["callHome"].update(zip(("certFile", "keyFile", "rootCAFile"), filenames))
+        for issued in (True, False):
+            values["certificates"]["callHome"]["agentClient"]["enabled"] = issued
+            docs = helm(values)
+            pod = one(docs, "Deployment")["spec"]["template"]["spec"]
+            secret = next(v["secret"] for v in pod["volumes"] if v["name"] == "maestro-call-home-client-tls")
+            if issued:
+                check.eq(
+                    secret.get("items"),
+                    [dict(key=key, path=path) for key, path in zip(("tls.crt", "tls.key", "ca.crt"), filenames)],
+                )
+            else:
+                check.false("items" in secret)
+            for flag, filename in zip(("client-cert", "client-key", "root-ca"), filenames):
+                check.true(
+                    "--maestro-" + flag + "-path=/var/run/secrets/maestro-call-home/" + filename
+                    in container(docs)["args"]
+                )
 
 
 def test_call_home_replica_id_validation():
@@ -318,7 +350,8 @@ def test_optional_vault_resources():
     values = {
         "nicoGRPC": {"vaultPKI": {"enabled": True, "vaultAuthMount": "jwt/cluster", "vaultNamespace": "example-vault"}},
         "ssa": {
-            "vaultStaticSecret": {"enabled": True, "name": "relay-ssa", "vaultAuthRef": "ssa-auth", "mount": "ssa"}
+            "secretName": "rotating-ssa",
+            "vaultStaticSecret": {"enabled": True, "name": "relay-ssa", "vaultAuthRef": "ssa-auth", "mount": "ssa"},
         },
     }
     docs = helm(values)
@@ -327,12 +360,22 @@ def test_optional_vault_resources():
     values["nicoGRPC"]["vaultPKI"]["vaultNamespace"] = ""
     helm(values, error="nicoGRPC.vaultPKI.vaultNamespace is required")
     check.eq(one(docs, "VaultPKISecret")["spec"]["destination"]["name"], "nico-client-tls")
-    check.eq(one(docs, "VaultStaticSecret")["spec"]["destination"]["name"], "nico-ssa")
+    check.eq(one(docs, "VaultStaticSecret")["spec"]["destination"]["name"], "rotating-ssa")
+    check.eq(container(docs)["env"][-1]["valueFrom"]["secretKeyRef"]["name"], "rotating-ssa")
+    reloads = one(docs, "Deployment")["metadata"]["annotations"]["secret.reloader.stakater.com/reload"].split(",")
+    check.true("rotating-ssa" in reloads)
 
 
 def test_gateway_and_passthrough_routes():
     values = {
-        "gateway": {"enabled": True, "hostname": "relay.example.com", "loadBalancerIP": "192.0.2.10"},
+        "gateway": {
+            "enabled": True,
+            "name": "relay-gateway",
+            "restListenerName": "rest",
+            "grpcListenerName": "grpc",
+            "hostname": "relay.example.com",
+            "loadBalancerIP": "192.0.2.10",
+        },
         "route": {
             "enabled": True,
             "gatewayName": "relay-gateway",
@@ -355,6 +398,12 @@ def test_gateway_and_passthrough_routes():
     one(docs, "EnvoyProxy")
     routes = [d for d in docs if d["kind"] == "TLSRoute"]
     check.eq(sorted(d["spec"]["rules"][0]["backendRefs"][0]["port"] for d in routes), [8443, 9443])
+    listeners = {item["name"]: item["port"] for item in gateway["spec"]["listeners"]}
+    for route in routes:
+        parent = route["spec"]["parentRefs"][0]
+        check.eq(parent["name"], gateway["metadata"]["name"])
+        check.eq(parent["namespace"], "relay")
+        check.eq(listeners[parent["sectionName"]], route["spec"]["rules"][0]["backendRefs"][0]["port"])
     helm({"gateway": {"enabled": True}}, error="gateway.")
 
 

@@ -175,6 +175,15 @@ spec:
         - name: maestro-call-home-client-tls
           secret:
             secretName: {{ $callHomeSecret | quote }}
+            {{- if .Values.certificates.callHome.agentClient.enabled }}
+            items:
+              - key: tls.crt
+                path: {{ .Values.callHome.certFile | quote }}
+              - key: tls.key
+                path: {{ .Values.callHome.keyFile | quote }}
+              - key: ca.crt
+                path: {{ .Values.callHome.rootCAFile | quote }}
+            {{- end }}
         {{- end }}
         {{- if .Values.nicoGRPC.rootCAConfigMap.name }}
         - name: nico-grpc-server-ca
