@@ -304,6 +304,17 @@ func validateRecoveryInstance(host *Machine, instances *nicopb.InstanceList, arg
 		return nil
 	case hostAssigned && len(instances.GetInstances()) == 1:
 		return validateAttachedInstance(instances.GetInstances()[0], host, args.ExpectedInstanceID, args.ExpectedTenantID)
+	case hostAssigned && len(instances.GetInstances()) == 0:
+		// REST lags Core after a release. Retrying lets the observer's bounded
+		// read-failure budget absorb the lag, while any other REST owner stays terminal.
+		instanceID, tenantID, err := hostInstanceIdentity(host)
+		if err != nil {
+			return err
+		}
+		if instanceID != args.ExpectedInstanceID || tenantID != args.ExpectedTenantID {
+			return dpuSafetyError("attached instance requires matching instance and tenant IDs")
+		}
+		return temporal.NewApplicationError("REST still reports the released recovery instance", dpuRecoveryReleasePendingErrorType)
 	default:
 		return dpuSafetyError("attached or ambiguous recovery instance identity")
 	}
