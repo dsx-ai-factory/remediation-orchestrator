@@ -40,7 +40,9 @@ type immutableObjectStore interface {
 //moduleforms:summary Uploads files from nodes to an object store
 type ModuleConfig struct {
 	// ObjectStoreModule selects a configured objectstore module, objectstore
-	// or one named objectstore_<name>. The default is objectstore.
+	// or one named objectstore_<name>. The default is objectstore. A named
+	// store can be chosen only when editing a tenant, since creating one
+	// cannot add an objectstore_<name> table.
 	ObjectStoreModule string `toml:"objectstore_module" form:"label=Object Store Module"`
 }
 
