@@ -35,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	k8sjson "k8s.io/apimachinery/pkg/util/json"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
@@ -865,12 +866,14 @@ type (
 
 type (
 	setCRStatusConditionArgs struct {
-		ClusterName string           `json:"cluster_name"`
-		CRName      string           `json:"cr_name"`
-		GVR         *GVR             `json:"gvr"`
-		Condition   metaV1.Condition `json:"condition"`
-		Namespace   string           `json:"namespace,omitempty"`
-		ExpectedUID string           `json:"expected_uid,omitempty"`
+		ClusterName          string           `json:"cluster_name"`
+		CRName               string           `json:"cr_name"`
+		GVR                  *GVR             `json:"gvr"`
+		Condition            metaV1.Condition `json:"condition"`
+		Namespace            string           `json:"namespace,omitempty"`
+		ExpectedUID          string           `json:"expected_uid,omitempty"`
+		AdditionalConditions []map[string]any `json:"additional_conditions,omitempty"`
+		StatusFields         json.RawMessage  `json:"status_fields,omitempty"`
 	}
 	setCRStatusConditionResult struct {
 		setCRStatusConditionArgs
@@ -946,18 +949,38 @@ func (a *Activities) getCR(ctx context.Context, args getCRArgs) (*getCRResult, e
 }
 
 func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusConditionArgs) (*setCRStatusConditionResult, error) {
-	cond := args.Condition
-	if cond.Type == "" {
-		return nil, temporal.NewNonRetryableApplicationError(
-			"condition type is required but was empty",
-			nonRetryableErrorTypeInvalidArgs,
-			nil)
+	updates := make([]metaV1.Condition, 1+len(args.AdditionalConditions))
+	updates[0] = args.Condition
+	for i, fields := range args.AdditionalConditions {
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(fields, &updates[i+1], true); err != nil {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("invalid additional_conditions[%d]", i), nonRetryableErrorTypeInvalidArgs, err)
+		}
 	}
-	if cond.Status != metaV1.ConditionTrue && cond.Status != metaV1.ConditionFalse && cond.Status != metaV1.ConditionUnknown {
-		return nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("condition status must be True, False, or Unknown, got %q", cond.Status),
-			nonRetryableErrorTypeInvalidArgs,
-			nil)
+	seenTypes := make(map[string]struct{}, len(updates))
+	for _, cond := range updates {
+		if cond.Type == "" {
+			return nil, temporal.NewNonRetryableApplicationError("condition type is required but was empty", nonRetryableErrorTypeInvalidArgs, nil)
+		}
+		if cond.Status != metaV1.ConditionTrue && cond.Status != metaV1.ConditionFalse && cond.Status != metaV1.ConditionUnknown {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("condition status must be True, False, or Unknown, got %q", cond.Status), nonRetryableErrorTypeInvalidArgs, nil)
+		}
+		if _, duplicate := seenTypes[cond.Type]; duplicate {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("condition type %q was specified more than once", cond.Type), nonRetryableErrorTypeInvalidArgs, nil)
+		}
+		seenTypes[cond.Type] = struct{}{}
+	}
+
+	var statusFields map[string]any
+	if len(args.StatusFields) > 0 {
+		if err := k8sjson.Unmarshal(args.StatusFields, &statusFields); err != nil {
+			return nil, temporal.NewNonRetryableApplicationError("status_fields must be a JSON object", nonRetryableErrorTypeInvalidArgs, err)
+		}
+		if _, hasConditions := statusFields["conditions"]; hasConditions {
+			return nil, temporal.NewNonRetryableApplicationError("use the condition arguments to update status.conditions", nonRetryableErrorTypeInvalidArgs, nil)
+		}
 	}
 
 	resource, cr, err := a.getCRForMutation(ctx, args.ClusterName, args.CRName, args.GVR, args.ExpectedUID, args.Namespace)
@@ -975,38 +998,16 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	newCondition := map[string]any{
-		"type":               cond.Type,
-		"status":             string(cond.Status),
-		"reason":             cond.Reason,
-		"message":            cond.Message,
-		"lastTransitionTime": now,
+	for _, cond := range updates {
+		conditions = upsertCRStatusCondition(conditions, cond, now)
 	}
-
-	found := false
-	for i, c := range conditions {
-		condMap, ok := c.(map[string]any)
-		if !ok {
-			continue
-		}
-		if condMap["type"] == cond.Type {
-			found = true
-			// Only update lastTransitionTime if status changed
-			if condMap["status"] == string(cond.Status) {
-				if existing, ok := condMap["lastTransitionTime"].(string); ok {
-					newCondition["lastTransitionTime"] = existing
-				}
-			}
-			conditions[i] = newCondition
-			break
-		}
-	}
-	if !found {
-		conditions = append(conditions, newCondition)
-	}
-
 	if setErr := unstructured.SetNestedSlice(cr.Object, conditions, "status", "conditions"); setErr != nil {
 		return nil, fmt.Errorf("couldn't set status.conditions: %w", setErr)
+	}
+	for field, value := range statusFields {
+		if setErr := unstructured.SetNestedField(cr.Object, value, "status", field); setErr != nil {
+			return nil, fmt.Errorf("couldn't set status.%s: %w", field, setErr)
+		}
 	}
 
 	if _, err = resource.UpdateStatus(ctx, cr, metaV1.UpdateOptions{}); err != nil {
@@ -1017,6 +1018,31 @@ func (a *Activities) setCRStatusCondition(ctx context.Context, args setCRStatusC
 		setCRStatusConditionArgs: args,
 		Success:                  true,
 	}, nil
+}
+
+func upsertCRStatusCondition(conditions []any, cond metaV1.Condition, now string) []any {
+	newCondition := map[string]any{
+		"type":               cond.Type,
+		"status":             string(cond.Status),
+		"reason":             cond.Reason,
+		"message":            cond.Message,
+		"lastTransitionTime": now,
+	}
+
+	for i, c := range conditions {
+		condMap, ok := c.(map[string]any)
+		if !ok || condMap["type"] != cond.Type {
+			continue
+		}
+		if condMap["status"] == string(cond.Status) {
+			if existing, ok := condMap["lastTransitionTime"].(string); ok {
+				newCondition["lastTransitionTime"] = existing
+			}
+		}
+		conditions[i] = newCondition
+		return conditions
+	}
+	return append(conditions, newCondition)
 }
 
 type (

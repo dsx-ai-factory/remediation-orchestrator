@@ -5,6 +5,7 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -540,7 +541,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"set_cr_condition": scriptrt.MakeStarFn(
-			"Set a Kubernetes-style status condition on a CR. Upserts by condition type. Can only be called from within a Temporal workflow.",
+			"Set Kubernetes status conditions and optional status fields in one update. Upserts conditions by type. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to update."},
@@ -551,11 +552,21 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "message", Doc: "Human-readable message describing the condition."},
 				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. Required for namespaced CRs. Cluster-scoped CRs retain legacy name-based behavior when omitted.", Optional: true, Default: ""},
 				{Name: "namespace", Doc: "The CR namespace. Empty for cluster-scoped CRs.", Optional: true, Default: ""},
+				{Name: "additional_conditions", Doc: "Additional conditions to upsert in the same update. Each dict supplies type, status, reason, and message. Each condition type must be distinct.", Optional: true, Default: []map[string]any{}},
+				{Name: "status_fields", Doc: "Top-level status fields and their JSON values. Use the condition arguments for status.conditions.", Optional: true, Default: map[string]any{}},
 			},
 			[]scriptrt.Return{},
-			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message, expectedUID, namespace string) error {
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message, expectedUID, namespace string, additionalConditions []map[string]any, statusFields map[string]any) error {
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
 					return validationErr
+				}
+				var encodedFields json.RawMessage
+				if len(statusFields) > 0 {
+					data, err := json.Marshal(statusFields)
+					if err != nil {
+						return fmt.Errorf("invalid status_fields: %w", err)
+					}
+					encodedFields = data
 				}
 				if _, err := m.setCRStatusConditionFn(ctx, setCRStatusConditionArgs{
 					ClusterName: cluster,
@@ -569,6 +580,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 						Reason:  reason,
 						Message: message,
 					},
+					AdditionalConditions: additionalConditions,
+					StatusFields:         encodedFields,
 				}).Get(ctx); err != nil {
 					return err
 				}

@@ -625,8 +625,8 @@ Run a command in an ephemeral pod on a specific node. Can only be called from wi
 
 ## set_cr_condition
 
-<StarlarkMember signature="kubernetes.set_cr_condition(cluster, cr_name, gvr, type, status, reason, message, expected_uid?, namespace?)">
-Set a Kubernetes-style status condition on a CR. Upserts by condition type. Can only be called from within a Temporal workflow.
+<StarlarkMember signature="kubernetes.set_cr_condition(cluster, cr_name, gvr, type, status, reason, message, expected_uid?, namespace?, additional_conditions?, status_fields?)">
+Set Kubernetes status conditions and optional status fields in one update. Upserts conditions by type. Can only be called from within a Temporal workflow.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
@@ -638,6 +638,8 @@ Set a Kubernetes-style status condition on a CR. Upserts by condition type. Can 
 <StarlarkParam name="message" type="string">Human-readable message describing the condition.</StarlarkParam>
 <StarlarkParam name="expected_uid" type="string" optional>The original CR UID captured when selecting the request. Required for namespaced CRs. Cluster-scoped CRs retain legacy name-based behavior when omitted.</StarlarkParam>
 <StarlarkParam name="namespace" type="string" optional>The CR namespace. Empty for cluster-scoped CRs.</StarlarkParam>
+<StarlarkParam name="additional_conditions" type="list[dict[string:any]]" optional>Additional conditions to upsert in the same update. Each dict supplies type, status, reason, and message. Each condition type must be distinct.</StarlarkParam>
+<StarlarkParam name="status_fields" type="dict[string:any]" optional>Top-level status fields and their JSON values. Use the condition arguments for status.conditions.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
