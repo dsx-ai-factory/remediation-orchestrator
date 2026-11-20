@@ -11,7 +11,7 @@ import "github.com/dsx-ai-factory/remediation-orchestrator/modules"
 func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 	return modules.ModuleConfigDescriptor{
 		DisplayName: "HTTP",
-		Description: "Sends HTTP requests from workflows, with optional OAuth2 client credentials",
+		Description: "Sends HTTP requests from workflows. Add OAuth2 client-credentials profiles as [http.auth.<name>] tables in Advanced Config.",
 		FieldGroups: []modules.FormFieldGroup{
 			{
 				Rows: []modules.FormRow{

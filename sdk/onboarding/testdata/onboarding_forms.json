@@ -116,7 +116,7 @@
   {
     "ModuleName": "http",
     "DisplayName": "HTTP",
-    "Description": "Sends HTTP requests from workflows, with optional OAuth2 client credentials",
+    "Description": "Sends HTTP requests from workflows. Add OAuth2 client-credentials profiles as [http.auth.\u003cname\u003e] tables in Advanced Config.",
     "FieldGroups": [
       {
         "Label": "",
