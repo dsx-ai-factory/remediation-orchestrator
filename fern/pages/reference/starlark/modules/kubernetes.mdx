@@ -359,7 +359,7 @@ Read the complete Pod resource, including every container's spec and status, as 
 ## get_pod_logs
 
 <StarlarkMember signature="kubernetes.get_pod_logs(pod, container, previous?, since_time?, tail_lines?, max_bytes?, timestamps?)">
-Prepare a lazy File for current or previous container logs. Example: f = kubernetes.get\_pod\_logs(kubernetes.tenant\_pod\_handle("default", "worker-pod"), "worker"); key = objectstore.upload\_file(f, "diagnostics/run-unique-id/"). Only reference metadata enters history; bytes stream when a File consumer opens it. Requires get on pods and pods/log. No content redaction. The observed Pod/container identity is checked at open time; retained logs can still grow or rotate. Upload promptly for a durable snapshot and use a distinct workflow/collection destination prefix for each snapshot.
+Prepare a lazy File for current or previous container logs. Example: f = kubernetes.get\_pod\_logs(kubernetes.tenant\_pod\_handle("default", "worker-pod"), "worker"); key = objectstore.upload\_file(f, "diagnostics/run-unique-id"). Only reference metadata enters history; bytes stream when a File consumer opens it. Requires get on pods and pods/log. No content redaction. The observed Pod/container identity is checked at open time; retained logs can still grow or rotate. Upload promptly for a durable snapshot and use a distinct workflow/collection destination prefix for each snapshot.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="pod" type="kubernetes.PodHandle">PodHandle selecting the pod.</StarlarkParam>
