@@ -1,18 +1,16 @@
-{{/*
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
-*/}}
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 {{- if and .Values.enabled .Values.gateway.enabled }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
-  name: {{ required "gateway.name is required when gateway.enabled" .Values.gateway.name }}
+  name: {{ required "gateway.name is required when gateway.enabled" .Values.gateway.name | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 spec:
-  gatewayClassName: {{ required "gateway.gatewayClassName is required when gateway.enabled" .Values.gateway.gatewayClassName }}
+  gatewayClassName: {{ required "gateway.gatewayClassName is required when gateway.enabled" .Values.gateway.gatewayClassName | quote }}
   listeners:
-    - name: {{ required "gateway.restListenerName is required when gateway.enabled" .Values.gateway.restListenerName }}
+    - name: {{ required "gateway.restListenerName is required when gateway.enabled" .Values.gateway.restListenerName | quote }}
       hostname: {{ required "gateway.hostname is required when gateway.enabled" .Values.gateway.hostname | quote }}
       protocol: TLS
       port: {{ .Values.service.port }}
@@ -24,7 +22,7 @@ spec:
         kinds:
           - group: gateway.networking.k8s.io
             kind: TLSRoute
-    - name: {{ required "gateway.grpcListenerName is required when gateway.enabled" .Values.gateway.grpcListenerName }}
+    - name: {{ required "gateway.grpcListenerName is required when gateway.enabled" .Values.gateway.grpcListenerName | quote }}
       hostname: {{ required "gateway.hostname is required when gateway.enabled" .Values.gateway.hostname | quote }}
       protocol: TLS
       port: {{ .Values.service.grpcPort }}
@@ -40,5 +38,5 @@ spec:
     parametersRef:
       group: gateway.envoyproxy.io
       kind: EnvoyProxy
-      name: {{ required "gateway.envoyProxyName is required when gateway.enabled" .Values.gateway.envoyProxyName }}
+      name: {{ required "gateway.envoyProxyName is required when gateway.enabled" .Values.gateway.envoyProxyName | quote }}
 {{- end }}

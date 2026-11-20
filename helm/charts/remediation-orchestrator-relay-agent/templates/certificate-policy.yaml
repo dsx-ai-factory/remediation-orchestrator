@@ -1,14 +1,13 @@
-{{/*
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
-*/}}
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 {{- include "remediation-orchestrator-relay-agent.validateCertificateModes" . }}
 {{- if .Values.certificates.server.enabled }}
 {{- $cert := .Values.certificates.server }}
+{{- $policy := include "remediation-orchestrator-relay-agent.approvalPolicyName" (dict "root" . "certificate" $cert "mode" "server") }}
 apiVersion: policy.cert-manager.io/v1alpha1
 kind: CertificateRequestPolicy
 metadata:
-  name: {{ $cert.approvalPolicyName }}
+  name: {{ $policy | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 spec:
@@ -23,32 +22,36 @@ spec:
       - key encipherment
       - server auth
   selector:
+    issuerRef:
+      name: {{ $cert.issuerName | quote }}
+      kind: Issuer
+      group: cert-manager.io
     namespace:
       matchNames:
-        - {{ .Release.Namespace }}
+        - {{ .Release.Namespace | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: cert-manager-policy:{{ $cert.approvalPolicyName }}
+  name: cert-manager-policy:{{ $policy }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["policy.cert-manager.io"]
     resources: ["certificaterequestpolicies"]
     verbs: ["use"]
-    resourceNames: [{{ $cert.approvalPolicyName | quote }}]
+    resourceNames: [{{ $policy | quote }}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: cert-manager-policy:{{ $cert.approvalPolicyName }}
+  name: cert-manager-policy:{{ $policy }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cert-manager-policy:{{ $cert.approvalPolicyName }}
+  name: cert-manager-policy:{{ $policy }}
 subjects:
   - kind: ServiceAccount
     name: cert-manager
@@ -56,10 +59,11 @@ subjects:
 {{- end }}
 {{- if .Values.certificates.client.enabled }}
 {{- $cert := .Values.certificates.client }}
+{{- $policy := include "remediation-orchestrator-relay-agent.approvalPolicyName" (dict "root" . "certificate" $cert "mode" "client") }}
 apiVersion: policy.cert-manager.io/v1alpha1
 kind: CertificateRequestPolicy
 metadata:
-  name: {{ $cert.approvalPolicyName }}
+  name: {{ $policy | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 spec:
@@ -71,32 +75,36 @@ spec:
       - key encipherment
       - client auth
   selector:
+    issuerRef:
+      name: {{ $cert.issuerName | quote }}
+      kind: Issuer
+      group: cert-manager.io
     namespace:
       matchNames:
-        - {{ .Release.Namespace }}
+        - {{ .Release.Namespace | quote }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: cert-manager-policy:{{ $cert.approvalPolicyName }}
+  name: cert-manager-policy:{{ $policy }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["policy.cert-manager.io"]
     resources: ["certificaterequestpolicies"]
     verbs: ["use"]
-    resourceNames: [{{ $cert.approvalPolicyName | quote }}]
+    resourceNames: [{{ $policy | quote }}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: cert-manager-policy:{{ $cert.approvalPolicyName }}
+  name: cert-manager-policy:{{ $policy }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cert-manager-policy:{{ $cert.approvalPolicyName }}
+  name: cert-manager-policy:{{ $policy }}
 subjects:
   - kind: ServiceAccount
     name: cert-manager

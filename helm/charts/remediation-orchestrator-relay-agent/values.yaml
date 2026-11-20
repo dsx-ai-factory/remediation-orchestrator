@@ -31,6 +31,7 @@ callHome:
   address: ""
   authority: ""
   siteID: ""
+  # Used for an external Secret. With agentClient issuance enabled, its secretName is used instead.
   clientTLSSecretName: remediation-orchestrator-relay-agent-call-home-client-tls
   mountPath: /var/run/secrets/maestro-call-home
   certFile: tls.crt
@@ -123,7 +124,8 @@ ssa:
 
 # TLS terminates in the Agent so it can verify Maestro's client certificate.
 # The server certificate can be supplied by an existing Secret or issued by
-# cert-manager below. The trusted client CA ConfigMap must contain ca.crt.
+# cert-manager below. An external trusted client CA ConfigMap must contain clientCAFile;
+# a chart-created one stores ca.crt and maps it to that filename.
 tls:
   serverSecretName: ""
   clientCASecretName: ""
@@ -158,7 +160,8 @@ certificates:
     secretName: remediation-orchestrator-relay-agent-server-tls
     dnsName: ""
     issuerName: remediation-orchestrator-relay-agent-server-issuer
-    approvalPolicyName: remediation-orchestrator-relay-agent-server-policy
+    # Empty uses <namespace>.<release>.server-policy; explicit names must be cluster-unique.
+    approvalPolicyName: ""
     auth:
       role: remediation-orchestrator-relay-agent-mtls-issuer
       # Per-cluster Vault Kubernetes auth mount, for example /v1/auth/jwt/k8s/...
@@ -172,7 +175,8 @@ certificates:
     secretName: remediation-orchestrator-relay-client-tls
     commonName: ""
     issuerName: remediation-orchestrator-relay-client-issuer
-    approvalPolicyName: remediation-orchestrator-relay-client-policy
+    # Empty uses <namespace>.<release>.client-policy.
+    approvalPolicyName: ""
     auth:
       role: remediation-orchestrator-relay-client-mtls-issuer
       # Per-cluster Vault Kubernetes auth mount, for example /v1/auth/jwt/k8s/...
@@ -188,7 +192,8 @@ certificates:
       # Maestro also presents this certificate to other Maestro replicas.
       # Use spiffe://<trust-domain>/maestro/replica/<replica-id>.
       uriSAN: ""
-      approvalPolicyName: maestro-call-home-server-policy
+      # Empty uses <namespace>.<release>.call-home-server-policy.
+      approvalPolicyName: ""
       issuerName: maestro-call-home-server-issuer
       vaultPath: ""
       auth:
@@ -202,7 +207,8 @@ certificates:
       # spiffe://<trust-domain>/maestro/agent/<tenant-UUID>/<site-ID>.
       dnsName: ""
       uriSAN: ""
-      approvalPolicyName: remediation-orchestrator-relay-agent-call-home-client-policy
+      # Empty uses <namespace>.<release>.call-home-agent-policy.
+      approvalPolicyName: ""
       issuerName: remediation-orchestrator-relay-agent-call-home-client-issuer
       vaultPath: ""
       auth:

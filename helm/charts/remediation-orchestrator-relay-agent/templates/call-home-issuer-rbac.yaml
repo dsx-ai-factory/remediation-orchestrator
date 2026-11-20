@@ -1,7 +1,5 @@
-{{/*
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
-*/}}
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 {{- include "remediation-orchestrator-relay-agent.validateCertificateModes" . }}
 {{- $modes := list .Values.certificates.callHome.maestroServer .Values.certificates.callHome.agentClient }}
 {{- range $cert := $modes }}
@@ -10,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $cert.auth.serviceAccountName }}
+  name: {{ $cert.auth.serviceAccountName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" $ | nindent 4 }}
     app.kubernetes.io/component: call-home-certificate-issuer
@@ -18,7 +16,7 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $cert.issuerName }}
+  name: {{ $cert.issuerName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" $ | nindent 4 }}
 rules:
@@ -30,7 +28,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $cert.issuerName }}
+  name: {{ $cert.issuerName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" $ | nindent 4 }}
 subjects:
@@ -40,6 +38,6 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $cert.issuerName }}
+  name: {{ $cert.issuerName | quote }}
 {{- end }}
 {{- end }}

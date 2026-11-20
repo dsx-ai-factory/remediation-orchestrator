@@ -13,9 +13,9 @@ from nrotest.helpers import check, command, has, run, run_suite, temp_dir, test_
 CHART = Path(__file__).resolve().parents[1]
 
 
-def helm(values=None, *, namespace="relay", error=None, defaults=False):
+def helm(values=None, *, namespace="relay", release="relay", error=None, defaults=False):
     env = test_env()
-    args = ["helm", "template", "relay", CHART, "--namespace", namespace]
+    args = ["helm", "template", release, CHART, "--namespace", namespace]
     if not defaults:
         args += ["-f", CHART / "ci/lint-values.yaml"]
     if values:
@@ -179,6 +179,125 @@ def test_call_home_flags_and_certificate_identities():
         )
         cert["uriSAN"] = "spiffe://example.com/other/identity"
         helm(values, namespace="identities", defaults=True, error="SPIFFE URI")
+
+
+def call_home_certificate_values(mode="server", namespace="relay"):
+    values = certificate_values(mode, namespace)
+    peer = "agentClient" if mode == "server" else "maestroServer"
+    identity = "agent/11111111-1111-4111-8111-111111111111/site-a" if mode == "server" else "replica/server-0"
+    values["certificates"]["callHome"] = {
+        peer: {
+            "enabled": True,
+            "dnsName": "peer.example.com",
+            "uriSAN": "spiffe://example.com/maestro/" + identity,
+            "vaultPath": "pki/sign/call-home",
+            "auth": {"mountPath": "/v1/auth/jwt/cluster"},
+        }
+    }
+    return values
+
+
+def test_policy_scope_names_and_configurable_certificate_names():
+    cluster_kinds = {"CertificateRequestPolicy", "ClusterRole", "ClusterRoleBinding"}
+    for mode, peer in (("server", "agentClient"), ("client", "maestroServer")):
+        values = call_home_certificate_values(mode)
+        docs = helm(values, defaults=True)
+        for certificate in (doc for doc in docs if doc["kind"] == "Certificate"):
+            check.eq(certificate["spec"]["issuerRef"].get("group"), "cert-manager.io")
+        other_release = helm(values, release="other", defaults=True)
+        other_values = call_home_certificate_values(mode, "other")
+        other_namespace = helm(other_values, namespace="other", defaults=True)
+        names = lambda rendered: {(d["kind"], d["metadata"]["name"]) for d in rendered if d["kind"] in cluster_kinds}
+        check.false(names(docs) & names(other_release))
+        check.false(names(docs) & names(other_namespace))
+        for policy in (d for d in docs if d["kind"] == "CertificateRequestPolicy"):
+            selector = policy["spec"]["selector"]
+            check.eq(selector["namespace"]["matchNames"], ["relay"])
+            issuer = selector["issuerRef"]
+            check.eq(issuer["kind"], "Issuer")
+            check.eq(issuer["group"], "cert-manager.io")
+            check.true(issuer["name"] in [d["metadata"]["name"] for d in docs if d["kind"] == "Issuer"])
+            name = policy["metadata"]["name"]
+            role = next(d for d in docs if d["kind"] == "ClusterRole" and d["rules"][0]["resourceNames"] == [name])
+            check.true(
+                any(
+                    d["kind"] == "ClusterRoleBinding" and d["roleRef"]["name"] == role["metadata"]["name"] for d in docs
+                )
+            )
+        for cert, number in ((values["certificates"][mode], 120), (values["certificates"]["callHome"][peer], 130)):
+            cert.update(secretName=str(number), issuerName=str(number + 1), approvalPolicyName=str(number + 2))
+            cert["auth"]["serviceAccountName"] = str(number + 3)
+        docs = helm(values, defaults=True)
+        check.eq(sorted(d["metadata"]["name"] for d in docs if d["kind"] == "CertificateRequestPolicy"), ["122", "132"])
+        for doc in docs:
+            check.true(isinstance(doc["metadata"]["name"], str), doc)
+            if doc["kind"] == "Certificate":
+                check.true(isinstance(doc["spec"]["secretName"], str), doc)
+                check.true(isinstance(doc["spec"]["issuerRef"]["name"], str), doc)
+            if doc["kind"] == "Issuer":
+                check.true(
+                    isinstance(doc["spec"]["vault"]["auth"]["kubernetes"]["serviceAccountRef"]["name"], str), doc
+                )
+            if "roleRef" in doc:
+                check.true(isinstance(doc["roleRef"]["name"], str), doc)
+
+
+def test_call_home_issued_secret_and_site_id_validation():
+    values = call_home_certificate_values()
+    values["callHome"] = {
+        "enabled": True,
+        "address": "server.example.com:9444",
+        "authority": "server.example.com",
+        "siteID": "site-a",
+    }
+    cert = values["certificates"]["callHome"]["agentClient"]
+    cert["secretName"] = "123"
+    docs = helm(values)
+    deployment = one(docs, "Deployment")
+    volume = next(
+        v for v in deployment["spec"]["template"]["spec"]["volumes"] if v["name"] == "maestro-call-home-client-tls"
+    )
+    check.eq(volume["secret"]["secretName"], "123")
+    check.true("123" in deployment["metadata"]["annotations"]["secret.reloader.stakater.com/reload"].split(","))
+    for site_id in ("a", "site-a", "a" * 255):
+        cert["uriSAN"] = "spiffe://example.com/maestro/agent/11111111-1111-4111-8111-111111111111/" + site_id
+        helm(values)
+    for site_id in ("-west", "west-", "a" * 256):
+        cert["uriSAN"] = "spiffe://example.com/maestro/agent/11111111-1111-4111-8111-111111111111/" + site_id
+        helm(values, error="SPIFFE URI")
+    cert["enabled"] = False
+    values["callHome"]["clientTLSSecretName"] = "external-client"
+    docs = helm(values)
+    deployment = one(docs, "Deployment")
+    volume = next(
+        v for v in deployment["spec"]["template"]["spec"]["volumes"] if v["name"] == "maestro-call-home-client-tls"
+    )
+    check.eq(volume["secret"]["secretName"], "external-client")
+
+
+def test_call_home_replica_id_validation():
+    values = call_home_certificate_values("client")
+    cert = values["certificates"]["callHome"]["maestroServer"]
+    for replica_id in ("x", "server-0", "x" * 63):
+        cert["uriSAN"] = "spiffe://example.com/maestro/replica/" + replica_id
+        helm(values, defaults=True)
+    for replica_id in ("-x", "x-", "x" * 64):
+        cert["uriSAN"] = "spiffe://example.com/maestro/replica/" + replica_id
+        helm(values, defaults=True, error="SPIFFE URI")
+
+
+def test_chart_created_and_external_client_ca_filenames():
+    for filename in ("ca.crt", "relay-ca.pem"):
+        values = {"tls": {"clientCAFile": filename, "clientCAConfigMap": {"create": True, "caCertificate": "test-ca"}}}
+        docs = helm(values)
+        check.eq(one(docs, "ConfigMap")["data"]["ca.crt"].strip(), "test-ca")
+        pod = one(docs, "Deployment")["spec"]["template"]["spec"]
+        volume = next(v for v in pod["volumes"] if v["name"] == "relay-client-ca")
+        check.eq(volume["configMap"]["items"], [{"key": "ca.crt", "path": filename}])
+        check.true("--client-ca-path=/var/run/secrets/relay-client-ca/" + filename in container(docs)["args"])
+        values["tls"]["clientCAConfigMap"]["create"] = False
+        pod = one(helm(values), "Deployment")["spec"]["template"]["spec"]
+        check.false("items" in next(v for v in pod["volumes"] if v["name"] == "relay-client-ca")["configMap"])
 
 
 def test_existing_secret_and_configmap_trust_modes():

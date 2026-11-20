@@ -40,9 +40,33 @@ The workload needs existing Secrets containing:
   key, set `nicoGRPC.rootCAConfigMap.name` instead.
 
 Set `nicoRESTBaseURL`, `nicoGRPC.address`, `nicoGRPC.tlsServerName` and
-`ssa.tokenURL`. The [render-only values](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/charts/remediation-orchestrator-relay-agent/ci/lint-values.yaml) show the required
-shape using example endpoints and existing-secret names. They do not provision
-credentials. The Pod uses UID/GID 65532, a read-only root filesystem and no
+`ssa.tokenURL`. This render-only example uses placeholder endpoints and names of
+Secrets and a ConfigMap that must already exist; it does not provision credentials:
+
+```yaml
+enabled: true
+image:
+  repository: agent
+  tag: latest
+nicoRESTBaseURL: https://nico.example.com
+nicoGRPC:
+  address: nico.example.com:443
+  tlsServerName: nico.example.com
+  clientTLSSecretName: nico-client-tls
+ssa:
+  tokenURL: https://identity.example.com/token
+  secretName: nico-ssa
+tls:
+  serverSecretName: relay-server-tls
+  clientCAConfigMap:
+    name: relay-client-ca
+```
+
+A chart-created client CA ConfigMap stores `ca.crt` and mounts it as
+`tls.clientCAFile`. An external ConfigMap must already contain a key named by
+`tls.clientCAFile`.
+
+The Pod uses UID/GID 65532, a read-only root filesystem and no
 ServiceAccount token. REST/gRPC use ports 8443/9443 by default; metrics use plain
 HTTP on port 9090.
 
@@ -65,6 +89,18 @@ allowlist is supplied by default; installers own private reachability and policy
 
 ## Certificate identities and namespaces
 
+Before enabling certificate issuance:
+
+- Install cert-manager with its controller ServiceAccount named `cert-manager`
+  in namespace `cert-manager`. The TokenRequest and approval-policy bindings
+  require that identity.
+- Ensure cert-manager's built-in approver does not approve requests for these
+  Issuers, so approver-policy can enforce the certificate limits. The cert-manager
+  Helm value `disableAutoApproval=true` is available from v1.15.0. It disables the
+  built-in approver cluster-wide and can stop all issuance without another
+  approver. The cluster operator must configure safe approval coverage before
+  disabling it, or otherwise exclude these Issuers from built-in approval.
+
 Choose at most one of `certificates.server.enabled` and
 `certificates.client.enabled` per release. The namespace guard requires the Helm
 release namespace to equal the selected mode's `namespace` value. Configure that
@@ -80,8 +116,17 @@ client common name. No Vault endpoint, signing path or Vault namespace is select
 for you. Vault Secrets Operator issuance also requires
 `nicoGRPC.vaultPKI.vaultNamespace`.
 
+Approval policies select the release namespace and their specific Issuer. Empty
+`approvalPolicyName` values generate `<namespace>.<release>.<mode>-policy`, with
+modes `server`, `client`, `call-home-server` and `call-home-agent`. Each policy's
+cluster-scoped RBAC refers to that generated name. Explicit policy names must be
+unique across the cluster.
+
 `callHome.enabled` makes the Agent initiate its connection to the server. Supply
-`callHome.address`, `authority`, `siteID` and client TLS Secret. The chart passes
+`callHome.address`, `authority`, `siteID` and client TLS Secret. With
+`certificates.callHome.agentClient.enabled`, the Certificate, workload volume and
+reload annotation use `certificates.callHome.agentClient.secretName`; otherwise
+supply the external Secret through `callHome.clientTLSSecretName`. The chart passes
 `--maestro-*` flags and uses `POD_NAME`/`SSA_CLIENT_ID` environment variables.
 Optional call-home certificates use these identity formats:
 `spiffe://<trust-domain>/maestro/agent/<tenant-UUID>/<site-ID>` and

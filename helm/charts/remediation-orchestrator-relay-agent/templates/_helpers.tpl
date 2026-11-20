@@ -26,8 +26,8 @@ SPDX-License-Identifier: Apache-2.0
 {{- end -}}
 
 {{- define "remediation-orchestrator-relay-agent.labels" -}}
-app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimAll "-._" | quote }}
 {{- end -}}
@@ -38,6 +38,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- else -}}
 {{- required "tls.clientCAConfigMap.name is required when the relay agent is enabled" .Values.tls.clientCAConfigMap.name -}}
 {{- end -}}
+{{- end -}}
+
+{{- define "remediation-orchestrator-relay-agent.approvalPolicyName" -}}
+{{- default (printf "%s.%s.%s-policy" .root.Release.Namespace .root.Release.Name .mode) .certificate.approvalPolicyName -}}
 {{- end -}}
 
 {{- define "remediation-orchestrator-relay-agent.image" -}}
@@ -86,7 +90,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- $_ := required "certificates.callHome.maestroServer.uriSAN is required for the Maestro replica identity" .Values.certificates.callHome.maestroServer.uriSAN -}}
 {{- $_ := required "certificates.callHome.maestroServer.vaultPath is required" .Values.certificates.callHome.maestroServer.vaultPath -}}
 {{- $_ := required "certificates.callHome.maestroServer.auth.mountPath is required" .Values.certificates.callHome.maestroServer.auth.mountPath -}}
-{{- if not (regexMatch `^spiffe://[A-Za-z0-9.-]+/maestro/replica/[a-z0-9-]+$` .Values.certificates.callHome.maestroServer.uriSAN) -}}
+{{- if not (regexMatch `^spiffe://[A-Za-z0-9.-]+/maestro/replica/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$` .Values.certificates.callHome.maestroServer.uriSAN) -}}
 {{- fail "certificates.callHome.maestroServer.uriSAN must be a Maestro replica SPIFFE URI" -}}
 {{- end -}}
 {{- end -}}
@@ -98,7 +102,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- $_ := required "certificates.callHome.agentClient.uriSAN is required for the Agent tenant/site identity" .Values.certificates.callHome.agentClient.uriSAN -}}
 {{- $_ := required "certificates.callHome.agentClient.vaultPath is required" .Values.certificates.callHome.agentClient.vaultPath -}}
 {{- $_ := required "certificates.callHome.agentClient.auth.mountPath is required" .Values.certificates.callHome.agentClient.auth.mountPath -}}
-{{- if not (regexMatch `^spiffe://[A-Za-z0-9.-]+/maestro/agent/[0-9a-fA-F-]{36}/[A-Za-z0-9._-]+$` .Values.certificates.callHome.agentClient.uriSAN) -}}
+{{- if not (regexMatch `^spiffe://[A-Za-z0-9.-]+/maestro/agent/[0-9a-fA-F-]{36}/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$` .Values.certificates.callHome.agentClient.uriSAN) -}}
 {{- fail "certificates.callHome.agentClient.uriSAN must be a Maestro Agent SPIFFE URI" -}}
 {{- end -}}
 {{- end -}}

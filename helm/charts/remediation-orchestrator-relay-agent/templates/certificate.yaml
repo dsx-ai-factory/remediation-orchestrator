@@ -1,22 +1,21 @@
-{{/*
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
-*/}}
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 {{- include "remediation-orchestrator-relay-agent.validateCertificateModes" . }}
 {{- if .Values.certificates.server.enabled }}
 {{- $cert := .Values.certificates.server }}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ $cert.secretName }}
+  name: {{ $cert.secretName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: server-tls
 spec:
-  secretName: {{ $cert.secretName }}
+  secretName: {{ $cert.secretName | quote }}
   issuerRef:
-    name: {{ $cert.issuerName }}
+    name: {{ $cert.issuerName | quote }}
     kind: Issuer
+    group: cert-manager.io
   commonName: {{ $cert.dnsName | quote }}
   dnsNames:
     - {{ $cert.dnsName | quote }}
@@ -30,15 +29,16 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ $cert.secretName }}
+  name: {{ $cert.secretName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: client-tls
 spec:
-  secretName: {{ $cert.secretName }}
+  secretName: {{ $cert.secretName | quote }}
   issuerRef:
-    name: {{ $cert.issuerName }}
+    name: {{ $cert.issuerName | quote }}
     kind: Issuer
+    group: cert-manager.io
   commonName: {{ $cert.commonName | quote }}
   usages:
     - digital signature

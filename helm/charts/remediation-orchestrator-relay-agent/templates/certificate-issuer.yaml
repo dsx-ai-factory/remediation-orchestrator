@@ -1,14 +1,12 @@
-{{/*
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
-*/}}
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 {{- include "remediation-orchestrator-relay-agent.validateCertificateModes" . }}
 {{- if .Values.certificates.server.enabled }}
 {{- $cert := .Values.certificates.server }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: {{ $cert.issuerName }}
+  name: {{ $cert.issuerName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: certificate-issuer
@@ -22,7 +20,7 @@ spec:
         role: {{ $cert.auth.role | quote }}
         mountPath: {{ $cert.auth.mountPath | quote }}
         serviceAccountRef:
-          name: {{ $cert.auth.serviceAccountName }}
+          name: {{ $cert.auth.serviceAccountName | quote }}
           audiences:
             {{- toYaml .Values.certificates.vault.audiences | nindent 12 }}
 {{- end }}
@@ -31,7 +29,7 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
-  name: {{ $cert.issuerName }}
+  name: {{ $cert.issuerName | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
     app.kubernetes.io/component: certificate-issuer
@@ -45,7 +43,7 @@ spec:
         role: {{ $cert.auth.role | quote }}
         mountPath: {{ $cert.auth.mountPath | quote }}
         serviceAccountRef:
-          name: {{ $cert.auth.serviceAccountName }}
+          name: {{ $cert.auth.serviceAccountName | quote }}
           audiences:
             {{- toYaml .Values.certificates.vault.audiences | nindent 12 }}
 {{- end }}

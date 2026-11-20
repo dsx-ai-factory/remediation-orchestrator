@@ -1,11 +1,13 @@
-{{/*
-SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-SPDX-License-Identifier: Apache-2.0
-*/}}
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 {{- if .Values.enabled }}
 {{- $reloadSecrets := list (required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName) (required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName) .Values.tls.clientCASecretName (required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName) }}
+{{- $callHomeSecret := .Values.callHome.clientTLSSecretName }}
+{{- if .Values.certificates.callHome.agentClient.enabled }}
+{{- $callHomeSecret = .Values.certificates.callHome.agentClient.secretName }}
+{{- end }}
 {{- if .Values.callHome.enabled }}
-{{- $reloadSecrets = append $reloadSecrets (required "callHome.clientTLSSecretName is required" .Values.callHome.clientTLSSecretName) }}
+{{- $reloadSecrets = append $reloadSecrets (required "callHome.clientTLSSecretName or certificates.callHome.agentClient.secretName is required" $callHomeSecret) }}
 {{- $_ := required "callHome.address is required" .Values.callHome.address }}
 {{- $_ := required "callHome.authority is required" .Values.callHome.authority }}
 {{- $_ := required "callHome.siteID is required" .Values.callHome.siteID }}
@@ -20,7 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "remediation-orchestrator-relay-agent.fullname" . }}
+  name: {{ include "remediation-orchestrator-relay-agent.fullname" . | quote }}
   labels:
     {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
   annotations:
@@ -32,13 +34,13 @@ spec:
   replicas: {{ .Values.replicaCount }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . }}
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . | quote }}
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . }}
-        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . | quote }}
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -110,8 +112,8 @@ spec:
             - name: SSA_CLIENT_ID
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName }}
-                  key: {{ .Values.ssa.clientIDKey }}
+                  name: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName | quote }}
+                  key: {{ .Values.ssa.clientIDKey | quote }}
           readinessProbe:
             tcpSocket:
               port: https
@@ -146,35 +148,40 @@ spec:
       volumes:
         - name: relay-server-tls
           secret:
-            secretName: {{ required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName }}
+            secretName: {{ required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName | quote }}
         - name: relay-client-ca
           {{- if .Values.tls.clientCASecretName }}
           secret:
-            secretName: {{ .Values.tls.clientCASecretName }}
+            secretName: {{ .Values.tls.clientCASecretName | quote }}
             items:
-              - key: {{ .Values.tls.clientCASecretKey }}
-                path: {{ .Values.tls.clientCAFile }}
+              - key: {{ .Values.tls.clientCASecretKey | quote }}
+                path: {{ .Values.tls.clientCAFile | quote }}
           {{- else }}
           configMap:
-            name: {{ include "remediation-orchestrator-relay-agent.clientCAConfigMapName" . }}
+            name: {{ include "remediation-orchestrator-relay-agent.clientCAConfigMapName" . | quote }}
+            {{- if .Values.tls.clientCAConfigMap.create }}
+            items:
+              - key: ca.crt
+                path: {{ .Values.tls.clientCAFile | quote }}
+            {{- end }}
           {{- end }}
         - name: nico-ssa
           secret:
-            secretName: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName }}
+            secretName: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName | quote }}
         - name: nico-grpc-client-tls
           secret:
-            secretName: {{ required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName }}
+            secretName: {{ required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName | quote }}
         {{- if .Values.callHome.enabled }}
         - name: maestro-call-home-client-tls
           secret:
-            secretName: {{ .Values.callHome.clientTLSSecretName }}
+            secretName: {{ $callHomeSecret | quote }}
         {{- end }}
         {{- if .Values.nicoGRPC.rootCAConfigMap.name }}
         - name: nico-grpc-server-ca
           configMap:
-            name: {{ .Values.nicoGRPC.rootCAConfigMap.name }}
+            name: {{ .Values.nicoGRPC.rootCAConfigMap.name | quote }}
             items:
               - key: ca.crt
-                path: {{ .Values.nicoGRPC.rootCAFile }}
+                path: {{ .Values.nicoGRPC.rootCAFile | quote }}
         {{- end }}
 {{- end }}
