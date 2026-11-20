@@ -1897,7 +1897,7 @@
                 "Label": "Jira Issue Base URL",
                 "Type": "text",
                 "Placeholder": "",
-                "HelpText": "The base URL that Jira issue keys in node history link to, such as the tracker's browse URL.",
+                "HelpText": "The base URL that Jira issue keys in the Ticket column of the Host Determination page link to, such as the tracker's browse URL.",
                 "Required": false
               }
             ]
@@ -1910,7 +1910,7 @@
                 "Label": "Jira Issue Projects",
                 "Type": "text_list",
                 "Placeholder": "",
-                "HelpText": "The Jira project keys whose issue keys in node history become links.",
+                "HelpText": "The Jira project keys whose issue keys the Ticket column turns into links.",
                 "Required": false
               }
             ]
@@ -1923,7 +1923,7 @@
                 "Label": "Provider Issue Base URL",
                 "Type": "text",
                 "Placeholder": "",
-                "HelpText": "The base URL that provider ticket IDs in node history link to.",
+                "HelpText": "The base URL that provider ticket IDs in the Ticket column link to.",
                 "Required": false
               }
             ]
