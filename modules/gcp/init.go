@@ -13,8 +13,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers gcp in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers gcp in onboarding.
 	modules.RegisterModuleDescriptor("gcp", modules.ModuleRegistration{})
 	modules.RegisterConstruct("gcp", func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		var bcmModule *bcm.Module
