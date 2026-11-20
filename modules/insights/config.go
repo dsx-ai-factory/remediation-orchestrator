@@ -166,10 +166,9 @@ func (nc *NodeRoutedConfig) SetDefaults() {
 
 	if nc.TimeoutHours <= 0 {
 		nc.TimeoutHours = 6 // Default to 6 hours
-	} else if nc.TimeoutHours > nc.QueryWindowHours {
-		// timeout window cannot be longer than the query window
-		nc.TimeoutHours = nc.QueryWindowHours
 	}
+	// The timeout window cannot be longer than the query window, defaulted or not.
+	nc.TimeoutHours = min(nc.TimeoutHours, nc.QueryWindowHours)
 
 	if len(nc.InitialEvents) == 0 {
 		nc.InitialEvents = []string{
