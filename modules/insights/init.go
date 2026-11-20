@@ -18,8 +18,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers insights in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers insights in onboarding.
 	modules.RegisterModuleDescriptor(ModuleName, modules.ModuleRegistration{})
 	modules.RegisterConstruct(ModuleName, func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		historyMod, err := modules.LoadDependency[*history.Module](l, "history")

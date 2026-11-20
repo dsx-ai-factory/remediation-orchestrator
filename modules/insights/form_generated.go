@@ -90,27 +90,6 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 				},
 			},
 			{
-				Label: "Automation Policy",
-				Rows: []modules.FormRow{
-					{Fields: []modules.FormField{
-						{
-							JSONPath: "automation_policy.excluded_reason_prefixes",
-							Label:    "Excluded Reason Prefixes",
-							Type:     "text_list",
-							HelpText: "Drain reason prefixes that automation does not pick up. Used only when allowed_slurm_reason_tags is empty, and then every reason without one of these prefixes is eligible.",
-						},
-					}},
-					{Fields: []modules.FormField{
-						{
-							JSONPath: "automation_policy.reason_markers",
-							Label:    "Reason Markers",
-							Type:     "text_list",
-							HelpText: "Drain reason substrings that show automation owns a node. With none, the missing and residual marker checks are off.",
-						},
-					}},
-				},
-			},
-			{
 				Label: "Domain Policy",
 				Rows: []modules.FormRow{
 					{Fields: []modules.FormField{

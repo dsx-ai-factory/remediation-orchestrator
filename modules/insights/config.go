@@ -69,11 +69,15 @@ type ModuleConfig struct {
 type AutomationPolicy struct {
 	// ExcludedReasonPrefixes are drain reason prefixes that automation does
 	// not pick up. Used only when allowed_slurm_reason_tags is empty, and then
-	// every reason without one of these prefixes is eligible.
-	ExcludedReasonPrefixes []string `toml:"excluded_reason_prefixes"`
+	// every reason without one of these prefixes is eligible. They stay in
+	// raw TOML, since a prefix can hold a comma and the form splits a list on
+	// commas.
+	ExcludedReasonPrefixes []string `toml:"excluded_reason_prefixes" form:"-"`
 	// ReasonMarkers are drain reason substrings that show automation owns a
-	// node. With none, the missing and residual marker checks are off.
-	ReasonMarkers []string `toml:"reason_markers"`
+	// node. With none, the missing and residual marker checks are off. They
+	// stay in raw TOML, since a marker can hold a comma and the form splits a
+	// list on commas.
+	ReasonMarkers []string `toml:"reason_markers" form:"-"`
 }
 
 // DomainPolicy configures how hosts are selected, grouped into domains and

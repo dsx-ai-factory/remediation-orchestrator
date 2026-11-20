@@ -49,11 +49,7 @@ func alphaGenerator(t *testing.T, src string) (*generator, []form) {
 // generator and forms of the package in dir.
 func treeGenerator(t *testing.T, files map[string]string, dir string) (*generator, []form) {
 	t.Helper()
-	pkgs, err := loadPackages(memFS(files), testTree.Dir)
-	if err != nil {
-		t.Fatalf("loadPackages: %v", err)
-	}
-	gens, forms := buildForms(pkgs, testTree)
+	gens, forms := buildTree(t, files)
 	for i, g := range gens {
 		if g.pkg.dir == dir {
 			return g, forms[i]
@@ -61,6 +57,16 @@ func treeGenerator(t *testing.T, files map[string]string, dir string) (*generato
 	}
 	t.Fatalf("no package in %s", dir)
 	return nil, nil
+}
+
+// buildTree builds the forms of every package in files.
+func buildTree(t *testing.T, files map[string]string) ([]*generator, [][]form) {
+	t.Helper()
+	pkgs, err := loadPackages(memFS(files), testTree.Dir)
+	if err != nil {
+		t.Fatalf("loadPackages: %v", err)
+	}
+	return buildForms(pkgs, testTree)
 }
 
 // alphaForm returns the one form of package alpha and fails on any finding.
@@ -74,6 +80,27 @@ func alphaForm(t *testing.T, src string) form {
 		t.Fatalf("got %d forms, want 1", len(forms))
 	}
 	return forms[0]
+}
+
+// alphaFormInTree returns the one form of package alpha among files and
+// fails on a finding in any package, since the package that declares a
+// struct is the one that reports its unreached tags.
+func alphaFormInTree(t *testing.T, files map[string]string) form {
+	t.Helper()
+	gens, forms := buildTree(t, files)
+	var alpha []form
+	for i, g := range gens {
+		if len(g.findings) > 0 {
+			t.Fatalf("%s findings: %v", g.pkg.dir, g.findings)
+		}
+		if g.pkg.dir == "modules/alpha" {
+			alpha = forms[i]
+		}
+	}
+	if len(alpha) != 1 {
+		t.Fatalf("got %d forms in modules/alpha, want 1", len(alpha))
+	}
+	return alpha[0]
 }
 
 // alphaOnlyFinding returns package alpha's one finding.
@@ -528,6 +555,12 @@ type Base struct {
 }
 `
 
+// ociConfigSrc returns a config.go for package alpha that imports the oci
+// package of the tree and whose titled ModuleConfig holds fields.
+func ociConfigSrc(fields string) string {
+	return "package alpha\n\nimport \"example.com/modules/oci\"\n\n//moduleforms:title Alpha\ntype ModuleConfig struct {\n" + fields + "}\n"
+}
+
 func TestGenerateFlattensEmbeddedStructsFromAnotherPackage(t *testing.T) {
 	for name, embed := range map[string]struct{ imp, field string }{
 		"by its package name":              {imp: `"example.com/modules/oci"`, field: "oci.Base"},
@@ -589,18 +622,21 @@ func TestGenerateKeepsTheDirectFieldOverAPromotedOne(t *testing.T) {
 
 // The tagged struct's package sorts before the config that reaches it, as
 // oci does before oci/ocisr, so its tags count as reached only when the
-// check waits for every package.
+// check waits for every package. Reaching Base must still leave the tags of
+// an unused struct beside it reported.
 func TestGenerateCountsTagsReachedFromALaterPackage(t *testing.T) {
 	config := "package ocisr\n\nimport \"example.com/modules/oci\"\n\n//moduleforms:title OCI SR\ntype ModuleConfig struct {\n\toci.Base\n}\n"
-	pkgs, err := loadPackages(memFS(map[string]string{"modules/oci/base.go": ociBase, "modules/oci/ocisr/config.go": config}), testTree.Dir)
-	if err != nil {
-		t.Fatalf("loadPackages: %v", err)
-	}
-	gens, _ := buildForms(pkgs, testTree)
+	base := ociBase + "\ntype Unused struct {\n\tHost string `form:\"required\"`\n}\n"
+	gens, _ := buildTree(t, map[string]string{"modules/oci/base.go": base, "modules/oci/ocisr/config.go": config})
+	var got []string
 	for _, g := range gens {
-		if len(g.findings) > 0 {
-			t.Fatalf("%s findings: %v", g.pkg.dir, g.findings)
+		for _, f := range g.findings {
+			got = append(got, f.String())
 		}
+	}
+	want := []string{"modules/oci/base.go:11: form tag in Unused, which is not a titled config. Title Unused if it is the module's config, or remove the tag."}
+	if !slices.Equal(got, want) {
+		t.Fatalf("findings = %q, want %q and none for Base", got, want)
 	}
 }
 
@@ -608,6 +644,32 @@ func TestGenerateFlattensALocalEmbeddedStruct(t *testing.T) {
 	f := alphaForm(t, configSrc("\tBase\n", "type Base struct {\n\t// Name is the name.\n\tName string `toml:\"name\" form:\"required\"`\n}\n"))
 	if len(f.fields) != 1 || f.fields[0].path != "name" || !f.fields[0].required {
 		t.Fatalf("fields = %+v, want Base's name in place", f.fields)
+	}
+}
+
+// An embedded struct whose every field is left out adds no control and no
+// group, and the config's own fields keep their places around it.
+func TestGenerateAddsNothingForAnEmbeddedStructWithEveryFieldLeftOut(t *testing.T) {
+	const decls = "type Base struct {\n\tRules []string `toml:\"rules\" form:\"-\"`\n\tTunnel Tunnel `toml:\"tunnel\" form:\"-\"`\n}\n\n" +
+		"type Tunnel struct {\n\t// Address is the tunnel address.\n\tAddress string `toml:\"address\"`\n}\n"
+	const host, zone = "\t// Host is the host.\n\tHost string `toml:\"host\"`\n", "\t// Zone is the zone.\n\tZone string `toml:\"zone\"`\n"
+	for name, files := range map[string]map[string]string{
+		"a local embedded struct": {alphaPath: configSrc(host+"\tBase\n"+zone, decls)},
+		"an embedded struct from another package": {
+			alphaPath:             ociConfigSrc(host + "\toci.Base\n" + zone),
+			"modules/oci/base.go": "package oci\n\n" + decls,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := alphaFormInTree(t, files)
+			want := []formField{
+				{path: "host", label: "Host", typ: typeText, help: "The host."},
+				{path: "zone", label: "Zone", typ: typeText, help: "The zone."},
+			}
+			if !slices.Equal(f.fields, want) || len(f.groups) != 0 {
+				t.Fatalf("fields = %+v, groups = %+v, want %+v and no group", f.fields, f.groups, want)
+			}
+		})
 	}
 }
 
@@ -654,5 +716,40 @@ func TestGenerateGroupsNestedStructs(t *testing.T) {
 	}
 	if !slices.EqualFunc(f.groups, wantGroups, func(a, b formGroup) bool { return a.label == b.label && slices.Equal(a.fields, b.fields) }) {
 		t.Fatalf("groups = %+v, want %+v and no group for a struct with nothing to show", f.groups, wantGroups)
+	}
+}
+
+// A table nested in an embedded struct decodes under the config's own table,
+// so it is a group of the config with paths under its key. When the embedded
+// struct is in another package, its nested type resolves there.
+func TestGenerateGroupsAStructNestedInAnEmbeddedOne(t *testing.T) {
+	const decls = "type Base struct {\n\t// User is the user ID.\n\tUser string `toml:\"user\"`\n\tTunnel Tunnel `toml:\"tunnel\"`\n}\n\n" +
+		"type Tunnel struct {\n\t// Address is the tunnel address.\n\tAddress string `toml:\"address\" form:\"required\"`\n" +
+		"\t// Token is the tunnel token.\n\tToken string `toml:\"token\" form:\"secret\"`\n}\n"
+	const host = "\t// Host is the host.\n\tHost string `toml:\"host\"`\n"
+	for name, files := range map[string]map[string]string{
+		"a local embedded struct": {alphaPath: configSrc(host+"\tBase\n", decls)},
+		"an embedded struct from another package": {
+			alphaPath:             ociConfigSrc(host + "\toci.Base\n"),
+			"modules/oci/base.go": "package oci\n\n" + decls,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := alphaFormInTree(t, files)
+			wantFields := []formField{
+				{path: "host", label: "Host", typ: typeText, help: "The host."},
+				{path: "user", label: "User", typ: typeText, help: "The user ID."},
+			}
+			wantGroups := []formGroup{{label: "Tunnel", fields: []formField{
+				{path: "tunnel.address", label: "Address", typ: typeText, help: "The tunnel address.", required: true},
+				{path: "tunnel.token", label: "Token", typ: typeText, help: "The tunnel token.", placeholder: "e.g. {env:ALPHA_TUNNEL_TOKEN}"},
+			}}}
+			if !slices.Equal(f.fields, wantFields) {
+				t.Fatalf("fields = %+v, want %+v", f.fields, wantFields)
+			}
+			if !slices.EqualFunc(f.groups, wantGroups, func(a, b formGroup) bool { return a.label == b.label && slices.Equal(a.fields, b.fields) }) {
+				t.Fatalf("groups = %+v, want %+v", f.groups, wantGroups)
+			}
+		})
 	}
 }

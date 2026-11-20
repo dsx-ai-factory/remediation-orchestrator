@@ -14,8 +14,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers enroot in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers enroot in onboarding.
 	modules.RegisterModuleDescriptor(ModuleName, modules.ModuleRegistration{})
 	modules.RegisterConstruct(ModuleName, func(cfg *ModuleConfig, l *modules.Loader, _ modules.Infra, _ worker.Worker) (scriptrt.Module, error) {
 		commandModule, err := modules.LoadDependency[*command.Module](l, "command")

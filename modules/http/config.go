@@ -11,7 +11,7 @@ import (
 // ModuleConfig configures the http module.
 //
 //moduleforms:title HTTP
-//moduleforms:summary Sends HTTP requests from workflows, with optional OAuth2 client credentials
+//moduleforms:summary Sends HTTP requests from workflows. Add OAuth2 client-credentials profiles as [http.auth.<name>] tables in Advanced Config.
 type ModuleConfig struct {
 	// Timeout is the maximum time one HTTP request activity may take, as a
 	// duration such as 30s or 2m. It must be at least 5s. The default is 2m.

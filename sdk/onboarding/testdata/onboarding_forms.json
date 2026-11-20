@@ -142,7 +142,7 @@
   {
     "ModuleName": "http",
     "DisplayName": "HTTP",
-    "Description": "Sends HTTP requests from workflows, with optional OAuth2 client credentials",
+    "Description": "Sends HTTP requests from workflows. Add OAuth2 client-credentials profiles as [http.auth.\u003cname\u003e] tables in Advanced Config.",
     "FieldGroups": [
       {
         "Label": "",
@@ -2697,37 +2697,6 @@
                 "Type": "number",
                 "Placeholder": "",
                 "HelpText": "The number of GPUs per host, used to label the domain size (e.g., 16 hosts * 4 GPUs = NVL64).",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "Label": "Automation Policy",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "insights-automation-policy-excluded-reason-prefixes",
-                "JSONPath": "automation_policy.excluded_reason_prefixes",
-                "Label": "Excluded Reason Prefixes",
-                "Type": "text_list",
-                "Placeholder": "",
-                "HelpText": "Drain reason prefixes that automation does not pick up. Used only when allowed_slurm_reason_tags is empty, and then every reason without one of these prefixes is eligible.",
-                "Required": false
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "insights-automation-policy-reason-markers",
-                "JSONPath": "automation_policy.reason_markers",
-                "Label": "Reason Markers",
-                "Type": "text_list",
-                "Placeholder": "",
-                "HelpText": "Drain reason substrings that show automation owns a node. With none, the missing and residual marker checks are off.",
                 "Required": false
               }
             ]
