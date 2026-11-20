@@ -555,6 +555,38 @@ func TestGenerateFlattensEmbeddedStructsFromAnotherPackage(t *testing.T) {
 	}
 }
 
+func TestGenerateKeepsTheDirectFieldOverAPromotedOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		direct string
+		want   []formField
+	}{
+		"direct field on the form": {
+			direct: "\t// User is the alpha user.\n\tUser string `toml:\"user\"`\n",
+			want: []formField{
+				{path: "key", label: "Key", typ: typeText, help: "The signing key.", placeholder: "e.g. {env:ALPHA_KEY}"},
+				{path: "user", label: "User", typ: typeText, help: "The alpha user."},
+			},
+		},
+		"direct field left off the form": {
+			direct: "\t// User is the alpha user.\n\tUser string `toml:\"user\" form:\"-\"`\n",
+			want: []formField{
+				{path: "key", label: "Key", typ: typeText, help: "The signing key.", placeholder: "e.g. {env:ALPHA_KEY}"},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "package alpha\n\nimport \"example.com/modules/oci\"\n\n//moduleforms:title Alpha\ntype ModuleConfig struct {\n\toci.Base\n" + tc.direct + "}\n"
+			g, forms := treeGenerator(t, map[string]string{alphaPath: src, "modules/oci/base.go": ociBase}, "modules/alpha")
+			if len(g.findings) > 0 {
+				t.Fatalf("findings: %v", g.findings)
+			}
+			if len(forms) != 1 || !slices.Equal(forms[0].fields, tc.want) {
+				t.Fatalf("forms = %+v, want %+v", forms, tc.want)
+			}
+		})
+	}
+}
+
 // The tagged struct's package sorts before the config that reaches it, as
 // oci does before oci/ocisr, so its tags count as reached only when the
 // check waits for every package.
