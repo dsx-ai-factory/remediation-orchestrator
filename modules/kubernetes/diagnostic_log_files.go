@@ -24,9 +24,12 @@ type podLogFileReader struct {
 	limited   bool
 }
 
-// FileSourceSpecs keeps log bytes inside File-consuming activities rather than recorded workflow results.
+// FileSourceSpecs keeps diagnostic contents inside File-consuming activities rather than recorded workflow results.
 func (m *Module) FileSourceSpecs() []scriptrt.FileSourceSpec {
-	return []scriptrt.FileSourceSpec{{Name: podLogFileSourceName, Source: &podLogFileSource{activities: m.acts}}}
+	return []scriptrt.FileSourceSpec{
+		{Name: podLogFileSourceName, Source: &podLogFileSource{activities: m.acts}},
+		{Name: resourceExportFileSourceName, Source: &resourceExportFileSource{activities: m.acts}},
+	}
 }
 
 func validatePodLogIdentity(ref podLogFileRef, pod *corev1.Pod) error {

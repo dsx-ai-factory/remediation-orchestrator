@@ -10,7 +10,6 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -20,35 +19,15 @@ const (
 	maxResourcePageSize     = 200
 )
 
-type (
-	getPodArgs           struct{ ClusterName, Namespace, PodName string }
-	getPodResult         struct{ Object map[string]any }
-	listPodResourcesArgs struct {
-		ClusterName, Namespace, NodeName, LabelSelector string
-		Limit                                           int
-		ContinueToken                                   string
-	}
-)
-
 type listEventsArgs struct {
 	ClusterName, Namespace, ObjectName, ObjectKind, ObjectUID string
 	Limit                                                     int
 	ContinueToken                                             string
 }
-type listDaemonSetsArgs struct {
-	ClusterName, Namespace, LabelSelector string
-	Limit                                 int
-	ContinueToken                         string
-}
 type diagnosticPage struct {
 	Items           []map[string]any `json:"items"`
 	ContinueToken   string           `json:"continue_token"`
 	ResourceVersion string           `json:"resource_version"`
-}
-type diagnosticPageArgs struct {
-	ClusterName, Namespace, LabelSelector, FieldSelector string
-	Limit                                                int
-	ContinueToken                                        string
 }
 
 func validateDiagnosticNamespace(namespace string) error {
@@ -58,41 +37,13 @@ func validateDiagnosticNamespace(namespace string) error {
 	return nil
 }
 
-func (a *Activities) getPod(ctx context.Context, args getPodArgs) (*getPodResult, error) {
+func (a *Activities) listEvents(ctx context.Context, args listEventsArgs) (*diagnosticPage, error) {
 	if err := validateDiagnosticNamespace(args.Namespace); err != nil {
 		return nil, err
 	}
-	if args.Namespace == "" || len(validation.IsDNS1123Subdomain(args.PodName)) != 0 {
-		return nil, invalidDiagnosticArgs("valid namespace and pod name are required")
+	if args.Limit < 1 || args.Limit > maxResourcePageSize {
+		return nil, invalidDiagnosticArgs("limit must be between 1 and 200")
 	}
-	client, err := a.DynamicClientForContext(args.ClusterName)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get Kubernetes client: %w", err)
-	}
-	pod, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Namespace(args.Namespace).Get(ctx, args.PodName, metav1.GetOptions{})
-	if err != nil {
-		return nil, wrapDiagnosticReadError(err, "couldn't get pod %s/%s", args.Namespace, args.PodName)
-	}
-	if err := checkDiagnosticPayload(pod.Object); err != nil {
-		return nil, err
-	}
-	return &getPodResult{Object: pod.Object}, nil
-}
-
-func (a *Activities) listPodResources(ctx context.Context, args listPodResourcesArgs) (*diagnosticPage, error) {
-	if args.NodeName != "" && len(validation.IsDNS1123Subdomain(args.NodeName)) != 0 {
-		return nil, invalidDiagnosticArgs("invalid node name")
-	}
-	selector := ""
-	if args.NodeName != "" {
-		selector = fields.OneTermEqualSelector("spec.nodeName", args.NodeName).String()
-	}
-	return a.readDiagnosticPage(ctx, schema.GroupVersionResource{Version: "v1", Resource: "pods"}, diagnosticPageArgs{
-		ClusterName: args.ClusterName, Namespace: args.Namespace, LabelSelector: args.LabelSelector, FieldSelector: selector, Limit: args.Limit, ContinueToken: args.ContinueToken,
-	})
-}
-
-func (a *Activities) listEvents(ctx context.Context, args listEventsArgs) (*diagnosticPage, error) {
 	selectors := []fields.Selector{}
 	if args.ObjectName != "" {
 		selectors = append(selectors, fields.OneTermEqualSelector("involvedObject.name", args.ObjectName))
@@ -103,40 +54,15 @@ func (a *Activities) listEvents(ctx context.Context, args listEventsArgs) (*diag
 	if args.ObjectUID != "" {
 		selectors = append(selectors, fields.OneTermEqualSelector("involvedObject.uid", args.ObjectUID))
 	}
-	return a.readDiagnosticPage(ctx, schema.GroupVersionResource{Version: "v1", Resource: "events"}, diagnosticPageArgs{
-		ClusterName: args.ClusterName, Namespace: args.Namespace, FieldSelector: fields.AndSelectors(selectors...).String(), Limit: args.Limit, ContinueToken: args.ContinueToken,
-	})
-}
-
-func (a *Activities) listDaemonSets(ctx context.Context, args listDaemonSetsArgs) (*diagnosticPage, error) {
-	if args.Namespace == "" {
-		return nil, invalidDiagnosticArgs("namespace is required for DaemonSets")
-	}
-	return a.readDiagnosticPage(ctx, schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "daemonsets"}, diagnosticPageArgs{
-		ClusterName: args.ClusterName, Namespace: args.Namespace, LabelSelector: args.LabelSelector, Limit: args.Limit, ContinueToken: args.ContinueToken,
-	})
-}
-
-// Fixed-resource activities share pagination and payload bounds so diagnostic reads cannot silently drop fields or pages.
-func (a *Activities) readDiagnosticPage(ctx context.Context, gvr schema.GroupVersionResource, args diagnosticPageArgs) (*diagnosticPage, error) {
-	if err := validateDiagnosticNamespace(args.Namespace); err != nil {
-		return nil, err
-	}
-	if args.Limit < 1 || args.Limit > maxResourcePageSize {
-		return nil, invalidDiagnosticArgs("limit must be between 1 and 200")
-	}
-	if _, err := labels.Parse(args.LabelSelector); err != nil {
-		return nil, invalidDiagnosticArgs("invalid label_selector: " + err.Error())
-	}
 	client, err := a.DynamicClientForContext(args.ClusterName)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get Kubernetes client: %w", err)
 	}
-	page, err := client.Resource(gvr).Namespace(args.Namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: args.LabelSelector, FieldSelector: args.FieldSelector, Limit: int64(args.Limit), Continue: args.ContinueToken,
+	page, err := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "events"}).Namespace(args.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: fields.AndSelectors(selectors...).String(), Limit: int64(args.Limit), Continue: args.ContinueToken,
 	})
 	if err != nil {
-		return nil, wrapDiagnosticReadError(err, "couldn't list %s", gvr.Resource)
+		return nil, wrapDiagnosticReadError(err, "couldn't list events")
 	}
 	if len(page.Items) > args.Limit {
 		return nil, invalidDiagnosticArgs("server exceeded requested limit; narrow selectors or namespace")

@@ -56,19 +56,20 @@ This module provides functionality for interacting with Kubernetes clusters.
 - [delete_pod](#delete_pod)
 - [describe_pod](#describe_pod)
 - [exec_in_pod](#exec_in_pod)
+- [export_daemonsets](#export_daemonsets)
+- [export_node](#export_node)
+- [export_pod](#export_pod)
+- [export_pods](#export_pods)
 - [get_cr](#get_cr)
 - [get_node](#get_node)
-- [get_pod](#get_pod)
 - [get_pod_logs](#get_pod_logs)
 - [gvr](#gvr)
 - [list_crs](#list_crs)
-- [list_daemonsets](#list_daemonsets)
 - [list_events](#list_events)
 - [list_idle_blocker_pods](#list_idle_blocker_pods)
 - [list_node_details](#list_node_details)
 - [list_node_pods](#list_node_pods)
 - [list_nodes](#list_nodes)
-- [list_pod_resources](#list_pod_resources)
 - [list_pods](#list_pods)
 - [mark_cr_complete](#mark_cr_complete)
 - [on_cordon](#on_cordon)
@@ -308,6 +309,70 @@ Execute a command in a running pod. Returns stdout, stderr, and exit code. Nothi
 
 </StarlarkMember>
 
+## export_daemonsets
+
+<StarlarkMember signature="kubernetes.export_daemonsets(namespace, label_selector?)">
+Prepare a lazy JSON DaemonSetList File using the tenant's single configured cluster. Example: f = kubernetes.export\_daemonsets("gpu-operator"); key = objectstore.upload\_file(f, "diagnostics/collection"). Includes complete Pod templates. Follows all Kubernetes pages inside the consuming activity. Expired continuation tokens or inconsistent resource versions fail the consumer; retry collection. Requires list on daemonsets in the namespace when consumed. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string">Required namespace containing the DaemonSets.</StarlarkParam>
+<StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="file" type="scriptrt.File">JSON File containing a complete DaemonSetList for the selection, including full Pod templates and status; size is unknown until consumed.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## export_node
+
+<StarlarkMember signature="kubernetes.export_node(cluster, node)">
+Prepare a lazy JSON File containing one complete Node resource. Example: f = kubernetes.export\_node("cluster-context", "worker-1"); key = objectstore.upload\_file(f, "diagnostics/collection"). Requires get on nodes when consumed. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="cluster" type="string">Configured Kubernetes cluster context.</StarlarkParam>
+<StarlarkParam name="node" type="string">Node name selecting the live resource at consumption time.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="file" type="scriptrt.File">JSON File containing the complete Node, including metadata, spec and status; size is unknown until consumed.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## export_pod
+
+<StarlarkMember signature="kubernetes.export_pod(pod)">
+Prepare a lazy JSON File containing one complete Pod resource. Example: f = kubernetes.export\_pod(kubernetes.tenant\_pod\_handle("default", "worker-pod")); key = objectstore.upload\_file(f, "diagnostics/collection"). Requires get on pods when consumed. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="pod" type="kubernetes.PodHandle">PodHandle selecting the pod.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="file" type="scriptrt.File">JSON File containing the complete Pod, including metadata, spec and status; size is unknown until consumed.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## export_pods
+
+<StarlarkMember signature="kubernetes.export_pods(namespace?, node?, label_selector?)">
+Prepare a lazy JSON PodList File using the tenant's single configured cluster. Example: f = kubernetes.export\_pods(node="worker-1"); key = objectstore.upload\_file(f, "diagnostics/collection"). Follows all Kubernetes pages inside the consuming activity; no resource bodies or continuation tokens return to Starlark. Expired continuation tokens or inconsistent resource versions fail the consumer; retry collection. Requires list on pods in the selected scope when consumed. Only a selection reference enters Temporal history; resource contents are read when a File consumer opens it. No content redaction or export byte ceiling. Resource contents can include literal environment values, arguments and annotations. The File is not a snapshot until consumed: reopening can read changed or replacement resources. Upload promptly to a distinct collection prefix, then reuse the stored File for durable evidence.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string" optional>Namespace; empty includes all namespaces.</StarlarkParam>
+<StarlarkParam name="node" type="string" optional>Only Pods scheduled on this node; empty includes all nodes.</StarlarkParam>
+<StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="file" type="scriptrt.File">JSON File containing a complete PodList for the selection, including full Pod specs and status; size is unknown until consumed.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## get_cr
 
 <StarlarkMember signature="kubernetes.get_cr(cluster, cr_name, gvr)">
@@ -337,21 +402,6 @@ Get a single node by name, including its provider ID, boot ID, and NodeCondition
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="node" type="kubernetes.NodeInfo">NodeInfo with name, cluster, provider ID, boot ID, taints, unschedulable status, and conditions.</StarlarkParam>
-</StarlarkParams>
-
-</StarlarkMember>
-
-## get_pod
-
-<StarlarkMember signature="kubernetes.get_pod(pod)">
-Read the complete Pod resource, including every container's spec and status, as a dict. Example: kubernetes.get\_pod(kubernetes.tenant\_pod\_handle("default", "worker-pod")). Requires get on pods. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Responses exceeding 256 KiB fail without truncating fields.
-
-<StarlarkParams label="Parameters">
-<StarlarkParam name="pod" type="kubernetes.PodHandle">PodHandle selecting a pod in a configured cluster.</StarlarkParam>
-</StarlarkParams>
-
-<StarlarkParams label="Returns">
-<StarlarkParam name="pod" type="dict[string:any]">Complete Kubernetes Pod dict, including metadata, spec and status.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -406,24 +456,6 @@ List all custom resources of a given type in a cluster. Can only be called from 
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="crs" type="kubernetes.CRList">List of CRDetail objects with name, node, status fields, and completion time.</StarlarkParam>
-</StarlarkParams>
-
-</StarlarkMember>
-
-## list_daemonsets
-
-<StarlarkMember signature="kubernetes.list_daemonsets(namespace, label_selector?, limit?, continue_token?)">
-Read a bounded page of complete apps/v1 DaemonSet resources, including pod templates, using the tenant's single configured cluster. Example: kubernetes.list\_daemonsets("default"). Requires list on daemonsets in the namespace. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Follow continue\_token explicitly with unchanged filters.
-
-<StarlarkParams label="Parameters">
-<StarlarkParam name="namespace" type="string">Required namespace containing the DaemonSets.</StarlarkParam>
-<StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
-<StarlarkParam name="limit" type="int" optional>Page size 1 through 200, default 50. Responses over 256 KiB fail; reduce the page size.</StarlarkParam>
-<StarlarkParam name="continue_token" type="string" optional>Opaque token from the preceding page. Expired tokens fail; restart the list.</StarlarkParam>
-</StarlarkParams>
-
-<StarlarkParams label="Returns">
-<StarlarkParam name="page" type="dict[string:any]">Dict containing daemonsets (full DaemonSet dicts), continue\_token and resource\_version.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -511,25 +543,6 @@ List all nodes in a cluster, including provider IDs, boot IDs, and NodeCondition
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="nodes" type="kubernetes.NodeList">List of NodeInfo objects with name, cluster, provider ID, boot ID, taints, unschedulable status, and conditions.</StarlarkParam>
-</StarlarkParams>
-
-</StarlarkMember>
-
-## list_pod_resources
-
-<StarlarkMember signature="kubernetes.list_pod_resources(namespace?, node?, label_selector?, limit?, continue_token?)">
-Read a bounded page of complete Pod resources for diagnostics using the tenant's single configured cluster. Unlike list\_pods summaries, these dicts retain full specs and status. Example: kubernetes.list\_pod\_resources(node="worker-1"). Requires list on pods in the selected scope. Fields are not redacted and are recorded in Temporal history; caller-side filtering cannot remove that record. Follow continue\_token explicitly with unchanged filters.
-
-<StarlarkParams label="Parameters">
-<StarlarkParam name="namespace" type="string" optional>Namespace; empty lists pods across namespaces.</StarlarkParam>
-<StarlarkParam name="node" type="string" optional>Only pods scheduled on this node; empty includes all nodes.</StarlarkParam>
-<StarlarkParam name="label_selector" type="string" optional>Kubernetes label selector.</StarlarkParam>
-<StarlarkParam name="limit" type="int" optional>Page size 1 through 200, default 50. Responses over 256 KiB fail; reduce the page size.</StarlarkParam>
-<StarlarkParam name="continue_token" type="string" optional>Opaque token from the preceding page. Expired tokens fail; restart the list.</StarlarkParam>
-</StarlarkParams>
-
-<StarlarkParams label="Returns">
-<StarlarkParam name="page" type="dict[string:any]">Dict containing pods (full Pod dicts), continue\_token and resource\_version.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
