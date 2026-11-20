@@ -59,6 +59,7 @@ type Module struct {
 	updateCRStatusFn             temporalutil.ExecuteActivityFunc[updateCRStatusArgs, updateCRStatusResult]
 	getCRStatusFn                temporalutil.ExecuteActivityFunc[getCRStatusArgs, getCRStatusResult]
 	getCRFn                      temporalutil.ExecuteActivityFunc[getCRArgs, getCRResult]
+	preparePodLogsFn             temporalutil.ExecuteActivityFunc[readPodLogsArgs, scriptrt.File]
 	setCRStatusConditionFn       temporalutil.ExecuteActivityFunc[setCRStatusConditionArgs, setCRStatusConditionResult]
 	updateCRMetadataFn           temporalutil.ExecuteActivityFunc[updateCRMetadataArgs, updateCRMetadataResult]
 	createMaintenanceRequestFn   temporalutil.ExecuteActivityFunc[createMaintenanceRequestArgs, createMaintenanceRequestResult]
@@ -143,6 +144,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.updateCRStatusFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_status", acts.updateCRStatus, temporalutil.DefaultFastTimeout)
 	km.getCRStatusFn = temporalutil.RegisterActivity(w, ModuleName, "get_cr_status", acts.getCRStatus, temporalutil.DefaultFastTimeout)
 	km.getCRFn = temporalutil.RegisterActivity(w, ModuleName, "get_cr", acts.getCR, temporalutil.DefaultFastTimeout)
+	km.preparePodLogsFn = temporalutil.RegisterActivity(w, ModuleName, "prepare_pod_logs", acts.preparePodLogs, temporalutil.DefaultFastTimeout)
 	km.setCRStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "set_cr_status_condition", acts.setCRStatusCondition, temporalutil.DefaultFastTimeout)
 	km.updateCRMetadataFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_metadata", acts.updateCRMetadata, temporalutil.DefaultFastTimeout)
 	km.createMaintenanceRequestFn = temporalutil.RegisterActivity(w, ModuleName, "create_maintenance_request", acts.createMaintenanceRequest, temporalutil.DefaultFastTimeout)
@@ -340,7 +342,7 @@ func (m *Module) BulkRemoveNodeLabels(ctx workflow.Context, nodes, keys []string
 }
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
-	return scriptrt.StarDict{
+	members := scriptrt.StarDict{
 		"check_connectivity": scriptrt.MakeStarFn(
 			"Verify Kubernetes server discovery and bounded node and pod list access for one configured context.",
 			[]scriptrt.Param{},
@@ -1492,6 +1494,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 	}
+	m.addDiagnosticReadFunctions(members)
+	return members
 }
 
 // RunPodResult is the Starlark-exposed result type for kubernetes.run_pod().
