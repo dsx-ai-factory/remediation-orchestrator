@@ -10,8 +10,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers objectstore in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers objectstore in onboarding.
 	modules.RegisterModuleDescriptor("objectstore", modules.ModuleRegistration{})
 	modules.RegisterConstruct("objectstore", func(cfg *ModuleConfig, _ *modules.Loader, _ modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		return NewModule("objectstore", cfg, w)

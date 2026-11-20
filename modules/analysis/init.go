@@ -12,8 +12,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers analysis in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers analysis in onboarding.
 	modules.RegisterModuleDescriptor("analysis", modules.ModuleRegistration{})
 	modules.RegisterConstruct("analysis", func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)

@@ -11,8 +11,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers causalgraph in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers causalgraph in onboarding.
 	modules.RegisterModuleDescriptor(ModuleName, modules.ModuleRegistration{})
 	modules.RegisterConstruct(ModuleName, func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, _ worker.Worker) (scriptrt.Module, error) {
 		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)

@@ -10,8 +10,7 @@ import (
 )
 
 func init() {
-	// An empty registration offers claim in onboarding. The form comes
-	// from ModuleConfig and the parser from the constructor below.
+	// An empty registration offers claim in onboarding.
 	modules.RegisterModuleDescriptor(ModuleName, modules.ModuleRegistration{})
 	modules.RegisterConstruct(ModuleName, func(cfg *ModuleConfig, _ *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		// A metadata-only build never runs a claim activity and may have no
