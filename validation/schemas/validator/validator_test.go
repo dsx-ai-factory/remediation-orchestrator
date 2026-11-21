@@ -357,6 +357,16 @@ func TestDefinitionErrors(t *testing.T) {
 			[]string{"pattern@/firmware/0/component_identifier/target_id", "number_all_of@/firmware/0/component_identifier"},
 		},
 		{
+			"drive firmware per NVMe controller", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [
+				{"component": "NVME", "version": "G77YG106", "component_identifier": {"target_id": "0002:06:00.0", "target_id_type": "PCI_BUS_ID"}},
+				{"component": "NVME", "version": "G77YG106", "component_identifier": {"target_id": "0003:06:00.0", "target_id_type": "PCI_BUS_ID"}}]}`,
+			nil,
+		},
+		{
+			"an NVMe drive with no identifier", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "NVME", "version": "G77YG106"}]}`,
+			[]string{"condition_then@/firmware/0", "required@/firmware/0/component_identifier"},
+		},
+		{
 			"an unknown firmware component", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "bios", "version": "1"}]}`,
 			[]string{"enum@/firmware/0/component"},
 		},

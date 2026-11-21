@@ -89,7 +89,7 @@ const (
 	TargetIDTypeOther        = "OTHER"
 
 	// FirmwareEntry.Component — closed so consumers can group units by component.
-	// GPU_VBIOS, NIC, DPU and NVSWITCH must name their instance, because a node
+	// GPU_VBIOS, NIC, DPU, NVSWITCH and NVME must name their instance, because a node
 	// carries several of each.
 	FirmwareComponentBIOS     = "BIOS"
 	FirmwareComponentBMC      = "BMC"
@@ -98,6 +98,7 @@ const (
 	FirmwareComponentNIC      = "NIC"
 	FirmwareComponentDPU      = "DPU"
 	FirmwareComponentNVSwitch = "NVSWITCH"
+	FirmwareComponentNVMe     = "NVME"
 	FirmwareComponentOther    = "OTHER"
 )
 
