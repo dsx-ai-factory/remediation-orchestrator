@@ -7,6 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 {{- end -}}
 
 {{- define "remediation-orchestrator-relay-agent.validateNicoGRPC" -}}
+{{- if .Values.nicoGRPC.vaultPKI.enabled -}}
+{{- $_ := required "nicoGRPC.rootCAConfigMap.name is required when nicoGRPC.vaultPKI.enabled is true" .Values.nicoGRPC.rootCAConfigMap.name -}}
+{{- end -}}
 {{- if and .Values.nicoGRPC.rootCAConfigMap.create (not .Values.nicoGRPC.rootCAConfigMap.name) -}}
 {{- fail "nicoGRPC.rootCAConfigMap.name is required when rootCAConfigMap.create is true" -}}
 {{- end -}}
@@ -102,8 +105,24 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{- $_ := required "certificates.callHome.agentClient.uriSAN is required for the Agent tenant/site identity" .Values.certificates.callHome.agentClient.uriSAN -}}
 {{- $_ := required "certificates.callHome.agentClient.vaultPath is required" .Values.certificates.callHome.agentClient.vaultPath -}}
 {{- $_ := required "certificates.callHome.agentClient.auth.mountPath is required" .Values.certificates.callHome.agentClient.auth.mountPath -}}
-{{- if not (regexMatch `^spiffe://[A-Za-z0-9.-]+/maestro/agent/[0-9a-fA-F-]{36}/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$` .Values.certificates.callHome.agentClient.uriSAN) -}}
-{{- fail "certificates.callHome.agentClient.uriSAN must be a Maestro Agent SPIFFE URI" -}}
+{{- if not (regexMatch `^spiffe://[A-Za-z0-9.-]+/maestro/agent/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$` .Values.certificates.callHome.agentClient.uriSAN) -}}
+{{- fail "certificates.callHome.agentClient.uriSAN must be a Maestro Agent SPIFFE URI with a canonical tenant UUID" -}}
+{{- end -}}
+{{- $identity := splitList "/" .Values.certificates.callHome.agentClient.uriSAN -}}
+{{- if eq (index $identity 5) "00000000-0000-0000-0000-000000000000" -}}
+{{- fail "certificates.callHome.agentClient.uriSAN tenant UUID must be non-zero" -}}
+{{- end -}}
+{{- if and .Values.callHome.enabled (ne (last $identity) .Values.callHome.siteID) -}}
+{{- fail "callHome.siteID must match the site in certificates.callHome.agentClient.uriSAN" -}}
+{{- end -}}
+{{- end -}}
+{{- $dnsLabel := `[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?` -}}
+{{- range $cert := list .Values.certificates.callHome.maestroServer .Values.certificates.callHome.agentClient -}}
+{{- if $cert.enabled -}}
+{{- $trustDomain := index (splitList "/" $cert.uriSAN) 2 -}}
+{{- if or (gt (len $trustDomain) 253) (not (regexMatch (printf `^%s(\.%s)*$` $dnsLabel $dnsLabel) $trustDomain)) -}}
+{{- fail "call-home URI trust domain must be a lowercase DNS name with labels of at most 63 characters and total length at most 253" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

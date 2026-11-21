@@ -263,12 +263,15 @@ def test_call_home_issued_secret_and_site_id_validation():
     check.eq(volume["secret"]["secretName"], "123")
     check.true("123" in deployment["metadata"]["annotations"]["secret.reloader.stakater.com/reload"].split(","))
     for site_id in ("a", "site-a", "a" * 255):
+        values["callHome"]["siteID"] = site_id
         cert["uriSAN"] = "spiffe://example.com/maestro/agent/11111111-1111-4111-8111-111111111111/" + site_id
         helm(values)
     for site_id in ("-west", "west-", "a" * 256):
+        values["callHome"]["siteID"] = site_id
         cert["uriSAN"] = "spiffe://example.com/maestro/agent/11111111-1111-4111-8111-111111111111/" + site_id
         helm(values, error="SPIFFE URI")
     cert["enabled"] = False
+    values["callHome"]["siteID"] = "site-a"
     values["callHome"]["clientTLSSecretName"] = "external-client"
     docs = helm(values)
     deployment = one(docs, "Deployment")
@@ -276,6 +279,85 @@ def test_call_home_issued_secret_and_site_id_validation():
         v for v in deployment["spec"]["template"]["spec"]["volumes"] if v["name"] == "maestro-call-home-client-tls"
     )
     check.eq(volume["secret"]["secretName"], "external-client")
+
+
+def test_call_home_agent_identity_validation():
+    values = call_home_certificate_values()
+    values["callHome"] = {
+        "enabled": True,
+        "address": "server.example.com:9444",
+        "authority": "server.example.com",
+        "siteID": "site-a",
+    }
+    cert = values["certificates"]["callHome"]["agentClient"]
+    helm(values)
+    values["callHome"]["siteID"] = "site-b"
+    helm(values, error="callHome.siteID must match")
+    values["callHome"]["enabled"] = False
+    helm(values)
+    values["callHome"]["enabled"] = True
+    cert["enabled"] = False
+    helm(values)
+    cert["enabled"] = True
+    values["callHome"]["siteID"] = "site-a"
+    for tenant in ("00000000-0000-0000-0000-000000000000", "1" * 36, "-" * 36):
+        cert["uriSAN"] = "spiffe://example.com/maestro/agent/" + tenant + "/site-a"
+        helm(values, error="tenant UUID")
+
+
+def test_call_home_trust_domain_validation():
+    longest = ".".join(["a" * 63] * 3 + ["a" * 61])
+    for mode, peer, identity in (
+        ("server", "agentClient", "agent/11111111-1111-4111-8111-111111111111/site-a"),
+        ("client", "maestroServer", "replica/server-0"),
+    ):
+        values = call_home_certificate_values(mode)
+        cert = values["certificates"]["callHome"][peer]
+        for domain in ("example.com", "x", longest):
+            cert["uriSAN"] = "spiffe://" + domain + "/maestro/" + identity
+            helm(values, defaults=True)
+        for domain in ("EXAMPLE.com", "-example.com", "example..com", "example.com.", "a" * 64 + ".com", longest + "a"):
+            cert["uriSAN"] = "spiffe://" + domain + "/maestro/" + identity
+            helm(values, defaults=True, error="trust domain")
+
+
+def test_issued_and_external_server_certificate_secrets():
+    values = certificate_values("server", "relay")
+    values["certificates"]["server"]["secretName"] = "issued-server"
+    for filenames in (("tls.crt", "tls.key"), ("server.pem", "server.key")):
+        for issued in (True, False):
+            values["certificates"]["server"]["enabled"] = issued
+            selected = "issued-server" if issued else "external-server"
+            values["tls"] = {
+                "serverSecretName": "ignored-server" if issued else selected,
+                "clientCASecretName": selected,
+                "certFile": filenames[0],
+                "keyFile": filenames[1],
+            }
+            docs = helm(values)
+            deployment = one(docs, "Deployment")
+            volumes = {v["name"]: v for v in deployment["spec"]["template"]["spec"]["volumes"]}
+            secret = volumes["relay-server-tls"]["secret"]
+            check.eq(secret["secretName"], selected)
+            if issued:
+                check.eq(one(docs, "Certificate")["spec"]["secretName"], selected)
+                check.eq(
+                    secret.get("items"),
+                    [dict(key=key, path=path) for key, path in zip(("tls.crt", "tls.key"), filenames)],
+                )
+                values["tls"]["serverSecretName"] = ""
+                helm(values)
+            else:
+                check.false("items" in secret)
+            check.eq(
+                volumes["relay-client-ca"]["secret"],
+                {"secretName": selected, "items": [{"key": "ca.crt", "path": "ca.crt"}]},
+            )
+            reloads = deployment["metadata"]["annotations"]["secret.reloader.stakater.com/reload"].split(",")
+            check.eq(reloads.count(selected), 1)
+            check.false("ignored-server" in reloads)
+            for flag, filename in zip(("cert", "key"), filenames):
+                check.true("--tls-" + flag + "-path=/var/run/secrets/relay-tls/" + filename in container(docs)["args"])
 
 
 def test_call_home_certificate_filenames():
@@ -348,7 +430,10 @@ def test_existing_secret_and_configmap_trust_modes():
 
 def test_optional_vault_resources():
     values = {
-        "nicoGRPC": {"vaultPKI": {"enabled": True, "vaultAuthMount": "jwt/cluster", "vaultNamespace": "example-vault"}},
+        "nicoGRPC": {
+            "rootCAConfigMap": {"name": "nico-server-ca"},
+            "vaultPKI": {"enabled": True, "vaultAuthMount": "jwt/cluster", "vaultNamespace": "example-vault"},
+        },
         "ssa": {
             "secretName": "rotating-ssa",
             "vaultStaticSecret": {"enabled": True, "name": "relay-ssa", "vaultAuthRef": "ssa-auth", "mount": "ssa"},
@@ -357,6 +442,10 @@ def test_optional_vault_resources():
     docs = helm(values)
     check.eq(one(docs, "VaultAuth")["spec"]["mount"], "jwt/cluster")
     check.eq(one(docs, "VaultAuth")["spec"]["namespace"], "example-vault")
+    check.true("--nico-grpc-root-ca-path=/var/run/secrets/nico-grpc-ca/ca.crt" in container(docs)["args"])
+    values["nicoGRPC"]["rootCAConfigMap"]["name"] = ""
+    helm(values, error="nicoGRPC.rootCAConfigMap.name is required when nicoGRPC.vaultPKI.enabled")
+    values["nicoGRPC"]["rootCAConfigMap"]["name"] = "nico-server-ca"
     values["nicoGRPC"]["vaultPKI"]["vaultNamespace"] = ""
     helm(values, error="nicoGRPC.vaultPKI.vaultNamespace is required")
     check.eq(one(docs, "VaultPKISecret")["spec"]["destination"]["name"], "nico-client-tls")

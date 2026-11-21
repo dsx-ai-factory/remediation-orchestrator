@@ -71,8 +71,8 @@ gateway:
 nicoRESTBaseURL: ""
 
 # The Agent relays gRPC to the fixed local NICo Forge service. The client
-# Secret contains the Agent-owned NICo identity. NICo's server CA may remain
-# in that Secret for compatibility or be supplied through the ConfigMap below.
+# Secret contains the Agent-owned NICo identity. An external Secret may also
+# contain NICo server trust; Vault PKI issuance requires the ConfigMap below.
 nicoGRPC:
   address: ""
   tlsServerName: ""
@@ -83,8 +83,8 @@ nicoGRPC:
   rootCAFile: ca.crt
   rootCAMountPath: /var/run/secrets/nico-grpc-ca
   rootCAConfigMap:
-    # When name is empty, rootCAFile is read from clientTLSSecretName.
-    # Set a name to keep server trust separate from client keys.
+    # Required when vaultPKI.enabled is true, containing NICo server trust in ca.crt.
+    # Otherwise an empty name reads rootCAFile from an external clientTLSSecretName.
     name: ""
     create: false
     caCertificate: ""
@@ -127,6 +127,7 @@ ssa:
 # cert-manager below. An external trusted client CA ConfigMap must contain clientCAFile;
 # a chart-created one stores ca.crt and maps it to that filename.
 tls:
+  # External server Secret. With server issuance enabled, certificates.server.secretName is used.
   serverSecretName: ""
   clientCASecretName: ""
   clientCASecretKey: ca.crt

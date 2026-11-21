@@ -1,7 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 {{- if .Values.enabled }}
-{{- $reloadSecrets := list (required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName) (required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName) .Values.tls.clientCASecretName (required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName) }}
+{{- $serverSecret := .Values.tls.serverSecretName }}
+{{- if .Values.certificates.server.enabled }}
+{{- $serverSecret = required "certificates.server.secretName is required when server certificate issuance is enabled" .Values.certificates.server.secretName }}
+{{- end }}
+{{- $reloadSecrets := list (required "tls.serverSecretName is required when the relay agent is enabled" $serverSecret) (required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName) .Values.tls.clientCASecretName (required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName) }}
 {{- $callHomeSecret := .Values.callHome.clientTLSSecretName }}
 {{- if .Values.certificates.callHome.agentClient.enabled }}
 {{- $callHomeSecret = .Values.certificates.callHome.agentClient.secretName }}
@@ -148,7 +152,14 @@ spec:
       volumes:
         - name: relay-server-tls
           secret:
-            secretName: {{ required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName | quote }}
+            secretName: {{ $serverSecret | quote }}
+            {{- if .Values.certificates.server.enabled }}
+            items:
+              - key: tls.crt
+                path: {{ .Values.tls.certFile | quote }}
+              - key: tls.key
+                path: {{ .Values.tls.keyFile | quote }}
+            {{- end }}
         - name: relay-client-ca
           {{- if .Values.tls.clientCASecretName }}
           secret:

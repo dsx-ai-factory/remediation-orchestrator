@@ -29,13 +29,16 @@ compatible substitute for the Agent image.
 
 The workload needs existing Secrets containing:
 
-- A server certificate/key in `tls.serverSecretName`, and trusted server-client
-  CA material in `tls.clientCAConfigMap.name` or `tls.clientCASecretName`.
+- A server certificate/key in `tls.serverSecretName`, unless server issuance is
+  enabled, and trusted client CA material in `tls.clientCAConfigMap.name` or
+  `tls.clientCASecretName`.
 - Local NICo OAuth credentials in `ssa.secretName`, with keys `client_id` and
   `client_secret` by default.
 - A NICo gRPC client certificate/key and server CA in
   `nicoGRPC.clientTLSSecretName`. To keep server trust separate from the client
-  key, set `nicoGRPC.rootCAConfigMap.name` instead.
+  key, set `nicoGRPC.rootCAConfigMap.name` instead. Vault PKI issuance requires
+  that ConfigMap with NICo server trust in `ca.crt`; the issued client Secret
+  does not supply server trust.
 
 Set `nicoRESTBaseURL`, `nicoGRPC.address`, `nicoGRPC.tlsServerName` and
 `ssa.tokenURL`. This render-only example uses placeholder endpoints and names of
@@ -114,6 +117,13 @@ client common name. No Vault endpoint, signing path or Vault namespace is select
 for you. Vault Secrets Operator issuance also requires
 `nicoGRPC.vaultPKI.vaultNamespace`.
 
+With `certificates.server.enabled`, the Certificate, server volume and reload
+annotation use `certificates.server.secretName`. The volume maps the issued
+`tls.crt` and `tls.key` to `tls.certFile` and `tls.keyFile`. External server Secrets
+keep their existing filenames. `tls.clientCASecretName` remains independently
+configurable and may reference the issued Secret when it contains the intended
+client CA.
+
 Approval policies select the release namespace and their specific Issuer. Empty
 `approvalPolicyName` values generate `<namespace>.<release>.<mode>-policy`, with
 modes `server`, `client`, `call-home-server` and `call-home-agent`. Each policy's
@@ -129,7 +139,10 @@ supply the external Secret through `callHome.clientTLSSecretName`. The chart pas
 Optional call-home certificates use these identity formats:
 `spiffe://<trust-domain>/maestro/agent/<tenant-UUID>/<site-ID>` and
 `spiffe://<trust-domain>/maestro/replica/<replica-id>`. It requires the matching
-server/client certificate mode and explicitly configured signing paths.
+server/client certificate mode and explicitly configured signing paths. Trust
+domains must be lowercase DNS names. Agent tenant UUIDs must be non-zero and use
+the 8-4-4-4-12 hex format. When both the call-home workload and Agent-client
+issuance are enabled, the URI's site segment must equal `callHome.siteID`.
 
 ## Packages and validation
 
