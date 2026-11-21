@@ -100,7 +100,7 @@ every terminal you use, before selecting the context. Check
 
 This module supplies no published NRO image. If a compatible image is already in a
 registry your cluster can reach, note its repository and tag or digest for step 4 and
-skip to [Dex sign-in](#dex-sign-in). A compatible image contains `/bin/maestro`, the UI
+skip to [Dex sign-in](#dex-sign-in). A compatible image contains `/bin/remediation-orchestrator`, the UI
 assets and a `/bin/database-ready` probe that accepts the `--timeout-seconds`,
 `--wait-seconds` and `--interval-seconds` flags bootstrap passes.
 

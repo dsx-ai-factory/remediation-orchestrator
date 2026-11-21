@@ -9,6 +9,12 @@ fileExistenceTests:
     shouldExist: true
     permissions: "-rwxr-xr-x"
   - name: "migration executable"
-    path: "/bin/maestro"
+    path: "/bin/remediation-orchestrator"
     shouldExist: true
     isExecutableBy: "other"
+  - name: "historical server executable is absent"
+    path: "/bin/maestro"
+    shouldExist: false
+
+metadataTest:
+  entrypoint: ["/bin/remediation-orchestrator"]

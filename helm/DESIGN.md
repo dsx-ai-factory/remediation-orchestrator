@@ -150,7 +150,7 @@ The bootstrap chart runs up to two ordinary Kubernetes Jobs, not Helm hooks:
 
 | Job | Waits with | Main work |
 | --- | --- | --- |
-| `<fullname>-migrate-<hash>` | `wait-postgres` init container: authenticated pgx `SELECT 1` through the NRO image | `/bin/maestro migrate` with the NRO image |
+| `<fullname>-migrate-<hash>` | `wait-postgres` init container: authenticated pgx `SELECT 1` through the NRO image | `/bin/remediation-orchestrator migrate` with the NRO image |
 | `<fullname>-temporal-<hash>` | none; the script retries every Temporal command | an inline POSIX `sh` script in the admin-tools image creates or verifies the namespace and five Keyword search attributes |
 
 The Helmfile sets the chart's fullname to the release name.

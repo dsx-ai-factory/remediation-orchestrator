@@ -65,7 +65,7 @@ def test_job_contract():
       .metadata.namespace == "test-ns" and (.metadata.name | length) <= 63)""",
     )
     pod = jobs_by_component["migrate"]["spec"]["template"]["spec"]
-    check.eq(pod["containers"][0]["command"], ["/bin/maestro"])
+    check.eq(pod["containers"][0]["command"], ["/bin/remediation-orchestrator"])
     check.eq(pod["containers"][0]["args"], ["migrate"])
     check.eq(
         pod["containers"][0]["env"][0]["valueFrom"]["secretKeyRef"],
@@ -190,7 +190,7 @@ def test_invalid_migration_volume_collisions():
         "/temporal-tls",
         "/temporal-tls/client",
         "/bin",
-        "/bin/maestro",
+        "/bin/remediation-orchestrator",
         "/bin/database-ready",
         "/bin/database-ready/child",
         "/database-tls/../bin/database-ready",

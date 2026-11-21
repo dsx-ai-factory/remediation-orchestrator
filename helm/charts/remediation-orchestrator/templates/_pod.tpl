@@ -48,7 +48,7 @@ spec:
     - name: remediation-orchestrator
       image: {{ include "remediation-orchestrator.image" .Values.image | quote }}
       imagePullPolicy: {{ .Values.image.pullPolicy }}
-      command: [/bin/maestro]
+      command: [/bin/remediation-orchestrator]
       ports:
         - name: http
           containerPort: 6787

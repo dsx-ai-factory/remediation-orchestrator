@@ -54,12 +54,13 @@ def test_workload_identity_and_stateful_replica_dns():
     s = ChartTest()
     s.render()
     s.jq_check(
-        '''
+        """
   [.[] | select(.kind == "Deployment" and .metadata.name == "custom-remediation-orchestrator")] as $main
   | [.[] | select(.kind == "StatefulSet" or (.kind == "Service" and .metadata.name == "custom-remediation-orchestrator-replicas"))] as $stateful
   | ($main | length) == 1 and ($stateful | length) == 0
     and $main[0].spec.selector.matchLabels == {"app.kubernetes.io/name": "remediation-orchestrator", "app.kubernetes.io/instance": "custom", "app.kubernetes.io/component": "remediation-orchestrator"}
-    and $main[0].spec.strategy.type == "Recreate"''',
+    and $main[0].spec.strategy.type == "Recreate"
+    and $main[0].spec.template.spec.containers[0].command == ["/bin/remediation-orchestrator"]""",
         "the native Deployment default and selector must remain unchanged",
     )
     selector = {"app.kubernetes.io/name": "remediation-orchestrator", "app.kubernetes.io/instance": "custom"}
@@ -106,6 +107,7 @@ def test_workload_identity_and_stateful_replica_dns():
     and $pod.metadata.labels["app.kubernetes.io/component"] == "remediation-orchestrator"
     and ($s.spec.ports | map({name, port, targetPort}) | sort_by(.name)) ==
       [{"name":"http","port":6787,"targetPort":"http"},{"name":"peer","port":9876,"targetPort":"peer"}]
+    and $pod.spec.containers[0].command == ["/bin/remediation-orchestrator"]
     and ($pod.spec.containers[0].ports | map(.name)) == ["http", "peer"]
     and ($pod.spec.containers[0].env | any(.name == "POD_NAME" and .valueFrom.fieldRef.fieldPath == "metadata.name"))
     and ($pod.spec.containers[0].env | any(.name == "MAESTRO_DB_CONNECTION_STRING" and .valueFrom.secretKeyRef.name == "remediation-orchestrator-database"))

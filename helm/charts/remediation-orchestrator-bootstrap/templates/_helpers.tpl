@@ -64,7 +64,7 @@
 {{- $mountPaths := dict -}}
 {{- range .Values.migrations.extraVolumeMounts -}}
 {{- $mount := clean .mountPath -}}
-{{- range $reserved := list "/tmp" "/temporal-tls" "/bin/maestro" "/bin/database-ready" -}}
+{{- range $reserved := list "/tmp" "/temporal-tls" "/bin/remediation-orchestrator" "/bin/database-ready" -}}
 {{- if or (eq $mount "/") (eq $mount $reserved) (hasPrefix (printf "%s/" $reserved) $mount) (hasPrefix (printf "%s/" $mount) $reserved) -}}
 {{- fail (printf "migrations.extraVolumeMounts mountPath %s overlaps chart path %s" $mount $reserved) -}}
 {{- end -}}

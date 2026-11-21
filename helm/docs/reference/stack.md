@@ -94,7 +94,7 @@ These terms appear throughout the deployment guides.
 | Term | Meaning |
 | --- | --- |
 | NRO | NVIDIA Remediation Orchestrator, the service this Helm module deploys. Its release and chart are named `remediation-orchestrator`; state selects its namespace and image. Supporting releases use the prefix `nro-`, except for the optional `cnpg` operator |
-| `maestro` | The NRO binary's historical name, kept at runtime: `/bin/maestro`, `MAESTRO_*` environment variables, the Docker image `maestro:latest` and the application's Bazel targets. The application's Bazel module is `nv_maestro`, so a dependent module writes `@nv_maestro//...` labels |
+| `maestro` | The historical name retained in `MAESTRO_*` environment variables, the Docker image `maestro:latest` and the application's Bazel targets. The server executable is `/bin/remediation-orchestrator`. The application's Bazel module is `nv_maestro`, so a dependent module writes `@nv_maestro//...` labels |
 | Tenant | A configuration and script scope inside one NRO installation; the `default` tenant receives the chart's `config.toml` |
 | `csp`, `datacenter` | Top-level `config.toml` keys: a cloud service provider hint and the datacenter name for the installation, reported in telemetry. The examples use placeholders such as `csp = "example-provider"` |
 | Namespace | Either a Kubernetes namespace or a Temporal namespace. The state key `namespace` sets the Kubernetes namespace that holds the releases; `temporal.namespace` sets the Temporal namespace that NRO's workflows run in. They need not match: `local` uses Kubernetes namespace `remediation-orchestrator` and Temporal namespace `default` |

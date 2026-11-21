@@ -95,12 +95,13 @@ class QuickstartTest(unittest.TestCase):
             "run",
             side_effect=[
                 "/tmp/bazel/execroot/_main",
-                "bazel-out/darwin_arm64-fastbuild/bin/cmd/maestro/maestro_/maestro",
+                "bazel-out/darwin_arm64-fastbuild/bin/cmd/maestro/maestro_/remediation-orchestrator",
             ],
         ):
             artifact = self.app.artifact("//cmd/maestro")
         self.assertEqual(
-            artifact, "/tmp/bazel/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/cmd/maestro/maestro_/maestro"
+            artifact,
+            "/tmp/bazel/execroot/_main/bazel-out/darwin_arm64-fastbuild/bin/cmd/maestro/maestro_/remediation-orchestrator",
         )
 
     def test_drain_completes_before_poller_is_submitted(self):

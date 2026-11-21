@@ -265,7 +265,7 @@ This also rejects a top-level temporal_ui_base_url in config.toml or config.extr
 {{- /* Teleport settings are chart-owned in every mode, including those that leave them unset. */ -}}
 {{- range list "MAESTRO_TELEPORT_ISSUER" "MAESTRO_TELEPORT_AUDIENCE" "MAESTRO_TELEPORT_JWKS_URL" }}{{ $_ := set $envOwners . "the chart" }}{{ end }}
 {{- $reservedNames := list "tmp" "config" "temporal-tls" }}
-{{- $reservedPaths := list "/tmp" "/etc/remediation-orchestrator" "/var/remediation-orchestrator/temporal-tls" "/bin/maestro" "/var/static" }}
+{{- $reservedPaths := list "/tmp" "/etc/remediation-orchestrator" "/var/remediation-orchestrator/temporal-tls" "/bin/remediation-orchestrator" "/var/static" }}
 {{- /* An extension also may not cover the service account token or the system trust store: either
 would let a contribution swap credentials or trusted CAs. Operators keep extraVolumeMounts there. */ -}}
 {{- $extensionReservedPaths := list "/var/run/secrets/kubernetes.io/serviceaccount" "/etc/ssl/certs" }}

@@ -842,13 +842,13 @@ func TestMaestroCommand(t *testing.T) {
 		{
 			name:              "unknown command",
 			args:              append(invalidStartupArgs(t), "migarte"),
-			wantErrMatch:      "unknown maestro command",
+			wantErrMatch:      "unknown remediation-orchestrator command",
 			wantErrNotMatches: []string{"failed to run migrations", "failed to create store"},
 		},
 		{
 			name:              "too many commands",
 			args:              append(invalidStartupArgs(t), "migrate", "extra"),
-			wantErrMatch:      "unknown maestro command",
+			wantErrMatch:      "unknown remediation-orchestrator command",
 			wantErrNotMatches: []string{"failed to run migrations", "failed to create store"},
 		},
 	}
@@ -945,7 +945,7 @@ func TestMaestroCommandMigrateAppliesMigrations(t *testing.T) {
 		"migrate",
 	)
 	if err != nil {
-		t.Fatalf("maestro migrate failed: %v", err)
+		t.Fatalf("remediation-orchestrator migrate failed: %v", err)
 	}
 
 	dbtest.AssertDBVersionMatchesFullyMigrated(t, pool)

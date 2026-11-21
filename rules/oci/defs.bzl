@@ -26,7 +26,8 @@ def go_image(
         repo_tags = None,
         push_to_registry = True,
         push_repository = None,
-        cgo = False):
+        cgo = False,
+        basename = None):
     """Packages a go_binary into an OCI image.
 
     This function compiles the provided Go source files into a binary and packages it into an OCI image.
@@ -45,6 +46,7 @@ def go_image(
         push_to_registry (bool, optional): Whether to add oci-push tag to push target. Defaults to True.
         push_repository (str, optional): The repository to push to under the registry. Defaults to the package path with "/" replaced by "_".
         cgo (bool, optional): Whether to enable CGO for cross-compilation. Defaults to False.
+        basename (str, optional): The executable basename. Defaults to name.
     """
 
     # Create a tarball containing the Go binary.
@@ -66,9 +68,9 @@ def go_image(
     tars = tars + [app_layer, data_layer]
 
     # Build the OCI image using the app layer and base image.
-    _image(name, tars, base_image, visibility, registry, tags, repo_tags, push_to_registry, push_repository, cgo = cgo)
+    _image(name, tars, base_image, visibility, registry, tags, repo_tags, push_to_registry, push_repository, cgo = cgo, basename = basename)
 
-def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags = [], repo_tags = None, push_to_registry = True, push_repository = None, cgo = False):
+def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags = [], repo_tags = None, push_to_registry = True, push_repository = None, cgo = False, basename = None):
     """Helper function to build, tag, and push the OCI image.
 
     This function constructs the OCI image with the specified base and application layers,
@@ -86,6 +88,7 @@ def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags
         push_to_registry (bool, optional): Whether to add oci-push tag to push target. Defaults to True.
         push_repository (str, optional): The repository to push to under the registry. Defaults to the package path with "/" replaced by "_".
         cgo (bool, optional): Whether to enable CGO for cross-compilation. Defaults to False.
+        basename (str, optional): The executable basename. Defaults to name.
     """
     _common_tags = ["manual", "no-remote-cache"] + tags
     image = "{}.image.pre_transitioned_image".format(name)
@@ -93,7 +96,7 @@ def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags
         name = image,
         base = base_image,
         tars = tars + [Label("//rules/oci:cacerts")],
-        entrypoint = ["/bin/{}".format(name)],
+        entrypoint = ["/bin/{}".format(basename or name)],
         tags = ["manual", "no-remote-cache"] + tags,
         visibility = visibility,
     )

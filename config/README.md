@@ -33,7 +33,7 @@ The NRO image includes `/bin/database-ready`, a standalone executable built from
 `cmd/database-ready` with the application’s pgx dependency.
 `database-ready --timeout-seconds 10` performs one authenticated
 PostgreSQL `SELECT 1` using the same pgx connection-string parser as
-`maestro migrate`. It reads the connection string only from
+`remediation-orchestrator migrate`. It reads the connection string only from
 `MAESTRO_DB_CONNECTION_STRING`, which must be nonempty, and exits with status 0
 on success or 1 on failure. It does not serve requests or apply migrations.
 
@@ -59,7 +59,7 @@ invokes this mode directly, without a shell.
 
 - `site-config` (env: `MAESTRO_SITE_CONFIG_FILE`)
   - Default: empty (no site mappings)
-  - Description: Path to a separate site-wide RBAC TOML file, loaded once at startup. Requires `MAESTRO_AUTHORIZATION_PROVIDER=rbac`; otherwise, the file is ignored. Site Admin groups are optional and do not control whether site mappings apply. Invalid or unreadable enabled files fail config finalization before database migrations, including for `maestro migrate`. Restart or redeploy to apply edits.
+  - Description: Path to a separate site-wide RBAC TOML file, loaded once at startup. Requires `MAESTRO_AUTHORIZATION_PROVIDER=rbac`; otherwise, the file is ignored. Site Admin groups are optional and do not control whether site mappings apply. Invalid or unreadable enabled files fail config finalization before database migrations, including for `remediation-orchestrator migrate`. Restart or redeploy to apply edits.
 
 - `temporal-uri` (env: `MAESTRO_TEMPORAL_URI`)
   - Default: "" (empty string for reasonable local dev defaults)
@@ -103,7 +103,7 @@ invokes this mode directly, without a shell.
 
 - `disable-startup-schema-migrations` (env: `MAESTRO_DISABLE_STARTUP_SCHEMA_MIGRATIONS`)
   - Default: false
-  - Description: Skip schema migrations during serving startup when schema execution is owned by a migration runner. The explicit `maestro migrate` command always runs migrations.
+  - Description: Skip schema migrations during serving startup when schema execution is owned by a migration runner. The explicit `remediation-orchestrator migrate` command always runs migrations.
 
 - `open-telemetry-metrics-destination` (env: `MAESTRO_OPEN_TELEMETRY_METRICS_DESTINATION`)
   - Default: `127.0.0.1:4318`
@@ -196,14 +196,14 @@ See [`sdk/auth/README.md`](../sdk/auth/README.md#oidc-authentication) for verifi
 
 ### Using Command-line Flags
 ```bash
-maestro --config=/path/to/config.toml --temporal-uri=temporal:7233
+remediation-orchestrator --config=/path/to/config.toml --temporal-uri=temporal:7233
 ```
 
 ### Using Environment Variables
 ```bash
 export MAESTRO_CONFIG_FILE=/path/to/config.toml
 export MAESTRO_TEMPORAL_URI=temporal:7233
-maestro
+remediation-orchestrator
 ```
 
 ### Temporal Cloud
@@ -211,7 +211,7 @@ maestro
 export MAESTRO_TEMPORAL_URI=<namespace>.<account>.tmprl.cloud:7233
 export MAESTRO_TEMPORAL_NAMESPACE=<namespace>.<account>
 export MAESTRO_TEMPORAL_API_KEY=<secret>
-maestro
+remediation-orchestrator
 ```
 
 When `MAESTRO_TEMPORAL_API_KEY` is present, Remediation Orchestrator infers Temporal Cloud mode for the client connection by enabling API key credentials and TLS.
@@ -225,7 +225,7 @@ export MAESTRO_TEMPORAL_TLS_CERT_FILE=/var/secrets/temporal/certs/tls.crt
 export MAESTRO_TEMPORAL_TLS_KEY_FILE=/var/secrets/temporal/certs/tls.key
 export MAESTRO_TEMPORAL_TLS_CA_FILE=/var/secrets/temporal/certs/ca.crt
 export MAESTRO_TEMPORAL_TLS_SERVER_NAME=temporal.example.com
-maestro
+remediation-orchestrator
 ```
 
 ### Local Development Setup

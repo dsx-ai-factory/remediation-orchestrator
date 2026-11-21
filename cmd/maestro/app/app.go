@@ -200,7 +200,7 @@ func buildTemporalConnectionOptions(cfg *config.Config) (client.Credentials, *tl
 	}
 }
 
-// Run runs the Maestro command line from os.Args and exits the process on failure.
+// Run runs the Remediation Orchestrator command line from os.Args and exits the process on failure.
 func Run() {
 	// When running via `bazel run`, default to dev mode if port isn't explicitly configured.
 	// BUILD_WORKSPACE_DIRECTORY is only set by Bazel during `bazel run`.
@@ -208,7 +208,7 @@ func Run() {
 		os.Setenv("MAESTRO_FRONTEND_DEV_SERVER_PORT", "5173")
 	}
 
-	rootFlags := flag.NewFlagSet("maestro", flag.ExitOnError)
+	rootFlags := flag.NewFlagSet("remediation-orchestrator", flag.ExitOnError)
 	maestroConfig := config.NewConfigFromFlagSet(rootFlags)
 	if err := runMaestroCommand(context.Background(), os.Args[1:], rootFlags, maestroConfig); err != nil {
 		os.Exit(1)
@@ -286,16 +286,16 @@ func runMaestroCommand(ctx context.Context, args []string, rootFlags *flag.FlagS
 	var logHandler *loglevels.Handler
 	cmd := &ffcli.Command{
 		FlagSet:    rootFlags,
-		Name:       "maestro",
-		ShortUsage: "maestro [migrate]",
+		Name:       "remediation-orchestrator",
+		ShortUsage: "remediation-orchestrator [migrate]",
 		Subcommands: []*ffcli.Command{
 			{
 				Name:       maestroMigrateCommand,
-				ShortUsage: "maestro migrate",
+				ShortUsage: "remediation-orchestrator migrate",
 				Exec: func(ctx context.Context, args []string) error {
 					if len(args) > 0 {
 						command := strings.Join(append([]string{maestroMigrateCommand}, args...), " ")
-						return fmt.Errorf("unknown maestro command %q; expected no command or %q", command, maestroMigrateCommand)
+						return fmt.Errorf("unknown remediation-orchestrator command %q; expected no command or %q", command, maestroMigrateCommand)
 					}
 					logger.Info("running schema migrations")
 					if err := schema.MigrateStrict(ctx, logger, maestroConfig.DBConnectionString); err != nil {
@@ -309,7 +309,7 @@ func runMaestroCommand(ctx context.Context, args []string, rootFlags *flag.FlagS
 		Exec: func(ctx context.Context, args []string) error {
 			if len(args) > 0 {
 				command := strings.Join(args, " ")
-				return fmt.Errorf("unknown maestro command %q; expected no command or %q", command, maestroMigrateCommand)
+				return fmt.Errorf("unknown remediation-orchestrator command %q; expected no command or %q", command, maestroMigrateCommand)
 			}
 			return realMain(ctx, logger, logHandler, maestroConfig)
 		},
@@ -320,19 +320,19 @@ func runMaestroCommand(ctx context.Context, args []string, rootFlags *flag.FlagS
 	logger, logHandler = newMaestroLogger(maestroConfig)
 
 	if parseErr != nil {
-		logger.Error("Encountered error while running Maestro", slog.Any("error", parseErr))
+		logger.Error("Encountered error while running Remediation Orchestrator", slog.Any("error", parseErr))
 		return parseErr
 	}
 	if configErr != nil {
-		logger.Error("Encountered error while running Maestro", slog.Any("error", configErr))
+		logger.Error("Encountered error while running Remediation Orchestrator", slog.Any("error", configErr))
 		return configErr
 	}
 	if err := setGoMemoryLimit(logger, maestroConfig); err != nil {
-		logger.Error("Encountered error while running Maestro", slog.Any("error", err))
+		logger.Error("Encountered error while running Remediation Orchestrator", slog.Any("error", err))
 		return err
 	}
 	if err := cmd.Run(ctx); err != nil {
-		logger.Error("Encountered error while running Maestro", slog.Any("error", err))
+		logger.Error("Encountered error while running Remediation Orchestrator", slog.Any("error", err))
 		return err
 	}
 	return nil

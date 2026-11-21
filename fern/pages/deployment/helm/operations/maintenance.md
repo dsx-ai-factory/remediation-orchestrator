@@ -182,7 +182,7 @@ migrations in between.
 
 Do not roll back by setting the older image in state and running `sync`. The image is
 part of the migration Job's name hash, so the change reruns the Job with the older binary.
-If the newer release added migrations, `maestro migrate` then fails because the database
+If the newer release added migrations, `remediation-orchestrator migrate` then fails because the database
 is ahead of the binary's migrations, with
 `current version N is outside the valid versions of 0 to M`. Bootstrap fails, and
 Helmfile does not upgrade NRO.
@@ -199,7 +199,12 @@ helm -n "$nro_namespace" rollback remediation-orchestrator "${revision:?Set revi
 
 Do not run `sync` until your state names an image at least as new as the database
 schema. To return to the older schema, restore the database backup taken before the
-upgrade ([Restore a database](#restore-a-database)), then sync the older image.
+upgrade ([Restore a database](#restore-a-database)). Before running `sync`, restore
+both the application and bootstrap chart versions compatible with the older image,
+and set that image in state. Images built before the server executable rename
+contain `/bin/maestro`; the current charts require `/bin/remediation-orchestrator`
+and cannot run those images. Sync only after the matching charts and image are
+in place.
 
 ## Rerun the bootstrap Jobs
 

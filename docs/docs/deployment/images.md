@@ -32,8 +32,8 @@ You need:
 - **A running Docker daemon** to load the image locally.
 - **Push access to a registry** to publish the image.
 
-`maestro` is NRO's historical runtime name. It remains in the application binary, Bazel
-target names, and the locally loaded image tag. All of these refer to NRO.
+The application's Bazel target names and locally loaded image tag use `maestro`.
+The server executable is named `remediation-orchestrator`.
 
 ## Build the NRO image
 
@@ -43,7 +43,10 @@ cluster, put its repository and tag or digest in your state file
 For the local Helm quick start, make it available in Docker as `maestro:latest`, for
 example with `docker pull` and `docker tag`.
 
-A compatible image contains `/bin/maestro` and the UI assets. For Helm deployments, it
+Environment variables retain their `MAESTRO_*` names. The application and bootstrap
+charts require `/bin/remediation-orchestrator`; the image provides no `/bin/maestro` alias.
+
+A compatible image contains `/bin/remediation-orchestrator` and the UI assets. For Helm deployments, it
 must also contain a `/bin/database-ready` probe that accepts the retry flags the
 bootstrap chart passes. Without that probe, the bootstrap `wait-postgres` init container
 fails. This includes a bare NRO binary and an image built before those flags existed.
@@ -77,7 +80,7 @@ docker image inspect --format '{{.Id}}' maestro:latest
 ```
 
 Bazel builds the backend and frontend, assembles the image, and loads it into Docker as
-`maestro:latest`. The image includes `/bin/maestro` and the standalone
+`maestro:latest`. The image includes `/bin/remediation-orchestrator` and the standalone
 `/bin/database-ready` probe that bootstrap uses. Both binaries use the application's
 pinned pgx dependency. Rebuild this image when you change the probe. PostgreSQL
 readiness needs no separate image.

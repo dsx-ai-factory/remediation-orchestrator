@@ -38,7 +38,7 @@ database:
   existingSecret: ""
   connectionStringKey: uri
 
-# The schema migration Job (/bin/maestro migrate, run with the NVIDIA Remediation Orchestrator image).
+# The schema migration Job (/bin/remediation-orchestrator migrate, run with the NVIDIA Remediation Orchestrator image).
 migrations:
   # Set to false to skip the migrate Job entirely.
   enabled: true
@@ -50,7 +50,7 @@ migrations:
   # Volumes and mounts for database TLS trust roots or client certificates that
   # the connection string refers to by path. They apply only to the migrate Job
   # and to its wait-postgres init container. The names "tmp" and "temporal-tls"
-  # are reserved. Mounts cannot overlap /tmp, /temporal-tls, /bin/maestro or
+  # are reserved. Mounts cannot overlap /tmp, /temporal-tls, /bin/remediation-orchestrator or
   # /bin/database-ready, including parent paths such as /bin.
   extraVolumes: []
   extraVolumeMounts: []

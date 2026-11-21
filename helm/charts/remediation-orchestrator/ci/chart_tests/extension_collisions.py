@@ -132,6 +132,7 @@ def test_extension_contribution_collisions():
         "/etc/remediation-orchestrator/extra",
         "/tmp",
         "/var/static",
+        "/bin/remediation-orchestrator",
         "/bin",
         "/var/remediation-orchestrator/temporal-tls",
         "//tmp",

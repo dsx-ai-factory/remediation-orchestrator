@@ -84,7 +84,7 @@ func CheckVersion(ctx context.Context, connString string) (err error) {
 	}
 	// Allow newer schemas for rollbacks, just as startup migrations do.
 	if version < required {
-		return fmt.Errorf("database schema version %d is behind required version %d; run maestro migrate before starting Maestro", version, required)
+		return fmt.Errorf("database schema version %d is behind required version %d; run remediation-orchestrator migrate before starting Remediation Orchestrator", version, required)
 	}
 	return nil
 }

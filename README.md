@@ -27,8 +27,8 @@ either return the node to service or hand it off through a ticket.
 NRO is intended for platform engineers, infrastructure operators, and cluster
 administrators who automate GPU node diagnostics, repairs, and maintenance.
 
-Commands and configuration retain the historical `maestro` name, including
-`//cmd/maestro` and `MAESTRO_*` environment variables.
+The server executable is `remediation-orchestrator`. The `//cmd/maestro` Bazel
+target, `maestroctl` and `MAESTRO_*` environment variables keep their historical names.
 
 ## Table of contents
 

@@ -46,6 +46,7 @@ go_library(
 go_binary(
     name = "maestro",
     base_image = "//validation/images/debian_curl:noble",
+    basename = "remediation-orchestrator",
     # lakehouse pulls the Zerobus SDK (cgo); the image must be built on the cgo
     # platform or the SDK's wrapper symbols are dropped at compile time.
     cgo = True,  # keep
@@ -62,6 +63,7 @@ go_binary(
 
 go_binary(
     name = "maestro_race",
+    basename = "remediation-orchestrator-race",
     embed = [":maestro_lib"],
     race = "on",
     visibility = ["//visibility:public"],

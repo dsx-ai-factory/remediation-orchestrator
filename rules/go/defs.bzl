@@ -55,6 +55,7 @@ def go_binary(
         go_image(
             name = name,
             srcs = name,
+            basename = kwargs.get("basename"),
             registry = registry,
             base_image = base_image,
             tars = tars,

@@ -60,7 +60,7 @@ nodes and never pulls it. The commands below start from an image in Docker named
 If you already have a compatible image, skip the build and tag it as `maestro:latest`,
 for example with `docker pull` and `docker tag <your image> maestro:latest`.
 
-A compatible image contains `/bin/maestro`, the UI assets and a `/bin/database-ready`
+A compatible image contains `/bin/remediation-orchestrator`, the UI assets and a `/bin/database-ready`
 probe that accepts the `--timeout-seconds`, `--wait-seconds` and `--interval-seconds`
 flags bootstrap passes. An image built before those flags existed fails at the bootstrap
 `wait-postgres` init container.

@@ -76,7 +76,7 @@ differences.
 NRO publishes no image. Build one in an application source checkout
 ([Build the NRO image](../../images.md#build-the-nro-image)) or use a compatible
 image you already have. Load or push the image, and use the same image for
-`remediation-orchestrator-bootstrap`. The image must contain `/bin/maestro`,
+`remediation-orchestrator-bootstrap`. The image must contain `/bin/remediation-orchestrator`,
 `/var/static/dist`, runtime libraries and the `/bin/database-ready` probe that bootstrap
 runs with its retry flags. It must also run as UID 10001. To install the whole stack,
 with the databases, Temporal, collector, bootstrap and this chart, use the Helmfile

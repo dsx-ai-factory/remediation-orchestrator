@@ -2,7 +2,7 @@
 
 Bootstrap means preparing dependencies before you install or upgrade the NVIDIA
 Remediation Orchestrator (NRO) server. By default, this chart creates two finite,
-ordinary Kubernetes Jobs. One runs `/bin/maestro migrate` using your NRO image to apply
+ordinary Kubernetes Jobs. One runs `/bin/remediation-orchestrator migrate` using your NRO image to apply
 changes to NRO's database schema. The other creates or verifies the Temporal namespace
 and search attributes that NRO uses to organize and find workflow executions.
 
@@ -183,7 +183,7 @@ init container, which receives the same mounts. Kubernetes volume and mount fiel
 pass through as supplied.
 
 Volume names `tmp` and `temporal-tls` are reserved. Mounts cannot overlap `/tmp`,
-`/temporal-tls`, `/bin/maestro`, or `/bin/database-ready`, including parent paths
+`/temporal-tls`, `/bin/remediation-orchestrator`, or `/bin/database-ready`, including parent paths
 such as `/bin`. Duplicate volume names, duplicate normalized mount paths, and
 mounts referring to unknown volume names fail rendering.
 Changes to volumes, mounts, or their Secret references change the migration Job
@@ -224,7 +224,7 @@ binary rejects the new flags. In either case, rebuild the NRO image. The binary 
 
 The init container runs `/bin/database-ready --wait-seconds N --interval-seconds N
 --timeout-seconds N` directly. The command owns the bounded retry loop and uses
-`pgx.ParseConfig`, matching `maestro migrate`. Each attempt opens
+`pgx.ParseConfig`, matching `remediation-orchestrator migrate`. Each attempt opens
 an authenticated connection and requires `SELECT 1` to return `1`. URI and
 keyword connection strings reach pgx unchanged, including runtime parameters
 such as `statement_timeout` and pgx client settings. An empty or unparsable
@@ -243,7 +243,7 @@ arguments. The probe never prints the connection string or database driver error
 suppresses individual probe errors and, on deadline expiry, reports only readiness status
 and the Secret identity.
 
-The migration Job is different, because `maestro migrate` logs database driver errors. A
+The migration Job is different, because `remediation-orchestrator migrate` logs database driver errors. A
 URI-form connection string that carries the password as a `?password=` query parameter
 appears in clear text in a parse error. Put the password in the userinfo part of the URI
 instead.

@@ -133,7 +133,7 @@ template:
         env:
           {{- include "remediation-orchestrator-bootstrap.temporalJobEnv" $root | nindent 10 }}
         {{- else }}
-        command: [/bin/maestro]
+        command: [/bin/remediation-orchestrator]
         args: [migrate]
         env:
           {{- include "remediation-orchestrator-bootstrap.dbEnv" $root | nindent 10 }}
