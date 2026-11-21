@@ -313,9 +313,12 @@ def test_call_home_trust_domain_validation():
     ):
         values = call_home_certificate_values(mode)
         cert = values["certificates"]["callHome"][peer]
+        cert["secretName"] = "call-home-identity"
         for domain in ("example.com", "x", longest):
             cert["uriSAN"] = "spiffe://" + domain + "/maestro/" + identity
-            helm(values, defaults=True)
+            docs = helm(values, defaults=True)
+            call_home = one([doc for doc in docs if doc["metadata"]["name"] == cert["secretName"]], "Certificate")
+            check.eq(call_home["spec"]["uris"], [cert["uriSAN"]])
         for domain in ("EXAMPLE.com", "-example.com", "example..com", "example.com.", "a" * 64 + ".com", longest + "a"):
             cert["uriSAN"] = "spiffe://" + domain + "/maestro/" + identity
             helm(values, defaults=True, error="trust domain")
@@ -330,7 +333,7 @@ def test_issued_and_external_server_certificate_secrets():
             selected = "issued-server" if issued else "external-server"
             values["tls"] = {
                 "serverSecretName": "ignored-server" if issued else selected,
-                "clientCASecretName": selected,
+                "clientCASecretName": "client-ca",
                 "certFile": filenames[0],
                 "keyFile": filenames[1],
             }
@@ -351,13 +354,23 @@ def test_issued_and_external_server_certificate_secrets():
                 check.false("items" in secret)
             check.eq(
                 volumes["relay-client-ca"]["secret"],
-                {"secretName": selected, "items": [{"key": "ca.crt", "path": "ca.crt"}]},
+                {"secretName": "client-ca", "items": [{"key": "ca.crt", "path": "ca.crt"}]},
             )
             reloads = deployment["metadata"]["annotations"]["secret.reloader.stakater.com/reload"].split(",")
             check.eq(reloads.count(selected), 1)
+            check.eq(reloads.count("client-ca"), 1)
             check.false("ignored-server" in reloads)
             for flag, filename in zip(("cert", "key"), filenames):
                 check.true("--tls-" + flag + "-path=/var/run/secrets/relay-tls/" + filename in container(docs)["args"])
+            values["tls"]["clientCASecretName"] = selected
+            shared = one(helm(values), "Deployment")
+            shared_volumes = shared["spec"]["template"]["spec"]["volumes"]
+            check.eq(
+                next(v for v in shared_volumes if v["name"] == "relay-client-ca")["secret"]["secretName"], selected
+            )
+            shared_reloads = shared["metadata"]["annotations"]["secret.reloader.stakater.com/reload"].split(",")
+            check.eq(shared_reloads.count(selected), 1)
+            check.false("client-ca" in shared_reloads)
 
 
 def test_call_home_certificate_filenames():
