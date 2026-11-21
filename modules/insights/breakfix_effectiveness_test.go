@@ -469,6 +469,31 @@ func TestAnalysis_CalculateBreakFixEffectiveness_TimeAccounting(t *testing.T) {
 	}
 }
 
+// A cycle that exits twice must not be counted again in the window of its second exit.
+func TestAnalysis_CalculateBreakFixEffectiveness_RepeatedExit(t *testing.T) {
+	ctx := t.Context()
+	logger := slogt.New(t)
+	historyModule := createTestModule(t, logger)
+
+	baseTime := time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC)
+	var events []*history.NodeHistory
+	for i, eventType := range []string{history.ENTERED_BREAKFIX, history.EXITED_BREAKFIX, history.EXITED_BREAKFIX} {
+		at := baseTime.Add(time.Duration(i) * time.Hour)
+		events = append(events, &history.NodeHistory{CreatedAt: at, OccurredAt: at, Hostname: "node-001", WorkflowID: "workflow-001", BreakfixID: 1, EventType: eventType})
+	}
+	if err := historyModule.BatchInsert(ctx, events); err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	_, records, err := calculateBreakFixEffectiveness(ctx, baseTime.Add(2*time.Hour), time.Now(), historyModule, logger)
+	if err != nil {
+		t.Fatalf("failed to calculate breakfix effectiveness: %v", err)
+	}
+	if len(records) != 0 {
+		t.Errorf("expected no record in the window of the second exit, got %d", len(records))
+	}
+}
+
 func Test_convertFailureMessageToCategory(t *testing.T) {
 	tests := []struct {
 		name     string

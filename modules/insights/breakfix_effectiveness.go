@@ -96,9 +96,11 @@ func calculateBreakFixEffectiveness(ctx context.Context, from time.Time, to time
 		operatorTickets := map[string]bool{}
 		engineerTickets := map[string]bool{}
 		providerTickets := map[string]bool{}
+		exitedBeforeWindow := false
 		for _, event := range events {
 			switch event.EventType {
 			case history.EXITED_BREAKFIX:
+				exitedBeforeWindow = exitedBeforeWindow || event.OccurredAt.Before(from)
 				effectiveness.ExitTime = event.OccurredAt
 			case history.ENTERED_BREAKFIX:
 				effectiveness.EnterTime = event.OccurredAt
@@ -110,6 +112,13 @@ func calculateBreakFixEffectiveness(ctx context.Context, from time.Time, to time
 			case history.ASSIGNED_TO_PROVIDER:
 				trackAssignment(effectiveness, event, providerTickets)
 			}
+		}
+
+		// A cycle can record more than one exit, such as when a maintenance workflow takes over a node
+		// and both it and the cancelled breakfix workflow record an exit. Count the cycle only in the
+		// window of its first exit.
+		if exitedBeforeWindow {
+			continue
 		}
 
 		// check if we have the complete data set to compute
