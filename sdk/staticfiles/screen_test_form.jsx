@@ -3000,6 +3000,15 @@ function ScreenTestFormApp() {
 
             if (response.ok) {
                 const data = await response.json()
+                if (response.status === 202) {
+                    window.maestro.displayNotification({
+                        title: 'Screen test request queued',
+                        description: `Request ID ${data.request_id}`,
+                        type: 'success',
+                    })
+                    setIsSubmitting(false)
+                    return
+                }
                 const workflowId = data.workflow_id
                 const workflowStatusUrl = withTenant(
                     `/screen-test/status/${workflowId}`

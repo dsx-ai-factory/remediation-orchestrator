@@ -1003,7 +1003,7 @@ func (m *Module) handleCloneScreenTest(w http.ResponseWriter, r *http.Request) {
 	m.renderFormTemplate(ctx, w, data)
 }
 
-// handleScreenTestStart processes the form submission to start a new ScreenTest workflow
+// handleScreenTestStart processes the screen test form submission.
 func (m *Module) handleScreenTestStart(w http.ResponseWriter, r *http.Request) {
 	// Expect JSON body instead of form data
 	var requestData struct {
@@ -1077,7 +1077,7 @@ func (m *Module) handleScreenTestStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if temporalutil.ClientFromContext(r.Context()) == nil {
+	if !m.config.FactDrivenEnabled && temporalutil.ClientFromContext(r.Context()) == nil {
 		http.Error(w, "Temporal client not configured", http.StatusInternalServerError)
 		return
 	}
@@ -1119,12 +1119,17 @@ func (m *Module) handleScreenTestStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Record the validated request before attempting to start the workflow.
 	if m.config.FactDrivenEnabled {
 		requestID := uuid.New()
 		if err := m.recordScreenTestRequest(ctx, requestID, options, requestData.CustomWorkflowIDPrefix); err != nil {
 			m.logger.WarnContext(ctx, "Failed to record screen test request", "request_id", requestID, "error", err)
+			http.Error(w, "Failed to queue screen test request", http.StatusInternalServerError)
+			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]string{"request_id": requestID.String()})
+		return
 	}
 
 	listPhaseNames := func(phaseConfigs []FixedPhaseConfig) []string {

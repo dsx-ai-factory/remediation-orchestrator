@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"go.temporal.io/sdk/client"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
@@ -20,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -272,8 +275,20 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	if err != nil {
 		return nil, err
 	}
+	var controllerConfig orchestration.ControllerConfig
+	if cfg.FactDrivenEnabled && infra.Pool != nil {
+		controllerConfig.Runtime = &orchestration.ControllerRuntime{
+			Graph:            mod.kg,
+			Store:            infra.Store,
+			Runs:             orchestration.NewRunStore(infra.Pool),
+			WorkflowExecutor: infra.TenantWorkflowExecutor,
+			ExecuteWorkflow: func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+				return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
+			},
+		}
+	}
 	// Set up the embedded orchestration controller so scripts can register screentest.on_fact callbacks.
-	mod.Controller, err = orchestration.NewController(ModuleName, mod, w, orchestration.ControllerConfig{})
+	mod.Controller, err = orchestration.NewController(ModuleName, mod, w, controllerConfig)
 	if err != nil {
 		return nil, err
 	}

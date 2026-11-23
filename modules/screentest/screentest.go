@@ -871,6 +871,7 @@ type Module struct {
 	publishDispatchFn                 temporalutil.ExecuteActivityFunc[publishDispatchArgs, struct{}]
 	prepareDispatchRecordFn           temporalutil.ExecuteActivityFunc[prepareDispatchRecordArgs, preparedDispatchRecord]
 	executeScreenTestWorkflowFn       temporalutil.ExecuteActivityFunc[executeScreenTestWorkflowArgs, executeScreenTestWorkflowResult]
+	startScreenTestRequestFn          temporalutil.ExecuteActivityFunc[startScreenTestRequestArgs, executeScreenTestWorkflowResult]
 	executeScreenTestCanLaunchFn      temporalutil.ExecuteActivityFunc[executeScreenTestCanLaunchFnArgs, executeScreenTestCanLaunchFnResult]
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
 	fetchCandidateNodesFn             temporalutil.ExecuteActivityFunc[fetchCandidateNodesArgs, fetchCandidateNodesResult]
@@ -1483,6 +1484,8 @@ func NewModule(
 			StartToClose:    30 * 24 * time.Hour,
 			ScheduleToClose: 30 * 24 * time.Hour,
 		})
+	hm.startScreenTestRequestFn = temporalutil.RegisterActivity(w, ModuleName, "start_screen_test_request",
+		ha.startScreenTestRequest, temporalutil.DefaultFastTimeout)
 	hm.createRunRecordFn = temporalutil.RegisterActivity(w, "screentest", "insert_run_in_db",
 		ha.createRunRecord, temporalutil.DefaultFastTimeout)
 	hm.checkpointScreentestRunFn = temporalutil.RegisterActivity(w, "screentest", "checkpoint_screentest_run",
@@ -1706,11 +1709,6 @@ func NewModule(
 	// See remediation-orchestrator/moduleloader/module_schedule_sync.go.
 
 	return hm, nil
-}
-
-// PrepareFactLaunch will build workflow inputs from a matching fact when we add fact-triggered launches.
-func (m *Module) PrepareFactLaunch(context.Context, *scriptrt.Entrypoint, orchestration.Trigger, *knowledge.Fact, string) (*orchestration.PreparedLaunch, error) {
-	return nil, fmt.Errorf("screentest fact-triggered launches are not enabled")
 }
 
 // FactLaunchSucceeded is called when the controller confirms a workflow started.
@@ -2147,7 +2145,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"start_screen_test": scriptrt.MakeStarFn(
-			"Start a screen test workflow with the given options",
+			"Start a screen test workflow with the given options. The workflow ID includes the current time.",
 			[]scriptrt.Param{
 				{Name: "script_name", Doc: "Name of the script containing the workflows"},
 				{Name: "workflow_name", Doc: "Name of the validation workflow"},
@@ -2216,6 +2214,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 
 				return m.startScreenTest(t, scriptName, workflowName, nodeSelection, maxParallelTests, typedPhaseConfigs, sieveConfig, launchArgs, tags, customWorkflowIDPrefix, nodeLockMode, runAsync)
 			},
+		),
+		"start_requested_screen_test": scriptrt.MakeStarFn(
+			"Load the saved screen test settings by request ID and start the test from its on_fact callback. "+
+				"The workflow ID comes from the request ID, so repeated launch attempts for the same request use the same workflow ID.",
+			[]scriptrt.Param{
+				{Name: "request_id", Doc: "Request UUID from the matched fact's system_key"},
+			},
+			[]scriptrt.Return{{Name: "workflow_id", Doc: "Workflow ID of the screen test"}},
+			m.startRequestedScreenTest,
 		),
 		"get_status_by_run_id": scriptrt.MakeStarFn(
 			"Get the screen test status for each node in a specific screen test orchestration run",
@@ -4773,6 +4780,18 @@ func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 				Workflow:  RegenerateThresholdsWorkflowName,
 				TaskQueue: taskQueue,
 			},
+		})
+	}
+	if m.config.FactDrivenEnabled && m.Controller != nil {
+		// The loader also asks for schedules when it loads tenant metadata without a runtime.
+		const pollWorkflow = ModuleName + "/poll_fact_triggers"
+		specs = append(specs, client.ScheduleOptions{
+			ID:   pollWorkflow,
+			Spec: client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
+			Action: &client.ScheduleWorkflowAction{
+				ID: pollWorkflow, Workflow: pollWorkflow, TaskQueue: taskQueue,
+			},
+			Overlap: temporal_enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		})
 	}
 	return specs

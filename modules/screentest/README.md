@@ -317,7 +317,28 @@ Confirm that staged configuration and provider identity remain compatible with t
 
 ## Fact-driven launch
 
-`fact_driven_enabled` in `[modules.screentest]` defaults to `false`. When enabled, Screentest saves validated UI requests in PostgreSQL and publishes a `screentest.facts.requested` fact for each saved request. The UI continues to start the workflow directly. Scripts can register `screentest.on_fact` with either setting.
+`fact_driven_enabled` in `[modules.screentest]` defaults to `false` and the UI starts tests directly. For the pilot, register one callback in the test tenant before enabling the setting.
+
+```python
+def launch_requested_test(fact):
+    """Start a queued screen test.
+
+    Args:
+      fact: dict[string:any], Matched fact and its properties.
+    """
+    screentest.start_requested_screen_test(fact["system_key"])
+
+launch = register_workflow(launch_requested_test)
+screentest.on_fact(
+    "launch_requested_test", launch, "screentest", screentest.facts.requested,
+)
+```
+
+An `on_fact` callback receives the matching provider fact as a dictionary with `source`, `name`, `system_key`, `observed_at`, and `properties`. Each property maps to a list of values.
+
+With the setting on, the UI shows the request ID after Screentest saves the request and publishes its fact. A publication error appears in the form and leaves the request saved. For a Screentest request, `system_key` is the request ID. `start_requested_screen_test` loads the saved options by tenant and request ID. The test workflow ID is derived from the request ID.
+
+The saved-request helper records acceptance. Other callback types need their own admission handling; callbacks that finish without an admission decision are recorded as `INGESTION_FAILED`.
 
 ## Database Schema
 
