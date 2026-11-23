@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/domainnotes"
@@ -33,114 +32,51 @@ type domainSummaryPhaseColumn struct {
 	HiddenByDefault bool
 }
 
-// domainSummaryPhaseColumns returns the ordered phase columns the domain
-// summary and domain detail pages render, memoized: the underlying registry
-// (pipeline.RegisteredPipelines() and each scope's registered phases) is a
-// fixed catalog with no runtime inputs, so a lookup failure is a
-// program-construction bug -- catalog.go and phases.go disagree -- not a
-// condition that can change between calls or resolve itself. Computing it
-// once and caching the result (error included) avoids repeating this on
-// every request, including the hot table-refresh paths that recompute it on
-// every sort/filter/paginate.
-var domainSummaryPhaseColumns = sync.OnceValues(computeDomainSummaryPhaseColumns)
-
-func domainSummaryPhaseColumnsForView(view screenTestResultsView) ([]domainSummaryPhaseColumn, error) {
-	spec := view.spec()
-	if !spec.IncludesPipelineState {
-		return domainSummaryPhaseColumns()
-	}
-	phases, err := registeredPhaseTypes(spec.Scope)
-	if err != nil {
-		return nil, err
-	}
-	columns := make([]domainSummaryPhaseColumn, len(phases))
-	for i, phase := range phases {
-		columns[i] = domainSummaryPhaseColumn{Phase: phase}
-	}
-	return columns, nil
-}
-
-// computeDomainSummaryPhaseColumns builds the ordered phase columns: the
-// touchless-live scope's phases first, in their own registered order, never
-// hidden by default. Phases from any other registered pipeline are merged
-// in -- each one is inserted immediately after the nearest phase from its own
-// scope's list that has already been placed, so a scope's internal
-// sequencing (e.g. the spec pipeline's FAST_IN_DOMAIN/FAST_CROSS_DOMAIN running
-// before WLST) survives the merge instead of collapsing to "append at the
-// end". A phase with no placed predecessor yet in its own scope's walk is
-// appended -- best effort, since nothing anchors its position. Deriving the
-// scope list from pipeline.RegisteredPipelines(), rather than naming each
-// scope here, means a future registered pipeline is picked up automatically;
-// if two non-touchless scopes disagree about where a shared new phase
-// belongs, whichever scope is processed first (catalog order) wins the
-// placement. A phase is hidden by default when its pipeline isn't the
-// touchless-live one, since that scope is what these pages primarily report
-// on -- unless the touchless pipeline isn't in the catalog at all, in which
-// case nothing is hidden by default rather than guessing at a partition.
-func computeDomainSummaryPhaseColumns() ([]domainSummaryPhaseColumn, error) {
-	registeredPipelines := pipeline.RegisteredPipelines()
-	touchlessIdx := slices.IndexFunc(registeredPipelines, func(p pipeline.RegisteredPipeline) bool {
-		return p.ID == pipeline.PipelineTouchless
-	})
-	foundTouchless := touchlessIdx >= 0
-
-	var columns []domainSummaryPhaseColumn
-	seenAt := make(map[pipeline.PhaseType]int) // phase -> index in columns
-
-	merge := func(scope pipeline.PipelineScope, hidden bool) error {
-		phases, err := registeredPhaseTypes(scope)
-		if err != nil {
-			return err
+func (v screenTestResultsSelection) phaseColumns() []domainSummaryPhaseColumn {
+	if v.IncludesPipelineState {
+		columns := make([]domainSummaryPhaseColumn, 0, len(v.Phases))
+		for _, phase := range v.Phases {
+			columns = append(columns, domainSummaryPhaseColumn{Phase: phase})
 		}
-		lastIdx := -1 // nearest already-placed phase from this scope's own list, walking forward
-		for _, p := range phases {
-			if idx, ok := seenAt[p]; ok {
-				lastIdx = idx
+		return columns
+	}
+
+	// Manual history spans phase names from every pipeline. Keep the default
+	// pipeline's order and insert other phases beside their preceding phase.
+	var columns []domainSummaryPhaseColumn
+	for _, choice := range v.choices {
+		lastIndex := -1
+		for _, phase := range choice.Phases {
+			if index := slices.IndexFunc(columns, func(c domainSummaryPhaseColumn) bool { return c.Phase == phase }); index >= 0 {
+				lastIndex = index
 				continue
 			}
-			insertAt := len(columns) // no anchor yet -- best effort, append
-			if lastIdx >= 0 {
-				insertAt = lastIdx + 1
+			index := len(columns)
+			if lastIndex >= 0 {
+				index = lastIndex + 1
 			}
-			columns = slices.Insert(columns, insertAt, domainSummaryPhaseColumn{Phase: p, HiddenByDefault: hidden})
-			for ph, idx := range seenAt {
-				if idx >= insertAt {
-					seenAt[ph] = idx + 1
-				}
-			}
-			seenAt[p] = insertAt
-			lastIdx = insertAt
-		}
-		return nil
-	}
-
-	if foundTouchless {
-		if err := merge(registeredPipelines[touchlessIdx].Scope, false); err != nil {
-			return nil, err
+			columns = slices.Insert(columns, index, domainSummaryPhaseColumn{
+				Phase: phase, HiddenByDefault: choice.ID != pipeline.PipelineTouchless,
+			})
+			lastIndex = index
 		}
 	}
-	for i, registeredPipeline := range registeredPipelines {
-		if i == touchlessIdx {
-			continue
-		}
-		if err := merge(registeredPipeline.Scope, foundTouchless); err != nil {
-			return nil, err
-		}
-	}
-	return columns, nil
+	return columns
 }
 
-// registeredPhaseTypes returns scope's registered phase names, in order.
-func registeredPhaseTypes(scope pipeline.PipelineScope) ([]pipeline.PhaseType, error) {
-	registered, err := pipeline.RegisteredPhases(scope)
-	if err != nil {
-		return nil, fmt.Errorf("domain summary: pipeline scope %s/%s is not registered: %w", scope.ScriptName, scope.EntrypointName, err)
+// Spec phase names can coincide with fixed topology fields. Keep field names
+// disjoint without changing the existing column IDs of standard phases.
+func phaseColumnID(phase pipeline.PhaseType) string {
+	id := strings.ToLower(string(phase))
+	if strings.HasPrefix(id, "phase_") {
+		return "phase_" + id
 	}
-	phases := make([]pipeline.PhaseType, len(registered))
-	for i, p := range registered {
-		phases[i] = p.Name
+	switch id {
+	case "domain", "in_cluster", "prod_ready", "healthy", "last_activity", "notifications", "notes",
+		"pipeline", "show_pre_reset_runs", "rack", "nodes", "node", "dcn":
+		return "phase_" + id
 	}
-	return phases, nil
+	return id
 }
 
 // Domain phase severity ranks sort exceptions before passing domains.
@@ -262,6 +198,16 @@ func phaseValueForColumn[V any](phase pipeline.PhaseType, columns []domainSummar
 	return get(equivalent)
 }
 
+// A dispatch phase explicitly named by the selected spec owns its evidence;
+// the workflow aliases still identify older results without that phase name.
+func topologyPhaseForEvent(columns []domainSummaryPhaseColumn, testKind, phaseName string) pipeline.PhaseType {
+	phase := pipeline.NormalizePhaseToken(phaseName)
+	if slices.ContainsFunc(columns, func(column domainSummaryPhaseColumn) bool { return column.Phase == phase }) {
+		return phase
+	}
+	return phaseForEvent(testKind, phaseName)
+}
+
 // Dedicated workflows identify their phase by test_kind; multi-phase sequence
 // workflows carry it in phase_name. Bookkeeping and unknown phases map to none.
 func phaseForEvent(testKind, phaseName string) pipeline.PhaseType {
@@ -363,8 +309,8 @@ func formatDomainPhaseCell(value any) template.HTML {
 
 // domainPhaseRank reads a phase column's sort key straight off the row. A cell
 // the roll-up never produced sorts with the never-started domains.
-func domainPhaseRank(row map[string]any, phase pipeline.PhaseType) int {
-	cell, ok := row[strings.ToLower(string(phase))].(domainPhaseCell)
+func domainPhaseRank(row map[string]any, column string) int {
+	cell, ok := row[column].(domainPhaseCell)
 	if !ok {
 		return phaseRankNotStarted
 	}
@@ -559,9 +505,8 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 		htmlutil.WriteNotFound(w, r, "Topology not available")
 		return
 	}
-	resultsView, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	resultsView, ok := m.screenTestResultsSelectionFromRequest(w, r)
+	if !ok {
 		return
 	}
 	_, includePipelineState := resultsView.pipelineScope()
@@ -601,14 +546,8 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	}
-	phaseColumns, err := domainSummaryPhaseColumnsForView(resultsView)
-	if err != nil {
-		m.logger.Error("failed to get phase columns for domains summary", "error", err)
-		htmlutil.WriteInternalServerError(w, r, "failed to get phase columns")
-		return
-	}
-	for _, col := range phaseColumns {
-		id := strings.ToLower(string(col.Phase))
+	for _, col := range resultsView.phaseColumns() {
+		id := phaseColumnID(col.Phase)
 		columns = append(columns, htmlutil.Column{ID: id, Header: string(col.Phase), Sortable: true, Width: "100px", HiddenByDefault: col.HiddenByDefault})
 		fieldFormatters[id] = formatDomainPhaseCell
 	}
@@ -644,7 +583,9 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 				return template.JS(editDomainNoteJS(domain))
 			},
 		}},
-	}, htmlutil.FuncDataProvider(m.getDomainsSummaryData))
+	}, htmlutil.FuncDataProvider(func(ctx context.Context, req htmlutil.TableRequest) (htmlutil.TableData, error) {
+		return m.getDomainsSummaryData(ctx, req, resultsView)
+	}))
 	if tblErr != nil {
 		m.logger.ErrorContext(r.Context(), "failed to create domains summary table", "error", tblErr)
 		htmlutil.WriteInternalServerError(w, r, "Failed to create domains summary table")
@@ -656,18 +597,14 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 		return htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/screen_test_domains_summary.html", htmlutil.MapPage{
 			"Table":            tableHTML,
 			"Title":            "Screen Test Domains Summary",
-			"ResultsView":      newScreenTestResultsViewSelector(r, resultsView),
+			"ResultsView":      resultsView.selector(r),
 			"ShowPreResetRuns": showPreResetRuns,
 		})
 	}
 	m.serveScreenTestResultsPage(w, r, table, pageRenderer)
 }
 
-func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRequest) (htmlutil.TableData, error) {
-	resultsView, err := screenTestResultsViewFromTableRequest(req)
-	if err != nil {
-		return htmlutil.TableData{}, err
-	}
+func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRequest, resultsView screenTestResultsSelection) (htmlutil.TableData, error) {
 	hierarchy, err := m.topologyProvider.GetTopologyHierarchyCtx(ctx)
 	if err != nil {
 		m.logger.Error("failed to get topology hierarchy for domains summary", "error", err)
@@ -710,8 +647,8 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 		allHostnames = append(allHostnames, hostnames...)
 	}
 
-	showPreResetRuns := req.Filters[showPreResetRunsParam] == "true"
-	historyOptions := topologyHistoryOptions(resultsView, showPreResetRuns)
+	showPreResetRuns := resultsView.SupportsResetHistory && req.Filters[showPreResetRunsParam] == "true"
+	historyOptions := resultsView.historyOptions(showPreResetRuns)
 	inClusterFilter := req.Filters["in_cluster"]
 	var departedHostnamesByDomain map[string][]string
 	if inClusterFilter != "yes" {
@@ -780,11 +717,7 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 	// The exact-match select is applied per domain as rows are built so
 	// pagination counts only what survives it.
 	domainRows := make([]domainRow, 0, len(hostnamesByDomain))
-	summaryPhaseColumns, err := domainSummaryPhaseColumnsForView(resultsView)
-	if err != nil {
-		m.logger.Error("failed to get phase columns for domains summary", "error", err)
-		return htmlutil.TableData{}, fmt.Errorf("failed to get phase columns")
-	}
+	summaryPhaseColumns := resultsView.phaseColumns()
 	for domainName, hostnames := range hostnamesByDomain {
 		inCluster := "yes"
 		if departedDomains[domainName] {
@@ -796,7 +729,7 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 		row := map[string]any{
 			"domain":                     domainName,
 			"in_cluster":                 inCluster,
-			screenTestPipelineQueryParam: string(resultsView),
+			screenTestPipelineQueryParam: string(resultsView.ID),
 			showPreResetRunsParam:        showPreResetRuns,
 		}
 		row["notifications"] = domainIndicatorsCell{
@@ -816,7 +749,7 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 
 		cells := rollup.cells(hostnames, summaryPhaseColumns)
 		for _, col := range summaryPhaseColumns {
-			row[strings.ToLower(string(col.Phase))] = cells.Phases[col.Phase]
+			row[phaseColumnID(col.Phase)] = cells.Phases[col.Phase]
 		}
 		if _, includePipelineState := resultsView.pipelineScope(); includePipelineState {
 			row["prod_ready"] = cells.ProdReady
@@ -853,8 +786,7 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 		case "notifications":
 			c = cmp.Compare(domainIndicatorCount(a.row[req.SortColumn]), domainIndicatorCount(b.row[req.SortColumn]))
 		default:
-			phase := pipeline.PhaseType(strings.ToUpper(req.SortColumn))
-			c = cmp.Compare(domainPhaseRank(a.row, phase), domainPhaseRank(b.row, phase))
+			c = cmp.Compare(domainPhaseRank(a.row, req.SortColumn), domainPhaseRank(b.row, req.SortColumn))
 		}
 		if c != 0 {
 			return c * dir

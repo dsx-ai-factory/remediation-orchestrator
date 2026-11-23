@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -140,4 +141,148 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 		return fmt.Errorf("register pipeline %s/%s: commit: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
 	}
 	return nil
+}
+
+// requireRegisteredPipeline refuses a scope no tick has registered and
+// returns its spec phases, so a writer reads the spec once, before its write.
+// classify marks only the refusal as the caller's mistake: a failed read is
+// left unclassified so a retry can still succeed
+func requireRegisteredPipeline(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope, classify func(error) error) ([]SpecPhase, error) {
+	registered, err := specPhases(ctx, db, tenantUUID, scope)
+	if err != nil {
+		return nil, err
+	}
+	if registered == nil {
+		return nil, classify(fmt.Errorf("unregistered pipeline scope %s/%s; no tick of it has registered its pipeline", scope.ScriptName, scope.EntrypointName))
+	}
+	return registered, nil
+}
+
+// SpecPhase is a registered spec's phase as far as the store reads it
+type SpecPhase struct {
+	Name PhaseType
+	// ScopeLevel is the level an override on this phase is filed at
+	ScopeLevel ScopeLevel
+}
+
+// The store and views share spec selection so both reflect the same deployed script version.
+const registeredPipelineSpec = `
+	SELECT spec.spec
+	FROM screentest_pipeline_specs spec
+	LEFT JOIN tenant_visible_scripts active
+	  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
+	WHERE spec.tenant_uuid = p.tenant_uuid
+	  AND spec.script_name = p.script_name
+	  AND spec.entrypoint_name = p.entrypoint_name
+	ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
+	LIMIT 1`
+
+// RegisteredSpec ties the phases shown to operators to the pipeline that owns their runs.
+type RegisteredSpec struct {
+	Scope  PipelineScope
+	Name   string
+	Phases []SpecPhase
+}
+
+// ListRegisteredSpecs reads the tenant's pipeline identities and selected specs in one
+// snapshot, so a view cannot select runs using a different registration from its columns.
+func ListRegisteredSpecs(ctx context.Context, db pgConn) ([]RegisteredSpec, error) {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipeline specs: %w", err)
+	}
+	rows, err := db.Query(ctx, `
+		SELECT p.script_name, p.entrypoint_name, p.name, selected.spec
+		FROM screentest_pipelines p
+		JOIN LATERAL (`+registeredPipelineSpec+`) selected ON true
+		WHERE p.tenant_uuid = @tenant_uuid
+		ORDER BY p.name
+	`, pgx.NamedArgs{"tenant_uuid": tenantUUID})
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipeline specs: %w", err)
+	}
+	specs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (RegisteredSpec, error) {
+		var spec RegisteredSpec
+		var raw []byte
+		if scanErr := row.Scan(&spec.Scope.ScriptName, &spec.Scope.EntrypointName, &spec.Name, &raw); scanErr != nil {
+			return RegisteredSpec{}, scanErr
+		}
+		phases, decodeErr := DecodeSpecPhases(raw)
+		if decodeErr != nil {
+			return RegisteredSpec{}, fmt.Errorf("decode pipeline %s/%s spec: %w", spec.Scope.ScriptName, spec.Scope.EntrypointName, decodeErr)
+		}
+		spec.Phases = phases
+		return spec, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipeline specs: %w", err)
+	}
+	return specs, nil
+}
+
+// specPhases reads scope's phases from the spec the tenant's active script
+// ticks with, so a spec change reaches the store with the release that ships
+// it. A script that has not ticked since its activation has no row yet, so
+// the newest recorded spec answers until it does. A scope no tick has registered
+// has no spec and reads as nil
+func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
+	var raw []byte
+	err := db.QueryRow(ctx, `
+		SELECT selected.spec
+		FROM screentest_pipelines p
+		JOIN LATERAL (`+registeredPipelineSpec+`) selected ON true
+		WHERE p.tenant_uuid = @tenant_uuid AND p.script_name = @script_name AND p.entrypoint_name = @entrypoint_name
+		`, pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName}).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read pipeline %s/%s spec: %w", scope.ScriptName, scope.EntrypointName, err)
+	}
+	phases, err := DecodeSpecPhases(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode pipeline %s/%s spec: %w", scope.ScriptName, scope.EntrypointName, err)
+	}
+	return phases, nil
+}
+
+// DecodeSpecPhases reads the phases out of a spec as EncodeSpec recorded it.
+// The store cannot import the spec's parser, so this reads only the two keys
+// it needs, the way the parser reads them
+func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
+	var spec struct {
+		Phases []struct {
+			Name     string `json:"name"`
+			Grouping struct {
+				Unit string `json:"unit"`
+			} `json:"grouping"`
+		} `json:"phases"`
+	}
+	if err := json.Unmarshal(encoded, &spec); err != nil {
+		return nil, err
+	}
+	phases := make([]SpecPhase, 0, len(spec.Phases))
+	for _, phase := range spec.Phases {
+		// an override files at the rack for a rack-grouped phase, else at the domain, the parser's default when the unit is absent
+		level := ScopeLevelDomain
+		if ScopeLevel(phase.Grouping.Unit) == ScopeLevelRack {
+			level = ScopeLevelRack
+		}
+		phases = append(phases, SpecPhase{Name: NormalizePhaseToken(phase.Name), ScopeLevel: level})
+	}
+	return phases, nil
+}
+
+// specPhaseLevel is phase's scope level in scope's spec; the error names the
+// spec's phases so a misspelled phase is diagnosable from the message alone
+func specPhaseLevel(scope PipelineScope, phases []SpecPhase, phase PhaseType) (ScopeLevel, error) {
+	known := make([]string, 0, len(phases))
+	for _, registered := range phases {
+		if registered.Name == phase {
+			return registered.ScopeLevel, nil
+		}
+		known = append(known, string(registered.Name))
+	}
+	return "", fmt.Errorf("phase %q is not in pipeline %s/%s's spec; its phases: %s",
+		phase, scope.ScriptName, scope.EntrypointName, strings.Join(known, ", "))
 }

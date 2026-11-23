@@ -29,14 +29,13 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rack is required", http.StatusBadRequest)
 		return
 	}
-	resultsView, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	resultsView, ok := m.screenTestResultsSelectionFromRequest(w, r)
+	if !ok {
 		return
 	}
 
 	showPreResetRuns := resultsView.showsPreResetRuns(r)
-	rackScope, err := m.resolveTopologyScope(r.Context(), topologyHistoryOptions(resultsView, showPreResetRuns),
+	rackScope, err := m.resolveTopologyScope(r.Context(), resultsView.historyOptions(showPreResetRuns),
 		topologyScopeRef{Type: topology.ScopeTypeDomain, Name: domain},
 		topologyScopeRef{Type: topology.ScopeTypeRack, Name: rack},
 	)
@@ -71,13 +70,13 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 			Title:      "Screen Test Rack " + rack,
 			ScopeLabel: "Rack",
 			Breadcrumbs: []topologyDetailBreadcrumb{
-				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, resultsView, showPreResetRuns)},
-				{Label: "Domain " + domain, Path: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain), resultsView, showPreResetRuns)},
+				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, screenTestResultsView(resultsView.ID), showPreResetRuns)},
+				{Label: "Domain " + domain, Path: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain), screenTestResultsView(resultsView.ID), showPreResetRuns)},
 				{Label: "Rack " + rack},
 			},
 			Description:      "Domain " + domain,
-			ResultsView:      newScreenTestResultsViewSelector(r, resultsView),
-			Notifications:    &topologyNotificationsPanelView{Endpoint: resultsViewPath(rackDetailPath(domain, rack)+"/notifications", resultsView, false)},
+			ResultsView:      resultsView.selector(r),
+			Notifications:    &topologyNotificationsPanelView{Endpoint: resultsViewPath(rackDetailPath(domain, rack)+"/notifications", screenTestResultsView(resultsView.ID), false)},
 			Table:            tableHTML,
 			HistoryTableID:   "screentest-rack-detail-table",
 			ShowPreResetRuns: showPreResetRuns,

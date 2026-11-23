@@ -19,6 +19,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
@@ -93,11 +94,16 @@ func domainDetailTablePage(t *testing.T, module *Module, domain string, wantStat
 	return rec.Body.String()
 }
 
-func TestTopologyNodesTableDefaultsResultsView(t *testing.T) {
+func TestTopologyNodesTableShowsPipelineStatus(t *testing.T) {
 	module := &Module{}
+	view, err := selectScreenTestResultsView("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	table, err := module.newTopologyNodesTable(topologyNodesTableOptions{
-		ID:       "test-topology-nodes",
-		BasePath: "/nodes",
+		ID:          "test-topology-nodes",
+		BasePath:    "/nodes",
+		ResultsView: view,
 	})
 	if err != nil {
 		t.Fatalf("newTopologyNodesTable: %v", err)
@@ -187,6 +193,16 @@ func TestHandleDomainDetail(t *testing.T) {
 		topologyProvider:     topologyProvider,
 		nodeRegistryProvider: registry,
 	}
+	// Register the phases that provide this page's history and overrides.
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseFastInDomain, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	createdOverride, err := pipeline.CreatePipelineDomainThresholdOverride(ctx, pool, "operator@example.com", pipeline.CreatePipelineDomainThresholdOverrideArgs{
 		Scope:          pipeline.TouchlessPipelineScope(),
 		DomainName:     "dom1",
@@ -566,6 +582,7 @@ func TestDomainDetailRejectsMixedRackMembership(t *testing.T) {
 	}
 	module := &Module{
 		logger:           slogt.New(t),
+		pool:             dbtest.NewMaestroTestDB(t),
 		topologyProvider: &mockTopologyProvider{hierarchy: hierarchy},
 	}
 

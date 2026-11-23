@@ -8,6 +8,7 @@ package screentest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,23 +39,28 @@ type revokeDomainThresholdOverrideConflictResponse struct {
 	InvalidatedReason string `json:"invalidated_reason,omitempty"`
 }
 
-func thresholdOverrideScopeFromRequest(r *http.Request) (pipeline.PipelineScope, error) {
-	view, err := screenTestResultsViewFromRequest(r)
+func (m *Module) thresholdOverrideScopeFromRequest(w http.ResponseWriter, r *http.Request) (pipeline.PipelineScope, bool) {
+	view, err := m.loadScreenTestResultsSelection(r.Context(), r.URL.Query().Get(screenTestPipelineQueryParam))
 	if err != nil {
-		return pipeline.PipelineScope{}, err
+		if errors.Is(err, errInvalidResultsView) {
+			http.Error(w, "Select an available ScreenTest pipeline", http.StatusBadRequest)
+		} else {
+			slog.ErrorContext(r.Context(), "failed to load ScreenTest pipelines", "error", err)
+			http.Error(w, "failed to load ScreenTest pipelines", http.StatusInternalServerError)
+		}
+		return pipeline.PipelineScope{}, false
 	}
 	scope, ok := view.pipelineScope()
 	if !ok {
-		return pipeline.PipelineScope{}, fmt.Errorf("threshold overrides require a pipeline")
+		http.Error(w, "threshold overrides require a pipeline", http.StatusBadRequest)
 	}
-	return scope, nil
+	return scope, ok
 }
 
 func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	scope, err := thresholdOverrideScopeFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	scope, ok := m.thresholdOverrideScopeFromRequest(w, r)
+	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxDomainThresholdOverrideRequestBytes)
@@ -62,7 +68,7 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 	var req createDomainThresholdOverrideRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&req); err != nil {
+	if err := decoder.Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -80,13 +86,6 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 		http.Error(w, "min_nodes must be greater than 0", http.StatusBadRequest)
 		return
 	}
-	// Normalizes req.Phases in place, so a lowercase phase doesn't fail the allowlist
-	// check below with a message that reads like a policy rejection, not a case mismatch.
-	if err = validateThresholdOverridePhases(scope, req.Phases); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
 	hostnames, err := m.domainHostnames(ctx, req.Domain)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to resolve domain for threshold override", "error", err, "domain", req.Domain)
@@ -124,14 +123,13 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 }
 
 func (m *Module) handleRevokeDomainThresholdOverride(w http.ResponseWriter, r *http.Request) {
-	scope, err := thresholdOverrideScopeFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
 	overrideID, err := strconv.ParseInt(r.PathValue("overrideID"), 10, 64)
 	if err != nil || overrideID <= 0 {
 		http.Error(w, "override ID must be positive", http.StatusBadRequest)
+		return
+	}
+	scope, ok := m.thresholdOverrideScopeFromRequest(w, r)
+	if !ok {
 		return
 	}
 
