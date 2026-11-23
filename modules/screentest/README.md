@@ -317,7 +317,7 @@ Confirm that staged configuration and provider identity remain compatible with t
 
 ## Fact-driven launch
 
-`fact_driven_enabled` in `[modules.screentest]` defaults to `false`. Setting it to `true` opts in to the planned request recording and launch path. Scripts can register `screentest.on_fact` with either setting.
+`fact_driven_enabled` in `[modules.screentest]` defaults to `false`. When enabled, Screentest saves validated UI requests in PostgreSQL and publishes a `screentest.facts.requested` fact for each saved request. The UI continues to start the workflow directly. Scripts can register `screentest.on_fact` with either setting.
 
 ## Database Schema
 

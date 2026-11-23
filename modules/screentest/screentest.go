@@ -47,6 +47,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalindexer"
@@ -344,6 +345,8 @@ const (
 
 	// ModuleName is the name screentest registers under and its config table.
 	ModuleName = "screentest"
+
+	requestedFactName = "requested"
 
 	ScreenTestOrchestrationWorkflowName = workflownames.ScreenTestOrchestration
 	ScreenTestPhaseWorkflowName         = workflownames.ScreenTestPhase
@@ -842,6 +845,7 @@ type Module struct {
 	nodePresenceProvider        NodePresenceProvider
 
 	kg                     knowledge.Graph
+	factCatalog            *knowledgestar.FactCatalog
 	slackSender            SlackSender
 	slackDirectSender      SlackDirectSender
 	wfOps                  ScreentestWorkflowOperations
@@ -3439,6 +3443,9 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	// Add the controller's on_fact function to the screentest namespace.
 	if m.Controller != nil {
 		maps.Copy(dict, m.Controller.ToStarDict(s, l))
+	}
+	if m.factCatalog != nil {
+		dict["facts"] = scriptrt.MakeStarValue("Use screentest.facts.requested to match a validated UI request.", m.factCatalog)
 	}
 	return dict
 }

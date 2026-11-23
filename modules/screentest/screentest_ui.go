@@ -1119,6 +1119,14 @@ func (m *Module) handleScreenTestStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Record the validated request before attempting to start the workflow.
+	if m.config.FactDrivenEnabled {
+		requestID := uuid.New()
+		if err := m.recordScreenTestRequest(ctx, requestID, options, requestData.CustomWorkflowIDPrefix); err != nil {
+			m.logger.WarnContext(ctx, "Failed to record screen test request", "request_id", requestID, "error", err)
+		}
+	}
+
 	listPhaseNames := func(phaseConfigs []FixedPhaseConfig) []string {
 		names := []string{}
 		for _, p := range phaseConfigs {

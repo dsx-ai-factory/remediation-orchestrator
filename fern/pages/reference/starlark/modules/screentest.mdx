@@ -46,6 +46,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [NODE_LOCK_MODE_ALL_OR_NOTHING](#node_lock_mode_all_or_nothing)
 - [NODE_LOCK_MODE_BEST_EFFORT](#node_lock_mode_best_effort)
 - [NODE_LOCK_MODE_NONE](#node_lock_mode_none)
+- [facts](#facts)
 - [append_e2e_eligible_nodes_filter](#append_e2e_eligible_nodes_filter)
 - [apply_node_transition](#apply_node_transition)
 - [batch_apply_node_transition](#batch_apply_node_transition)
@@ -172,6 +173,12 @@ node\_lock\_mode: acquire locks on free nodes, drop already-locked nodes, procee
 
 <StarlarkMember signature="screentest.NODE_LOCK_MODE_NONE" type="string">
 node\_lock\_mode: skip locking entirely; all candidate nodes proceed (relies on Slurm for exclusivity)
+</StarlarkMember>
+
+## facts
+
+<StarlarkMember signature="screentest.facts" type="screentest.FactCatalog">
+Use screentest.facts.requested to match a validated UI request.
 </StarlarkMember>
 
 ## append_e2e_eligible_nodes_filter
