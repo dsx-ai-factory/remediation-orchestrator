@@ -59,6 +59,7 @@ Modules and named families inherit the Experimental project default unless they 
 | [`nebius`](#nebius) | Experimental |
 | [`nexus`](#nexus) | Experimental |
 | [`nico`](#nico) | Experimental |
+| [`nicoadmin`](#nicoadmin) | Experimental |
 | [`noderegistry`](#noderegistry) | Experimental |
 | [`objectstore`](#objectstore) | Experimental |
 | [`objectstore_<name> (named family)`](#objectstore_-named-instances) | Experimental |
@@ -811,6 +812,21 @@ rest_base_url = "https://nico.example.com"
 - [Connection guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/rest/README.md).
 
 - [gRPC documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/grpc/README.md).
+
+### nicoadmin
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Provides the generated unary NICo admin gRPC API for sites whose NICo version lacks the REST endpoints they need. Sites that can use REST should use `nico`.
+
+#### Prerequisites
+
+- Reachable NICo admin gRPC endpoint for each data hall.
+- NICo admin mTLS client certificate, key and root CA.
+
+#### Setup
+
+- [Module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nicoadmin/README.md).
 
 ### noderegistry
 

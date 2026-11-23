@@ -226,6 +226,12 @@
         "setup": "- Configure direct REST access:\n\n```toml\n[modules.nico]\norg = \"example-org\"\nssa_token_url = \"https://auth.example.com/token\"\nclient_id = \"maestro\"\nclient_secret_path = \"/run/secrets/nico-client-secret\"\n\n[[modules.nico.data_halls]]\ncluster = \"hall-one\"\nrest_base_url = \"https://nico.example.com\"\n```\n\n- Mount the client secret at `client_secret_path`.\n- [Connection guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/rest/README.md).\n\n- [gRPC documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nico/grpc/README.md)."
     },
     {
+        "name": "nicoadmin",
+        "prerequisites": "- Reachable NICo admin gRPC endpoint for each data hall.\n- NICo admin mTLS client certificate, key and root CA.",
+        "guidance": "Provides the generated unary NICo admin gRPC API for sites whose NICo version lacks the REST endpoints they need. Sites that can use REST should use `nico`.",
+        "setup": "- [Module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/nicoadmin/README.md)."
+    },
+    {
         "name": "noderegistry",
         "prerequisites": "- None.",
         "guidance": "Stores node identities and inventory collected by integrations and workflows.",

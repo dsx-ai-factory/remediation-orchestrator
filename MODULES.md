@@ -52,6 +52,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `nebius` | Experimental |
 | `nexus` | Experimental |
 | `nico` | Experimental |
+| `nicoadmin` | Experimental |
 | `noderegistry` | Experimental |
 | `objectstore` | Experimental |
 | `objectstore_<name> (named family)` | Experimental |
