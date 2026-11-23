@@ -101,6 +101,9 @@ func (a *adminClient) validateDpuPowerTarget(ctx context.Context, siteID string,
 		return dpuSafetyError("attached or ambiguous instance targets must be escalated for operator handling")
 	}
 	if attached == 0 {
+		if req.AcknowledgeAttachedInstance || req.ExpectedInstanceID != "" || req.ExpectedTenantID != "" {
+			return dpuSafetyError("unassigned host cannot carry attached-instance acknowledgement or expected IDs")
+		}
 		return nil
 	}
 	// The host health was read before the Instance, and Core refuses allocation
@@ -219,7 +222,7 @@ func (m *Module) registerDpuPowerActivity(w worker.Worker, moduleName string) {
 
 func (m *Module) addDpuPowerBinding(dict scriptrt.StarDict) {
 	dict["dpu_power"] = scriptrt.MakeStarFn(
-		"Submit a guarded GracefulRestart for one DPU using the existing admin gRPC power operation. Admin gRPC and a configured site are required. A host with an Instance additionally requires the REST client and the host-update health override (HostUpdateInProgress with PreventAllocations, set by nico.health_override_add(data_hall, host_machine_id, \"host-update\")), held until recovery is observed, and is refused unless the caller acknowledges that Instance and its tenant UUID; multiple Instances are refused. The caller decides whether restarting the DPU of an attached host is safe; the tenant state is not checked. Acceptance is not completion; the workflow must observe the DPU going down and returning healthy. Ambiguous failures are never retried automatically. Example: nico.dpu_power('hall', 'host-id', 'dpu-id').accepted",
+		"Submit a guarded GracefulRestart for one DPU using the existing admin gRPC power operation. Admin gRPC and a configured site are required. A host with an Instance additionally requires the REST client and the host-update health override (HostUpdateInProgress with PreventAllocations, set by nico.health_override_add(data_hall, host_machine_id, \"host-update\")), held until recovery is observed, and is refused unless the caller acknowledges that Instance and its tenant UUID; multiple Instances are refused. A host without an Instance is refused when the acknowledgement or expected IDs are supplied. The caller decides whether restarting the DPU of an attached host is safe; the tenant state is not checked. Acceptance is not completion; the workflow must observe the DPU going down and returning healthy. Ambiguous failures are never retried automatically. Example: nico.dpu_power('hall', 'host-id', 'dpu-id').accepted",
 		[]scriptrt.Param{
 			{Name: "data_hall", Doc: dataHallParamDoc},
 			{Name: "host_machine_id", Doc: "Expected NICo host machine ID."},

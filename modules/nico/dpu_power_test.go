@@ -44,6 +44,7 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		noRest              bool
 		unprotected         bool
 		otherHold           bool
+		acknowledgeOnly     bool
 		powerErr            error
 		wantError           string
 		wantDispatch        int
@@ -61,7 +62,10 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		{name: "tenant organization is not the tenant UUID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, expectedTenantID: "tenant-org-1", wantError: "matching instance and tenant IDs"},
 		{name: "REST tenant organization differs from Core", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, restTenantOrg: "tenant-org-2", wantError: "matching instance and tenant IDs"},
 		{name: "attached instance requires REST client", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, noRest: true, wantError: "REST client is required"},
-		{name: "unassigned host ignores acknowledgement", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, acknowledged: true, wantDispatch: 1},
+		{name: "unassigned host rejects acknowledgement with expected IDs", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, acknowledged: true, wantError: "unassigned host cannot carry"},
+		{name: "unassigned host rejects acknowledgement alone", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, acknowledgeOnly: true, wantError: "unassigned host cannot carry"},
+		{name: "unassigned host rejects expected instance ID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, expectedInstanceID: "instance-1", wantError: "unassigned host cannot carry"},
+		{name: "unassigned host rejects expected tenant ID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, expectedTenantID: "tenant-1", wantError: "unassigned host cannot carry"},
 		{name: "multiple attached instances", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, ambiguous: true, acknowledged: true, wantError: "attached or ambiguous instance"},
 		{name: "missing DPU", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, missingDpu: true, wantError: "identity is missing"},
 		{name: "conflicting host relations", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, conflictingRelation: true, wantError: "host relation"},
@@ -159,6 +163,9 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 			}
 			a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin, client: rest}}}
 			req := DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: tt.expectedSiteID}
+			if tt.acknowledgeOnly {
+				req.AcknowledgeAttachedInstance = true
+			}
 			if tt.acknowledged {
 				req.AcknowledgeAttachedInstance = true
 				req.ExpectedInstanceID = "instance-1"
