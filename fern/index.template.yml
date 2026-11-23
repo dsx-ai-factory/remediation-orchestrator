@@ -52,6 +52,9 @@ navigation:
       - page: Deploying Scripts from CI
         slug: deploying-scripts
         path: ./pages/guides/deploying-scripts.md
+      - page: Nexus Service Lifecycle
+        slug: nexus-lifecycle
+        path: ./pages/guides/nexus-lifecycle.md
 
   - section: Deployment
     slug: deployment
@@ -82,6 +85,9 @@ navigation:
     slug: reference
     path: ./pages/reference/index.md
     contents:
+      - page: FAQ
+        slug: faq
+        path: ./pages/reference/faq.md
       - page: OCI termination evidence
         slug: oci-termination
         path: ./pages/reference/oci-termination.md
@@ -90,3 +96,4 @@ navigation:
       - api: REST API
         api-name: rest
         slug: rest-api
+        summary: ./pages/reference/rest-api/overview.mdx
