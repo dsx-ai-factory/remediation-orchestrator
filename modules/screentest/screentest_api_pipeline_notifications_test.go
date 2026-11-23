@@ -16,6 +16,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
@@ -72,7 +73,8 @@ func TestPipelineNotificationAPILifecycle(t *testing.T) {
 	if !notifications[0].Active || notifications[0].Reason != args.Reason {
 		t.Fatalf("notification = %+v", notifications[0])
 	}
-	fragmentRequest := httptest.NewRequest(http.MethodGet, "/screen-test/domain/domain-1/notifications", nil)
+	fragmentCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.DefaultTenantUUID.String())
+	fragmentRequest := httptest.NewRequest(http.MethodGet, "/screen-test/domain/domain-1/notifications", nil).WithContext(fragmentCtx)
 	fragmentRequest.SetPathValue("domain", "domain-1")
 	fragmentResponse := httptest.NewRecorder()
 	m.handleDomainNotificationsFragment(fragmentResponse, fragmentRequest)
@@ -470,7 +472,11 @@ func TestPipelineNotificationDomainSummary(t *testing.T) {
 			if response.Code != http.StatusOK || response.Header().Get("X-Open-Notification-Count") != tt.open {
 				t.Fatalf("notifications: status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
 			}
-			for _, want := range append(tt.want, tt.view.spec().Label) {
+			view, err := selectScreenTestResultsView(string(tt.view), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range append(tt.want, view.Label) {
 				if !strings.Contains(response.Body.String(), want) {
 					t.Errorf("fragment missing %q", want)
 				}
@@ -485,9 +491,10 @@ func TestPipelineNotificationDomainSummary(t *testing.T) {
 }
 
 func TestPipelineNotificationFragmentValidatesPipeline(t *testing.T) {
-	m := &Module{}
+	m := &Module{pool: dbtest.NewMaestroTestDB(t), logger: slogt.New(t)}
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
 	for _, handler := range []http.HandlerFunc{m.handleDomainNotificationsFragment, m.handleRackNotificationsFragment} {
-		req := httptest.NewRequest(http.MethodGet, "/notifications?pipeline=unknown", nil)
+		req := httptest.NewRequest(http.MethodGet, "/notifications?pipeline=unknown", nil).WithContext(ctx)
 		req.SetPathValue("domain", "domain-a")
 		req.SetPathValue("rack", "rack-a")
 		response := httptest.NewRecorder()

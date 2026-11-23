@@ -94,11 +94,16 @@ func domainDetailTablePage(t *testing.T, module *Module, domain string, wantStat
 	return rec.Body.String()
 }
 
-func TestTopologyNodesTableDefaultsResultsView(t *testing.T) {
+func TestTopologyNodesTableShowsPipelineStatus(t *testing.T) {
 	module := &Module{}
+	view, err := selectScreenTestResultsView("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	table, err := module.newTopologyNodesTable(topologyNodesTableOptions{
-		ID:       "test-topology-nodes",
-		BasePath: "/nodes",
+		ID:          "test-topology-nodes",
+		BasePath:    "/nodes",
+		ResultsView: view,
 	})
 	if err != nil {
 		t.Fatalf("newTopologyNodesTable: %v", err)
@@ -188,8 +193,10 @@ func TestHandleDomainDetail(t *testing.T) {
 		topologyProvider:     topologyProvider,
 		nodeRegistryProvider: registry,
 	}
-	// the overrides below are writes, which need the pipelines registered
+	// Register the phases that provide this page's history and overrides.
 	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
 		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
 	})
 	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, []pipeline.SpecPhase{
@@ -575,6 +582,7 @@ func TestDomainDetailRejectsMixedRackMembership(t *testing.T) {
 	}
 	module := &Module{
 		logger:           slogt.New(t),
+		pool:             dbtest.NewMaestroTestDB(t),
 		topologyProvider: &mockTopologyProvider{hierarchy: hierarchy},
 	}
 

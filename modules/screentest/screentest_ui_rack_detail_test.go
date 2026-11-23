@@ -305,7 +305,10 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 	}
 
 	racks := hierarchy.Root().Child(topology.ScopeTypeDomain, "domain-a").ChildrenOfType(topology.ScopeTypeRack)
-	specView := screenTestResultsView(pipeline.PipelineTouchlessSpecTesting)
+	specView, err := module.loadScreenTestResultsSelection(ctx, string(pipeline.PipelineTouchlessSpecTesting))
+	if err != nil {
+		t.Fatal(err)
+	}
 	data, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, SortColumn: "rack", Filters: map[string]string{},
 	})
@@ -447,7 +450,7 @@ func TestDomainPagesRenderWithNoRegisteredPipeline(t *testing.T) {
 
 	domainDetailPage(t, module, "domain-a", http.StatusOK)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
-	data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+	data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 	if err != nil {
 		t.Fatalf("getDomainsSummaryData() error = %v", err)
 	}

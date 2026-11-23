@@ -44,7 +44,7 @@ type domainThresholdOverridesPanel struct {
 	table       *htmlutil.Table
 }
 
-func (m *Module) newDomainThresholdOverridesPanel(ctx context.Context, domainName string, hostnames []string, spec pipeline.RegisteredPipeline) (*domainThresholdOverridesPanel, error) {
+func (m *Module) newDomainThresholdOverridesPanel(ctx context.Context, domainName string, hostnames []string, spec screenTestResultsOption) (*domainThresholdOverridesPanel, error) {
 	domainOverrides, err := pipeline.GetLatestPipelineDomainThresholdOverridesForDomain(ctx, m.pool, pipeline.GetLatestPipelineDomainThresholdOverridesForDomainArgs{
 		Scope:      spec.Scope,
 		DomainName: domainName,
@@ -52,10 +52,7 @@ func (m *Module) newDomainThresholdOverridesPanel(ctx context.Context, domainNam
 	if err != nil {
 		return nil, fmt.Errorf("get threshold overrides for Domain %q: %w", domainName, err)
 	}
-	phases, err := thresholdOverridePhases(spec.Scope)
-	if err != nil {
-		return nil, err
-	}
+	phases := spec.Phases
 	phasesJSON, err := json.Marshal(phases)
 	if err != nil {
 		return nil, fmt.Errorf("encode threshold override phases: %w", err)
@@ -79,12 +76,12 @@ func (m *Module) newDomainThresholdOverridesPanel(ctx context.Context, domainNam
 		}
 		return cmp.Compare(phaseIndex(a.Phase), phaseIndex(b.Phase))
 	})
-	table, err := newDomainThresholdOverridesTable(ctx, domainName, overrides, spec)
+	table, err := newDomainThresholdOverridesTable(ctx, domainName, overrides, spec.RegisteredPipeline)
 	if err != nil {
 		return nil, fmt.Errorf("create threshold overrides table: %w", err)
 	}
 	return &domainThresholdOverridesPanel{
-		pipeline:    spec,
+		pipeline:    spec.RegisteredPipeline,
 		domainName:  domainName,
 		hostnames:   slices.Clone(hostnames),
 		phasesJSON:  string(phasesJSON),

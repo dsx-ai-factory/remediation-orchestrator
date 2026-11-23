@@ -5,6 +5,8 @@ package screentest
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -57,64 +59,112 @@ func (s screenTestResultsViewSelector) Render() (template.HTML, error) {
 	return template.HTML(rendered.String()), nil
 }
 
-func screenTestResultsViews() []pipeline.RegisteredPipeline {
-	// Manual / Other shares the presentation metadata but is not a registered
-	// pipeline, so it is appended only for the UI and has no state/reset scope.
-	return append(pipeline.RegisteredPipelines(), pipeline.RegisteredPipeline{
+type screenTestResultsOption struct {
+	pipeline.RegisteredPipeline
+	Phases []pipeline.PhaseType
+}
+
+type screenTestResultsSelection struct {
+	screenTestResultsOption
+	choices []screenTestResultsOption
+}
+
+var errInvalidResultsView = errors.New("invalid ScreenTest results view")
+
+func (m *Module) loadScreenTestResultsSelection(ctx context.Context, value string) (screenTestResultsSelection, error) {
+	specs, err := pipeline.ListRegisteredSpecs(ctx, m.pool)
+	if err != nil {
+		return screenTestResultsSelection{}, err
+	}
+	return selectScreenTestResultsView(value, specs)
+}
+
+func selectScreenTestResultsView(value string, specs []pipeline.RegisteredSpec) (screenTestResultsSelection, error) {
+	legacy := pipeline.RegisteredPipelines()
+	choices := make([]screenTestResultsOption, 0, len(specs)+len(legacy)+1)
+	specsByScope := make(map[pipeline.PipelineScope]pipeline.RegisteredSpec, len(specs))
+	for _, spec := range specs {
+		specsByScope[spec.Scope] = spec
+	}
+	for _, metadata := range legacy {
+		if spec, ok := specsByScope[metadata.Scope]; ok {
+			choices = append(choices, registeredResultsOption(metadata, spec))
+			delete(specsByScope, metadata.Scope)
+			continue
+		}
+		// Older scripts that have never registered still own history and state.
+		// Keep their existing views until their first registration.
+		phases, err := pipeline.RegisteredPhases(metadata.Scope)
+		if err != nil {
+			return screenTestResultsSelection{}, err
+		}
+		option := screenTestResultsOption{RegisteredPipeline: metadata}
+		for _, phase := range phases {
+			option.Phases = append(option.Phases, phase.Name)
+		}
+		choices = append(choices, option)
+	}
+	for _, spec := range specs {
+		if _, ok := specsByScope[spec.Scope]; ok {
+			choices = append(choices, registeredResultsOption(pipeline.RegisteredPipeline{
+				ID:    pipeline.PipelineID(spec.Scope.ScriptName + "/" + spec.Scope.EntrypointName),
+				Label: spec.Name,
+				Help:  fmt.Sprintf("Matches runs tagged %s.", spec.Name),
+				Scope: spec.Scope,
+			}, spec))
+		}
+	}
+	choices = append(choices, screenTestResultsOption{RegisteredPipeline: pipeline.RegisteredPipeline{
 		ID:          pipeline.PipelineID(screenTestResultsViewManual),
 		Label:       "Manual / Other",
-		Description: "Showing runs that do not match any registered pipeline.",
-		Help:        "Runs without a complete tag match for any registered pipeline, including untagged runs. Pipeline resets do not apply.",
-	})
-}
-
-func parseScreenTestResultsView(value string) (screenTestResultsView, error) {
+		Description: "Showing runs that do not match any pipeline.",
+		Help:        "Runs without a complete tag match for any pipeline, including untagged runs. Pipeline resets do not apply.",
+	}})
 	if value == "" {
-		return defaultScreenTestResultsView, nil
+		value = string(defaultScreenTestResultsView)
 	}
-	for _, spec := range screenTestResultsViews() {
-		if spec.ID == pipeline.PipelineID(value) {
-			return screenTestResultsView(spec.ID), nil
+	for _, option := range choices {
+		if string(option.ID) == value {
+			return screenTestResultsSelection{screenTestResultsOption: option, choices: choices}, nil
 		}
 	}
-	return "", fmt.Errorf("invalid ScreenTest results view %q", value)
+	return screenTestResultsSelection{}, fmt.Errorf("%w %q", errInvalidResultsView, value)
 }
 
-func screenTestResultsViewFromRequest(r *http.Request) (screenTestResultsView, error) {
-	return parseScreenTestResultsView(r.URL.Query().Get(screenTestPipelineQueryParam))
-}
-
-func screenTestResultsViewFromTableRequest(req htmlutil.TableRequest) (screenTestResultsView, error) {
-	return parseScreenTestResultsView(req.Filters[screenTestPipelineQueryParam])
-}
-
-func (v screenTestResultsView) pipelineScope() (pipeline.PipelineScope, bool) {
-	spec := v.spec()
-	return spec.Scope, spec.IncludesPipelineState
-}
-
-func (v screenTestResultsView) supportsResetHistory() bool {
-	return v.spec().SupportsResetHistory
-}
-
-func (v screenTestResultsView) spec() pipeline.RegisteredPipeline {
-	// An omitted view must use the same default as an omitted URL parameter.
-	if v == "" {
-		v = defaultScreenTestResultsView
+func registeredResultsOption(metadata pipeline.RegisteredPipeline, spec pipeline.RegisteredSpec) screenTestResultsOption {
+	metadata.RunSelectionTags = []string{spec.Name}
+	metadata.IncludesPipelineState = true
+	metadata.SupportsResetHistory = true
+	option := screenTestResultsOption{RegisteredPipeline: metadata, Phases: make([]pipeline.PhaseType, 0, len(spec.Phases))}
+	for _, phase := range spec.Phases {
+		option.Phases = append(option.Phases, phase.Name)
 	}
-	for _, spec := range screenTestResultsViews() {
-		if spec.ID == pipeline.PipelineID(v) {
-			return spec
+	return option
+}
+
+func (m *Module) screenTestResultsSelectionFromRequest(w http.ResponseWriter, r *http.Request) (screenTestResultsSelection, bool) {
+	resultsView, err := m.loadScreenTestResultsSelection(r.Context(), r.URL.Query().Get(screenTestPipelineQueryParam))
+	if err != nil {
+		if errors.Is(err, errInvalidResultsView) {
+			http.Error(w, "Select an available ScreenTest pipeline", http.StatusBadRequest)
+		} else {
+			m.logger.ErrorContext(r.Context(), "failed to load ScreenTest pipelines", "error", err)
+			htmlutil.WriteInternalServerError(w, r, "Failed to load ScreenTest pipelines")
 		}
+		return screenTestResultsSelection{}, false
 	}
-	panic(fmt.Sprintf("unsupported ScreenTest results view %q", v))
+	return resultsView, true
 }
 
-func (v screenTestResultsView) showsPreResetRuns(r *http.Request) bool {
-	return v.supportsResetHistory() && r.FormValue(showPreResetRunsParam) == "true"
+func (v screenTestResultsSelection) pipelineScope() (pipeline.PipelineScope, bool) {
+	return v.Scope, v.IncludesPipelineState
 }
 
-func newScreenTestResultsViewSelector(r *http.Request, selected screenTestResultsView) screenTestResultsViewSelector {
+func (v screenTestResultsSelection) showsPreResetRuns(r *http.Request) bool {
+	return v.SupportsResetHistory && r.FormValue(showPreResetRunsParam) == "true"
+}
+
+func (v screenTestResultsSelection) selector(r *http.Request) screenTestResultsViewSelector {
 	viewURL := *r.URL
 	query := viewURL.Query()
 	query.Del("page")
@@ -124,48 +174,47 @@ func newScreenTestResultsViewSelector(r *http.Request, selected screenTestResult
 	query.Del(showPreResetRunsParam)
 	viewURL.RawQuery = query.Encode()
 
-	specs := screenTestResultsViews()
-	choices := make([]screenTestResultsViewChoice, 0, len(specs))
-	for _, choice := range specs {
+	choices := make([]screenTestResultsViewChoice, 0, len(v.choices))
+	for _, choice := range v.choices {
 		choices = append(choices, screenTestResultsViewChoice{
 			Value:    screenTestResultsView(choice.ID),
 			Label:    choice.Label,
 			Help:     choice.Help,
-			Selected: choice.ID == pipeline.PipelineID(selected),
+			Selected: choice.ID == v.ID,
 		})
 	}
 
-	selectedSpec := selected.spec()
 	return screenTestResultsViewSelector{
 		Choices:              choices,
 		URL:                  viewURL.String(),
-		Description:          selectedSpec.Description,
-		SupportsResetHistory: selectedSpec.SupportsResetHistory,
+		Description:          v.Description,
+		SupportsResetHistory: v.SupportsResetHistory,
 	}
 }
 
-func topologyHistoryOptions(resultsView screenTestResultsView, showPreResetRuns bool) history.HistoryQueryOptions {
-	if resultsView == screenTestResultsViewManual {
+func (v screenTestResultsSelection) historyOptions(showPreResetRuns bool) history.HistoryQueryOptions {
+	if v.ID == pipeline.PipelineID(screenTestResultsViewManual) {
 		// Exclude complete pipeline selections so partially tagged runs remain visible.
 		options := history.HistoryQueryOptions{}
-		for _, registered := range pipeline.RegisteredPipelines() {
-			options.ExcludedTagGroups = append(options.ExcludedTagGroups, registered.RunSelectionTags)
+		for _, option := range v.choices {
+			if len(option.RunSelectionTags) > 0 {
+				options.ExcludedTagGroups = append(options.ExcludedTagGroups, option.RunSelectionTags)
+			}
 		}
 		return options
 	}
-	spec := resultsView.spec()
 	options := history.HistoryQueryOptions{
-		Tags: spec.RunSelectionTags,
+		Tags: v.RunSelectionTags,
 	}
 	if showPreResetRuns {
 		return options
 	}
-	if spec.SupportsResetHistory {
+	if v.SupportsResetHistory {
 		options.ApplyResets = true
 		options.ResetScopes = []history.PipelineResetScope{{
-			Tags:                   spec.RunSelectionTags,
-			PipelineScriptName:     spec.Scope.ScriptName,
-			PipelineEntrypointName: spec.Scope.EntrypointName,
+			Tags:                   v.RunSelectionTags,
+			PipelineScriptName:     v.Scope.ScriptName,
+			PipelineEntrypointName: v.Scope.EntrypointName,
 		}}
 	}
 	return options
@@ -178,7 +227,7 @@ func resultsViewPath(path string, resultsView screenTestResultsView, showPreRese
 	}
 	query := parsed.Query()
 	query.Set(screenTestPipelineQueryParam, string(resultsView))
-	if showPreResetRuns && resultsView.supportsResetHistory() {
+	if showPreResetRuns && resultsView != screenTestResultsViewManual {
 		query.Set(showPreResetRunsParam, "true")
 	} else {
 		query.Del(showPreResetRunsParam)
@@ -210,13 +259,10 @@ func tenantScopedPath(path, tenantID string) string {
 
 func rowResultsView(row map[string]any) screenTestResultsView {
 	value, _ := row[screenTestPipelineQueryParam].(string)
-	resultsView, err := parseScreenTestResultsView(value)
-	if err != nil {
-		// Href callbacks cannot return errors; invalid internal state must not
-		// silently navigate to a different pipeline.
-		panic(fmt.Errorf("invalid ScreenTest table row pipeline: %w", err))
+	if value == "" {
+		return defaultScreenTestResultsView
 	}
-	return resultsView
+	return screenTestResultsView(value)
 }
 
 func rowShowsPreResetRuns(row map[string]any) bool {

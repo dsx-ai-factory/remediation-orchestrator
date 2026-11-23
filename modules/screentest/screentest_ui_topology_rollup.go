@@ -36,7 +36,7 @@ type topologySummaryCells struct {
 func (m *Module) loadTopologySummaryRollup(
 	ctx context.Context,
 	hostnames []string,
-	resultsView screenTestResultsView,
+	resultsView screenTestResultsSelection,
 	options history.HistoryQueryOptions,
 ) (*topologySummaryRollup, error) {
 	if m.nodeRegistryProvider == nil {
@@ -65,12 +65,13 @@ func (m *Module) loadTopologySummaryRollup(
 		lastActivityByHost:  make(map[string]time.Time),
 		readinessByHostname: make(map[string]pipeline.ProdReadiness),
 	}
+	phaseColumns := resultsView.phaseColumns()
 	for _, status := range statuses {
 		hostname := hostnameByNodeID[*status.DatacenterNodeID]
 		if status.OccurredAt.After(rollup.lastActivityByHost[hostname]) {
 			rollup.lastActivityByHost[hostname] = status.OccurredAt
 		}
-		phase := phaseForEvent(status.TestKind, *status.PhaseName)
+		phase := topologyPhaseForEvent(phaseColumns, status.TestKind, *status.PhaseName)
 		if phase == pipeline.PhaseNone {
 			continue
 		}

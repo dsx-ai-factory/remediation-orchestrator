@@ -4,8 +4,10 @@
 package screentest
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -42,34 +44,24 @@ func TestParseScreenTestResultsView(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.value, func(t *testing.T) {
-			got, err := parseScreenTestResultsView(tt.value)
+			got, err := selectScreenTestResultsView(tt.value, nil)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("parseScreenTestResultsView(%q) error = %v, wantErr %v", tt.value, err, tt.wantErr)
 			}
-			if got != tt.want {
-				t.Errorf("parseScreenTestResultsView(%q) = %q, want %q", tt.value, got, tt.want)
-			}
-			if !tt.wantErr {
-				if spec := screenTestResultsView(tt.value).spec(); spec.ID != pipeline.PipelineID(tt.want) {
-					t.Errorf("view %q spec ID = %q, want %q", tt.value, spec.ID, tt.want)
-				}
+			if got.ID != pipeline.PipelineID(tt.want) {
+				t.Errorf("parseScreenTestResultsView(%q) = %q, want %q", tt.value, got.ID, tt.want)
 			}
 		})
 	}
 }
 
-func TestRowResultsViewRejectsInvalidPipeline(t *testing.T) {
-	defer func() {
-		if err := recover(); fmt.Sprint(err) != `invalid ScreenTest table row pipeline: invalid ScreenTest results view "unknown"` {
-			t.Errorf("rowResultsView panic = %v, want invalid pipeline error", err)
-		}
-	}()
-	rowResultsView(map[string]any{screenTestPipelineQueryParam: "unknown"})
-}
-
 func TestScreenTestResultsViewSelector(t *testing.T) {
 	req := httptest.NewRequest("GET", "/screen-test/domain/domain-a?tenant=default&pipeline=touchless-spec-testing&show_pre_reset_runs=true&page=2&sort=snst&dir=desc&filter_node=node-a", nil)
-	selector := newScreenTestResultsViewSelector(req, screenTestResultsView(pipeline.PipelineTouchlessSpecTesting))
+	selected, err := selectScreenTestResultsView(string(pipeline.PipelineTouchlessSpecTesting), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selector := selected.selector(req)
 	if want := "/screen-test/domain/domain-a?filter_node=node-a&tenant=default"; selector.URL != want {
 		t.Errorf("selector URL = %q, want %q", selector.URL, want)
 	}
@@ -155,7 +147,11 @@ func TestTopologyHistoryOptionsRunSelection(t *testing.T) {
 	} {
 		for _, showPreReset := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/show_pre_reset=%t", tt.view, showPreReset), func(t *testing.T) {
-				options := topologyHistoryOptions(tt.view, showPreReset)
+				view, err := selectScreenTestResultsView(string(tt.view), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				options := view.historyOptions(showPreReset)
 				if want := tt.view != screenTestResultsViewManual && !showPreReset; options.ApplyResets != want {
 					t.Errorf("ApplyResets = %t, want %t", options.ApplyResets, want)
 				}
@@ -354,6 +350,14 @@ func TestDomainIndicatorsSeparateUnits(t *testing.T) {
 	}
 }
 
+func (m *Module) getDomainsSummaryDataForTest(ctx context.Context, req htmlutil.TableRequest) (htmlutil.TableData, error) {
+	view, err := m.loadScreenTestResultsSelection(ctx, req.Filters[screenTestPipelineQueryParam])
+	if err != nil {
+		return htmlutil.TableData{}, err
+	}
+	return m.getDomainsSummaryData(ctx, req, view)
+}
+
 func TestGetDomainsSummaryData(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
@@ -518,10 +522,12 @@ func TestGetDomainsSummaryData(t *testing.T) {
 		},
 		nodeRegistryProvider: registry,
 	}
-	// the overrides below are writes, which need the pipelines registered
+	// The summary fixture registers every phase it expects to render.
 	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
 		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
 		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
 	})
 	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, []pipeline.SpecPhase{
 		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
@@ -545,7 +551,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, view := range []screenTestResultsView{screenTestResultsView(pipeline.PipelineTouchlessSpecTesting), screenTestResultsViewManual} {
-			data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"pipeline": string(view), "domain": "dom1"}})
+			data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"pipeline": string(view), "domain": "dom1"}})
 			if err != nil || len(data.Rows) != 1 {
 				t.Fatalf("get summary for %s: %+v, %v", view, data, err)
 			}
@@ -569,7 +575,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			}
 		}
 	})
-	data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+	data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 	if err != nil {
 		t.Fatalf("getDomainsSummaryData failed: %v", err)
 	}
@@ -624,7 +630,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.column, func(t *testing.T) {
-				sorted, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+				sorted, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 					Page: 1, PageSize: 50, SortColumn: tt.column, SortDir: htmlutil.SortAsc, Filters: map[string]string{},
 				})
 				if err != nil {
@@ -654,7 +660,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				filtered, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"domain": tt.filter}})
+				filtered, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"domain": tt.filter}})
 				if err != nil {
 					t.Fatalf("getDomainsSummaryData(%q) failed: %v", tt.filter, err)
 				}
@@ -674,7 +680,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 
 	t.Run("domain filter expansion limit", func(t *testing.T) {
 		filter := fmt.Sprintf("dom[0000-%04d]", slurmutil.MaxNodeListExpansion)
-		_, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"domain": filter}})
+		_, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"domain": filter}})
 		if err == nil {
 			t.Fatal("expected an expansion limit error")
 		}
@@ -694,7 +700,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 		}
 		for _, tt := range tests {
 			t.Run(tt.filter, func(t *testing.T) {
-				filtered, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"in_cluster": tt.filter}})
+				filtered, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"in_cluster": tt.filter}})
 				if err != nil {
 					t.Fatalf("getDomainsSummaryData failed: %v", err)
 				}
@@ -710,7 +716,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 	})
 
 	t.Run("departed domain filter", func(t *testing.T) {
-		filtered, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"domain": "dom3"}})
+		filtered, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{"domain": "dom3"}})
 		if err != nil {
 			t.Fatalf("getDomainsSummaryData failed: %v", err)
 		}
@@ -732,7 +738,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			},
 			nodeRegistryProvider: registry,
 		}
-		data, err := notConfigured.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+		data, err := notConfigured.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 		if err != nil {
 			t.Fatalf("getDomainsSummaryData failed: %v", err)
 		}
@@ -774,7 +780,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			nodeRegistryProvider: resetRegistry,
 		}
 
-		resetData, err := resetModule.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+		resetData, err := resetModule.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 			Page: 1, PageSize: 50, Filters: map[string]string{
 				"domain":                     "reset-domain",
 				screenTestPipelineQueryParam: string(screenTestResultsViewTouchless),
@@ -794,7 +800,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			}
 		}
 
-		preResetData, err := resetModule.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+		preResetData, err := resetModule.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 			Page: 1, PageSize: 50, Filters: map[string]string{
 				"domain":                     "reset-domain",
 				screenTestPipelineQueryParam: string(screenTestResultsViewTouchless),
@@ -875,7 +881,7 @@ func TestDomainPagesUseHierarchyMembership(t *testing.T) {
 				nodeRegistryProvider: registry,
 			}
 
-			data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+			data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 			if err != nil {
 				t.Fatalf("getDomainsSummaryData() error = %v", err)
 			}
@@ -914,10 +920,11 @@ func TestDomainPagesUseHierarchyMembership(t *testing.T) {
 // sequence. Pin the exact shape here so a future registry change has to touch
 // this assertion deliberately
 func TestDomainSummaryPhaseColumnsUnionsSpecPhases(t *testing.T) {
-	columns, err := domainSummaryPhaseColumns()
+	view, err := selectScreenTestResultsView(string(screenTestResultsViewManual), nil)
 	if err != nil {
-		t.Fatalf("domainSummaryPhaseColumns() error = %v", err)
+		t.Fatal(err)
 	}
+	columns := view.phaseColumns()
 	want := []domainSummaryPhaseColumn{
 		{Phase: pipeline.PhaseSNST, HiddenByDefault: false},
 		{Phase: pipeline.PhaseFastInRack, HiddenByDefault: true},
@@ -934,6 +941,81 @@ func TestDomainSummaryPhaseColumnsUnionsSpecPhases(t *testing.T) {
 		if columns[i] != w {
 			t.Errorf("column %d = %+v, want %+v", i, columns[i], w)
 		}
+	}
+}
+
+func TestDomainSummarySelectsRegisteredPipelineAndPhases(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}, TopologyAvailable: true})
+	scope := pipeline.PipelineScope{ScriptName: "nightly.star", EntrypointName: "screen_nightly"}
+	const tag = "nightly-screen"
+	const viewID = "nightly.star/screen_nightly"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, scope, tag, []pipeline.SpecPhase{
+		{Name: "FAN_CHECK", ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: "DOMAIN", ScopeLevel: pipeline.ScopeLevelRack},
+	})
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	now := time.Now().UTC()
+	insertResult := func(id int64, runTag string, occurredAt time.Time, event history.EventType) {
+		t.Helper()
+		insertTaggedTestOrchestration(t, pool, ctx, id, occurredAt, runTag)
+		if insertErr := history.Insert(ctx, pool, &history.ScreenTestHistory{
+			OccurredAt: occurredAt, OrchestrationID: id, Hostname: ptr("n1"), DatacenterNodeID: ptr("dcn-n1"),
+			PhaseNumber: ptr(1), PhaseName: ptr("fan_check"), TestKind: "screen_contract_dispatch_phase",
+			EventType: event, WorkflowID: "nightly", RunID: fmt.Sprint(id),
+		}); insertErr != nil {
+			t.Fatal(insertErr)
+		}
+	}
+	insertResult(1, tag, now, history.EventTypePassed)
+	insertResult(2, pipeline.E2ETouchlessPipelineTag, now.Add(time.Second), history.EventTypeFailed)
+	block := topology.NewBlock(0, "dom1", "", []string{"n1"})
+	block.DomainName = "dom1"
+	registry := newMockNodeRegistryProvider()
+	registry.AddNode("", "n1", "dcn-n1")
+	module := &Module{
+		logger: slogt.New(t), pool: pool, nodeRegistryProvider: registry,
+		topologyProvider: &mockTopologyProvider{topology: &topology.Topology{Blocks: []*topology.Block{block}}},
+	}
+	page := func(id string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/screen-test/domains-summary?pipeline="+id, nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		module.handleDomainsSummary(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("Domain Summary returned %d: %s", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	body := strings.Join(strings.Fields(page(viewID)), " ")
+	for _, want := range []string{`value="nightly.star/screen_nightly" selected`, "FAN_CHECK", "phase_domain", "dom1"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Domain Summary is missing %q", want)
+		}
+	}
+	selected, err := module.loadScreenTestResultsSelection(ctx, viewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []domainSummaryPhaseColumn{{Phase: "FAN_CHECK"}, {Phase: "DOMAIN"}}; !slices.Equal(selected.phaseColumns(), want) {
+		t.Errorf("phase columns = %v, want %v", selected.phaseColumns(), want)
+	}
+	data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 10}, selected)
+	if err != nil || len(data.Rows) != 1 {
+		t.Fatalf("Domain Summary rows = %v, error = %v", data.Rows, err)
+	}
+	row := data.Rows[0].(map[string]any)
+	if cell := row["fan_check"].(domainPhaseCell); cell.Status != phaseCellPass {
+		t.Errorf("FAN_CHECK = %+v, want pass", cell)
+	}
+	live, err := module.loadScreenTestResultsSelection(ctx, "touchless")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []domainSummaryPhaseColumn{{Phase: pipeline.PhaseWLST}}; !slices.Equal(live.phaseColumns(), want) {
+		t.Errorf("Touchless columns = %v, want %v", live.phaseColumns(), want)
 	}
 }
 
@@ -976,7 +1058,7 @@ func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
 		nodeRegistryProvider: registry,
 	}
 
-	data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+	data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, Filters: map[string]string{screenTestPipelineQueryParam: string(pipeline.PipelineTouchlessSpecTesting)},
 	})
 	if err != nil {
@@ -1037,7 +1119,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 	}
 
 	t.Run("no pipeline state renders as no data", func(t *testing.T) {
-		data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+		data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 		if err != nil {
 			t.Fatalf("getDomainsSummaryData failed: %v", err)
 		}
@@ -1103,7 +1185,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 		}
 	}
 
-	data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+	data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 	if err != nil {
 		t.Fatalf("getDomainsSummaryData failed: %v", err)
 	}
@@ -1167,7 +1249,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 		t.Fatalf("failed to apply spec pipeline transition: %v", applyErr)
 	}
 
-	specData, specDataErr := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+	specData, specDataErr := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, Filters: map[string]string{screenTestPipelineQueryParam: string(pipeline.PipelineTouchlessSpecTesting)},
 	})
 	if specDataErr != nil {
@@ -1185,7 +1267,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 	}
 
 	t.Run("cleared nodes sort uses the count", func(t *testing.T) {
-		sorted, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+		sorted, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 			Page: 1, PageSize: 50, SortColumn: "healthy", SortDir: htmlutil.SortDesc, Filters: map[string]string{},
 		})
 		if err != nil {
@@ -1200,7 +1282,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 	})
 
 	t.Run("in cluster filter selects domains by topology membership", func(t *testing.T) {
-		data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+		data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 			Page: 1, PageSize: 50, Filters: map[string]string{"in_cluster": "yes"},
 		})
 		if err != nil {
@@ -1210,7 +1292,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 			t.Errorf("in_cluster=yes rows = %d (total %d), want 2", len(data.Rows), data.TotalItems)
 		}
 		// Both fixture domains are in topology, so nothing is departed.
-		data, err = module.getDomainsSummaryData(ctx, htmlutil.TableRequest{
+		data, err = module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{
 			Page: 1, PageSize: 50, Filters: map[string]string{"in_cluster": "no"},
 		})
 		if err != nil {
@@ -1225,7 +1307,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 		module.nodeRegistryProvider = newMockNodeRegistryProvider()
 		defer func() { module.nodeRegistryProvider = registry }()
 
-		data, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+		data, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
 		if err != nil {
 			t.Fatalf("getDomainsSummaryData failed: %v", err)
 		}
@@ -1243,7 +1325,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 		module.nodeRegistryProvider = &mockNodeRegistryProvider{listErr: fmt.Errorf("registry down")}
 		defer func() { module.nodeRegistryProvider = registry }()
 
-		if _, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}}); err == nil {
+		if _, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}}); err == nil {
 			t.Fatal("expected getDomainsSummaryData to propagate the registry error, got nil")
 		}
 	})
@@ -1252,7 +1334,7 @@ func TestDomainsSummaryHealth(t *testing.T) {
 		module.nodeRegistryProvider = nil
 		defer func() { module.nodeRegistryProvider = registry }()
 
-		if _, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}}); err == nil {
+		if _, err := module.getDomainsSummaryDataForTest(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}}); err == nil {
 			t.Fatal("expected getDomainsSummaryData to fail without a node registry, got nil")
 		}
 	})

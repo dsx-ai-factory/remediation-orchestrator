@@ -54,7 +54,6 @@ go_library(
         "screentest_artifact_grouping.go",
         "screentest_correction_metrics.go",
         "screentest_data.go",
-        "screentest_domain_threshold_overrides.go",
         "screentest_e2e_dynamic_threshold_tags.go",
         "screentest_failure_analysis.go",
         "screentest_kg.go",

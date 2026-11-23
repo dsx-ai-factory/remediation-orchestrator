@@ -33,14 +33,13 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "domain is required", http.StatusBadRequest)
 		return
 	}
-	resultsView, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	resultsView, ok := m.screenTestResultsSelectionFromRequest(w, r)
+	if !ok {
 		return
 	}
 
 	showPreResetRuns := resultsView.showsPreResetRuns(r)
-	domainScope, err := m.domainScope(r.Context(), topologyHistoryOptions(resultsView, showPreResetRuns), domain)
+	domainScope, err := m.domainScope(r.Context(), resultsView.historyOptions(showPreResetRuns), domain)
 	if err != nil {
 		m.logger.Error("failed to get domain scope", "error", err, "domain", domain)
 		htmlutil.WriteInternalServerError(w, r, "Failed to get domain scope")
@@ -67,7 +66,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 
 	var thresholdOverridesPanel *domainThresholdOverridesPanel
 	if _, isPipeline := resultsView.pipelineScope(); isPipeline {
-		thresholdOverridesPanel, err = m.newDomainThresholdOverridesPanel(r.Context(), domain, hostnames, resultsView.spec())
+		thresholdOverridesPanel, err = m.newDomainThresholdOverridesPanel(r.Context(), domain, hostnames, resultsView.screenTestResultsOption)
 		if err != nil {
 			m.logger.Error("failed to prepare threshold overrides for domain detail", "error", err, "domain", domain)
 			htmlutil.WriteInternalServerError(w, r, "failed to get threshold overrides")
@@ -116,15 +115,15 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 			Title:      "Screen Test Domain " + domain,
 			ScopeLabel: "Domain",
 			Breadcrumbs: []topologyDetailBreadcrumb{
-				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, resultsView, showPreResetRuns)},
+				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, screenTestResultsView(resultsView.ID), showPreResetRuns)},
 				{Label: "Domain " + domain},
 			},
 			Description:        description,
-			ResultsView:        newScreenTestResultsViewSelector(r, resultsView),
+			ResultsView:        resultsView.selector(r),
 			Infrastructure:     infrastructure,
 			ThresholdOverrides: thresholdOverridesView,
 			Notifications: &topologyNotificationsPanelView{
-				Endpoint: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain)+"/notifications", resultsView, false),
+				Endpoint: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain)+"/notifications", screenTestResultsView(resultsView.ID), false),
 			},
 			Table:            tableHTML,
 			HistoryTableID:   tableID,

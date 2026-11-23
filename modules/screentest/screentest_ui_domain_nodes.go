@@ -49,7 +49,7 @@ type domainDetailPhaseCell struct {
 	runs     []domainHostRun
 }
 
-func (m *Module) newDomainNodesTable(domain string, hostnames []string, resultsView screenTestResultsView) (*htmlutil.Table, error) {
+func (m *Module) newDomainNodesTable(domain string, hostnames []string, resultsView screenTestResultsSelection) (*htmlutil.Table, error) {
 	return m.newTopologyNodesTable(topologyNodesTableOptions{
 		ID:          "screentest-domain-detail-table",
 		Title:       domain,
@@ -69,7 +69,7 @@ type topologyNodesTableOptions struct {
 	ScopeType   string
 	ScopeName   string
 	Hostnames   []string
-	ResultsView screenTestResultsView
+	ResultsView screenTestResultsSelection
 }
 
 func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*htmlutil.Table, error) {
@@ -102,12 +102,8 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 		// would nest the popup trigger inside that column's Href anchor.
 		columns = append(columns, htmlutil.Column{ID: "prod_ready", Header: pipelineStatusHeader, Width: "160px"})
 	}
-	summaryPhaseColumns, err := domainSummaryPhaseColumnsForView(options.ResultsView)
-	if err != nil {
-		return nil, err
-	}
-	for _, col := range summaryPhaseColumns {
-		id := strings.ToLower(string(col.Phase))
+	for _, col := range options.ResultsView.phaseColumns() {
+		id := phaseColumnID(col.Phase)
 		columns = append(columns, htmlutil.Column{ID: id, Header: string(col.Phase), Width: "160px", HiddenByDefault: col.HiddenByDefault})
 		fieldFormatters[id] = formatDomainDetailPhaseCell
 	}
@@ -127,7 +123,7 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 	}))
 }
 
-func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scopeName string, scopeHostnames []string, resultsView screenTestResultsView, req htmlutil.TableRequest) (htmlutil.TableData, error) {
+func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scopeName string, scopeHostnames []string, resultsView screenTestResultsSelection, req htmlutil.TableRequest) (htmlutil.TableData, error) {
 	hostnames := slices.Clone(scopeHostnames)
 	// Filter before resolving so the registry and history queries shrink with
 	// the filter instead of always paying for the whole topology scope.
@@ -158,8 +154,8 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 		nodeIDs = append(nodeIDs, nodeID)
 	}
 
-	showPreResetRuns := req.Filters[showPreResetRunsParam] == "true"
-	statuses, err := history.GetLatestStatusesPerRun(ctx, m.pool, nodeIDs, topologyHistoryOptions(resultsView, showPreResetRuns))
+	showPreResetRuns := resultsView.SupportsResetHistory && req.Filters[showPreResetRunsParam] == "true"
+	statuses, err := history.GetLatestStatusesPerRun(ctx, m.pool, nodeIDs, resultsView.historyOptions(showPreResetRuns))
 	if err != nil {
 		m.logger.Error("failed to get screen test statuses for topology scope detail", "error", err, "scope_type", scopeType, "scope_name", scopeName)
 		return htmlutil.TableData{}, fmt.Errorf("failed to get screen test statuses")
@@ -187,9 +183,10 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 		hostname string
 		phase    pipeline.PhaseType
 	}
+	summaryPhaseColumns := resultsView.phaseColumns()
 	runsByHostPhase := make(map[hostPhaseKey][]domainHostRun)
 	for _, s := range statuses {
-		phase := phaseForEvent(s.TestKind, *s.PhaseName)
+		phase := topologyPhaseForEvent(summaryPhaseColumns, s.TestKind, *s.PhaseName)
 		if phase == pipeline.PhaseNone {
 			continue
 		}
@@ -226,11 +223,6 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 	slices.SortFunc(hostnames, func(a, b string) int {
 		return cmp.Compare(a, b) * dir
 	})
-	summaryPhaseColumns, err := domainSummaryPhaseColumnsForView(resultsView)
-	if err != nil {
-		m.logger.Error("failed to get phase columns for topology scope detail", "error", err, "scope_type", scopeType, "scope_name", scopeName)
-		return htmlutil.TableData{}, fmt.Errorf("failed to get phase columns")
-	}
 	rows := make([]any, 0, len(hostnames))
 	for _, hostname := range hostnames {
 		prodReady := domainDetailProdReady{Hostname: hostname}
@@ -251,7 +243,7 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 				runs := runsByHostPhase[hostPhaseKey{hostname: hostname, phase: p}]
 				return runs, len(runs) > 0
 			})
-			row[strings.ToLower(string(col.Phase))] = domainDetailPhaseCell{
+			row[phaseColumnID(col.Phase)] = domainDetailPhaseCell{
 				hostname: hostname,
 				phase:    col.Phase,
 				runs:     runs,

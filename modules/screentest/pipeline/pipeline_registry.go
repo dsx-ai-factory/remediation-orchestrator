@@ -165,6 +165,61 @@ type SpecPhase struct {
 	ScopeLevel ScopeLevel
 }
 
+// The store and views share spec selection so both reflect the same deployed script version.
+const registeredPipelineSpec = `
+	SELECT spec.spec
+	FROM screentest_pipeline_specs spec
+	LEFT JOIN tenant_visible_scripts active
+	  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
+	WHERE spec.tenant_uuid = p.tenant_uuid
+	  AND spec.script_name = p.script_name
+	  AND spec.entrypoint_name = p.entrypoint_name
+	ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
+	LIMIT 1`
+
+// RegisteredSpec ties the phases shown to operators to the pipeline that owns their runs.
+type RegisteredSpec struct {
+	Scope  PipelineScope
+	Name   string
+	Phases []SpecPhase
+}
+
+// ListRegisteredSpecs reads the tenant's pipeline identities and selected specs in one
+// snapshot, so a view cannot select runs using a different registration from its columns.
+func ListRegisteredSpecs(ctx context.Context, db pgConn) ([]RegisteredSpec, error) {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipeline specs: %w", err)
+	}
+	rows, err := db.Query(ctx, `
+		SELECT p.script_name, p.entrypoint_name, p.name, selected.spec
+		FROM screentest_pipelines p
+		JOIN LATERAL (`+registeredPipelineSpec+`) selected ON true
+		WHERE p.tenant_uuid = @tenant_uuid
+		ORDER BY p.name
+	`, pgx.NamedArgs{"tenant_uuid": tenantUUID})
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipeline specs: %w", err)
+	}
+	specs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (RegisteredSpec, error) {
+		var spec RegisteredSpec
+		var raw []byte
+		if scanErr := row.Scan(&spec.Scope.ScriptName, &spec.Scope.EntrypointName, &spec.Name, &raw); scanErr != nil {
+			return RegisteredSpec{}, scanErr
+		}
+		phases, decodeErr := DecodeSpecPhases(raw)
+		if decodeErr != nil {
+			return RegisteredSpec{}, fmt.Errorf("decode pipeline %s/%s spec: %w", spec.Scope.ScriptName, spec.Scope.EntrypointName, decodeErr)
+		}
+		spec.Phases = phases
+		return spec, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipeline specs: %w", err)
+	}
+	return specs, nil
+}
+
 // specPhases reads scope's phases from the spec the tenant's active script
 // ticks with, so a spec change reaches the store with the release that ships
 // it. A script that has not ticked since its activation has no row yet, so
@@ -173,17 +228,11 @@ type SpecPhase struct {
 func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
 	var raw []byte
 	err := db.QueryRow(ctx, `
-		SELECT spec.spec
-		FROM screentest_pipeline_specs spec
-		LEFT JOIN tenant_visible_scripts active
-		  ON active.tenant_uuid = spec.tenant_uuid AND active.name = spec.script_name AND active.id = spec.script_id
-		WHERE spec.tenant_uuid = @tenant_uuid
-		  AND spec.script_name = @script_name
-		  AND spec.entrypoint_name = @entrypoint_name
-		ORDER BY active.id IS NOT NULL DESC, spec.created_at DESC, spec.spec_digest
-		LIMIT 1`,
-		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName},
-	).Scan(&raw)
+		SELECT selected.spec
+		FROM screentest_pipelines p
+		JOIN LATERAL (`+registeredPipelineSpec+`) selected ON true
+		WHERE p.tenant_uuid = @tenant_uuid AND p.script_name = @script_name AND p.entrypoint_name = @entrypoint_name
+		`, pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName}).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
