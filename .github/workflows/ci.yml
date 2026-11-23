@@ -53,6 +53,7 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       - name: Show Bazel version
         run: |
@@ -183,6 +184,16 @@ jobs:
             ${{ runner.temp }}/kernel.log
           if-no-files-found: ignore
 
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14
+
   # gazelle and the tidy commands must leave the checked-in tree unchanged.
   tidy:
     name: Gazelle and tidy
@@ -204,6 +215,7 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       - name: Bazel mod tidy
         run: |
@@ -243,6 +255,16 @@ jobs:
         run: |
           git diff --exit-code
 
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14
+
   # bazel test builds only test targets (--build_tests_only), so binaries and
   # libraries no test depends on are built here.
   build:
@@ -265,6 +287,7 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       - name: Build
         shell: bash
@@ -279,6 +302,16 @@ jobs:
             -//docs:gen_fern_reference \
             -//docs:docusynx_build \
             -//docs:publish
+
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Manual image targets are not included in bazel test //... or bazel build //... .
   # Build both architectures without pushing or requiring a local Docker daemon.
@@ -302,9 +335,20 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       - name: Build Remediation Orchestrator image
         shell: bash
         run: |
           "${RUNNER_TEMP}/bazelisk" build --config=ci \
             //cmd/maestro:maestro.image.index
+
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14

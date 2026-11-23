@@ -13,3 +13,11 @@ sh_test(
     srcs = ["workspace_status_test.sh"],
     data = ["workspace_status.sh"],
 )
+
+# The tools/bazel wrapper's argument handling, with a fake Bazel.
+sh_test(
+    name = "bazel_test",
+    size = "small",
+    srcs = ["bazel_test.sh"],
+    data = ["bazel"],
+)

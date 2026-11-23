@@ -57,7 +57,9 @@ jobs:
       - name: Test Helm module
         run: |
           set -euo pipefail
-          bazel test $NRO_BAZEL_FLAGS //... 2>&1 | tee "$RUNNER_TEMP/helm-tests.log"
+          # helm/ is its own Bazel workspace without the tools/bazel wrapper.
+          mkdir -p "$RUNNER_TEMP/bazel-events"
+          bazel test $NRO_BAZEL_FLAGS --build_event_binary_file="$RUNNER_TEMP/bazel-events/helm-test.bin" //... 2>&1 | tee "$RUNNER_TEMP/helm-tests.log"
 
       - name: Collect failed Helm test logs
         if: failure()
@@ -73,5 +75,14 @@ jobs:
           path: |
             ${{ runner.temp }}/helm-*.log
             ${{ runner.temp }}/helm-testlogs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
           if-no-files-found: ignore
           retention-days: 14

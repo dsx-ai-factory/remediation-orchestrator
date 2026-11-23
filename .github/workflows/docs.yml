@@ -48,6 +48,7 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       # Read the existing Pages settings; enabling Pages and choosing its
       # visibility/domain are maintainer setup steps, not workflow side effects.
@@ -83,6 +84,16 @@ jobs:
         with:
           path: out/bin/docs/pages
 
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14
+
   fern:
     name: Check Fern documentation
     env:
@@ -109,6 +120,7 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       - name: Verify generated Fern documentation
         run: |
@@ -127,6 +139,16 @@ jobs:
 
       - name: Validate Fern documentation
         run: bash docs/check-fern.sh
+
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14
 
   deploy:
     name: Publish documentation

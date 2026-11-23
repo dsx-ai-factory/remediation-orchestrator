@@ -71,6 +71,7 @@ jobs:
             "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
+          echo "NRO_BAZEL_EVENTS_DIR=${RUNNER_TEMP}/bazel-events" >> "${GITHUB_ENV}"
 
       # Bazel generation can use cached outputs. It must finish before
       # CodeQL initialization: Bazel's Go compilation is not supported tracing.
@@ -120,6 +121,16 @@ jobs:
           # Branch pushes publish findings; queue runs still execute all queries.
           upload: ${{ github.event_name == 'merge_group' && 'never' || 'always' }}
           wait-for-processing: true
+
+      # tools/bazel writes one build event file per Bazel command.
+      - name: Upload Bazel build events
+        if: ${{ !cancelled() && matrix.language == 'go' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-events-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bazel-events
+          if-no-files-found: ignore
+          retention-days: 14
 
   pr-report:
     name: CodeQL PR report
