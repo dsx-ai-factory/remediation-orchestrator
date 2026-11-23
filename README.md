@@ -20,8 +20,8 @@ administrators who automate GPU node diagnostics, repairs, and maintenance.
 
 **Experimental:** NRO is intended for evaluation. Interfaces, configuration,
 and behavior may change incompatibly unless a module documents stronger guarantees.
-Modules inherit Experimental. The [module catalog](MODULES.md) lists their
-lifecycles. Check prerequisites before use.
+The [module catalog](MODULES.md) lists their lifecycles.
+Modules inherit the Experimental lifecycle by default. Check prerequisites before use.
 
 This repository is the primary source for NRO. Contributions follow the
 [fork and pull request process](CONTRIBUTING.md).
