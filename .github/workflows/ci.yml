@@ -62,6 +62,10 @@ jobs:
         id: test
         shell: bash
         run: |
+          invocation_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          echo "invocation_id=${invocation_id}" >> "${GITHUB_OUTPUT}"
+          rm -f "${RUNNER_TEMP}/bep.bin"
+
           resource_log="${RUNNER_TEMP}/bazel-resource-monitor.log"
           kernel_log="${RUNNER_TEMP}/kernel.log"
           monitor_resources() {
@@ -79,6 +83,8 @@ jobs:
 
           set +e
           "${RUNNER_TEMP}/bazelisk" test --config=ci \
+            --invocation_id="${invocation_id}" \
+            --build_event_binary_file="${RUNNER_TEMP}/bep.bin" \
             -- \
             //... \
             -//docs:docusaurus_test
@@ -170,6 +176,15 @@ jobs:
           path: |
             junit_reports/**/test.xml
             test_logs/**/test.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload build events
+        if: ${{ !cancelled() && steps.test.outputs.invocation_id != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-bep-test-${{ github.run_attempt }}-${{ steps.test.outputs.invocation_id }}
+          path: ${{ runner.temp }}/bep.bin
           if-no-files-found: ignore
           retention-days: 14
 
@@ -267,11 +282,18 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
       - name: Build
+        id: build
         shell: bash
         # The Documentation workflow builds the static site and generated
         # references with Pages routing. Keep this job focused on runtime targets.
         run: |
+          invocation_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          echo "invocation_id=${invocation_id}" >> "${GITHUB_OUTPUT}"
+          rm -f "${RUNNER_TEMP}/bep.bin"
+
           "${RUNNER_TEMP}/bazelisk" build --config=ci \
+            --invocation_id="${invocation_id}" \
+            --build_event_binary_file="${RUNNER_TEMP}/bep.bin" \
             -- \
             //... \
             -//docs:build \
@@ -279,6 +301,15 @@ jobs:
             -//docs:gen_fern_reference \
             -//docs:docusynx_build \
             -//docs:publish
+
+      - name: Upload build events
+        if: ${{ !cancelled() && steps.build.outputs.invocation_id != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-bep-build-${{ github.run_attempt }}-${{ steps.build.outputs.invocation_id }}
+          path: ${{ runner.temp }}/bep.bin
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Manual image targets are not included in bazel test //... or bazel build //... .
   # Build both architectures without pushing or requiring a local Docker daemon.
@@ -304,7 +335,23 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
       - name: Build Remediation Orchestrator image
+        id: image
         shell: bash
         run: |
+          invocation_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+          echo "invocation_id=${invocation_id}" >> "${GITHUB_OUTPUT}"
+          rm -f "${RUNNER_TEMP}/bep.bin"
+
           "${RUNNER_TEMP}/bazelisk" build --config=ci \
+            --invocation_id="${invocation_id}" \
+            --build_event_binary_file="${RUNNER_TEMP}/bep.bin" \
             //cmd/maestro:maestro.image.index
+
+      - name: Upload build events
+        if: ${{ !cancelled() && steps.image.outputs.invocation_id != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bazel-bep-image-${{ github.run_attempt }}-${{ steps.image.outputs.invocation_id }}
+          path: ${{ runner.temp }}/bep.bin
+          if-no-files-found: ignore
+          retention-days: 14
