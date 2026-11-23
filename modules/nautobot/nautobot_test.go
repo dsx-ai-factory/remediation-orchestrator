@@ -5,6 +5,7 @@ package nautobot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -266,18 +267,25 @@ func TestNautobot_Workflows_Passing(t *testing.T) {
 	runWorkflowTableTests(t, tests)
 }
 
-// Covers the only path a script executes: the SideEffect round trip with a
-// configured scope, and the config-naming error without one. The binding
-// itself exists on every deployment so one script runs anywhere.
+// The scope binding combines location and device configuration independently
+// and records the result through SideEffect for deterministic replay.
 func TestNautobot_GetDeviceScope(t *testing.T) {
+	var legacy recordedDeviceScope
+	if err := json.Unmarshal([]byte(`{"configured":true,"scope":{"vlans":["legacy-vlan"],"compute_models":["legacy-model"]}}`), &legacy); err != nil {
+		t.Fatalf("decode legacy recorded scope: %v", err)
+	}
+	if !legacy.Configured || legacy.Scope.Location != "" || !slices.Equal(legacy.Scope.Vlans, []string{"legacy-vlan"}) {
+		t.Fatalf("legacy recorded scope decoded as %#v", legacy)
+	}
+
 	mockW := worker.NewMockWorker()
 	mockS := mockstore.NewMockStore(mockstore.MockStoreData{})
-	newModule := func(vlans []string) *Module {
+	newModule := func(location string, vlans, computeModels []string) *Module {
 		mock := NewNautobotMockServer(t)
 		server := mock.Start()
 		t.Cleanup(mock.Close)
 		m, err := NewModule(
-			&ModuleConfig{URL: server.URL, Token: testToken, Vlans: vlans},
+			&ModuleConfig{URL: server.URL, Token: testToken, Location: location, Vlans: vlans, ComputeModels: computeModels},
 			mockW, mockS, nil,
 			func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error) { return nil, nil },
 			func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
@@ -289,46 +297,77 @@ func TestNautobot_GetDeviceScope(t *testing.T) {
 		}
 		return m
 	}
-	scoped := newModule([]string{"vlan-b", "vlan-a"})
-	unscoped := newModule(nil)
-	for _, m := range []*Module{scoped, unscoped} {
-		if _, ok := m.ToStarDict(nil, nil)[getDeviceScopeStarFn]; !ok {
+	tests := []struct {
+		name          string
+		module        *Module
+		location      string
+		vlans         []string
+		computeModels []string
+		wantErr       bool
+	}{
+		{name: "VLAN only", module: newModule("", []string{"vlan-b", "vlan-a"}, nil), vlans: []string{"vlan-b", "vlan-a"}},
+		{name: "location only", module: newModule("  example-location  ", nil, []string{"model-z", "model-a", "model-z"}), location: "example-location", vlans: []string{}, computeModels: []string{"model-a", "model-z"}},
+		{name: "both", module: newModule("example-location", []string{"vlan-a"}, nil), location: "example-location", vlans: []string{"vlan-a"}},
+		{name: "neither", module: newModule(" \t ", nil, nil), wantErr: true},
+	}
+	for _, tc := range tests {
+		if _, ok := tc.module.ToStarDict(nil, nil)[getDeviceScopeStarFn]; !ok {
 			t.Fatalf("ToStarDict()[%q] missing; the binding must exist on every deployment", getDeviceScopeStarFn)
 		}
 	}
 
-	runWorkflowTableTests(t, []struct {
+	workflowTests := make([]struct {
 		name     string
 		call     func(ctx workflow.Context) error
 		register func(env *testsuite.TestWorkflowEnvironment)
-	}{
-		{
-			name: "configured scope round-trips through the SideEffect",
+	}, 0, len(tests))
+	for _, tc := range tests {
+		tc := tc
+		workflowTests = append(workflowTests, struct {
+			name     string
+			call     func(ctx workflow.Context) error
+			register func(env *testsuite.TestWorkflowEnvironment)
+		}{
+			name: tc.name,
 			call: func(ctx workflow.Context) error {
-				scope, err := scoped.GetDeviceScope(ctx)
+				scope, err := tc.module.GetDeviceScope(ctx)
+				if tc.wantErr {
+					if err == nil || !strings.Contains(err.Error(), "[modules.nautobot].location") || !strings.Contains(err.Error(), "[modules.nautobot].vlans") {
+						return fmt.Errorf("GetDeviceScope() error = %v, want it to name location and VLAN config", err)
+					}
+					return nil
+				}
 				if err != nil {
 					return err
 				}
-				if want := []string{"vlan-b", "vlan-a"}; !slices.Equal(scope.Vlans, want) {
-					return fmt.Errorf("Vlans = %v, want %v", scope.Vlans, want)
+				if scope.Location != tc.location {
+					return fmt.Errorf("Location = %q, want %q", scope.Location, tc.location)
 				}
-				if want := slices.Sorted(slices.Values(defaultComputeModels)); !slices.Equal(scope.ComputeModels, want) {
-					return fmt.Errorf("ComputeModels = %v, want default models %v", scope.ComputeModels, want)
+				if !slices.Equal(scope.Vlans, tc.vlans) {
+					return fmt.Errorf("Vlans = %#v, want %#v", scope.Vlans, tc.vlans)
+				}
+				if tc.name == "location only" {
+					vlansValue, err := scope.Attrs()["vlans"].ToStarValue(nil, "vlans")
+					if err != nil {
+						return fmt.Errorf("convert empty VLAN scope to Starlark: %w", err)
+					}
+					vlansList, ok := vlansValue.(*starlark.List)
+					if !ok || vlansList.Len() != 0 {
+						return fmt.Errorf("Starlark vlans = %v, want an empty list", vlansValue)
+					}
+				}
+				wantModels := tc.computeModels
+				if wantModels == nil {
+					wantModels = slices.Sorted(slices.Values(defaultComputeModels))
+				}
+				if !slices.Equal(scope.ComputeModels, wantModels) {
+					return fmt.Errorf("ComputeModels = %v, want %v", scope.ComputeModels, wantModels)
 				}
 				return nil
 			},
-		},
-		{
-			name: "no vlans errors naming the config key",
-			call: func(ctx workflow.Context) error {
-				_, err := unscoped.GetDeviceScope(ctx)
-				if err == nil || !strings.Contains(err.Error(), "[modules.nautobot].vlans") {
-					return fmt.Errorf("GetDeviceScope() error = %v, want it to name [modules.nautobot].vlans", err)
-				}
-				return nil
-			},
-		},
-	})
+		})
+	}
+	runWorkflowTableTests(t, workflowTests)
 }
 
 func TestNautobot_Workflows_Failing(t *testing.T) {
