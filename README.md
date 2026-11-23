@@ -22,8 +22,6 @@ administrators who automate GPU node diagnostics, repairs, and maintenance.
 and behavior may change incompatibly unless a module documents stronger guarantees.
 Modules inherit Experimental. The [module catalog](MODULES.md) lists their
 lifecycles. Check prerequisites before use.
-`runbooks`, `insights`, and `datainsight` are Deprecated. We retain them as implementation references
-for future replacement modules.
 
 This repository is the primary source for NRO. Contributions follow the
 [fork and pull request process](CONTRIBUTING.md).
