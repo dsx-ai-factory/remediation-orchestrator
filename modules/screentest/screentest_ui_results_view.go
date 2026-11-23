@@ -142,8 +142,36 @@ func registeredResultsOption(metadata pipeline.RegisteredPipeline, spec pipeline
 	return option
 }
 
+// Keep the table's filter-form URLs and the selector's page URLs on the same
+// view, including when a table-only request rebuilds the columns and rows.
+func normalizeScreenTestResultsFilters(r *http.Request) url.Values {
+	query := r.URL.Query()
+	changed := false
+	for _, param := range []string{screenTestPipelineQueryParam, showPreResetRunsParam} {
+		key := "filter_" + param
+		values, ok := query[key]
+		if !ok {
+			continue
+		}
+		if !query.Has(param) {
+			query[param] = values
+		}
+		query.Del(key)
+		if r.Form != nil {
+			r.Form[param] = query[param]
+			r.Form.Del(key)
+		}
+		changed = true
+	}
+	if changed {
+		r.URL.RawQuery = query.Encode()
+	}
+	return query
+}
+
 func (m *Module) screenTestResultsSelectionFromRequest(w http.ResponseWriter, r *http.Request) (screenTestResultsSelection, bool) {
-	resultsView, err := m.loadScreenTestResultsSelection(r.Context(), r.URL.Query().Get(screenTestPipelineQueryParam))
+	query := normalizeScreenTestResultsFilters(r)
+	resultsView, err := m.loadScreenTestResultsSelection(r.Context(), query.Get(screenTestPipelineQueryParam))
 	if err != nil {
 		if errors.Is(err, errInvalidResultsView) {
 			http.Error(w, "Select an available ScreenTest pipeline", http.StatusBadRequest)

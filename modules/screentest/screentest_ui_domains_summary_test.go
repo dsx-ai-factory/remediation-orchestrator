@@ -995,6 +995,15 @@ func TestDomainSummarySelectsRegisteredPipelineAndPhases(t *testing.T) {
 			t.Errorf("Domain Summary is missing %q", want)
 		}
 	}
+	sortReq := httptest.NewRequest(http.MethodGet, "/screen-test/domains-summary?filter_pipeline="+viewID+"&sort=domain", nil).WithContext(ctx)
+	sortReq.Header.Set("HX-Request", "true")
+	sortRec := httptest.NewRecorder()
+	module.handleDomainsSummary(sortRec, sortReq)
+	sortedBody := sortRec.Body.String()
+	if sortRec.Code != http.StatusOK || !strings.Contains(sortedBody, "FAN_CHECK") || !strings.Contains(sortedBody, "phase_domain") {
+		t.Errorf("sorting lost the selected pipeline's phase columns (status %d)", sortRec.Code)
+	}
+
 	selected, err := module.loadScreenTestResultsSelection(ctx, viewID)
 	if err != nil {
 		t.Fatal(err)
