@@ -29,6 +29,7 @@ type DispatchNode struct {
 	Hostname         string
 	DatacenterNodeID string
 	Firmware         []v3.FirmwareEntry
+	Software         []v3.SoftwareEntry
 }
 
 // DispatchInvocation is one test a dispatch asks for and the bar it is held to
@@ -41,13 +42,14 @@ type DispatchInvocation struct {
 // plain data so the contract is a pure function of it: a replay that supplies
 // the same input sends the same bytes
 type DispatchContractInput struct {
-	RunID          string
-	LaunchSequence uint64
-	SentAt         time.Time
-	SuiteName      string
-	Sender         string
-	Nodes          []DispatchNode
-	Invocations    []DispatchInvocation
+	RunID             string
+	LaunchSequence    uint64
+	SentAt            time.Time
+	SuiteName         string
+	Sender            string
+	Nodes             []DispatchNode
+	ExecutionMetadata *v3.ExecutionMetadata
+	Invocations       []DispatchInvocation
 }
 
 // BuildDispatchContract encodes a test invocation message for one launch.
@@ -72,7 +74,13 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		return "", fmt.Errorf("build dispatch ids for suite %s: %w", input.SuiteName, err)
 	}
 
-	targets := DispatchTargets(input.Nodes)
+	targets, metadata := dispatchInventory(input.Nodes)
+	if input.ExecutionMetadata != nil {
+		if metadata == nil {
+			metadata = &v3.Metadata{}
+		}
+		metadata.Execution = input.ExecutionMetadata
+	}
 	invocations := make([]v3.Invocation, 0, len(input.Invocations))
 	for i, spec := range input.Invocations {
 		invocations = append(invocations, v3.Invocation{
@@ -84,6 +92,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 	}
 
 	messageJSON, err := json.Marshal(v3.TestInvocationMessage{
+		Metadata:      metadata,
 		SchemaVersion: v3.SchemaVersion300,
 		MessageID:     uuid.NewSHA1(launchNamespace, []byte("message")).String(),
 		CorrelationID: uuid.NewSHA1(launchNamespace, []byte("correlation")).String(),
@@ -145,6 +154,12 @@ func validateDispatchNodes(nodes []DispatchNode) error {
 // Callers validate the selected nodes first so target construction cannot
 // silently omit an invalid node and change the requested cohort
 func DispatchTargets(nodes []DispatchNode) []v3.Target {
+	targets, _ := dispatchInventory(nodes)
+	return targets
+}
+
+func dispatchInventory(nodes []DispatchNode) ([]v3.Target, *v3.Metadata) {
+	var metadata *v3.Metadata
 	nodes = slices.Clone(nodes)
 	slices.SortFunc(nodes, func(a, b DispatchNode) int {
 		if byHostname := strings.Compare(a.Hostname, b.Hostname); byHostname != 0 {
@@ -155,14 +170,20 @@ func DispatchTargets(nodes []DispatchNode) []v3.Target {
 
 	targets := make([]v3.Target, 0, len(nodes))
 	for _, node := range nodes {
-		targets = append(targets, v3.Target{
+		target := v3.Target{
 			TargetIdentifiers: []v3.TargetIdentifier{
 				{TargetID: node.Hostname, TargetIDType: v3.TargetIDTypeHostname},
 				{TargetID: node.DatacenterNodeID, TargetIDType: v3.TargetIDTypeRegistryID},
 			},
 			TargetType: v3.TargetTypeNode,
-			Firmware:   slices.Clone(node.Firmware),
-		})
+		}
+		targets = append(targets, target)
+		if len(node.Firmware) > 0 || len(node.Software) > 0 {
+			if metadata == nil {
+				metadata = &v3.Metadata{}
+			}
+			metadata.Targets = append(metadata.Targets, v3.TargetMetadata{Target: target, Firmware: node.Firmware, Software: node.Software})
+		}
 	}
-	return targets
+	return targets, metadata
 }

@@ -2,6 +2,7 @@ classDiagram
     direction TB
 
     class DispatchMessage {
+        -metadata metadata
         +string schema_version
         +string message_id
         +string correlation_id
@@ -55,16 +56,31 @@ classDiagram
         -object framework_options
     }
 
+    class metadata {
+        -execution execution
+        -target_metadata[] targets
+    }
+
+    class software {
+        +string name
+        +string version
+    }
+
     class target {
         +target_identifier[] target_identifiers
         +enum target_type
         -target_identifier parent_target_identifier
-        -firmware[] firmware
     }
 
     class target_identifier {
         +string target_id
         +enum target_id_type
+    }
+
+    class target_metadata {
+        +target target
+        -firmware[] firmware
+        -software[] software
     }
 
     class test_cancel_body {
@@ -84,17 +100,28 @@ classDiagram
         +string test_type
     }
 
+    class execution {
+        <<inline>>
+        -software[] software
+    }
+
     DispatchMessage "1" *-- "1" command_body : command
     DispatchMessage "1" *-- "1" framework : framework
+    DispatchMessage "1" *-- "1" metadata : metadata
     DispatchMessage "1" *-- "1" test_cancel_body : test_cancel
     DispatchMessage "1" *-- "1" test_invocation_body : test_invocation
     command_body "1" *-- "*" target : targets
+    execution "1" *-- "*" software : software
     firmware "1" *-- "1" target_identifier : component_identifier
     invocation "1" *-- "*" criterion : criteria
     invocation "1" *-- "*" target : targets
     invocation "1" *-- "1" test_entry_point : test_entry_point
-    target "1" *-- "*" firmware : firmware
+    metadata "1" *-- "1" execution : execution
+    metadata "1" *-- "*" target_metadata : targets
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
+    target_metadata "1" *-- "*" firmware : firmware
+    target_metadata "1" *-- "*" software : software
+    target_metadata "1" *-- "1" target : target
     test_invocation_body "1" *-- "1" capture : capture
     test_invocation_body "1" *-- "*" invocation : invocations
 

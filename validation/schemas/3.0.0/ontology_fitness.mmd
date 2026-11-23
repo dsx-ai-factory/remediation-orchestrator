@@ -35,12 +35,6 @@ classDiagram
         -member_evidence[] member_evidence
     }
 
-    class firmware {
-        +enum component
-        +string version
-        -target_identifier component_identifier
-    }
-
     class member_evidence {
         +target member
         +assessment[] assessments
@@ -59,7 +53,6 @@ classDiagram
         +target_identifier[] target_identifiers
         +enum target_type
         -target_identifier parent_target_identifier
-        -firmware[] firmware
     }
 
     class target_identifier {
@@ -86,10 +79,8 @@ classDiagram
     artifact "1" *-- "1" checksum : checksum
     assessment "1" *-- "*" member_evidence : member_evidence
     assessment "1" *-- "*" result_evidence : result_evidence
-    firmware "1" *-- "1" target_identifier : component_identifier
     member_evidence "1" *-- "*" assessment : assessments
     member_evidence "1" *-- "1" target : member
     result_evidence "1" *-- "*" target : targets
-    target "1" *-- "*" firmware : firmware
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
 

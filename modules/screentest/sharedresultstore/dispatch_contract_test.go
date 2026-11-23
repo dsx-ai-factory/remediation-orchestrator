@@ -91,6 +91,8 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 			ComponentIdentifier: &v3.TargetIdentifier{TargetID: "0000:1b:00.0", TargetIDType: v3.TargetIDTypePCIBusID},
 		},
 	}
+	input.ExecutionMetadata = &v3.ExecutionMetadata{Software: []v3.SoftwareEntry{{Name: "runner", Version: "1"}}}
+	input.Nodes[1].Software = []v3.SoftwareEntry{{Name: "driver", Version: "2"}}
 	input.Nodes[1].Firmware = firmware // node-a
 	contract, err := BuildDispatchContract(input)
 	if err != nil {
@@ -104,16 +106,15 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 	if err := json.Unmarshal([]byte(contract), &message); err != nil {
 		t.Fatalf("decode contract: %v", err)
 	}
-	for _, invocation := range message.TestInvocation.Invocations {
-		for _, target := range invocation.Targets {
-			want := firmware
-			if target.TargetIdentifiers[0].TargetID == "node-b" {
-				want = nil
-			}
-			if !reflect.DeepEqual(target.Firmware, want) {
-				t.Errorf("invocation %s target %s firmware = %+v, want %+v", invocation.InvocationID, target.TargetIdentifiers[0].TargetID, target.Firmware, want)
-			}
-		}
+	if message.Metadata == nil || len(message.Metadata.Targets) != 1 {
+		t.Fatalf("metadata = %+v", message.Metadata)
+	}
+	if !reflect.DeepEqual(message.Metadata.Execution, input.ExecutionMetadata) || !reflect.DeepEqual(message.Metadata.Targets[0].Software, input.Nodes[1].Software) {
+		t.Fatalf("software metadata = %+v", message.Metadata)
+	}
+	entry := message.Metadata.Targets[0]
+	if entry.Target.TargetIdentifiers[0].TargetID != "node-a" || !reflect.DeepEqual(entry.Firmware, firmware) {
+		t.Errorf("unexpected target metadata: %+v", entry)
 	}
 }
 

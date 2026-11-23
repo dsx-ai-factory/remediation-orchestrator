@@ -160,7 +160,12 @@ typed by `target_id_type`, so a consumer matches a unit on whichever identifier
 it already holds, be it a hostname or a serial number. A framework should echo
 the identifiers it was dispatched with, which lets a requester match on its own.
 
-A target may also list the `firmware` its unit runs, one entry per component,
+Dispatches and records may carry optional envelope `metadata`. Each entry in
+`metadata.targets` identifies its unit with `target` and may list its installed
+`software` as name/version pairs. `metadata.execution.software` describes the
+execution environment and supplies no defaults for targets.
+
+Each metadata entry may list the `firmware` its unit runs, one entry per component,
 with a `component_identifier` naming the instance for components a node carries
 several of, such as `GPU_VBIOS`. A requester supplies it in a dispatch from its
 own inventory. A framework may report firmware it found, but it does not need to

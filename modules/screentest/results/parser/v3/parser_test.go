@@ -413,35 +413,23 @@ func TestParse_FirmwareUniqueness(t *testing.T) {
 	gpu := func(pci, version string) string {
 		return fmt.Sprintf(`{"component": "GPU_VBIOS", "version": %q, "component_identifier": {"target_id": %q, "target_id_type": "PCI_BUS_ID"}}`, version, pci)
 	}
-	withFirmware := func(name, firmware, nested string) string {
-		if nested == "" {
-			nested = "[]"
-		}
-		return fmt.Sprintf(`{"test_name": %q, "test_entry_point": {"reference": "r", "test_type": "SNST"}, "is_complete": true,
-  "targets": [{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [%s]}],
-  "metrics": [], "verdict": {"status": "PASS", "execution_state": "COMPLETED"}, "nested_test_results": %s}`, name, firmware, nested)
-	}
-	valid := `{"component": "BIOS", "version": "1.4.2"}, ` + gpu("0000:1b:00.0", "96.00.89.00.01") + `, ` + gpu("0000:1c:00.0", "96.00.89.00.02")
 	tests := []struct {
-		name    string
-		results string
-		want    []string
+		name, firmware string
+		want           []string
 	}{
-		{"distinct entries", "[" + withFirmware("t", valid, "") + "]", nil},
-		{
-			"the target's own entry twice",
-			"[" + withFirmware("top", `{"component": "BIOS", "version": "1"}, {"component": "BIOS", "version": "2"}`, "") + "]",
-			[]string{"appears twice", `"top"`},
-		},
-		{
-			"one GPU twice in a nested result",
-			"[" + withFirmware("parent", valid, "["+withFirmware("child", gpu("0000:1b:00.0", "1")+", "+gpu("0000:1b:00.0", "2"), "")+"]") + "]",
-			[]string{"appears twice", `"child"`},
-		},
+		{"distinct GPUs", gpu("a", "1") + "," + gpu("b", "1"), nil},
+		{"duplicate GPU", gpu("a", "1") + "," + gpu("a", "2"), []string{"appears twice", "metadata target 0"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewParser().Parse(context.Background(), record(tc.results), "run-x")
+			data := fmt.Sprintf(`{
+                "schema_version":"3.0.0", "started_at":"2026-01-02T03:04:05Z",
+                "metadata":{"targets":[{
+                    "target":{"target_type":"NODE","target_identifiers":[{"target_id":"n-01","target_id_type":"HOSTNAME"}]},
+                    "firmware":[%s]
+                }]}
+            }`, tc.firmware)
+			_, err := NewParser().Parse(context.Background(), []byte(data), "run-x")
 			if tc.want == nil {
 				if err != nil {
 					t.Fatalf("Parse() error = %v", err)

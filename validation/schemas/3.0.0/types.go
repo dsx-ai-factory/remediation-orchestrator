@@ -119,6 +119,7 @@ const (
 // Producers and readers share these types so requests and their result records
 // use the same definitions for tests, targets and criteria.
 type TestInvocationMessage struct {
+	Metadata       *Metadata          `json:"metadata,omitempty"`
 	SchemaVersion  string             `json:"schema_version"`
 	MessageID      string             `json:"message_id"`
 	CorrelationID  string             `json:"correlation_id"`
@@ -160,8 +161,9 @@ type Capture struct {
 // results. Most of it has no home in the current screentest tables and is preserved here
 // so the parser drops it deliberately rather than by omission.
 type RawResult struct {
-	SchemaVersion string `json:"schema_version"`
-	RecordID      string `json:"record_id"`
+	Metadata      *Metadata `json:"metadata,omitempty"`
+	SchemaVersion string    `json:"schema_version"`
+	RecordID      string    `json:"record_id"`
 	// CorrelationID threads a commissioned run across layers — minted by the
 	// orchestration layer, echoed here unchanged. Required by the contract.
 	CorrelationID string    `json:"correlation_id"`
@@ -300,7 +302,26 @@ type Target struct {
 	TargetIdentifiers      []TargetIdentifier `json:"target_identifiers"`
 	TargetType             string             `json:"target_type"`
 	ParentTargetIdentifier *TargetIdentifier  `json:"parent_target_identifier,omitempty"`
-	Firmware               []FirmwareEntry    `json:"firmware,omitempty"`
+}
+
+type Metadata struct {
+	Execution *ExecutionMetadata `json:"execution,omitempty"`
+	Targets   []TargetMetadata   `json:"targets,omitempty"`
+}
+
+type ExecutionMetadata struct {
+	Software []SoftwareEntry `json:"software,omitempty"`
+}
+
+type SoftwareEntry struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type TargetMetadata struct {
+	Target   Target          `json:"target"`
+	Software []SoftwareEntry `json:"software,omitempty"`
+	Firmware []FirmwareEntry `json:"firmware,omitempty"`
 }
 
 // FirmwareEntry is one firmware component of a Target and the version it runs. A nil
