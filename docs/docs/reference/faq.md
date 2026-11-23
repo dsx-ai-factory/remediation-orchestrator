@@ -6,11 +6,33 @@ description: Common questions about workflows, configuration, logs, and API resp
 
 # FAQ
 
+## About NRO
+
+### Why do I sometimes see the name Maestro?
+
+Maestro is NRO's historical name. You'll still see it in names such as the `maestro` service binary and the `maestroctl` CLI. See [Build and publish images](../deployment/images.md#before-you-begin) and the [CLI reference](https://github.com/dsx-ai-factory/remediation-orchestrator#cli).
+
+### Is NRO specific to GPUs?
+
+No. NRO can run on a CPU-only host and automate systems without GPUs. For example, a workflow can use the `command` module to check disk space on a Linux server over SSH. GPU diagnostics have their own hardware requirements. See [Deployment prerequisites](../guides/deployment-checklist.md#prerequisites) and the [command module reference](/docs/reference/starlark/modules/command#execute).
+
+### What's the difference between NRO and NVIDIA Health Validation?
+
+NVIDIA Health Validation checks a GPU node's hardware and driver state against thresholds and returns a structured health verdict. NRO runs the larger remediation workflow. If Health Validation is installed on the node, a workflow can run it and use the verdict to decide whether to return the node to service or leave it drained for follow-up. See [NVIDIA Health Validation](https://github.com/dsx-ai-factory/health-validation).
+
 ## Workflows
 
 ### What does NRO automate?
 
-The scripts you deploy define what happens when a node needs attention. A workflow can check a node, call an integration to take a repair action, and validate the node before returning it to service. Starlark defines the sequence and modules provide the operations the script can call. See [Architecture](../concepts/architecture.mdx).
+The scripts you deploy can automate anything NRO has access to, for example, what happens when a node needs attention. A workflow can check a node, call an integration to take a repair action, and validate the node before returning it to service. Starlark defines the sequence and modules provide the operations the script can call. See [Architecture](../concepts/architecture.mdx).
+
+### Why does NRO use Starlark?
+
+Starlark gives workflow authors Python-like syntax and deterministic evaluation, which fits Temporal's replay model. Scripts define the workflow's decisions and call modules for external operations such as SSH. Temporal records activity results so it can reuse them during replay. See [Why Starlark](../concepts/starlark-temporal.md#why-starlark).
+
+### What does NRO add on top of Temporal?
+
+Temporal provides durable execution, including retries and recovery after worker restarts. NRO lets you upload and version Starlark scripts that use existing integrations with systems such as Slurm and Jira. It also gives operators a UI and API to start and inspect runs, with controls such as concurrency limits and circuit breakers. See [Architecture](../concepts/architecture.mdx).
 
 ### What starts a workflow?
 
@@ -24,13 +46,17 @@ A running workflow keeps the script and dependency versions it started with. A n
 
 ### Where do I change a setting?
 
-Use runtime flags or environment variables for process settings such as the listen port and Temporal connection. A flag takes precedence over its environment variable, which takes precedence over the default. Set up integrations in the tenant's TOML configuration under `[modules.<name>]`. See the [runtime options](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config/README.md#configuration-priority) and [Enabling modules](../guides/script-development.md#enabling-modules).
+Use runtime flags or environment variables for process settings such as the listen port and Temporal connection. A flag takes precedence over its environment variable, which takes precedence over the default. Set up integrations in the tenant's TOML configuration under `[modules.<name>]`. See [Set the runtime environment](../guides/deployment-checklist.md#3-set-the-runtime-environment) and [Enabling modules](../guides/script-development.md#enabling-modules).
 
 On Helm, check `config.mode` before editing tenant settings. In `managedFile` mode, NRO loads the mounted TOML into the default tenant at startup, so a restart can replace settings changed in the UI. In `database` mode, the database holds the configuration. See [Configuration and scripts](/docs/deployment/helm/reference/application-chart#configuration-and-scripts).
 
 ### Why is a module missing from my script?
 
 Check that the integration is configured for the tenant running the script, then check the name under which it was configured. Use that name in Starlark. Check the module's prerequisites for any credentials or services it needs. See [Enabling modules](../guides/script-development.md#enabling-modules) and the [Starlark reference](/docs/reference/starlark/).
+
+### How do I develop my own module?
+
+For private functionality, write Starlark workflow scripts that call existing modules such as `http`, `kv`, and `signalstore`. We plan to make private module development easier over time. See [Calling modules](../guides/script-development.md#calling-modules).
 
 ### How do I pass credentials to a module?
 
@@ -39,6 +65,12 @@ Use `{env:NAME}` in TOML for a value injected through the deployment environment
 ### Which permissions do I need to start a workflow?
 
 With built-in role-based access control enabled, you need the `workflow:operate` scope for the target tenant. The `operator` role includes it. If you can view a workflow but can't start it, check the role assigned to your identity in that tenant. See the [scope reference](../guides/authorization.md#scope-reference).
+
+## Deployment
+
+### Why isn't there an image or Helm chart in a public registry?
+
+The initial open source release includes the source code and the tools to build the container image and Helm charts yourself. Future releases may publish prebuilt images and charts to a public registry. See [Build and publish images](../deployment/images.md) and [Build Helm artifacts](/docs/deployment/helm/operations/artifacts-build).
 
 ## Logs and results
 
@@ -57,7 +89,7 @@ Add a rule to `[loglevels.path_levels]` in the default tenant's TOML to set a mi
 "modules/ssh" = "warn"
 ```
 
-A matching `[loglevels.function_levels]` rule takes precedence over a path rule. See the [logger setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/cmd/maestro/app/app.go) and [log-level matching rules](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/sdk/loglevels/loglevels.go).
+A matching `[loglevels.function_levels]` rule takes precedence over a path rule. See [Log-level rules](../guides/deployment-checklist.md#log-level-rules).
 
 ### What do the workflow-start HTTP codes mean?
 
