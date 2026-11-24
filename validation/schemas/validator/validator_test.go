@@ -5,7 +5,10 @@ package validator
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -222,6 +225,91 @@ func TestSchemaErrors_EmptyData(t *testing.T) {
 			errs, err := v.SchemaErrors(data, "3.0.0")
 			if err == nil || !strings.Contains(err.Error(), "data cannot be nil or empty") || errs != nil {
 				t.Errorf("SchemaErrors() = %+v, %v; want an empty-data error and no schema errors", errs, err)
+			}
+		})
+	}
+}
+
+// inlineSchemaLoader serves one schema for every version.
+type inlineSchemaLoader []byte
+
+func (l inlineSchemaLoader) LoadSchema(string) ([]byte, map[string][]byte, error) {
+	return l, nil, nil
+}
+
+// TestSchemaErrors_OrderedByPath checks that errors come back in path order. The library
+// visits an object's members in map order, so without sorting, a document that fails in
+// many places would list its errors in a different order on each call.
+func TestSchemaErrors_OrderedByPath(t *testing.T) {
+	properties := map[string]any{}
+	nestedProperties := map[string]any{}
+	document := map[string]any{}
+	nestedDocument := map[string]any{}
+	var want []string
+	for i := range 5 {
+		name := fmt.Sprintf("q%02d", i)
+		nestedProperties[name] = map[string]any{"type": "string"}
+		nestedDocument[name] = i
+		want = append(want, "invalid_type@/nested/"+name)
+	}
+	for i := range 20 {
+		name := fmt.Sprintf("p%02d", i)
+		properties[name] = map[string]any{"type": "string"}
+		document[name] = i
+		want = append(want, "invalid_type@/"+name)
+	}
+	properties["nested"] = map[string]any{"type": "object", "properties": nestedProperties}
+	document["nested"] = nestedDocument
+	want = append(want, "required@/r")
+
+	schema, err := json.Marshal(map[string]any{
+		"$schema":    "http://json-schema.org/draft-07/schema#",
+		"type":       "object",
+		"required":   []string{"r"},
+		"properties": properties,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v := NewValidator(inlineSchemaLoader(schema))
+	// Map order changes between calls, so a single lucky call does not pass the test.
+	for range 20 {
+		errs, err := v.SchemaErrors(data, "test")
+		if err != nil {
+			t.Fatalf("SchemaErrors() error = %v", err)
+		}
+		var got []string
+		for _, e := range errs {
+			got = append(got, e.Type+"@"+e.Path)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("SchemaErrors() = %v, want %v", got, want)
+		}
+	}
+}
+
+// TestSchemaErrors_RefusesExternalReferences checks that a reference leaving the schema
+// fails compilation instead of reading a file or fetching a URL. The working directory
+// holds a file the relative reference would match, so the test fails if it is read.
+func TestSchemaErrors_RefusesExternalReferences(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "other.json"), []byte(`{"type": "string"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	for _, ref := range []string{"other.json", "file://" + filepath.Join(dir, "other.json"), "https://example.com/other.json"} {
+		t.Run(ref, func(t *testing.T) {
+			schema := fmt.Sprintf(`{"$schema": "http://json-schema.org/draft-07/schema#", "$ref": %q}`, ref)
+			v := NewValidator(inlineSchemaLoader(schema))
+			errs, err := v.SchemaErrors([]byte(`"a string"`), "test")
+			if err == nil || !strings.Contains(err.Error(), "external schema references are not allowed") {
+				t.Errorf("SchemaErrors() = %+v, %v; want a refused external reference", errs, err)
 			}
 		})
 	}
@@ -514,5 +602,46 @@ func TestFitnessPolicyLoader_IsNotTheResultsSchema(t *testing.T) {
 func TestDispatchLoader_UnknownVersion(t *testing.T) {
 	if _, _, err := NewEmbeddedDispatchSchemaLoader().LoadSchema("2.1.0"); err == nil {
 		t.Error("LoadSchema(2.1.0) succeeded; the dispatch contract starts at 3.0.0")
+	}
+}
+
+func TestSchemaErrors_RuleTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name, schema, data, wantType, wantPath string
+	}{
+		{"enum", `{"enum":["ok"]}`, `"other"`, "enum", ""},
+		{"required escaped key", `{"required":["a~/b"]}`, `{}`, "required", "/a~0~1b"},
+		{"type", `{"type":"string"}`, `42`, "invalid_type", ""},
+		{"additional property", `{"additionalProperties":false}`, `{"extra":1}`, "additional_property_not_allowed", ""},
+		{"unique", `{"uniqueItems":true}`, `[1,1]`, "unique", ""},
+		{"format", `{"format":"date-time"}`, `"invalid"`, "format", ""},
+		{"minimum length", `{"minLength":3}`, `"a"`, "min_length", ""},
+		{"allOf", `{"allOf":[{"type":"string"}]}`, `42`, "invalid_type", ""},
+		{"anyOf", `{"anyOf":[{"type":"string"},{"type":"boolean"}]}`, `42`, "any_of", ""},
+		{"oneOf", `{"oneOf":[{"type":"number"},{"type":"integer"}]}`, `42`, "one_of", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := NewValidator(inlineSchemaLoader(tc.schema))
+			errs, err := v.SchemaErrors([]byte(tc.data), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(errs) != 1 || errs[0].Type != tc.wantType || errs[0].Path != tc.wantPath {
+				t.Fatalf("SchemaErrors() = %+v, want one %s violation at %q", errs, tc.wantType, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestSchemaErrors_PreservesLargeIntegers(t *testing.T) {
+	v := NewValidator(inlineSchemaLoader(`{"const":9007199254740993}`))
+	for _, data := range []string{"9007199254740993", "9007199254740992"} {
+		errs, err := v.SchemaErrors([]byte(data), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if valid := len(errs) == 0; valid != (data == "9007199254740993") {
+			t.Errorf("SchemaErrors(%s) = %+v", data, errs)
+		}
 	}
 }
