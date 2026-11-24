@@ -46,11 +46,92 @@ func (m *Metadata) Validate() error {
 		if s.Collector != nil && strings.TrimSpace(s.Collector.Name) == "" {
 			return fmt.Errorf("metadata snapshot %d collector requires a name", i)
 		}
+		if s.Execution != nil {
+			if err := validateSoftware(s.Execution.Software); err != nil {
+				return fmt.Errorf("metadata snapshot %d execution: %w", i, err)
+			}
+		}
 		for j, t := range s.Targets {
-			if err := CheckFirmwareUnique(t.Firmware); err != nil {
+			if err := t.validate(); err != nil {
 				return fmt.Errorf("metadata snapshot %d target %d: %w", i, j, err)
 			}
 		}
+	}
+	return nil
+}
+
+// Validate the typed metadata directly because dispatch builders run during workflow replay.
+func (t TargetMetadata) validate() error {
+	switch t.Target.TargetType {
+	case TargetTypeNode, TargetTypeGPU, TargetTypeDPU, TargetTypeLink, TargetTypeRack, TargetTypeDomain, TargetTypeCluster, TargetTypeSite, TargetTypeFabric, TargetTypeOther:
+	default:
+		return fmt.Errorf("unknown target_type %q", t.Target.TargetType)
+	}
+	if len(t.Target.TargetIdentifiers) == 0 {
+		return fmt.Errorf("target_identifiers requires at least one identifier")
+	}
+	seen := make(map[TargetIdentifier]bool, len(t.Target.TargetIdentifiers))
+	for _, id := range t.Target.TargetIdentifiers {
+		if err := id.validateNamespace(); err != nil {
+			return err
+		}
+		if seen[id] {
+			return fmt.Errorf("duplicate target identifier %q (%s)", id.TargetID, id.TargetIDType)
+		}
+		seen[id] = true
+	}
+	if parent := t.Target.ParentTargetIdentifier; parent != nil {
+		if err := parent.validateNamespace(); err != nil {
+			return fmt.Errorf("parent_target_identifier: %w", err)
+		}
+	}
+	if err := validateSoftware(t.Software); err != nil {
+		return err
+	}
+	for i, f := range t.Firmware {
+		if err := f.validate(); err != nil {
+			return fmt.Errorf("firmware entry %d: %w", i, err)
+		}
+	}
+	return CheckFirmwareUnique(t.Firmware)
+}
+
+func (id TargetIdentifier) validateNamespace() error {
+	switch id.TargetIDType {
+	case TargetIDTypeHostname, TargetIDTypeSerialNumber, TargetIDTypeAssetTag, TargetIDTypeRegistryID, TargetIDTypeUUID, TargetIDTypeFWClass, TargetIDTypeMACAddress, TargetIDTypeIPAddress, TargetIDTypePCIBusID, TargetIDTypeInstanceID, TargetIDTypeName, TargetIDTypeOther:
+		return nil
+	default:
+		return fmt.Errorf("unknown target_id_type %q", id.TargetIDType)
+	}
+}
+
+func validateSoftware(entries []SoftwareEntry) error {
+	for i, e := range entries {
+		if strings.TrimSpace(e.Name) == "" || strings.TrimSpace(e.Version) == "" {
+			return fmt.Errorf("software entry %d requires a nonblank name and version", i)
+		}
+	}
+	return nil
+}
+
+func (f FirmwareEntry) validate() error {
+	if strings.TrimSpace(f.Version) == "" {
+		return fmt.Errorf("firmware version must be nonblank")
+	}
+	switch f.Component {
+	case FirmwareComponentBIOS, FirmwareComponentBMC, FirmwareComponentCPLD, FirmwareComponentOther:
+	case FirmwareComponentGPUVBIOS, FirmwareComponentGPUGSP, FirmwareComponentGPUInfoROMIMG, FirmwareComponentGPUInfoROMOEM, FirmwareComponentGPUInfoROMECC, FirmwareComponentGPUInfoROMPWR, FirmwareComponentNIC, FirmwareComponentDPU, FirmwareComponentNVSwitch, FirmwareComponentNVMe:
+		if f.ComponentIdentifier == nil {
+			return fmt.Errorf("%s requires component_identifier", f.Component)
+		}
+	default:
+		return fmt.Errorf("unknown firmware component %q", f.Component)
+	}
+	if id := f.ComponentIdentifier; id != nil {
+		if strings.TrimSpace(id.TargetID) == "" {
+			return fmt.Errorf("component_identifier requires a nonblank target_id")
+		}
+		return id.validateNamespace()
 	}
 	return nil
 }
