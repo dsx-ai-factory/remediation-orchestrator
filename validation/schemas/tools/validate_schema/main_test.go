@@ -53,6 +53,40 @@ func TestValidationFromEscapedFilesystemPaths(t *testing.T) {
 	}
 }
 
+// TestCollectViolations_RefDetail checks that a rule reached through $ref is attributed
+// to the value and the rule that failed, not reported as the reference's generic
+// "validation failed".
+func TestCollectViolations_RefDetail(t *testing.T) {
+	dir := t.TempDir()
+	schema := `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"results":{"type":"array","items":{"$ref":"#/definitions/result"}}},"definitions":{"result":{"type":"object","required":["test_name"],"properties":{"test_name":{"type":"string"}}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "schema.json"), []byte(schema), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data.json"), []byte(`{"results":[{"test_name":7},{}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSchema(filepath.Join(dir, "schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ve, err := validateFile(s, filepath.Join(dir, "data.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]string)
+	for _, v := range collectViolations(ve, nil) {
+		got[v.location] = v.message
+	}
+	for loc, want := range map[string]string{
+		"/results/0/test_name": "got number, want string",
+		"/results/1":           "missing property 'test_name'",
+	} {
+		if got[loc] != want {
+			t.Errorf("violation at %s = %q, want %q; all: %+v", loc, got[loc], want, got)
+		}
+	}
+}
+
 func TestValidateFile_InputErrors(t *testing.T) {
 	dir := t.TempDir()
 	schemaPath := filepath.Join(dir, "schema.json")
