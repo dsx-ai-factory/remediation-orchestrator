@@ -16,8 +16,5 @@
             "pattern": "\\S"
         }
     },
-    "required": [
-        "name",
-        "version"
-    ]
+    "required": ["name", "version"]
 }

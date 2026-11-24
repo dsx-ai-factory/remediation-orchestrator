@@ -38,9 +38,7 @@
                 }
             },
             "not": {
-                "required": [
-                    "collected_at"
-                ]
+                "required": ["collected_at"]
             }
         },
         "targets": {
@@ -52,7 +50,5 @@
         }
     },
     "description": "The metadata a producer gathered together. A snapshot may cover any subset of targets or components.",
-    "required": [
-        "collected_at"
-    ]
+    "required": ["collected_at"]
 }

@@ -12,8 +12,6 @@
             }
         }
     },
-    "required": [
-        "snapshots"
-    ],
+    "required": ["snapshots"],
     "additionalProperties": false
 }

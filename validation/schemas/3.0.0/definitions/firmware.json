@@ -53,7 +53,18 @@
         "required": ["component"],
         "properties": {
             "component": {
-                "enum": ["GPU_VBIOS", "GPU_GSP", "GPU_INFOROM_IMG", "GPU_INFOROM_OEM", "GPU_INFOROM_ECC", "GPU_INFOROM_PWR", "NIC", "DPU", "NVSWITCH", "NVME"]
+                "enum": [
+                    "GPU_VBIOS",
+                    "GPU_GSP",
+                    "GPU_INFOROM_IMG",
+                    "GPU_INFOROM_OEM",
+                    "GPU_INFOROM_ECC",
+                    "GPU_INFOROM_PWR",
+                    "NIC",
+                    "DPU",
+                    "NVSWITCH",
+                    "NVME"
+                ]
             }
         }
     },
