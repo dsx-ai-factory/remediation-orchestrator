@@ -94,7 +94,7 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 	target := DispatchTargets(input.Nodes)[0]
 	input.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{
 		{
-			CollectedAt: "2026-09-04T07:00:00Z",
+			CollectedAt: "2026-09-04T07:00:00-07:00",
 			Collector:   &v3.MetadataCollector{Name: "redfish-inventory", Description: "Read the management controller inventory."},
 			Targets:     []v3.TargetMetadata{{Target: target, Firmware: firmware}},
 		},
@@ -167,6 +167,12 @@ func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
 		{"node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = "" }, "durable node id"},
 		{"blank node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = " \t" }, "durable node id"},
 		{"duplicate target", func(in *DispatchContractInput) { in.Nodes = append(in.Nodes, in.Nodes[0]) }, "appears twice"},
+		{"invalid collection time", func(in *DispatchContractInput) {
+			in.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{
+				{CollectedAt: "2026-09-04T07:00:00Z"},
+				{CollectedAt: "yesterday"},
+			}}
+		}, "metadata snapshot 1 collected_at"},
 		{"duplicate firmware", func(in *DispatchContractInput) {
 			in.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{{CollectedAt: "2026-09-04T07:00:00Z", Targets: []v3.TargetMetadata{{Target: DispatchTargets(in.Nodes)[0], Firmware: []v3.FirmwareEntry{
 				{Component: v3.FirmwareComponentBIOS, Version: "1"},
