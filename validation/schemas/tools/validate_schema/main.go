@@ -9,9 +9,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 )
 
 func main() {
@@ -57,10 +61,56 @@ func main() {
 	}
 
 	fmt.Printf("%s is invalid:\n", filepath.Base(jsonPath))
-	for _, desc := range validationErr.BasicOutput().Errors {
-		fmt.Printf("  - %s: %s\n", desc.InstanceLocation, desc.Error)
+	for _, v := range collectViolations(validationErr, nil) {
+		fmt.Printf("  - %s: %s\n", v.location, v.message)
 	}
 	os.Exit(1)
+}
+
+// violation is one place a document does not match its schema.
+type violation struct {
+	location string
+	message  string
+}
+
+// collectViolations walks to the rules that actually failed. BasicOutput attributes a
+// failure reached through $ref to the reference itself and reports "validation failed"
+// in place of the mismatch, which hides the reason in every schema built from
+// definitions. anyOf and oneOf are kept whole, matching the embedded validator: their
+// causes describe every branch and would bury the one failure the author needs to fix.
+func collectViolations(e *jsonschema.ValidationError, violations []violation) []violation {
+	switch e.ErrorKind.(type) {
+	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
+		if len(e.Causes) > 0 {
+			for _, cause := range e.Causes {
+				violations = collectViolations(cause, violations)
+			}
+			return violations
+		}
+	}
+	violations = append(violations, violation{
+		location: locationLabel(e.InstanceLocation),
+		message:  e.ErrorKind.LocalizedString(printer),
+	})
+	// Object members are visited in map order, so sort violations for stable output.
+	slices.SortStableFunc(violations, func(a, b violation) int { return strings.Compare(a.location, b.location) })
+	return violations
+}
+
+var printer = message.NewPrinter(language.English)
+
+// locationLabel renders an instance location such as [results 0] as the JSON pointer
+// /results/0, naming the document root rather than printing an empty pointer.
+func locationLabel(location []string) string {
+	if len(location) == 0 {
+		return "(root)"
+	}
+	var b strings.Builder
+	for _, segment := range location {
+		b.WriteString("/")
+		b.WriteString(strings.ReplaceAll(strings.ReplaceAll(segment, "~", "~0"), "/", "~1"))
+	}
+	return b.String()
 }
 
 // validateFile validates the JSON file at absJsonPath. It returns a non-nil
