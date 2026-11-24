@@ -582,13 +582,10 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	temporalWorker := worker.NewTemporalWorker(
 		c,
 		core.ScriptWorkflowName,
-		// The command fence comes last, so that a command it refuses reaches
-		// no other interceptor.
 		worker.WithInterceptors(
 			telemetry.NewMetricTagsInterceptor(
 				tenantcontext.MetricAttributesFromWorkflowContext,
 				tenantcontext.MetricAttributesFromContext),
-			temporalutil.CommandFenceInterceptor(core.ScriptWorkflowName),
 		),
 		worker.WithTuner(resourceBasedWorkerTuner),
 		worker.WithMaxConcurrentTaskPollers(maestroConfig.TemporalTaskPollerCount),

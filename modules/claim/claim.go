@@ -51,7 +51,6 @@ type Module struct {
 	// Activity functions
 	upToFn                   temporalutil.ExecuteActivityFunc[upToArgs, upToResult]
 	releaseFn                temporalutil.ExecuteActivityFunc[releaseArgs, releaseResult]
-	releaseOnCloseFn         temporalutil.ClosingCleanupActivityFunc[releaseArgs, releaseResult]
 	listClaimsFn             temporalutil.ExecuteActivityFunc[listClaimsArgs, listClaimsResult]
 	checkWorkflowIsRunningFn temporalutil.ExecuteActivityFunc[checkWorkflowIsRunningArgs, checkWorkflowIsRunningResult]
 	releaseClaimFn           temporalutil.ExecuteActivityFunc[releaseClaimArgs, releaseClaimResult]
@@ -78,7 +77,6 @@ func New(cfg *ModuleConfig, w worker.Worker, pool *pgxpool.Pool, logger *slog.Lo
 
 	m.upToFn = temporalutil.RegisterActivity(w, ModuleName, "up_to", m.upToActivity, temporalutil.DefaultFastTimeout)
 	m.releaseFn = temporalutil.RegisterActivity(w, ModuleName, "release", m.releaseActivity, temporalutil.DefaultFastTimeout)
-	m.releaseOnCloseFn = temporalutil.RegisterClosingCleanupActivity(w, ModuleName, "release_on_close", m.releaseActivity)
 	m.listClaimsFn = temporalutil.RegisterActivity(w, ModuleName, "list_claims", m.listClaimsActivity, temporalutil.DefaultFastTimeout)
 	m.checkWorkflowIsRunningFn = temporalutil.RegisterActivity(w, ModuleName, "check_workflow_is_running", m.checkWorkflowIsRunningActivity, temporalutil.DefaultFastTimeout)
 	m.releaseClaimFn = temporalutil.RegisterActivity(w, ModuleName, "release_claim", m.releaseClaimActivity, temporalutil.DefaultFastTimeout)
@@ -244,19 +242,11 @@ func (m *Module) CleanupWorkflow(ctx workflow.Context) error {
 		return nil
 	}
 
-	args := releaseArgs{
+	// Release all allocations for this workflow
+	_, err := m.releaseFn(ctx, releaseArgs{
 		WorkflowID: info.WorkflowExecution.ID,
 		RunID:      info.WorkflowExecution.RunID,
-	}
-	// A closing run releases its allocations with a local activity, which
-	// needs no free slot under the limit on pending activities.
-	if temporalutil.ClosingRunCleanup(ctx) {
-		_, err := m.releaseOnCloseFn(ctx, args).Get(ctx)
-		return err
-	}
-
-	// Release all allocations for this workflow
-	_, err := m.releaseFn(ctx, args).Get(ctx)
+	}).Get(ctx)
 
 	return err
 }

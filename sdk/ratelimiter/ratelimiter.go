@@ -287,13 +287,6 @@ func RequirePermission(ctx workflow.Context, opts WaitForPermissionOptions) erro
 }
 
 func waitForPermission(ctx workflow.Context, opts WaitForPermissionOptions, required bool) error {
-	// A workflow whose command fence refuses, such as a run that handed over
-	// to a new run while this call waited, asks the rate limiter for nothing,
-	// and so records no request for it either. The fence would refuse the
-	// signal itself; checking first also skips the request ID and version.
-	if err := temporalutil.CheckCommand(ctx); err != nil {
-		return err
-	}
 	logger := workflow.GetLogger(ctx)
 	info := workflow.GetInfo(ctx)
 	_, _, metricDelay := GetMetricNames(opts.Identifier)

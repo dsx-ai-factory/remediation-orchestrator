@@ -753,13 +753,6 @@ func (m *Maestro) ExecuteChildWorkflow(
 	ctx workflow.Context,
 	req WorkflowExecutionRequest,
 ) (*ChildWorkflowResult, error) {
-	// A retired run starts no child. RunRetired is checked before each
-	// command the launch issues, with no yield in between, so a launch that
-	// was already waiting when the run retired stops too, even a detached one,
-	// whose context the retirement does not cancel.
-	if retiredErr := RunRetired(ctx); retiredErr != nil {
-		return nil, retiredErr
-	}
 	// Apply options
 	var opts ExecuteWorkflowOptions
 	for _, opt := range req.Options {
@@ -789,9 +782,6 @@ func (m *Maestro) ExecuteChildWorkflow(
 		script = scriptResult.Script
 	}
 
-	if retiredErr := RunRetired(ctx); retiredErr != nil {
-		return nil, retiredErr
-	}
 	// Prepare the workflow execution using the loaded script
 	prepared, err := m.prepareWorkflowExecutionFromScript(ctx, script, req.WorkflowName, req.WorkflowID, req.Args, req.ConfigRef, opts.AuthoritativeWorkflowID)
 	if err != nil {
@@ -802,9 +792,6 @@ func (m *Maestro) ExecuteChildWorkflow(
 		return nil, fmt.Errorf("failed to resolve workflow ID: %w", err)
 	}
 
-	if retiredErr := RunRetired(ctx); retiredErr != nil {
-		return nil, retiredErr
-	}
 	// Validate the workflow can be executed
 	_, err = m.validateWorkflowExecutionFn(ctx, validateWorkflowArgs{
 		ScriptName:   req.ScriptName,
@@ -839,9 +826,6 @@ func (m *Maestro) ExecuteChildWorkflow(
 	childCtx = tenantcontext.WithTenantID(childCtx, tenantcontext.TenantIDFromWorkflowContext(ctx))
 	childCtx = withWorkflowTenantIdentity(childCtx)
 
-	if retiredErr := RunRetired(ctx); retiredErr != nil {
-		return nil, retiredErr
-	}
 	// Execute the child workflow
 	future, err := m.TenantWorkflowExecutor.ExecuteChild(
 		childCtx,
@@ -870,9 +854,6 @@ func (m *Maestro) ExecuteChildWorkflow(
 		// that runs while this coroutine waits still finds it.
 		m.trackAttachedChild(ctx, future)
 		if startErr := waitForAttachedStart(ctx, future); startErr != nil {
-			if future.GetChildWorkflowExecution().IsReady() {
-				return nil, fmt.Errorf("workflow cancelled while waiting for child workflow %s to start: %w", req.WorkflowName, startErr)
-			}
 			return nil, fmt.Errorf("workflow cancelled before child workflow %s started: %w", req.WorkflowName, startErr)
 		}
 	}
@@ -891,13 +872,7 @@ func (m *Maestro) ExecuteChildWorkflow(
 	}, nil
 }
 
-// QueryWorkflowResult queries a closed workflow's result with an activity. A
-// retired run schedules no query: a caller that resumes from waiting on the
-// workflow after its run retired, such as a child's get(), gets ErrRunRetired.
 func (m *Maestro) QueryWorkflowResult(ctx workflow.Context, workflowID, runID, workflowName, queryName string, failOnUnknownQueryError bool) (any, error) {
-	if err := RunRetired(ctx); err != nil {
-		return nil, err
-	}
 	// TODO: this doesn't entirely work right for the case of workflows that have triggered on_failure
 	// script-workflow-2 needs to fix how we return values from workflows and update this bit of code
 	queryResult, err := m.getWorkflowQueryResultFn(ctx, getWorkflowQueryResultArgs{

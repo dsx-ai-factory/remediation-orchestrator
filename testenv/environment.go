@@ -163,10 +163,6 @@ type Config struct {
 	SkipSleep bool
 	// ActivityHook runs before every activity attempt when set.
 	ActivityHook ActivityHook
-	// ClientOptions apply, after the environment's own, to the namespace's
-	// Temporal client, which the worker's activities use, such as an
-	// interceptor that records the client calls they make.
-	ClientOptions []temporaltest.TemporalClientOption
 	// ShortRetries keeps every activity's retry policy with every wait
 	// shortened.
 	ShortRetries bool

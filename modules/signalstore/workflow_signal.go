@@ -74,7 +74,7 @@ func (m *Module) wait(ctx workflow.Context, signalName, timeout string) (err err
 	}
 	defer func() {
 		cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
-		_, cleanupErr := m.removeWaiter(cleanupCtx, RemoveSignalArgs{SignalName: signalName}).Get(cleanupCtx)
+		_, cleanupErr := m.removeSignalFn(cleanupCtx, RemoveSignalArgs{SignalName: signalName}).Get(cleanupCtx)
 		if cleanupErr != nil && err == nil {
 			err = fmt.Errorf("signalstore: remove waiter: %w", cleanupErr)
 		}

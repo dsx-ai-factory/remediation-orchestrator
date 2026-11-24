@@ -36,9 +36,6 @@ func (e *TenantExecutor) ExecuteTenantChildFromGlobal(ctx workflow.Context, tena
 }
 
 func (e *TenantExecutor) executeChild(ctx workflow.Context, selectedTenant identity.TenantIdentity, request TenantChildRequest, workflowType any, args ...any) (workflow.ChildWorkflowFuture, error) {
-	if guardErr := checkChildStart(ctx); guardErr != nil {
-		return nil, guardErr
-	}
 	tenantIdentity, err := resolveTenant(e.mode, selectedTenant)
 	if err != nil {
 		return nil, err

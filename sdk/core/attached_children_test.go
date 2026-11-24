@@ -5,27 +5,22 @@ package core
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/slogt"
 	"github.com/stretchr/testify/mock"
-	enumspb "go.temporal.io/api/enums/v1"
-	historypb "go.temporal.io/api/history/v1"
-	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
-	"go.temporal.io/sdk/log"
-	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/interceptor"
+	"go.temporal.io/sdk/mocks"
 	"go.temporal.io/sdk/testsuite"
-	temporalworker "go.temporal.io/sdk/worker"
+	sdkworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -36,82 +31,44 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-// cancelRecorder stands in for the cancelAttachedChildWorkflows local
-// activity, and for the cancel_workflows activity of runs that recorded
-// version 1.
+// cancelRecorder stands in for the cancel_workflows activity.
 type cancelRecorder struct {
 	mu sync.Mutex
 	// calls holds the input of each call, in order.
 	calls [][]workflowToCancel
-	// remote counts the calls to the remote activity.
-	remote int
 	// running counts calls in progress, and maxRunning its peak.
 	running, maxRunning int
-	// timeouts holds how long each call had to finish, in order.
+	// timeouts holds the schedule-to-close timeout of each call, in order.
 	timeouts []time.Duration
 	// delay is how long a call takes on the workflow clock.
 	delay time.Duration
 }
 
 func (r *cancelRecorder) register(env *testsuite.TestWorkflowEnvironment) {
-	record := func(workflows []workflowToCancel, remote bool) {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.calls = append(r.calls, workflows)
-		if remote {
-			r.remote++
-		}
-	}
-	started := func(timeout time.Duration) {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.running++
-		r.timeouts = append(r.timeouts, timeout)
-		r.maxRunning = max(r.maxRunning, r.running)
-	}
-	completed := func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		r.running--
-	}
-
 	cancelWorkflows := func(_ context.Context, args cancelWorkflowsArgs) (*cancelWorkflowsResult, error) {
-		record(args.Workflows, true)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.calls = append(r.calls, args.Workflows)
 		return &cancelWorkflowsResult{}, nil
 	}
-	env.RegisterActivityWithOptions(cancelWorkflows, activity.RegisterOptions{Name: "core/cancel_workflows"})
-	env.OnActivity(cancelAttachedChildWorkflows, mock.Anything, mock.Anything).After(r.delay).Return(func(_ context.Context, workflows []workflowToCancel) error {
-		record(workflows, false)
-		return nil
-	})
-	env.SetOnLocalActivityStartedListener(func(info *activity.Info, _ context.Context, _ []any) {
-		started(info.Deadline.Sub(info.ScheduledTime))
-	})
-	env.SetOnLocalActivityCompletedListener(func(*activity.Info, converter.EncodedValue, error) {
-		completed()
-	})
-
-	env.OnActivity("core/cancel_workflows", mock.Anything, mock.Anything).After(r.delay).Return(cancelWorkflows)
 	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 		if info.ActivityType.Name == "core/cancel_workflows" {
-			started(info.ScheduleToCloseTimeout)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.running++
+			r.timeouts = append(r.timeouts, info.ScheduleToCloseTimeout)
+			r.maxRunning = max(r.maxRunning, r.running)
 		}
 	})
+	env.RegisterActivityWithOptions(cancelWorkflows, activity.RegisterOptions{Name: "core/cancel_workflows"})
+	env.OnActivity("core/cancel_workflows", mock.Anything, mock.Anything).After(r.delay).Return(cancelWorkflows)
 	env.SetOnActivityCompletedListener(func(info *activity.Info, _ converter.EncodedValue, _ error) {
 		if info.ActivityType.Name == "core/cancel_workflows" {
-			completed()
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.running--
 		}
 	})
-}
-
-func (r *cancelRecorder) workflowIDs() []string {
-	var ids []string
-	for _, call := range r.calls {
-		for _, w := range call {
-			ids = append(ids, w.WorkflowID)
-		}
-	}
-	return ids
 }
 
 func newTestMaestro(t *testing.T) *Maestro {
@@ -132,16 +89,20 @@ func (f *fakeChild) SignalChildWorkflow(workflow.Context, string, any) workflow.
 }
 
 // startFakeChild records a fake attached child. Its start is resolved with
-// the workflow ID when id is not empty, and it closes when close is called.
+// the workflow ID and fakeRunID when id is not empty, and it closes when close
+// is called.
 func startFakeChild(ctx workflow.Context, m *Maestro, id string) (closeChild func()) {
 	result, resultSettable := workflow.NewFuture(ctx)
 	execution, executionSettable := workflow.NewFuture(ctx)
 	if id != "" {
-		executionSettable.Set(workflow.Execution{ID: id, RunID: id + "-run"}, nil)
+		executionSettable.Set(workflow.Execution{ID: id, RunID: fakeRunID(id)}, nil)
 	}
 	m.trackAttachedChild(ctx, &fakeChild{Future: result, execution: execution})
 	return func() { resultSettable.Set(nil, nil) }
 }
+
+// fakeRunID is the run ID startFakeChild starts a child with.
+func fakeRunID(id string) string { return id + "-run" }
 
 // newLaunchTest returns a Maestro and test environment in which
 // ExecuteChildWorkflow starts children that run until cancelled.
@@ -179,12 +140,10 @@ func newLaunchTest(t *testing.T) (*Maestro, *testsuite.TestWorkflowEnvironment, 
 	}, activity.RegisterOptions{Name: "core/validate_workflow_execution"})
 	recorder := &cancelRecorder{}
 	recorder.register(env)
-	env.RegisterWorkflowWithOptions(waitForTestChildCancellation, workflow.RegisterOptions{Name: ScriptWorkflowName})
+	env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ *ScriptWorkflowArgs) error {
+		return workflow.Await(ctx, func() bool { return false })
+	}, workflow.RegisterOptions{Name: ScriptWorkflowName})
 	return m, env, recorder
-}
-
-func waitForTestChildCancellation(ctx workflow.Context, _ *ScriptWorkflowArgs) error {
-	return workflow.Await(ctx, func() bool { return false })
 }
 
 var attachedChildRequest = WorkflowExecutionRequest{
@@ -197,8 +156,7 @@ var attachedChildRequest = WorkflowExecutionRequest{
 // TestExecuteChildWorkflowReturnsWhenCancelledBeforeStart cancels a workflow
 // while its main coroutine waits for an attached child that takes an hour to
 // start. The launch returns at once, so that the cleanup can run within its
-// bound, in a run that recorded either interrupting version. A run that
-// started before this checked no version and waits.
+// bound. A run that started before this checked no version and waits.
 func TestExecuteChildWorkflowReturnsWhenCancelledBeforeStart(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -209,233 +167,30 @@ func TestExecuteChildWorkflowReturnsWhenCancelledBeforeStart(t *testing.T) {
 		// wantClose is when the workflow closes.
 		wantClose time.Duration
 	}{
-		{name: "current", version: interruptAttachedStartOnTieVersion, wantReturn: time.Minute, wantErr: true, wantClose: time.Minute + cancelAttachedChildrenTimeout},
-		{name: "unstarted only", version: 1, wantReturn: time.Minute, wantErr: true, wantClose: time.Minute + cancelAttachedChildrenTimeout},
+		{name: "current", version: 1, wantReturn: time.Minute, wantErr: true, wantClose: time.Minute + cancelAttachedChildrenTimeout},
 		{name: "before interrupting", version: workflow.DefaultVersion, wantReturn: time.Hour, wantClose: time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, env, _ := newLaunchTest(t)
 			env.OnWorkflow(ScriptWorkflowName, mock.Anything, mock.Anything).After(time.Hour).Return(nil)
-			env.OnGetVersion(interruptAttachedStartVersion, workflow.DefaultVersion, interruptAttachedStartOnTieVersion).Return(tc.version)
+			env.OnGetVersion(interruptAttachedStartVersion, workflow.DefaultVersion, 1).Return(tc.version)
 			env.RegisterDelayedCallback(env.CancelWorkflow, time.Minute)
 			var returned, closed time.Duration
 			var launchErr error
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				start := workflow.Now(ctx)
-				attachedCtx := WithAttachedChildren(ctx)
+				attachedCtx := WithAttachedChildren(ctx, ctx)
 				_, launchErr = m.ExecuteChildWorkflow(attachedCtx, attachedChildRequest)
 				returned = workflow.Now(ctx).Sub(start)
 				CancelAttachedChildren(attachedCtx)
 				closed = workflow.Now(ctx).Sub(start)
 				return nil
 			})
-			if err := env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
 			if returned != tc.wantReturn || (launchErr != nil) != tc.wantErr {
 				t.Fatalf("launch returned after %v with error %v, want after %v with error %v", returned, launchErr, tc.wantReturn, tc.wantErr)
 			}
 			if closed != tc.wantClose {
 				t.Fatalf("workflow closed after %v, want %v", closed, tc.wantClose)
-			}
-		})
-	}
-}
-
-// TestWaitForAttachedStartCancelledInSameTask cancels the workflow and starts
-// its attached child in one workflow task, the cancellation first, so that a
-// launch waiting for the start sees both at once. In a run that records
-// version 2 the launch fails with the cancellation; a run that recorded an
-// earlier version replays the launch succeeding. A start seen a workflow task
-// before the cancellation, or before the launch waits at all, succeeds and
-// checks no version. Either way the cleanup cancels the started child.
-func TestWaitForAttachedStartCancelledInSameTask(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		version workflow.Version
-		// startFirst starts the child a workflow task before the cancellation,
-		// and readyOnEntry starts it and cancels the workflow before the launch
-		// waits.
-		startFirst, readyOnEntry bool
-		wantVersionChecked       bool
-		wantErr                  bool
-	}{
-		{name: "current", version: interruptAttachedStartOnTieVersion, wantVersionChecked: true, wantErr: true},
-		{name: "unstarted only", version: 1, wantVersionChecked: true},
-		{name: "before interrupting", version: workflow.DefaultVersion, wantVersionChecked: true},
-		{name: "started earlier", version: interruptAttachedStartOnTieVersion, startFirst: true},
-		{name: "started on entry", version: interruptAttachedStartOnTieVersion, readyOnEntry: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newTestMaestro(t)
-			var suite testsuite.WorkflowTestSuite
-			env := suite.NewTestWorkflowEnvironment()
-			var recorder cancelRecorder
-			recorder.register(env)
-			versionChecked := false
-			env.OnGetVersion(interruptAttachedStartVersion, workflow.DefaultVersion, interruptAttachedStartOnTieVersion).Run(func(mock.Arguments) {
-				versionChecked = true
-			}).Return(tc.version)
-			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				root, cancelRoot := workflow.WithCancel(ctx)
-				attachedCtx := WithAttachedChildren(root)
-				result, _ := workflow.NewFuture(attachedCtx)
-				execution, start := workflow.NewFuture(attachedCtx)
-				child := &fakeChild{Future: result, execution: execution}
-				m.trackAttachedChild(attachedCtx, child)
-				startChild := func() { start.Set(workflow.Execution{ID: "child", RunID: "child-run"}, nil) }
-				if tc.readyOnEntry {
-					cancelRoot()
-					startChild()
-				} else {
-					workflow.Go(ctx, func(ctx workflow.Context) {
-						_ = workflow.Sleep(ctx, time.Minute)
-						if tc.startFirst {
-							startChild()
-							_ = workflow.Sleep(ctx, time.Second)
-							cancelRoot()
-							return
-						}
-						cancelRoot()
-						startChild()
-					})
-				}
-				launchErr := waitForAttachedStart(attachedCtx, child)
-				if !execution.IsReady() {
-					return errors.New("the launch returned before the child started")
-				}
-				if err := workflow.Await(ctx, func() bool { return root.Err() != nil }); err != nil {
-					return err
-				}
-				CancelAttachedChildren(attachedCtx)
-				return launchErr
-			})
-			if !env.IsWorkflowCompleted() {
-				t.Fatal("workflow did not complete")
-			}
-			err := env.GetWorkflowError()
-			if tc.wantErr != temporal.IsCanceledError(err) || (!tc.wantErr && err != nil) {
-				t.Fatalf("workflow error = %v, want cancellation %v", err, tc.wantErr)
-			}
-			if versionChecked != tc.wantVersionChecked {
-				t.Fatalf("version checked = %v, want %v", versionChecked, tc.wantVersionChecked)
-			}
-			if got, want := recorder.workflowIDs(), []string{"child"}; !slices.Equal(got, want) {
-				t.Fatalf("cancelled %v, want %v", got, want)
-			}
-		})
-	}
-}
-
-const (
-	attachedTieWorkflowName = "attached-start-tie-replay-test"
-	attachedTieActivity     = "attached_start_tie/act"
-)
-
-type attachedStartWait func(workflow.Context, workflow.ChildWorkflowFuture) error
-
-// tieWait waits until the child has started and the launch's context is
-// cancelled, which attachedTieWorkflow makes visible together. If
-// cancellationWins, it returns the cancellation, as the current code does
-// without a version; otherwise it returns nil and records no marker, as the
-// code before interruptAttachedStartOnTieVersion recorded the tie.
-func tieWait(cancellationWins bool) attachedStartWait {
-	return func(ctx workflow.Context, future workflow.ChildWorkflowFuture) error {
-		execution := future.GetChildWorkflowExecution()
-		waitCtx, _ := workflow.NewDisconnectedContext(ctx)
-		_ = workflow.Await(waitCtx, func() bool { return execution.IsReady() && ctx.Err() != nil })
-		if cancellationWins {
-			return ctx.Err()
-		}
-		return nil
-	}
-}
-
-// attachedTieWorkflow waits with wait for an attached child whose start
-// arrives in the same workflow task as the cancellation of the launch's
-// context, the cancellation first. A launch that succeeds schedules an
-// activity, and one that fails starts a timer, so that replay compares the
-// outcome by its command. It returns whether the launch was cancelled.
-func attachedTieWorkflow(wait attachedStartWait) func(workflow.Context) (bool, error) {
-	return func(ctx workflow.Context) (bool, error) {
-		root, cancelRoot := workflow.WithCancel(ctx)
-		attachedCtx := WithAttachedChildren(root)
-		result, _ := workflow.NewFuture(attachedCtx)
-		execution, start := workflow.NewFuture(attachedCtx)
-		workflow.Go(ctx, func(ctx workflow.Context) {
-			_ = workflow.Sleep(ctx, time.Millisecond)
-			cancelRoot()
-			start.Set(workflow.Execution{ID: "child", RunID: "child-run"}, nil)
-		})
-		if err := wait(attachedCtx, &fakeChild{Future: result, execution: execution}); err != nil {
-			if !errors.Is(err, workflow.ErrCanceled) {
-				return false, err
-			}
-			return true, workflow.Sleep(ctx, time.Millisecond)
-		}
-		actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
-		return false, workflow.ExecuteActivity(actCtx, attachedTieActivity).Get(actCtx, nil)
-	}
-}
-
-func replayAttachedTieHistory(history *historypb.History, wait attachedStartWait) error {
-	replayer := temporalworker.NewWorkflowReplayer()
-	replayer.RegisterWorkflowWithOptions(attachedTieWorkflow(wait), workflow.RegisterOptions{Name: attachedTieWorkflowName})
-	return replayer.ReplayWorkflowHistory(nil, history)
-}
-
-// TestAttachedStartTieReplaysAcrossVersions records, on a real server, a
-// launch whose child start and cancellation arrive in one workflow task:
-// once as the code before interruptAttachedStartOnTieVersion recorded it,
-// where the launch succeeds and no version is recorded, and once with the
-// current code, which records the version and fails the launch. Both
-// histories replay with the current code. The legacy history does not replay
-// when the cancellation wins without a version, which shows the replay
-// compares the outcome.
-func TestAttachedStartTieReplaysAcrossVersions(t *testing.T) {
-	tc := temporaltest.GetSharedTemporal(t).GetClient()
-	for _, era := range []struct {
-		name  string
-		queue string
-		wait  attachedStartWait
-		// cancelled is whether the launch fails with the cancellation,
-		// markers the version markers recorded and activities the activities
-		// scheduled.
-		cancelled           bool
-		markers, activities int
-	}{
-		{name: "before the tie version", queue: "attached-start-tie-legacy", wait: tieWait(false), activities: 1},
-		{name: "current", queue: "attached-start-tie-current", wait: waitForAttachedStart, cancelled: true, markers: 1},
-	} {
-		t.Run(era.name, func(t *testing.T) {
-			w := temporalworker.New(tc, era.queue, temporalworker.Options{})
-			w.RegisterWorkflowWithOptions(attachedTieWorkflow(era.wait), workflow.RegisterOptions{Name: attachedTieWorkflowName})
-			w.RegisterActivityWithOptions(func(context.Context) error { return nil }, activity.RegisterOptions{Name: attachedTieActivity})
-			var cancelled bool
-			history := recordRun(t, tc, w, era.queue, attachedTieWorkflowName, &cancelled)
-			if cancelled != era.cancelled {
-				t.Fatalf("launch cancelled = %v, want %v", cancelled, era.cancelled)
-			}
-			markers, activities := 0, 0
-			for _, event := range history.GetEvents() {
-				switch event.GetEventType() {
-				case enumspb.EVENT_TYPE_MARKER_RECORDED:
-					markers++
-				case enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED:
-					activities++
-				}
-			}
-			if markers != era.markers || activities != era.activities {
-				t.Fatalf("history records %d markers and %d activities, want %d and %d", markers, activities, era.markers, era.activities)
-			}
-
-			if err := replayAttachedTieHistory(history, waitForAttachedStart); err != nil {
-				t.Fatalf("replay with the current code: %v", err)
-			}
-			if era.activities > 0 {
-				if err := replayAttachedTieHistory(history, tieWait(true)); err == nil {
-					t.Fatal("a history whose launch succeeded replayed with the cancellation winning")
-				}
 			}
 		})
 	}
@@ -455,7 +210,7 @@ func TestCancelAttachedChildrenFindsChildStillWaitingToStart(t *testing.T) {
 	var launchErr error
 	launchReturnedFirst := false
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx))
+		ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx, ctx))
 		workflow.Go(ctx, func(ctx workflow.Context) {
 			launched, launchErr = m.ExecuteChildWorkflow(ctx, WorkflowExecutionRequest{
 				ScriptName:   "child.star",
@@ -499,7 +254,7 @@ func TestCancelAttachedChildrenCancelsStartedBeforeWaiting(t *testing.T) {
 	recorder.register(env)
 	var took time.Duration
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx))
+		ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx, ctx))
 		startFakeChild(ctx, m, "")
 		startFakeChild(ctx, m, "started")
 		cancel()
@@ -511,43 +266,41 @@ func TestCancelAttachedChildrenCancelsStartedBeforeWaiting(t *testing.T) {
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := recorder.workflowIDs(), []string{"started"}; !slices.Equal(got, want) {
-		t.Fatalf("cancelled %v, want %v", got, want)
+	if want := [][]workflowToCancel{{{WorkflowID: "started", FirstExecutionRunID: fakeRunID("started")}}}; !slices.EqualFunc(recorder.calls, want, slices.Equal) {
+		t.Fatalf("cancel_workflows calls = %v, want %v", recorder.calls, want)
 	}
 	if took != cancelAttachedChildrenTimeout {
 		t.Fatalf("cleanup took %v, want %v waiting for the unstarted child", took, cancelAttachedChildrenTimeout)
 	}
 }
 
-// TestCancelAttachedChildrenBatches sends batches one at a time, within one
-// overall bound, with the local activity, or with the remote one in a run that
-// recorded version 1.
+// TestCancelAttachedChildrenBatches sends batches one at a time, in launch
+// order, within one overall bound.
 func TestCancelAttachedChildrenBatches(t *testing.T) {
-	// batches holds the children's workflow and first run IDs, in launch
-	// order, in the batches the cleanup sends.
 	const children = 2*cancelWorkflowsBatchSize + 1
-	var batches [][]workflowToCancel
+	all := make([]workflowToCancel, children)
 	for i := range children {
-		if i%cancelWorkflowsBatchSize == 0 {
-			batches = append(batches, nil)
-		}
 		id := fmt.Sprintf("child-%d", i)
-		batches[len(batches)-1] = append(batches[len(batches)-1], workflowToCancel{WorkflowID: id, FirstExecutionRunID: id + "-run"})
+		all[i] = workflowToCancel{WorkflowID: id, FirstExecutionRunID: fakeRunID(id)}
+	}
+	batches := [][]workflowToCancel{
+		all[:cancelWorkflowsBatchSize],
+		all[cancelWorkflowsBatchSize : 2*cancelWorkflowsBatchSize],
+		all[2*cancelWorkflowsBatchSize:],
 	}
 	for _, tc := range []struct {
-		name    string
-		version workflow.Version
-		// delay is how long each call takes.
+		name string
+		// delay is how long each cancel_workflows call takes.
 		delay time.Duration
-		// wantTimeouts is how long each call had to finish: what is left of
-		// the cleanup's bound. The calls send the first len(wantTimeouts)
-		// batches.
+		// want is the input of each call: every batch, or the batches sent
+		// before the cleanup ran out of time.
+		want [][]workflowToCancel
+		// wantTimeouts is the schedule-to-close timeout of each call: what is
+		// left of the cleanup's bound.
 		wantTimeouts []time.Duration
 	}{
-		{name: "all", version: cancelAttachedChildrenLocalVersion, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
-		{name: "out of time", version: cancelAttachedChildrenLocalVersion, delay: 40 * time.Second, wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
-		{name: "remote all", version: cancelAttachedChildrenRemoteVersion, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
-		{name: "remote out of time", version: cancelAttachedChildrenRemoteVersion, delay: 40 * time.Second, wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
+		{name: "all", want: batches, wantTimeouts: []time.Duration{time.Minute, time.Minute, time.Minute}},
+		{name: "out of time", delay: 40 * time.Second, want: batches[:2], wantTimeouts: []time.Duration{time.Minute, 20 * time.Second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newTestMaestro(t)
@@ -555,11 +308,10 @@ func TestCancelAttachedChildrenBatches(t *testing.T) {
 			env := suite.NewTestWorkflowEnvironment()
 			recorder := cancelRecorder{delay: tc.delay}
 			recorder.register(env)
-			env.OnGetVersion(cancelAttachedChildrenVersion, workflow.DefaultVersion, cancelAttachedChildrenLocalVersion).Return(tc.version)
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx))
-				for i := range children {
-					startFakeChild(ctx, m, fmt.Sprintf("child-%d", i))
+				ctx, cancel := workflow.WithCancel(WithAttachedChildren(ctx, ctx))
+				for _, w := range all {
+					startFakeChild(ctx, m, w.WorkflowID)
 				}
 				cancel()
 				CancelAttachedChildren(ctx)
@@ -568,23 +320,43 @@ func TestCancelAttachedChildrenBatches(t *testing.T) {
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
 			}
-			if want := batches[:len(tc.wantTimeouts)]; !slices.EqualFunc(recorder.calls, want, slices.Equal) {
-				t.Fatalf("cancel_workflows calls = %v, want %v", recorder.calls, want)
-			}
-			wantRemote := 0
-			if tc.version == cancelAttachedChildrenRemoteVersion {
-				wantRemote = len(tc.wantTimeouts)
-			}
-			if recorder.remote != wantRemote {
-				t.Fatalf("%d of %d calls used the remote activity, want %d", recorder.remote, len(recorder.calls), wantRemote)
+			if !slices.EqualFunc(recorder.calls, tc.want, slices.Equal) {
+				t.Fatalf("cancel_workflows calls = %v, want %v", recorder.calls, tc.want)
 			}
 			if recorder.maxRunning != 1 {
-				t.Fatalf("%d calls ran at once, want 1", recorder.maxRunning)
+				t.Fatalf("%d cancel_workflows calls ran at once, want 1", recorder.maxRunning)
 			}
 			if !slices.Equal(recorder.timeouts, tc.wantTimeouts) {
-				t.Fatalf("call timeouts = %v, want %v", recorder.timeouts, tc.wantTimeouts)
+				t.Fatalf("cancel_workflows schedule-to-close timeouts = %v, want %v", recorder.timeouts, tc.wantTimeouts)
 			}
 		})
+	}
+}
+
+// TestCancelWorkflowsRequestsEachChain runs the cancel_workflows activity
+// against a mock Temporal client. Each request names a child's workflow ID and
+// first run, and no run ID, so the server cancels the chain's current run.
+func TestCancelWorkflowsRequestsEachChain(t *testing.T) {
+	workflows := []workflowToCancel{
+		{WorkflowID: "child-a", FirstExecutionRunID: "child-a-first-run"},
+		{WorkflowID: "child-b", FirstExecutionRunID: "child-b-first-run"},
+	}
+	temporalClient := mocks.NewClient(t)
+	for _, w := range workflows {
+		temporalClient.On("CancelWorkflowWithOptions", mock.Anything, client.CancelWorkflowOptions{
+			WorkflowID:          w.WorkflowID,
+			RunID:               "",
+			FirstExecutionRunID: w.FirstExecutionRunID,
+		}).Return(nil).Once()
+	}
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.SetWorkerOptions(sdkworker.Options{Interceptors: []interceptor.WorkerInterceptor{temporaltest.ActivityClient(temporalClient)}})
+	env.RegisterActivityWithOptions((&activities{}).cancelWorkflows, activity.RegisterOptions{Name: "core/cancel_workflows"})
+
+	if _, err := env.ExecuteActivity("core/cancel_workflows", cancelWorkflowsArgs{Workflows: workflows}); err != nil {
+		t.Fatalf("ExecuteActivity() error = %v", err)
 	}
 }
 
@@ -597,11 +369,11 @@ func TestCancelAttachedChildrenOnlyAfterCancel(t *testing.T) {
 	var recorder cancelRecorder
 	recorder.register(env)
 	versionChecked := false
-	env.OnGetVersion(cancelAttachedChildrenVersion, workflow.DefaultVersion, cancelAttachedChildrenLocalVersion).Run(func(mock.Arguments) {
+	env.OnGetVersion(cancelAttachedChildrenVersion, workflow.DefaultVersion, 1).Run(func(mock.Arguments) {
 		versionChecked = true
-	}).Return(cancelAttachedChildrenLocalVersion)
+	}).Return(workflow.Version(1))
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ctx = WithAttachedChildren(ctx)
+		ctx = WithAttachedChildren(ctx, ctx)
 		startFakeChild(ctx, m, "child")
 		CancelAttachedChildren(ctx)
 		return nil
@@ -610,7 +382,7 @@ func TestCancelAttachedChildrenOnlyAfterCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if versionChecked || len(recorder.calls) != 0 {
-		t.Fatalf("cleanup checked version %v and made %d calls, want neither", versionChecked, len(recorder.calls))
+		t.Fatalf("cleanup checked version %v and called cancel_workflows %d times, want neither", versionChecked, len(recorder.calls))
 	}
 }
 
@@ -620,7 +392,7 @@ func TestAttachedChildrenDropsClosedChildren(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ctx = WithAttachedChildren(ctx)
+		ctx = WithAttachedChildren(ctx, ctx)
 		list := ctx.Value(attachedChildrenKey).(*attachedChildren)
 		closeFirst := startFakeChild(ctx, m, "first")
 		closeSecond := startFakeChild(ctx, m, "second")
@@ -628,8 +400,8 @@ func TestAttachedChildrenDropsClosedChildren(t *testing.T) {
 		if err := workflow.Await(ctx, func() bool { return len(list.open) == 1 }); err != nil {
 			return err
 		}
-		if got := list.open[0].future.GetChildWorkflowExecution(); !got.IsReady() {
-			return fmt.Errorf("open child has not started")
+		if list.open[0].closed() {
+			return fmt.Errorf("pruning retained the closed child")
 		}
 		closeSecond()
 		if err := workflow.Await(ctx, func() bool { return len(list.open) == 0 && !list.pruning }); err != nil {
@@ -645,60 +417,5 @@ func TestAttachedChildrenDropsClosedChildren(t *testing.T) {
 	}
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// cancelClient fails or reports not found for some cancellation requests.
-type cancelClient struct {
-	client.Client
-	requests []client.CancelWorkflowOptions
-	// notFound and failed name the workflows the server reports not found,
-	// and those whose request fails.
-	notFound, failed map[string]bool
-}
-
-func (c *cancelClient) CancelWorkflowWithOptions(_ context.Context, options client.CancelWorkflowOptions) error {
-	c.requests = append(c.requests, options)
-	switch {
-	case c.notFound[options.WorkflowID]:
-		return serviceerror.NewNotFound("workflow not found: " + options.WorkflowID)
-	case c.failed[options.WorkflowID]:
-		return errors.New("unavailable: " + options.WorkflowID)
-	}
-	return nil
-}
-
-// TestRequestWorkflowCancellationsBoundsError names each workflow's first run
-// in its request, ignores a chain with no current execution, and returns an
-// error that counts the failures but names none of the workflows, however
-// long their IDs, so that the failure a local activity marker records stays
-// small.
-func TestRequestWorkflowCancellationsBoundsError(t *testing.T) {
-	var workflows []workflowToCancel
-	fake := &cancelClient{notFound: map[string]bool{}, failed: map[string]bool{}}
-	for i := range 3 * cancelWorkflowsBatchSize {
-		w := workflowToCancel{WorkflowID: fmt.Sprintf("%04d-%s", i, strings.Repeat("x", 995)), FirstExecutionRunID: fmt.Sprintf("run-%d", i)}
-		workflows = append(workflows, w)
-		switch i % 3 {
-		case 0:
-			fake.failed[w.WorkflowID] = true
-		case 1:
-			fake.notFound[w.WorkflowID] = true
-		}
-	}
-	err := requestWorkflowCancellations(context.Background(), fake, log.NewStructuredLogger(slogt.New(t)), workflows)
-	want := fmt.Sprintf("failed to request cancellation of %d of %d workflows; the worker log names them", cancelWorkflowsBatchSize, len(workflows))
-	if err == nil || err.Error() != want {
-		t.Fatalf("error = %v, want %q", err, want)
-	}
-	wantRequests := make([]client.CancelWorkflowOptions, len(workflows))
-	for i, w := range workflows {
-		wantRequests[i] = client.CancelWorkflowOptions{WorkflowID: w.WorkflowID, FirstExecutionRunID: w.FirstExecutionRunID}
-	}
-	if !slices.Equal(fake.requests, wantRequests) {
-		t.Fatalf("requests = %d, want one naming each workflow's first run, in order", len(fake.requests))
-	}
-	if err := requestWorkflowCancellations(context.Background(), fake, log.NewStructuredLogger(slogt.New(t)), workflows[1:2]); err != nil {
-		t.Fatalf("all requests succeeded or found nothing, but error = %v", err)
 	}
 }

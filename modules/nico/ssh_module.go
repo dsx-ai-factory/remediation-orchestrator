@@ -77,26 +77,13 @@ func waitForActivityCancellation(options *workflow.ActivityOptions) {
 
 // executeSSHBash drives the ssh_bash activity and, on workflow cancellation,
 // kills the detached remote process group from a disconnected context. No
-// workflow.GetVersion gate: this binding has no recorded histories. The call
-// is tracked as a compensation: when a script workflow that retires on a
-// restart has cancelled the context the call runs in, such as its on_cancel
-// handler's, it waits, for a bounded time, for this cleanup before it
-// continues as new. Only that cleanup, of a command this call started, passes
-// its command fence.
+// workflow.GetVersion gate: this binding has no recorded histories.
 func (m *Module) executeSSHBash(ctx workflow.Context, args SSHBashArgs) (*SSHBashResult, error) {
-	// A run whose command fence refuses, such as one that retired while this
-	// call waited, starts no command, so it has nothing to clean up either.
-	// Nothing yields between this check and the ssh_bash activity's command.
-	if err := temporalutil.CheckCommand(ctx); err != nil {
-		return nil, err
-	}
 	executionHandle, err := newNicoSSHExecutionHandle(ctx)
 	if err != nil {
 		return nil, err
 	}
 	args.ExecutionHandle = executionHandle
-	release := temporalutil.TrackCompensation(ctx)
-	defer release()
 	result, err := m.sshBashActFn(ctx, args, waitForActivityCancellation).Get(ctx)
 	if err == nil {
 		return result, nil
@@ -106,7 +93,6 @@ func (m *Module) executeSSHBash(ctx workflow.Context, args SSHBashArgs) (*SSHBas
 	}
 
 	cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
-	cleanupCtx = temporalutil.WithTrustedCleanup(cleanupCtx)
 	cleanupResult, cleanupErr := m.cancelSSHBashActFn(cleanupCtx, CancelSSHBashArgs{
 		DataHall:             args.DataHall,
 		Host:                 args.Host,

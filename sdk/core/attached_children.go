@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -16,43 +15,26 @@ import (
 const attachedChildrenKey = "attached-child-workflows"
 
 // cancelAttachedChildrenVersion gates the cleanup's commands, which runs that
-// started before the cleanup existed never recorded. Version 1 sends each
-// batch with the remote cancel_workflows activity, whose input history
-// records; runs that recorded it keep doing so on replay. Version 2 sends it
-// with the cancelAttachedChildWorkflows local activity.
+// started before the cleanup existed never recorded.
 const cancelAttachedChildrenVersion = "cancel-attached-children-before-close"
 
-const (
-	cancelAttachedChildrenRemoteVersion workflow.Version = 1
-	cancelAttachedChildrenLocalVersion  workflow.Version = 2
-)
-
 // cancelAttachedChildrenTimeout bounds the whole cleanup: waiting for children
-// to start and every batch's activity.
+// to start and every cancel_workflows activity.
 const cancelAttachedChildrenTimeout = time.Minute
-
-// cancelAttachedChildrenAttempts caps the attempts to send one batch.
-const cancelAttachedChildrenAttempts = 3
 
 // interruptAttachedStartVersion gates returning from an attached launch when
 // the workflow is cancelled before the child starts. Runs that started before
-// it waited for the start, however long it took. Version 1 returns only when
-// the child has not started once the cancellation is seen;
-// interruptAttachedStartOnTieVersion also returns when the start reaches a
-// waiting launch in the same workflow task as the cancellation.
+// it waited for the start, however long it took.
 const interruptAttachedStartVersion = "interrupt-attached-child-start-on-cancel"
 
-const interruptAttachedStartOnTieVersion workflow.Version = 2
-
-// cancelWorkflowsBatchSize caps the workflows in one batch. For version 1,
-// whose input history records, it bounds that input: Temporal limits a
-// workflow ID to 1000 bytes, which JSON escaping can grow to 6000, so an input
-// stays under about 600 KiB, which a namespace's payload limit can still
-// reject. Version 2 records no input; there it bounds the requests one local
-// activity attempt sends. Replay requires both versions to keep the batches.
+// cancelWorkflowsBatchSize caps the workflows in one cancel_workflows input.
+// Temporal limits a workflow ID to 1000 bytes, which JSON escaping can grow to
+// 6000, so an input stays under about 600 KiB. The cleanup schedules one
+// activity at a time, so this also bounds what it adds to a workflow task
+// completion, well under Temporal's 2 MiB payload and 4 MiB message limits.
 const cancelWorkflowsBatchSize = 100
 
-// attachedChildren holds the attached children a workflow has started that
+// attachedChildren holds the attached children a script run has started that
 // have not closed, in launch order. A child is added when its start command is
 // issued, before the launching coroutine can yield, and dropped once it closes,
 // so neither closed children nor their results are kept.
@@ -82,10 +64,9 @@ func (c attachedChild) closed() bool {
 
 // WithAttachedChildren returns a context that records, for
 // CancelAttachedChildren, the children started with it or any context derived
-// from it using the WithAttached option. ctx is the workflow's own context,
-// whose cancellation interrupts a launch waiting for its child to start.
-func WithAttachedChildren(ctx workflow.Context) workflow.Context {
-	return workflow.WithValue(ctx, attachedChildrenKey, &attachedChildren{root: ctx})
+// from it using the WithAttached option. root is the workflow's own context.
+func WithAttachedChildren(ctx, root workflow.Context) workflow.Context {
+	return workflow.WithValue(ctx, attachedChildrenKey, &attachedChildren{root: root})
 }
 
 // trackAttachedChild records a child whose start command was just issued with
@@ -111,32 +92,20 @@ func (m *Maestro) trackAttachedChild(ctx workflow.Context, future workflow.Child
 // start or fail to start. If the workflow is cancelled first, and so is ctx,
 // it returns an error instead, so that the script can reach
 // CancelAttachedChildren, which still holds the child and waits a bounded time
-// for it to start. A waiting launch that sees the start and the cancellation
-// in the same workflow task returns the error too, unless the run recorded an
-// earlier version. A child that has already started or failed to start when
-// it is called returns nil, as does a launch from a context the workflow's
-// cancellation does not reach, such as a cancellation handler's, which waits
-// as before. It does not wait when ctx does not derive from
-// WithAttachedChildren.
+// for it to start. A launch from a context the workflow's cancellation does not
+// reach, such as a cancellation handler's, waits as before. It does not wait
+// when ctx does not derive from WithAttachedChildren.
 func waitForAttachedStart(ctx workflow.Context, future workflow.ChildWorkflowFuture) error {
 	list, ok := ctx.Value(attachedChildrenKey).(*attachedChildren)
 	if !ok {
 		return nil
 	}
 	execution := future.GetChildWorkflowExecution()
-	if execution.IsReady() {
-		return nil
-	}
 	interrupted := func() bool { return ctx.Err() != nil && list.root.Err() != nil }
 	// Await on a cancelled ctx would return at once.
 	waitCtx, _ := workflow.NewDisconnectedContext(ctx)
 	_ = workflow.Await(waitCtx, func() bool { return execution.IsReady() || interrupted() })
-	// An uninterrupted launch records no version, so its history is unchanged.
-	if !interrupted() {
-		return nil
-	}
-	version := workflow.GetVersion(ctx, interruptAttachedStartVersion, workflow.DefaultVersion, interruptAttachedStartOnTieVersion)
-	if version == workflow.DefaultVersion || (version < interruptAttachedStartOnTieVersion && execution.IsReady()) {
+	if execution.IsReady() || workflow.GetVersion(ctx, interruptAttachedStartVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return nil
 	}
 	return ctx.Err()
@@ -167,11 +136,6 @@ func (l *attachedChildren) dropClosed(ctx workflow.Context) {
 // do not count against the workflow's limit on pending cancel requests, and
 // each names the child's first run, so it follows the child across
 // continue-as-new but never reaches another workflow that reused the ID.
-//
-// A run that recorded version 2 sends them with a local activity, which needs
-// no slot under the workflow's limit on pending activities, and whose input,
-// unlike a remote activity's, history never records, so the namespace's
-// payload limit cannot reject it however many children there are.
 func CancelAttachedChildren(ctx workflow.Context) {
 	list, ok := ctx.Value(attachedChildrenKey).(*attachedChildren)
 	if !ok {
@@ -185,15 +149,10 @@ func CancelAttachedChildren(ctx workflow.Context) {
 			pending = append(pending, c)
 		}
 	}
-	if len(pending) == 0 {
-		return
-	}
-	version := workflow.GetVersion(ctx, cancelAttachedChildrenVersion, workflow.DefaultVersion, cancelAttachedChildrenLocalVersion)
-	if version == workflow.DefaultVersion {
+	if len(pending) == 0 || workflow.GetVersion(ctx, cancelAttachedChildrenVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return
 	}
 	ctx, _ = workflow.NewDisconnectedContext(ctx)
-	ctx = temporalutil.WithTrustedCleanup(ctx)
 	logger := workflow.GetLogger(ctx)
 	deadline := workflow.Now(ctx).Add(cancelAttachedChildrenTimeout)
 
@@ -205,21 +164,11 @@ func CancelAttachedChildren(ctx workflow.Context) {
 			logger.Warn("Ran out of time to cancel attached child workflows")
 			return false
 		}
-		var err error
-		if version == cancelAttachedChildrenRemoteVersion {
-			_, err = list.cancelWorkflowsFn(ctx, cancelWorkflowsArgs{Workflows: batch},
-				temporalutil.WithActivityMaximumAttempts(cancelAttachedChildrenAttempts),
-				temporalutil.WithActivityStartToCloseTimeout(remaining),
-				temporalutil.WithActivityScheduleToCloseTimeout(remaining),
-			).Get(ctx)
-		} else {
-			localCtx := workflow.WithLocalActivityOptions(ctx, workflow.LocalActivityOptions{
-				ScheduleToCloseTimeout: remaining,
-				StartToCloseTimeout:    remaining,
-				RetryPolicy:            &temporal.RetryPolicy{MaximumAttempts: cancelAttachedChildrenAttempts},
-			})
-			err = workflow.ExecuteLocalActivity(localCtx, cancelAttachedChildWorkflows, batch).Get(localCtx, nil)
-		}
+		_, err := list.cancelWorkflowsFn(ctx, cancelWorkflowsArgs{Workflows: batch},
+			temporalutil.WithActivityMaximumAttempts(3),
+			temporalutil.WithActivityStartToCloseTimeout(remaining),
+			temporalutil.WithActivityScheduleToCloseTimeout(remaining),
+		).Get(ctx)
 		if err != nil {
 			logger.Warn("Failed to cancel attached child workflows", "count", len(batch), "error", err)
 		}
