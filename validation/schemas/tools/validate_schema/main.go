@@ -4,14 +4,14 @@
 package main
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/xeipuuv/gojsonschema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func main() {
@@ -45,77 +45,113 @@ func main() {
 		os.Exit(1)
 	}
 
-	documentLoader := gojsonschema.NewReferenceLoader(fileReference(absJsonPath))
-
-	// Validate
-	result, err := schema.Validate(documentLoader)
+	validationErr, err := validateFile(schema, absJsonPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Validation error: %v\n", err)
 		os.Exit(1)
 	}
 
-	// Check result
-	if result.Valid() {
-		fmt.Printf("✅ %s is valid\n", filepath.Base(jsonPath))
+	if validationErr == nil {
+		fmt.Printf("%s is valid\n", filepath.Base(jsonPath))
 		os.Exit(0)
 	}
 
-	// Report errors
-	fmt.Printf("❌ %s is invalid:\n", filepath.Base(jsonPath))
-	for _, desc := range result.Errors() {
-		fmt.Printf("  - %s\n", desc)
+	fmt.Printf("%s is invalid:\n", filepath.Base(jsonPath))
+	for _, desc := range validationErr.BasicOutput().Errors {
+		fmt.Printf("  - %s: %s\n", desc.InstanceLocation, desc.Error)
 	}
 	os.Exit(1)
+}
+
+// validateFile validates the JSON file at absJsonPath. It returns a non-nil
+// *jsonschema.ValidationError when the document does not match, and an error when the
+// file cannot be read or is not JSON.
+func validateFile(schema *jsonschema.Schema, absJsonPath string) (*jsonschema.ValidationError, error) {
+	file, err := os.Open(absJsonPath)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	instance, err := jsonschema.UnmarshalJSON(file)
+	if err != nil {
+		return nil, err
+	}
+	err = schema.Validate(instance)
+	var validationErr *jsonschema.ValidationError
+	if errors.As(err, &validationErr) {
+		return validationErr, nil
+	}
+	return nil, err
 }
 
 // loadSchema compiles the schema at absSchemaPath. When the main schema has $id and a definitions/
 // directory exists, pre-registers definition URLs so they resolve from local files (best practice:
 // keep $id for canonical identification; see https://json-schema.org/draft-07/json-schema-release-notes.html).
-func loadSchema(absSchemaPath string) (*gojsonschema.Schema, error) {
-	mainData, err := os.ReadFile(absSchemaPath)
+func loadSchema(absSchemaPath string) (*jsonschema.Schema, error) {
+	mainObj, err := readJSON(absSchemaPath)
 	if err != nil {
 		return nil, err
 	}
 
-	var mainObj map[string]interface{}
-	if err := json.Unmarshal(mainData, &mainObj); err != nil {
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft7)
+	compiler.AssertFormat()
+	if err = compiler.AddResource(fileReference(absSchemaPath), mainObj); err != nil {
 		return nil, err
 	}
 
-	baseID, _ := mainObj["$id"].(string)
-	schemaDir := filepath.Dir(absSchemaPath)
-	defsDir := filepath.Join(schemaDir, "definitions")
-
-	// No $id: load main schema by file URI (relative refs resolve from file).
+	mainSchema, _ := mainObj.(map[string]any)
+	baseID, _ := mainSchema["$id"].(string)
+	defsDir := filepath.Join(filepath.Dir(absSchemaPath), "definitions")
 	if baseID == "" {
-		return gojsonschema.NewSchema(gojsonschema.NewReferenceLoader(fileReference(absSchemaPath)))
+		return compiler.Compile(fileReference(absSchemaPath))
 	}
-	// No definitions dir: same as above.
 	info, statErr := os.Stat(defsDir)
-	if statErr != nil || !info.IsDir() {
-		return gojsonschema.NewSchema(gojsonschema.NewReferenceLoader(fileReference(absSchemaPath)))
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, statErr
+	}
+	// Without a definitions dir, relative refs resolve from the schema file.
+	if errors.Is(statErr, os.ErrNotExist) || !info.IsDir() {
+		return compiler.Compile(fileReference(absSchemaPath))
 	}
 
-	sl := gojsonschema.NewSchemaLoader()
 	// Definition URLs must match $refs in the schema (e.g. .../2.0.0/definitions/foo.json).
 	defsBase := strings.TrimSuffix(baseID, "/") + "/"
-	entries, _ := os.ReadDir(defsDir)
+	entries, err := os.ReadDir(defsDir)
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
 			continue
 		}
-		defPath := filepath.Join(defsDir, e.Name())
+		definition, err := readJSON(filepath.Join(defsDir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read definition %s: %w", e.Name(), err)
+		}
+		// A definition that declares its own $id is referenced by it, even from a schema
+		// with a different $id.
 		url := defsBase + "definitions/" + e.Name()
-		if err := sl.AddSchema(url, gojsonschema.NewReferenceLoader(fileReference(defPath))); err != nil {
+		definitionSchema, _ := definition.(map[string]any)
+		if id, ok := definitionSchema["$id"].(string); ok && id != "" {
+			url = id
+		}
+		if err := compiler.AddResource(url, definition); err != nil {
 			return nil, fmt.Errorf("add definition %s: %w", e.Name(), err)
 		}
 	}
-	return sl.Compile(gojsonschema.NewReferenceLoader(fileReference(absSchemaPath)))
+	return compiler.Compile(fileReference(absSchemaPath))
 }
 
-// gojsonschema decodes file references with QueryUnescape, so a literal plus
-// in a Bazel repository name must be escaped as well as ordinary URL characters.
+func readJSON(path string) (any, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return jsonschema.UnmarshalJSON(file)
+}
+
 func fileReference(filename string) string {
-	ref := (&url.URL{Scheme: "file", Path: filepath.ToSlash(filename)}).String()
-	return strings.ReplaceAll(ref, "+", "%2B")
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(filename)}).String()
 }

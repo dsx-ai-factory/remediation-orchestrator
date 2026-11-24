@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/xeipuuv/gojsonschema"
 )
 
 func TestValidationFromEscapedFilesystemPaths(t *testing.T) {
@@ -43,14 +41,36 @@ func TestValidationFromEscapedFilesystemPaths(t *testing.T) {
 				if err = os.WriteFile(input, []byte(data), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				result, validateErr := compiled.Validate(gojsonschema.NewReferenceLoader(fileReference(input)))
-				if validateErr != nil {
-					t.Fatal(validateErr)
+				validationErr, readErr := validateFile(compiled, input)
+				if readErr != nil {
+					t.Fatal(readErr)
 				}
-				if result.Valid() != (data == "42") {
-					t.Fatalf("validation for %s = %v", data, result.Valid())
+				if (validationErr == nil) != (data == "42") {
+					t.Fatalf("validation for %s = %v", data, validationErr)
 				}
 			}
 		})
+	}
+}
+
+func TestValidateFile_InputErrors(t *testing.T) {
+	dir := t.TempDir()
+	schemaPath := filepath.Join(dir, "schema.json")
+	if err := os.WriteFile(schemaPath, []byte(`{"type":"integer"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := loadSchema(schemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if violation, err := validateFile(schema, filepath.Join(dir, "missing.json")); err == nil || violation != nil {
+		t.Fatalf("missing file = %v, %v; want an input error", violation, err)
+	}
+	path := filepath.Join(dir, "malformed.json")
+	if err := os.WriteFile(path, []byte(`{"unfinished":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if violation, err := validateFile(schema, path); err == nil || violation != nil {
+		t.Fatalf("malformed JSON = %v, %v; want an input error", violation, err)
 	}
 }
