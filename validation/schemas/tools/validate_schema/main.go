@@ -4,12 +4,14 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -93,8 +95,30 @@ func collectViolations(e *jsonschema.ValidationError, violations []violation) []
 		message:  e.ErrorKind.LocalizedString(printer),
 	})
 	// Object members are visited in map order, so sort violations for stable output.
-	slices.SortStableFunc(violations, func(a, b violation) int { return strings.Compare(a.location, b.location) })
+	slices.SortStableFunc(violations, func(a, b violation) int { return comparePaths(a.location, b.location) })
 	return violations
+}
+
+// comparePaths orders JSON pointer paths naturally so array indices compare
+// numerically: /results/2 sorts before /results/10, not after it. Non-numeric
+// segments and unmatched tails compare lexicographically.
+func comparePaths(a, b string) int {
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := 1; i < len(as) && i < len(bs); i++ {
+		if c := compareSegments(as[i], bs[i]); c != 0 {
+			return c
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+func compareSegments(a, b string) int {
+	an, aerr := strconv.ParseUint(a, 10, 64)
+	bn, berr := strconv.ParseUint(b, 10, 64)
+	if aerr == nil && berr == nil {
+		return cmp.Compare(an, bn)
+	}
+	return strings.Compare(a, b)
 }
 
 var printer = message.NewPrinter(language.English)
