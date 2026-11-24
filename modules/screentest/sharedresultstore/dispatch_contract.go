@@ -14,7 +14,10 @@ import (
 	"github.com/google/uuid"
 
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
+	"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/validator"
 )
+
+var dispatchSchema = validator.NewValidator(validator.NewEmbeddedDispatchSchemaLoader())
 
 // DispatchContractLaunchArg is the launch argument a dispatch validator
 // receives its contract in; the launcher that fills it and the run that reads
@@ -70,7 +73,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		return "", fmt.Errorf("build dispatch ids for suite %s: %w", input.SuiteName, err)
 	}
 
-	if err = input.Metadata.Validate(); err != nil {
+	if err = validateDispatchMetadata(input.Metadata); err != nil {
 		return "", fmt.Errorf("build dispatch metadata for suite %s: %w", input.SuiteName, err)
 	}
 	targets := DispatchTargets(input.Nodes)
@@ -100,6 +103,31 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		return "", fmt.Errorf("encode dispatch contract for suite %s: %w", input.SuiteName, err)
 	}
 	return string(messageJSON), nil
+}
+
+func validateDispatchMetadata(metadata *v3.Metadata) error {
+	if metadata == nil {
+		return nil
+	}
+	if err := metadata.Validate(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(metadata)
+	if err != nil {
+		return err
+	}
+	errs, err := dispatchSchema.DefinitionErrors(data, v3.SchemaVersion300, "metadata")
+	if err != nil {
+		return err
+	}
+	// Workflow callers need stable diagnostics even when multiple fields fail.
+	slices.SortFunc(errs, func(a, b validator.SchemaError) int {
+		if byPath := strings.Compare(a.Path, b.Path); byPath != 0 {
+			return byPath
+		}
+		return strings.Compare(a.Message, b.Message)
+	})
+	return validator.SchemaFailure(errs)
 }
 
 // Each run owns its dispatch identities, so a reset's new run gets new IDs.

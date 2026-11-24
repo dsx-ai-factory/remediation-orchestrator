@@ -150,6 +150,27 @@ func TestBuildDispatchContractGivesRepeatedTestsDistinctInvocationIDs(t *testing
 	}
 }
 
+func TestBuildDispatchContractRejectsInvalidFirmware(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry v3.FirmwareEntry
+		field string
+	}{
+		{"blank version", v3.FirmwareEntry{Component: v3.FirmwareComponentBIOS, Version: " "}, "version"},
+		{"missing component identifier", v3.FirmwareEntry{Component: v3.FirmwareComponentGPUVBIOS, Version: "1"}, "component_identifier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := validDispatchContractInput()
+			observation := v3.TargetMetadata{Target: DispatchTargets(input.Nodes)[0], Firmware: []v3.FirmwareEntry{tc.entry}}
+			input.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{{CollectedAt: "2026-09-04T07:00:00Z", Targets: []v3.TargetMetadata{observation}}}}
+			got, err := BuildDispatchContract(input)
+			if got != "" || err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("contract = %q, error = %v; want empty contract and error naming %s", got, err, tc.field)
+			}
+		})
+	}
+}
+
 func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
