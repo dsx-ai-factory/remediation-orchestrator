@@ -17,6 +17,7 @@
             }
         },
         "software": {
+            "description": "Software versions observed on this target, such as its GPU driver or operating system.",
             "type": "array",
             "minItems": 1,
             "items": {
