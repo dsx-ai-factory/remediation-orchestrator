@@ -39,7 +39,6 @@ classDiagram
     }
 
     class firmware {
-        -datetime collected_at
         +enum component
         +string version
         -target_identifier component_identifier
@@ -58,13 +57,17 @@ classDiagram
     }
 
     class metadata {
-        -datetime collected_at
+        +metadata_snapshot[] snapshots
+    }
+
+    class metadata_snapshot {
+        +datetime collected_at
+        -collector collector
         -execution execution
         -target_metadata[] targets
     }
 
     class software {
-        -datetime collected_at
         +string name
         +string version
     }
@@ -81,7 +84,6 @@ classDiagram
     }
 
     class target_metadata {
-        -datetime collected_at
         +target target
         -firmware[] firmware
         -software[] software
@@ -104,9 +106,14 @@ classDiagram
         +string test_type
     }
 
+    class collector {
+        <<inline>>
+        +string name
+        -string description
+    }
+
     class execution {
         <<inline>>
-        -datetime collected_at
         -software[] software
     }
 
@@ -121,8 +128,10 @@ classDiagram
     invocation "1" *-- "*" criterion : criteria
     invocation "1" *-- "*" target : targets
     invocation "1" *-- "1" test_entry_point : test_entry_point
-    metadata "1" *-- "1" execution : execution
-    metadata "1" *-- "*" target_metadata : targets
+    metadata "1" *-- "*" metadata_snapshot : snapshots
+    metadata_snapshot "1" *-- "1" collector : collector
+    metadata_snapshot "1" *-- "1" execution : execution
+    metadata_snapshot "1" *-- "*" target_metadata : targets
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
     target_metadata "1" *-- "*" firmware : firmware
     target_metadata "1" *-- "*" software : software

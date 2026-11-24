@@ -3,12 +3,8 @@
     "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target_metadata.json",
     "title": "Target Metadata",
     "type": "object",
+    "not": { "required": ["collected_at"] },
     "properties": {
-        "collected_at": {
-            "description": "Observation time for this target metadata. Defaults to metadata.collected_at when omitted.",
-            "type": "string",
-            "format": "date-time"
-        },
         "target": {
             "$ref": "target.json"
         },

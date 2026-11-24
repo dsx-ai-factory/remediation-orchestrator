@@ -418,16 +418,16 @@ func TestParse_FirmwareUniqueness(t *testing.T) {
 		want           []string
 	}{
 		{"distinct GPUs", gpu("a", "1") + "," + gpu("b", "1"), nil},
-		{"duplicate GPU", gpu("a", "1") + "," + gpu("a", "2"), []string{"appears twice", "metadata target 0"}},
+		{"duplicate GPU", gpu("a", "1") + "," + gpu("a", "2"), []string{"appears twice", "metadata snapshot 0 target 0"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			data := fmt.Sprintf(`{
                 "schema_version":"3.0.0", "started_at":"2026-01-02T03:04:05Z",
-                "metadata":{"targets":[{
+                "metadata":{"snapshots":[{"collected_at":"2026-01-02T03:04:05Z","targets":[{
                     "target":{"target_type":"NODE","target_identifiers":[{"target_id":"n-01","target_id_type":"HOSTNAME"}]},
                     "firmware":[%s]
-                }]}
+                }]}]}
             }`, tc.firmware)
 			_, err := NewParser().Parse(context.Background(), []byte(data), "run-x")
 			if tc.want == nil {

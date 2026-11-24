@@ -160,23 +160,25 @@ typed by `target_id_type`, so a consumer matches a unit on whichever identifier
 it already holds, be it a hostname or a serial number. A framework should echo
 the identifiers it was dispatched with, which lets a requester match on its own.
 
-Dispatches and records may carry optional envelope `metadata`. Each entry in
-`metadata.targets` identifies its unit with `target` and may list its installed
-`software` as name/version pairs. `metadata.execution.software` describes the
-execution environment and supplies no defaults for targets.
+Dispatches and results may include `metadata.snapshots`. Each snapshot represents
+one collection and requires its own RFC 3339 `collected_at`. All observations
+in that snapshot share this time. Producers can append partial observations
+from separate tools, including repeated observations of the same component.
+Array order does not establish freshness or precedence.
 
-An optional RFC 3339 `collected_at` records when the source observed the data.
-For each firmware or software entry, use the first timestamp supplied by the
-entry, its enclosing target or execution metadata, or the document's metadata.
-If all are absent, the observation time is unknown. Dispatch and result timestamps
-resolve independently. Reading cached inventory preserves its observation time.
+An optional `collector` identifies the tool that gathered the snapshot. Supply
+a stable `name` and, if useful, a `description` of how it gathered the data.
 
-Each metadata entry may list the `firmware` its unit runs, one entry per component,
+Within a snapshot, `execution.software` describes the execution environment.
+Each entry in `targets` identifies a unit with `target` and can list its
+installed `software` as name/version pairs.
+
+Each target entry may list the `firmware` its unit runs, one entry per component,
 with a `component_identifier` naming the instance for components a node carries
 several of, such as `GPU_VBIOS`. A requester supplies it in a dispatch from its
 own inventory. A framework may report firmware it found, but it does not need to
 collect firmware or echo the dispatched list, because the dispatch is published
-alongside the record. A component instance appears at most once per target;
+alongside the record. A component instance appears at most once per target in a snapshot;
 validators enforce that outside the schema.
 
 ## Reading a policy

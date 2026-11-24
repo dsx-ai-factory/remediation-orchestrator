@@ -305,48 +305,41 @@ type Target struct {
 }
 
 type Metadata struct {
-	CollectedAt string             `json:"collected_at,omitempty"`
+	Snapshots []MetadataSnapshot `json:"snapshots"`
+}
+
+// MetadataSnapshot contains observations gathered together by a producer.
+type MetadataSnapshot struct {
+	Collector   *MetadataCollector `json:"collector,omitempty"`
+	CollectedAt string             `json:"collected_at"`
 	Execution   *ExecutionMetadata `json:"execution,omitempty"`
 	Targets     []TargetMetadata   `json:"targets,omitempty"`
 }
 
-// EffectiveCollectedAt resolves an item's observation time within this document.
-// scope is the enclosing execution or target timestamp. Empty means unknown.
-func (m *Metadata) EffectiveCollectedAt(scope, item string) string {
-	if item != "" {
-		return item
-	}
-	if scope != "" {
-		return scope
-	}
-	if m != nil {
-		return m.CollectedAt
-	}
-	return ""
+// MetadataCollector identifies the tool that gathered a snapshot.
+type MetadataCollector struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 type ExecutionMetadata struct {
-	CollectedAt string          `json:"collected_at,omitempty"`
-	Software    []SoftwareEntry `json:"software,omitempty"`
+	Software []SoftwareEntry `json:"software,omitempty"`
 }
 
 type SoftwareEntry struct {
-	CollectedAt string `json:"collected_at,omitempty"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
 }
 
 type TargetMetadata struct {
-	CollectedAt string          `json:"collected_at,omitempty"`
-	Target      Target          `json:"target"`
-	Software    []SoftwareEntry `json:"software,omitempty"`
-	Firmware    []FirmwareEntry `json:"firmware,omitempty"`
+	Target   Target          `json:"target"`
+	Software []SoftwareEntry `json:"software,omitempty"`
+	Firmware []FirmwareEntry `json:"firmware,omitempty"`
 }
 
 // FirmwareEntry is one firmware component of a Target and the version it runs. A nil
 // ComponentIdentifier means the entry describes the Target itself.
 type FirmwareEntry struct {
-	CollectedAt         string            `json:"collected_at,omitempty"`
 	Component           string            `json:"component"`
 	Version             string            `json:"version"`
 	ComponentIdentifier *TargetIdentifier `json:"component_identifier,omitempty"`

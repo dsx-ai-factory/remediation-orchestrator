@@ -91,12 +91,15 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 			ComponentIdentifier: &v3.TargetIdentifier{TargetID: "0000:1b:00.0", TargetIDType: v3.TargetIDTypePCIBusID},
 		},
 	}
-	input.MetadataCollectedAt = "2026-09-04T07:00:00Z"
-	input.Nodes[1].CollectedAt = "2026-09-04T06:00:00Z"
-	firmware[1].CollectedAt = "2026-09-03T06:00:00Z"
-	input.ExecutionMetadata = &v3.ExecutionMetadata{CollectedAt: "2026-09-04T07:10:00Z", Software: []v3.SoftwareEntry{{Name: "runner", Version: "1"}}}
-	input.Nodes[1].Software = []v3.SoftwareEntry{{Name: "driver", Version: "2"}}
-	input.Nodes[1].Firmware = firmware // node-a
+	target := DispatchTargets(input.Nodes)[0]
+	input.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{
+		{
+			CollectedAt: "2026-09-04T07:00:00Z",
+			Collector:   &v3.MetadataCollector{Name: "redfish-inventory", Description: "Read the management controller inventory."},
+			Targets:     []v3.TargetMetadata{{Target: target, Firmware: firmware}},
+		},
+		{CollectedAt: "2026-09-04T07:10:00Z", Execution: &v3.ExecutionMetadata{Software: []v3.SoftwareEntry{{Name: "runner", Version: "1"}}}, Targets: []v3.TargetMetadata{{Target: target, Firmware: []v3.FirmwareEntry{{Component: v3.FirmwareComponentBIOS, Version: "2"}}}}},
+	}}
 	contract, err := BuildDispatchContract(input)
 	if err != nil {
 		t.Fatalf("BuildDispatchContract: %v", err)
@@ -109,18 +112,8 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 	if err := json.Unmarshal([]byte(contract), &message); err != nil {
 		t.Fatalf("decode contract: %v", err)
 	}
-	if message.Metadata == nil || len(message.Metadata.Targets) != 1 {
-		t.Fatalf("metadata = %+v", message.Metadata)
-	}
-	if !reflect.DeepEqual(message.Metadata.Execution, input.ExecutionMetadata) || !reflect.DeepEqual(message.Metadata.Targets[0].Software, input.Nodes[1].Software) {
-		t.Fatalf("software metadata = %+v", message.Metadata)
-	}
-	entry := message.Metadata.Targets[0]
-	if message.Metadata.CollectedAt != input.MetadataCollectedAt || entry.CollectedAt != input.Nodes[1].CollectedAt {
-		t.Fatalf("collection timestamps lost: %+v", message.Metadata)
-	}
-	if entry.Target.TargetIdentifiers[0].TargetID != "node-a" || !reflect.DeepEqual(entry.Firmware, firmware) {
-		t.Errorf("unexpected target metadata: %+v", entry)
+	if !reflect.DeepEqual(message.Metadata, input.Metadata) {
+		t.Errorf("metadata = %+v, want %+v", message.Metadata, input.Metadata)
 	}
 }
 
@@ -175,10 +168,10 @@ func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
 		{"blank node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = " \t" }, "durable node id"},
 		{"duplicate target", func(in *DispatchContractInput) { in.Nodes = append(in.Nodes, in.Nodes[0]) }, "appears twice"},
 		{"duplicate firmware", func(in *DispatchContractInput) {
-			in.Nodes[0].Firmware = []v3.FirmwareEntry{
+			in.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{{CollectedAt: "2026-09-04T07:00:00Z", Targets: []v3.TargetMetadata{{Target: DispatchTargets(in.Nodes)[0], Firmware: []v3.FirmwareEntry{
 				{Component: v3.FirmwareComponentBIOS, Version: "1"},
 				{Component: v3.FirmwareComponentBIOS, Version: "2"},
-			}
+			}}}}}}
 		}, "firmware BIOS appears twice"},
 	}
 	for _, tt := range tests {

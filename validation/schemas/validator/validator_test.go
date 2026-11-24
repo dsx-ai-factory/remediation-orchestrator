@@ -692,27 +692,26 @@ func TestSchemaErrors_PreservesLargeIntegers(t *testing.T) {
 	}
 }
 
-func TestMetadataCollectionTimeFormats(t *testing.T) {
+func TestMetadataSnapshots(t *testing.T) {
 	v := NewValidator(NewEmbeddedSchemaLoader())
-	const target = `"target":{"target_type":"NODE","target_identifiers":[{"target_id_type":"HOSTNAME","target_id":"n-01"}]}`
-	const timestamp = `"collected_at":"yesterday"`
-	for name, fragment := range map[string]string{
-		"document":  timestamp,
-		"execution": `"execution":{` + timestamp + `}`,
-		"target":    `"targets":[{` + target + `,` + timestamp + `}]`,
-		"firmware":  `"targets":[{` + target + `,"firmware":[{"component":"BIOS","version":"1",` + timestamp + `}]}]`,
-		"software":  `"execution":{"software":[{"name":"runner","version":"1",` + timestamp + `}]}`,
+	for _, tc := range []struct {
+		name, data string
+		valid      bool
+	}{
+		{"missing snapshots", `{}`, false},
+		{"empty list", `{"snapshots":[]}`, false},
+		{"undated snapshot", `{"snapshots":[{}]}`, false},
+		{"invalid time", `{"snapshots":[{"collected_at":"yesterday"}]}`, false},
+		{"dated snapshot", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00-07:00"}]}`, true},
+		{"named collector", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","collector":{"name":"inventory"}}]}`, true},
+		{"collector missing name", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","collector":{"description":"Read firmware."}}]}`, false},
+		{"blank collector name", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","collector":{"name":" "}}]}`, false},
+		{"item override", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","execution":{"software":[{"name":"runner","version":"1","collected_at":"2026-09-03T10:00:00Z"}]}}]}`, false},
 	} {
-		t.Run(name, func(t *testing.T) {
-			data := "{" + fragment + "}"
-			for _, valid := range []bool{false, true} {
-				if valid {
-					data = strings.Replace(data, "yesterday", "2026-09-04T10:00:00-07:00", 1)
-				}
-				errs, err := v.DefinitionErrors([]byte(data), "3.0.0", "metadata")
-				if err != nil || (len(errs) == 0) != valid {
-					t.Fatalf("valid=%v: errors=%v, err=%v", valid, errs, err)
-				}
+		t.Run(tc.name, func(t *testing.T) {
+			errs, err := v.DefinitionErrors([]byte(tc.data), "3.0.0", "metadata")
+			if err != nil || (len(errs) == 0) != tc.valid {
+				t.Fatalf("errors=%v, err=%v", errs, err)
 			}
 		})
 	}

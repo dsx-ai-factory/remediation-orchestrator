@@ -203,7 +203,7 @@ the one a consumer keys on, so the record carries them all and a consumer
 matches on whichever it holds. A framework should echo the identifiers it was
 dispatched with.
 
-Dispatch and result envelopes may carry a `metadata.targets[].firmware` list of `{component, version,
+Dispatch and result envelopes may carry a `metadata.snapshots[].targets[].firmware` list of `{component, version,
 component_identifier}` entries. The requester supplies it in a dispatch; a
 framework may report it but need not echo it. 2.x had no structured firmware,
 only test names and tags such as `firmware_validation`.

@@ -95,26 +95,3 @@ func TestDispatchInvocationMessageMatchesSchema(t *testing.T) {
 		})
 	}
 }
-
-func TestEffectiveCollectedAt(t *testing.T) {
-	snapshot := &v3.Metadata{CollectedAt: "2026-09-04T10:00:00Z"}
-	const scope = "2026-09-04T09:00:00Z"
-	const item = "2026-09-03T08:00:00Z"
-	for _, tc := range []struct {
-		name              string
-		metadata          *v3.Metadata
-		scope, item, want string
-	}{
-		{"item overrides scope", snapshot, scope, item, item},
-		{"inherit scope", snapshot, scope, "", scope},
-		{"inherit snapshot", snapshot, "", "", snapshot.CollectedAt},
-		{"undated metadata", &v3.Metadata{}, "", "", ""},
-		{"absent metadata", nil, "", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.metadata.EffectiveCollectedAt(tc.scope, tc.item); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
