@@ -274,18 +274,25 @@ func TestNautobot_GetDeviceScope(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"configured":true,"scope":{"vlans":["legacy-vlan"],"compute_models":["legacy-model"]}}`), &legacy); err != nil {
 		t.Fatalf("decode legacy recorded scope: %v", err)
 	}
-	if !legacy.Configured || legacy.Scope.Location != "" || !slices.Equal(legacy.Scope.Vlans, []string{"legacy-vlan"}) {
+	if !legacy.Configured || legacy.Scope == nil || !slices.Equal(legacy.Scope.Vlans, []string{"legacy-vlan"}) {
 		t.Fatalf("legacy recorded scope decoded as %#v", legacy)
+	}
+	legacyLocations, err := legacy.Scope.Attrs()["locations"].ToStarValue(nil, "locations")
+	if err != nil {
+		t.Fatalf("convert legacy locations scope to Starlark: %v", err)
+	}
+	if locations, ok := legacyLocations.(*starlark.List); !ok || locations.Len() != 0 {
+		t.Fatalf("legacy Starlark locations = %v, want an empty list", legacyLocations)
 	}
 
 	mockW := worker.NewMockWorker()
 	mockS := mockstore.NewMockStore(mockstore.MockStoreData{})
-	newModule := func(location string, vlans, computeModels []string) *Module {
+	newModule := func(locations, vlans, computeModels []string) *Module {
 		mock := NewNautobotMockServer(t)
 		server := mock.Start()
 		t.Cleanup(mock.Close)
 		m, err := NewModule(
-			&ModuleConfig{URL: server.URL, Token: testToken, Location: location, Vlans: vlans, ComputeModels: computeModels},
+			&ModuleConfig{URL: server.URL, Token: testToken, Locations: locations, Vlans: vlans, ComputeModels: computeModels},
 			mockW, mockS, nil,
 			func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error) { return nil, nil },
 			func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
@@ -300,15 +307,16 @@ func TestNautobot_GetDeviceScope(t *testing.T) {
 	tests := []struct {
 		name          string
 		module        *Module
-		location      string
+		locations     []string
 		vlans         []string
 		computeModels []string
 		wantErr       bool
 	}{
-		{name: "VLAN only", module: newModule("", []string{"vlan-b", "vlan-a"}, nil), vlans: []string{"vlan-b", "vlan-a"}},
-		{name: "location only", module: newModule("  example-location  ", nil, []string{"model-z", "model-a", "model-z"}), location: "example-location", vlans: []string{}, computeModels: []string{"model-a", "model-z"}},
-		{name: "both", module: newModule("example-location", []string{"vlan-a"}, nil), location: "example-location", vlans: []string{"vlan-a"}},
-		{name: "neither", module: newModule(" \t ", nil, nil), wantErr: true},
+		{name: "VLAN only", module: newModule(nil, []string{"vlan-b", "vlan-a"}, nil), locations: []string{}, vlans: []string{"vlan-b", "vlan-a"}},
+		{name: "one location only", module: newModule([]string{"  example-location  "}, nil, []string{"model-z", "model-a", "model-z"}), locations: []string{"example-location"}, vlans: []string{}, computeModels: []string{"model-a", "model-z"}},
+		{name: "multiple locations only", module: newModule([]string{"location-b", "location-a"}, nil, nil), locations: []string{"location-b", "location-a"}, vlans: []string{}},
+		{name: "locations and VLANs", module: newModule([]string{"location-b", "location-a"}, []string{"vlan-a"}, nil), locations: []string{"location-b", "location-a"}, vlans: []string{"vlan-a"}},
+		{name: "neither", module: newModule(nil, nil, nil), wantErr: true},
 	}
 	for _, tc := range tests {
 		if _, ok := tc.module.ToStarDict(nil, nil)[getDeviceScopeStarFn]; !ok {
@@ -332,28 +340,44 @@ func TestNautobot_GetDeviceScope(t *testing.T) {
 			call: func(ctx workflow.Context) error {
 				scope, err := tc.module.GetDeviceScope(ctx)
 				if tc.wantErr {
-					if err == nil || !strings.Contains(err.Error(), "[modules.nautobot].location") || !strings.Contains(err.Error(), "[modules.nautobot].vlans") {
-						return fmt.Errorf("GetDeviceScope() error = %v, want it to name location and VLAN config", err)
+					if err == nil || !strings.Contains(err.Error(), "[modules.nautobot].locations") || !strings.Contains(err.Error(), "[modules.nautobot].vlans") {
+						return fmt.Errorf("GetDeviceScope() error = %v, want it to name locations and VLAN config", err)
 					}
 					return nil
 				}
 				if err != nil {
 					return err
 				}
-				if scope.Location != tc.location {
-					return fmt.Errorf("Location = %q, want %q", scope.Location, tc.location)
+				if !slices.Equal(scope.Locations, tc.locations) {
+					return fmt.Errorf("Locations = %#v, want %#v", scope.Locations, tc.locations)
 				}
 				if !slices.Equal(scope.Vlans, tc.vlans) {
 					return fmt.Errorf("Vlans = %#v, want %#v", scope.Vlans, tc.vlans)
 				}
-				if tc.name == "location only" {
-					vlansValue, err := scope.Attrs()["vlans"].ToStarValue(nil, "vlans")
-					if err != nil {
-						return fmt.Errorf("convert empty VLAN scope to Starlark: %w", err)
+				locationsValue, err := scope.Attrs()["locations"].ToStarValue(nil, "locations")
+				if err != nil {
+					return fmt.Errorf("convert locations scope to Starlark: %w", err)
+				}
+				locationsList, ok := locationsValue.(*starlark.List)
+				if !ok || locationsList.Len() != len(tc.locations) {
+					return fmt.Errorf("Starlark locations = %v, want list of %d entries", locationsValue, len(tc.locations))
+				}
+				for i, location := range tc.locations {
+					if locationsList.Index(i) != starlark.String(location) {
+						return fmt.Errorf("Starlark locations[%d] = %s, want %q", i, locationsList.Index(i), location)
 					}
-					vlansList, ok := vlansValue.(*starlark.List)
-					if !ok || vlansList.Len() != 0 {
-						return fmt.Errorf("Starlark vlans = %v, want an empty list", vlansValue)
+				}
+				vlansValue, err := scope.Attrs()["vlans"].ToStarValue(nil, "vlans")
+				if err != nil {
+					return fmt.Errorf("convert VLAN scope to Starlark: %w", err)
+				}
+				vlansList, ok := vlansValue.(*starlark.List)
+				if !ok || vlansList.Len() != len(tc.vlans) {
+					return fmt.Errorf("Starlark vlans = %v, want list of %d entries", vlansValue, len(tc.vlans))
+				}
+				for i, vlan := range tc.vlans {
+					if vlansList.Index(i) != starlark.String(vlan) {
+						return fmt.Errorf("Starlark vlans[%d] = %s, want %q", i, vlansList.Index(i), vlan)
 					}
 				}
 				wantModels := tc.computeModels

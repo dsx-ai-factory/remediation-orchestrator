@@ -743,9 +743,10 @@ Queries and updates Nautobot inventory, with optional topology and node-registry
 [modules.nautobot]
 url = "https://nautobot.example.com"
 token = "{env:NAUTOBOT_TOKEN}"
+locations = ["hall-one", "hall-two"]
 ```
 
-- Optionally set `location` for scripts to read as `nautobot.get_device_scope().location`.
+- `locations` scopes script-level queries and is independent of `vlans`. Topology and registry providers still require at least one VLAN. Scripts read the configured list through `nautobot.get_device_scope().locations`.
 
 ### nebius
 

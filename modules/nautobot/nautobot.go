@@ -83,18 +83,24 @@ type ModuleConfig struct {
 	ComputeModels  []string        `toml:"compute_models"`
 	TopologyConfig *TopologyConfig `toml:"topology"`
 	RegistryConfig *RegistryConfig `toml:"registry"`
-	// Location scopes script-level Nautobot queries; it is independent of VLANs.
-	Location string `toml:"location"`
+	// Locations scope script-level Nautobot queries; they are independent of VLANs.
+	Locations []string `toml:"locations"`
 }
 
-// deviceScope resolves the location, VLANs, and compute models shared by
-// scripts and providers. Providers require VLANs even when location is set.
+// deviceScope resolves the locations, VLANs, and compute models shared by
+// scripts and providers. Providers require VLANs even when locations are set.
 func (mc *ModuleConfig) deviceScope() (*DeviceScope, error) {
 	if len(mc.Vlans) == 0 && (mc.TopologyConfig != nil || mc.RegistryConfig != nil) {
 		return nil, errors.New("nautobot config must list at least one vlan on [modules.nautobot] when topology or registry is configured (vlans moved up from [modules.nautobot.topology])")
 	}
-	location := strings.TrimSpace(mc.Location)
-	if len(mc.Vlans) == 0 && location == "" {
+	locations := make([]string, len(mc.Locations))
+	for i, location := range mc.Locations {
+		locations[i] = strings.TrimSpace(location)
+		if locations[i] == "" {
+			return nil, errors.New("locations entries must be non-empty")
+		}
+	}
+	if len(mc.Vlans) == 0 && len(locations) == 0 {
 		return nil, nil
 	}
 	for _, vlan := range mc.Vlans {
@@ -117,7 +123,7 @@ func (mc *ModuleConfig) deviceScope() (*DeviceScope, error) {
 	slices.Sort(models)
 
 	return &DeviceScope{
-		Location:      location,
+		Locations:     locations,
 		Vlans:         mc.Vlans,
 		ComputeModels: slices.Compact(models),
 	}, nil
@@ -128,8 +134,8 @@ type Module struct {
 	pollInterval time.Duration
 	topology     *topologyProvider
 	registry     *registryProvider
-	// deviceScope is the resolved [modules.nautobot] location, VLANs, and
-	// compute models; nil when neither location nor VLANs are configured.
+	// deviceScope is the resolved [modules.nautobot] locations, VLANs, and
+	// compute models; nil when neither locations nor VLANs are configured.
 	deviceScope *DeviceScope
 
 	dcimGetFn          temporalutil.ExecuteActivityFunc[dcimGetArgs, dcimGetResult]
@@ -321,7 +327,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A DCIM device.", &DcimDevice{}),
 		scriptrt.MakeStarType("A NVLink domain.", &NvlinkDomain{}),
 		scriptrt.MakeStarType("A Filterable object.", &Filterable{}),
-		scriptrt.MakeStarType("The deployment's Nautobot location and device scope.", &DeviceScope{}),
+		scriptrt.MakeStarType("The deployment's Nautobot locations and device scope.", &DeviceScope{}),
 	}
 }
 
@@ -392,17 +398,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			scriptrt.AllowDuringValidation(),
 		),
 		getDeviceScopeStarFn: scriptrt.MakeStarFn(
-			"Return the configured Nautobot location, untagged VLANs, and device_type "+
+			"Return the configured Nautobot locations, untagged VLANs, and device_type "+
 				"models counted as compute (compute_models, or the built-in default). With "+
-				"location only, vlans is an empty list. Direct GraphQL queries can use these "+
+				"locations only, vlans is an empty list. Direct GraphQL queries can use these "+
 				"values to match the deployment scope.\n\n"+
 				"Example:\n\n"+
 				"    scope = nautobot.get_device_scope()\n"+
-				"    if scope.vlans:\n"+
-				"        data = nautobot.graphql(query, variables = {\"vlans\": scope.vlans})",
+				"    if scope.locations:\n"+
+				"        data = nautobot.graphql(query, variables = {\"locations\": scope.locations})",
 			[]scriptrt.Param{},
 			[]scriptrt.Return{
-				{Name: "scope", Doc: "DeviceScope with .location, .vlans, and .compute_models. Errors when neither location nor VLANs are configured."},
+				{Name: "scope", Doc: "DeviceScope with .locations, .vlans, and .compute_models. Errors when neither locations nor VLANs are configured."},
 			},
 			m.GetDeviceScope,
 		),
@@ -432,7 +438,7 @@ func (m *Module) GetDeviceScope(ctx workflow.Context) (*DeviceScope, error) {
 		return nil, fmt.Errorf("failed to get device scope from SideEffect: %w", err)
 	}
 	if !recorded.Configured {
-		return nil, errors.New("no device scope is configured for this deployment; set [modules.nautobot].vlans or [modules.nautobot].location")
+		return nil, errors.New("no device scope is configured for this deployment; set [modules.nautobot].vlans or [modules.nautobot].locations")
 	}
 	return recorded.Scope, nil
 }
