@@ -4,11 +4,13 @@
 package command
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
 	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
@@ -24,6 +26,17 @@ type CommandExecutor interface {
 
 type waitForSuccessExecutor interface {
 	WaitForSuccess(ctx workflow.Context, args WaitForSuccessArgs) (*WaitForSuccessResult, error)
+}
+
+// SecretNotFoundErrorType preserves the activity wire type for command secrets
+// that cannot be resolved before remote execution.
+const SecretNotFoundErrorType = "SSHSecretNotFoundError"
+
+// IsSecretNotFoundError distinguishes failed secret resolution from transport
+// errors whose activity retry policy does not determine caller retry policy.
+func IsSecretNotFoundError(err error) bool {
+	var applicationError *temporal.ApplicationError
+	return errors.As(err, &applicationError) && applicationError.Type() == SecretNotFoundErrorType
 }
 
 // ShellQuote is for values interpolated into shell command strings when the caller cannot use Args.

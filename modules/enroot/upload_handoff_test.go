@@ -28,8 +28,8 @@ func TestRunAppliesUploadCleanupPolicy(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			executor := &recordingCommandExecutor{results: []*command.ExecuteCommandResult{
-				{Stdout: statusPrefix + "complete:ok:0\n"},
-				{ExitCode: 0},
+				completeOK,
+				cleanupOK,
 			}}
 			uploader := &recordingDirectoryUploader{err: test.uploadErr}
 			request := validRunRequest()
@@ -79,9 +79,9 @@ func TestRunReportsLogUploadWithoutFiletransferAfterExecution(t *testing.T) {
 
 func TestRunPreparesRootOutputBeforeUpload(t *testing.T) {
 	executor := &recordingCommandExecutor{results: []*command.ExecuteCommandResult{
-		{Stdout: statusPrefix + "complete:ok:0\n"},
-		{ExitCode: 0},
-		{ExitCode: 0},
+		completeOK,
+		cleanupOK,
+		cleanupOK,
 	}}
 	uploader := &recordingDirectoryUploader{}
 	request := validRunRequest()
@@ -101,7 +101,7 @@ func TestRunPreparesRootOutputBeforeUpload(t *testing.T) {
 
 func TestRunRetainsRootOutputWhenUploadHandoffFails(t *testing.T) {
 	executor := &recordingCommandExecutor{results: []*command.ExecuteCommandResult{
-		{Stdout: statusPrefix + "complete:ok:0\n"},
+		completeOK,
 		{ExitCode: 73},
 	}}
 	uploader := &recordingDirectoryUploader{}
@@ -169,11 +169,7 @@ exec "$@"
 	paths := runPaths{identifier: "0123456789abcdef", logDirectory: logDirectory}
 	args := uploadHandoffCommandArgs("node-1", paths)
 	capturePath := filepath.Join(root, "sudo-calls")
-	command := exec.Command("bash", "-c", args.Command)
-	command.Env = append(os.Environ(), "PATH="+binDirectory+":/usr/sbin:/usr/bin:/bin:"+os.Getenv("PATH"), "FAKE_ENROOT_CAPTURE="+capturePath)
-	for name, value := range args.Environment {
-		command.Env = append(command.Env, name+"="+value)
-	}
+	command := runCommandArgs(t, binDirectory, args, "PATH="+binDirectory+":/usr/sbin:/usr/bin:/bin:"+os.Getenv("PATH"), "FAKE_ENROOT_CAPTURE="+capturePath)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("upload handoff script error = %v\n%s", err, output)
 	}
@@ -196,10 +192,7 @@ exec "$@"
 	if targetInfo.Mode().Perm() != 0 {
 		t.Fatalf("symlink target mode = %o, want unchanged", targetInfo.Mode().Perm())
 	}
-	captured, err := os.ReadFile(capturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	captured := fixtureText(t, capturePath)
 	if !strings.Contains(string(captured), "SUDO\t--non-interactive\tbash\t-c") {
 		t.Fatalf("privileged handoff call = %q", captured)
 	}
@@ -230,11 +223,7 @@ func TestUploadHandoffScriptRejectsHardlinkedFiles(t *testing.T) {
 
 	paths := runPaths{identifier: "0123456789abcdef", logDirectory: logDirectory}
 	args := uploadHandoffCommandArgs("node-1", paths)
-	command := exec.Command("bash", "-c", args.Command)
-	command.Env = append(os.Environ(), "PATH="+binDirectory+":/usr/sbin:/usr/bin:/bin:"+os.Getenv("PATH"))
-	for name, value := range args.Environment {
-		command.Env = append(command.Env, name+"="+value)
-	}
+	command := runCommandArgs(t, binDirectory, args, "PATH="+binDirectory+":/usr/sbin:/usr/bin:/bin:"+os.Getenv("PATH"), "FAKE_ENROOT_CAPTURE="+filepath.Join(root, "sudo-calls"))
 	output, err := command.CombinedOutput()
 	exitErr, ok := err.(*exec.ExitError)
 	if !ok || exitErr.ExitCode() != 73 {
@@ -282,15 +271,8 @@ exec "$@"
 
 	paths := runPaths{identifier: "0123456789abcdef", logDirectory: logDirectory}
 	args := uploadHandoffCommandArgs("node-1", paths)
-	command := exec.Command("bash", "-c", args.Command)
-	command.Env = append(os.Environ(),
-		"PATH="+binDirectory+":/usr/sbin:/usr/bin:/bin:"+os.Getenv("PATH"),
-		"FAKE_LOG_DIRECTORY="+logDirectory,
-		"FAKE_EXTERNAL_DIRECTORY="+externalDirectory,
-	)
-	for name, value := range args.Environment {
-		command.Env = append(command.Env, name+"="+value)
-	}
+	command := runCommandArgs(t, binDirectory, args, "PATH="+binDirectory+":/usr/sbin:/usr/bin:/bin:"+os.Getenv("PATH"),
+		"FAKE_LOG_DIRECTORY="+logDirectory, "FAKE_EXTERNAL_DIRECTORY="+externalDirectory)
 	output, err := command.CombinedOutput()
 	exitErr, ok := err.(*exec.ExitError)
 	if !ok || exitErr.ExitCode() != 73 {

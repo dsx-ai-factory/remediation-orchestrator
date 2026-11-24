@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.temporal.io/sdk/workflow"
 )
 
 func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
@@ -18,6 +20,9 @@ func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
 	request.Command = []string{"/bin/check", "literal argument", "$(touch should-not-run)"}
 	request.RunAsRoot = true
 	request.Environment = map[string]string{"ZED": "last", "ALPHA": "first\n"}
+	request.SecretEnvironment = map[string]SecretReference{
+		"PRIVATE": {Placeholder: "{secret:PRIVATE_VALUE}"},
+	}
 	request.Mounts = []Mount{
 		{Source: "/parent", Target: "/data"},
 		{Source: "/child", Target: "/data/child", ReadOnly: true},
@@ -30,7 +35,7 @@ func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
 		containerName: "maestro-0123456789abcdef",
 		logDirectory:  "/tmp/runs/run-0123456789abcdef/logs",
 		squashPath:    "/tmp/runs/run-0123456789abcdef/image.sqsh",
-	}, 2, attemptTimeoutPolicy{ImageImportTimeout: module.imageImportTimeout, ImportRetryAllowance: module.importRetryAllowance})
+	}, 2, attemptPlan{protocolVersion: attemptTimeoutProtocolVersion, timeoutPolicy: attemptTimeoutPolicy{ImageImportTimeout: module.imageImportTimeout, ImportRetryAllowance: module.importRetryAllowance}})
 	if err != nil {
 		t.Fatalf("attemptCommandArgs() error = %v", err)
 	}
@@ -48,8 +53,14 @@ func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
 	if !reflect.DeepEqual(gotCommand, request.Command) {
 		t.Fatalf("command slots = %#v, want %#v", gotCommand, request.Command)
 	}
-	if args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_0_NAME"] != "ALPHA" || args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_1_NAME"] != "ZED" {
-		t.Fatalf("environment order = %q, %q", args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_0_NAME"], args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_1_NAME"])
+	if args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_COUNT"] != "3" {
+		t.Fatalf("environment count = %q, want 3", args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_COUNT"])
+	}
+	if args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_0_NAME"] != "ALPHA" ||
+		args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_1_NAME"] != "PRIVATE" ||
+		args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_1_VALUE"] != "{secret:PRIVATE_VALUE}" ||
+		args.Environment["MAESTRO_CONTAINER_ENVIRONMENT_2_NAME"] != "ZED" {
+		t.Fatalf("environment slots = %#v", args.Environment)
 	}
 	if args.Environment["MAESTRO_CONTAINER_MOUNT_0"] != "/parent:/data" || args.Environment["MAESTRO_CONTAINER_MOUNT_1"] != "/child:/data/child:ro" {
 		t.Fatalf("mount order = %q, %q", args.Environment["MAESTRO_CONTAINER_MOUNT_0"], args.Environment["MAESTRO_CONTAINER_MOUNT_1"])
@@ -65,8 +76,47 @@ func TestAttemptCommandArgsPreservesOpaqueValuesAndMountOrder(t *testing.T) {
 	}
 }
 
+func TestAttemptCommandArgsRejectsLegacySecretEnvironment(t *testing.T) {
+	t.Parallel()
+	request := validRunRequest()
+	request.SecretEnvironment = map[string]SecretReference{"PRIVATE": {Placeholder: "{secret:PRIVATE_VALUE}"}}
+	module := &Module{}
+	args, err := module.attemptCommandArgs(request, runPaths{}, 1, attemptPlan{
+		protocolVersion: workflow.DefaultVersion,
+		timeoutPolicy: attemptTimeoutPolicy{
+			ImageImportTimeout: defaultImageImportTimeout, ImportRetryAllowance: defaultImageImportRetryAllowance,
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "secret environment requires") {
+		t.Fatalf("legacy secret environment error = %v, want unsupported protocol", err)
+	}
+	if args.Command != "" || len(args.Environment) != 0 {
+		t.Fatal("rejected legacy request produced dispatchable command arguments")
+	}
+}
+
+func TestReducedAttemptTimeoutMatchesLegacyBoundary(t *testing.T) {
+	tests := []struct {
+		name           string
+		commandTimeout time.Duration
+		want           time.Duration
+	}{
+		{name: "short timeout uses ninety percent", commandTimeout: 5 * time.Minute, want: 4*time.Minute + 30*time.Second},
+		{name: "ten minute threshold reserves one minute", commandTimeout: 10 * time.Minute, want: 9 * time.Minute},
+		{name: "long timeout reserves one minute", commandTimeout: 20 * time.Minute, want: 19 * time.Minute},
+		{name: "minimum command timeout remains positive", commandTimeout: time.Second, want: 900 * time.Millisecond},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := reducedAttemptTimeout(test.commandTimeout); got != test.want {
+				t.Fatalf("reducedAttemptTimeout(%s) = %s, want %s", test.commandTimeout, got, test.want)
+			}
+		})
+	}
+}
+
 func TestParseAndClassifyAttemptOutput(t *testing.T) {
-	status, err := parseAttemptOutput("ignored output\n" + retryableFailureCommand(t, "caller_category").Stdout)
+	status, err := parseAttemptOutput("ignored output\n" + producerResultCommand(t, resultPayload{Result: ResultFail, Category: "caller_category", Message: "retryable workload failure", Retryable: true}, "start:failed:17").Stdout)
 	if err != nil {
 		t.Fatalf("parseAttemptOutput() error = %v", err)
 	}
@@ -145,35 +195,38 @@ func TestClassifyAttemptRetryEligibility(t *testing.T) {
 		name          string
 		status        attemptStatus
 		categories    []string
+		wantSource    ResultSource
 		wantCategory  string
 		wantRetryable bool
 		wantExecution bool
 		wantOuter     bool
 	}{
+		{name: "producer success records producer source", status: attemptStatus{phase: "complete", reason: "ok", resultsPresent: true, resultsJSON: []byte(`{"result":"PASS","category":"test"}`)}, wantCategory: "test", wantSource: ResultSourceProducer},
 		{
 			name:          "producer result retains inner and outer eligibility",
 			status:        attemptStatus{phase: "start", reason: "failed", exitCode: 17, resultsJSON: []byte(`{"result":"FAIL","category":"caller","retryable":true}`), resultsPresent: true},
 			categories:    []string{"caller"},
 			wantCategory:  "caller",
+			wantSource:    ResultSourceProducer,
 			wantRetryable: true,
 			wantExecution: true,
 			wantOuter:     true,
 		},
-		{name: "import failure is eligible when selected", status: status("import", "failed", 65), categories: []string{CategoryImageImport}, wantCategory: CategoryImageImport, wantRetryable: true, wantOuter: true},
-		{name: "eligible import failure is terminal when unselected", status: status("import", "failed", 65), categories: []string{CategoryTimeout}, wantCategory: CategoryImageImport, wantRetryable: true},
-		{name: "import timeout is eligible when selected", status: status("import", "timeout", 124), categories: []string{CategoryTimeout}, wantCategory: CategoryTimeout, wantRetryable: true, wantOuter: true},
-		{name: "create failure is eligible when selected", status: status("create", "failed", 34), categories: []string{CategoryContainerCreate}, wantCategory: CategoryContainerCreate, wantRetryable: true, wantOuter: true},
-		{name: "create timeout is eligible when selected", status: status("create", "timeout", 124), categories: []string{CategoryTimeout}, wantCategory: CategoryTimeout, wantRetryable: true, wantOuter: true},
-		{name: "killed create is eligible when selected", status: status("create", "killed", 137), categories: []string{CategoryContainerCreate}, wantCategory: CategoryContainerCreate, wantRetryable: true, wantOuter: true},
-		{name: "start timeout is eligible when selected", status: status("start", "timeout", 124), categories: []string{CategoryTimeout}, wantCategory: CategoryTimeout, wantRetryable: true, wantOuter: true},
-		{name: "not found remains terminal when selected", status: status("import", "not_found", 44), categories: []string{CategoryImageImport}, wantCategory: CategoryImageImport},
-		{name: "killed import remains terminal when selected", status: status("import", "killed", 137), categories: []string{CategoryImageImport}, wantCategory: CategoryImageImport},
-		{name: "ordinary execution failure remains terminal when selected", status: status("start", "failed", 17), categories: []string{CategoryExecution}, wantCategory: CategoryExecution},
+		{name: "import failure is eligible when selected", status: status("import", "failed", 65), categories: []string{CategoryImageImport}, wantSource: ResultSourceRuntime, wantCategory: CategoryImageImport, wantRetryable: true, wantOuter: true},
+		{name: "eligible import failure is terminal when unselected", status: status("import", "failed", 65), categories: []string{CategoryTimeout}, wantSource: ResultSourceRuntime, wantCategory: CategoryImageImport, wantRetryable: true},
+		{name: "import timeout is eligible when selected", status: status("import", "timeout", 124), categories: []string{CategoryTimeout}, wantSource: ResultSourceRuntime, wantCategory: CategoryTimeout, wantRetryable: true, wantOuter: true},
+		{name: "create failure is eligible when selected", status: status("create", "failed", 34), categories: []string{CategoryContainerCreate}, wantSource: ResultSourceRuntime, wantCategory: CategoryContainerCreate, wantRetryable: true, wantOuter: true},
+		{name: "create timeout is eligible when selected", status: status("create", "timeout", 124), categories: []string{CategoryTimeout}, wantSource: ResultSourceRuntime, wantCategory: CategoryTimeout, wantRetryable: true, wantOuter: true},
+		{name: "killed create is eligible when selected", status: status("create", "killed", 137), categories: []string{CategoryContainerCreate}, wantSource: ResultSourceRuntime, wantCategory: CategoryContainerCreate, wantRetryable: true, wantOuter: true},
+		{name: "start timeout is eligible when selected", status: status("start", "timeout", 124), categories: []string{CategoryTimeout}, wantSource: ResultSourceRuntime, wantCategory: CategoryTimeout, wantRetryable: true, wantOuter: true},
+		{name: "not found remains terminal when selected", status: status("import", "not_found", 44), categories: []string{CategoryImageImport}, wantSource: ResultSourceRuntime, wantCategory: CategoryImageImport},
+		{name: "killed import remains terminal when selected", status: status("import", "killed", 137), categories: []string{CategoryImageImport}, wantSource: ResultSourceRuntime, wantCategory: CategoryImageImport},
+		{name: "ordinary execution failure remains terminal when selected", status: status("start", "failed", 17), categories: []string{CategoryExecution}, wantSource: ResultSourceRuntime, wantCategory: CategoryExecution},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			result := classifyAttempt(test.status)
-			if result.Category != test.wantCategory || result.Retryable != test.wantRetryable {
+			if result.Source != test.wantSource || result.Category != test.wantCategory || result.Retryable != test.wantRetryable {
 				t.Fatalf("classifyAttempt() = %#v, want category %q retryable %t", result, test.wantCategory, test.wantRetryable)
 			}
 			if got := shouldRetryExecution(result); got != test.wantExecution {
@@ -203,6 +256,64 @@ func TestParseAttemptOutputFailsClosed(t *testing.T) {
 			_, err := parseAttemptOutput(test.stdout)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("parseAttemptOutput() error = %v, want containing %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestAttemptCommandArgsCapsProtocolDeadline(t *testing.T) {
+	module := &Module{}
+	args, err := module.attemptCommandArgs(validRunRequest(), runPaths{}, 1, attemptPlan{
+		protocolVersion: attemptTimeoutProtocolVersion, commandTimeoutLimit: 5 * time.Minute,
+		timeoutPolicy: attemptTimeoutPolicy{ImageImportTimeout: defaultImageImportTimeout, ImportRetryAllowance: defaultImageImportRetryAllowance},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args.Timeout != 5*time.Minute || args.Environment["MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS"] != "270" {
+		t.Fatalf("timeout = %s, inner attempt = %q, want 5m/270", args.Timeout, args.Environment["MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS"])
+	}
+}
+
+func TestShouldRetryMatchesCallerSelectedCategories(t *testing.T) {
+	tests := []struct {
+		name       string
+		result     RunResult
+		categories []string
+		want       bool
+	}{
+		{name: "prefix", result: RunResult{Result: ResultFail, Category: "INFRA_TEST", Retryable: true}, categories: []string{"INFRA_*"}, want: true},
+		{name: "exact", result: RunResult{Result: ResultFail, Category: "EUD", Retryable: true}, categories: []string{"EUD"}, want: true},
+		{name: "all", result: RunResult{Result: ResultFail, Category: "EUD", Retryable: true}, categories: []string{"*"}, want: true},
+		{name: "unselected", result: RunResult{Result: ResultFail, Category: "EUD", Retryable: true}, categories: []string{"INFRA_*"}},
+		{name: "producer declined", result: RunResult{Result: ResultFail, Category: "INFRA_TEST"}, categories: []string{"INFRA_*"}},
+		{name: "pass", result: RunResult{Result: ResultPass, Category: "INFRA_TEST", Retryable: true}, categories: []string{"INFRA_*"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			policy := RetryPolicy{RetryableCategories: test.categories}
+			if got := shouldRetry(test.result, policy); got != test.want {
+				t.Fatalf("shouldRetry(%#v, %#v) = %t, want %t", test.result, policy, got, test.want)
+			}
+		})
+	}
+}
+
+func TestNextRetryDelayCapsOverflow(t *testing.T) {
+	const maximumDuration = time.Duration(1<<63 - 1)
+	tests := []struct {
+		name   string
+		delay  time.Duration
+		factor float64
+		want   time.Duration
+	}{
+		{name: "ordinary", delay: 2 * time.Second, factor: 1.5, want: 3 * time.Second},
+		{name: "overflow", delay: maximumDuration/2 + 1, factor: 2, want: maximumDuration},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := nextRetryDelay(test.delay, test.factor); got != test.want {
+				t.Fatalf("nextRetryDelay(%s, %g) = %s, want %s", test.delay, test.factor, got, test.want)
 			}
 		})
 	}

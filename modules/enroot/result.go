@@ -16,6 +16,9 @@ const (
 	ResultPass = "PASS"
 	ResultFail = "FAIL"
 
+	ResultSourceProducer ResultSource = "producer"
+	ResultSourceRuntime  ResultSource = "runtime"
+
 	CategorySuccess         = "success"
 	CategoryResult          = "result"
 	CategoryImageImport     = "image_import"
@@ -30,12 +33,18 @@ const (
 	oversizeResultMessage    = "container result exceeded serialized size limit"
 )
 
+// ResultSource identifies whether result fields came from the workload or Enroot itself.
+type ResultSource string
+
 var resultCategoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 // Attempt is one observable execution or transport attempt.
 type Attempt struct {
 	Number    uint          `json:"number"`
+	Group     uint          `json:"group"`
+	Execution uint          `json:"execution"`
 	Result    string        `json:"result"`
+	Source    ResultSource  `json:"source"`
 	Category  string        `json:"category,omitempty"`
 	Message   string        `json:"message,omitempty"`
 	Retryable bool          `json:"retryable"`
@@ -47,7 +56,10 @@ type Attempt struct {
 func (a Attempt) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"number":           scriptrt.MakeStarValue("One-based attempt number.", a.Number),
+		"group":            scriptrt.MakeStarValue("One-based outer retry group.", a.Group),
+		"execution":        scriptrt.MakeStarValue("One-based execution within the group.", a.Execution),
 		"result":           scriptrt.MakeStarValue("Attempt result.", a.Result),
+		"source":           scriptrt.MakeStarValue("Origin of the attempt result.", string(a.Source)),
 		"category":         scriptrt.MakeStarValue("Attempt category.", a.Category),
 		"message":          scriptrt.MakeStarValue("Bounded diagnostic message.", a.Message),
 		"retryable":        scriptrt.MakeStarValue("Whether policy may retry this result.", a.Retryable),
@@ -75,6 +87,7 @@ func (r LogUploadResult) Attrs() scriptrt.StarDict {
 // RunResult is the generic result returned by a container execution.
 type RunResult struct {
 	Result    string          `json:"result"`
+	Source    ResultSource    `json:"source"`
 	Category  string          `json:"category,omitempty"`
 	Message   string          `json:"message,omitempty"`
 	Retryable bool            `json:"retryable"`
@@ -90,6 +103,7 @@ type RunResult struct {
 func (r *RunResult) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"result":     scriptrt.MakeStarValue("Overall result.", r.Result),
+		"source":     scriptrt.MakeStarValue("Origin of the overall result.", string(r.Source)),
 		"category":   scriptrt.MakeStarValue("Overall category.", r.Category),
 		"message":    scriptrt.MakeStarValue("Bounded diagnostic message.", r.Message),
 		"retryable":  scriptrt.MakeStarValue("Whether the result remains retryable.", r.Retryable),
@@ -138,6 +152,7 @@ func boundRunResult(result RunResult) RunResult {
 	// while retaining compact attempt summaries when possible.
 	compact := RunResult{
 		Result:    ResultFail,
+		Source:    ResultSourceRuntime,
 		Category:  CategoryResult,
 		Message:   oversizeResultMessage,
 		Retryable: false,

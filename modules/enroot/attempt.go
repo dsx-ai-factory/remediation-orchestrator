@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -21,17 +22,27 @@ import (
 )
 
 const (
-	importInitialBackoff = time.Minute
-	statusPrefix         = "MAESTRO_CONTAINER_RUN_STATUS:"
-	resultsPrefix        = "MAESTRO_CONTAINER_RUN_RESULTS:"
-	resultsErrorPrefix   = "MAESTRO_CONTAINER_RUN_RESULTS_ERROR:"
+	importInitialBackoff           = time.Minute
+	attemptTimeoutProtocolChangeID = "enroot-attempt-timeout-protocol"
+	attemptTimeoutProtocolVersion  = workflow.Version(1)
+	statusPrefix                   = "MAESTRO_CONTAINER_RUN_STATUS:"
+	resultsPrefix                  = "MAESTRO_CONTAINER_RUN_RESULTS:"
+	resultsErrorPrefix             = "MAESTRO_CONTAINER_RUN_RESULTS_ERROR:"
 )
 
-// One idempotent program owns import, execution, result emission, and bounded
-// cleanup so activity retries can safely reuse their deterministic paths.
+var errAttemptDeadlineExhausted = errors.New("container attempt deadline has no positive phase budget")
+
+// Pre-marker runs retain their original per-phase timeouts on future attempts,
+// including after a worker upgrade while the run is still in flight.
+//
+//go:embed attempt_legacy.sh
+var attemptScript string
+
+// New attempts share one deadline and keep typed secret values out of Enroot
+// arguments.
 //
 //go:embed attempt.sh
-var attemptScript string
+var attemptTimeoutScript string
 
 type attemptStatus struct {
 	phase            string
@@ -47,19 +58,28 @@ type attemptTimeoutPolicy struct {
 	ImportRetryAllowance time.Duration
 }
 
+type attemptPlan struct {
+	protocolVersion     workflow.Version
+	commandTimeoutLimit time.Duration
+	timeoutPolicy       attemptTimeoutPolicy
+}
+
 // Keep remote protocol parsing at one seam so command transport errors and
 // container outcomes remain distinguishable to retry policy.
-func (m *Module) executeAttempt(ctx workflow.Context, request RunRequest, paths runPaths, attempt uint, timeoutPolicy attemptTimeoutPolicy) (RunResult, error) {
-	args, err := m.attemptCommandArgs(request, paths, attempt, timeoutPolicy)
+func (m *Module) executeAttempt(ctx workflow.Context, request RunRequest, paths runPaths, attempt uint, plan attemptPlan) (RunResult, bool, error) {
+	args, err := m.attemptCommandArgs(request, paths, attempt, plan)
 	if err != nil {
-		return RunResult{}, err
+		if errors.Is(err, errAttemptDeadlineExhausted) {
+			return attemptDeadlineResult(), false, nil
+		}
+		return RunResult{}, false, err
 	}
 	result, err := m.command.ExecuteCommand(ctx, args)
 	if err != nil {
-		return RunResult{}, fmt.Errorf("executing container attempt: %w", err)
+		return RunResult{}, true, fmt.Errorf("executing container attempt: %w", err)
 	}
 	if result == nil {
-		return RunResult{}, fmt.Errorf("executing container attempt: command returned no result")
+		return RunResult{}, true, fmt.Errorf("executing container attempt: command returned no result")
 	}
 	status, err := parseAttemptOutput(result.Stdout)
 	if err != nil {
@@ -71,32 +91,84 @@ func (m *Module) executeAttempt(ctx workflow.Context, request RunRequest, paths 
 		}
 		return RunResult{
 			Result:   ResultFail,
+			Source:   ResultSourceRuntime,
 			Category: CategoryTransport,
 			Message:  boundDiagnostic(message),
 			ExitCode: result.ExitCode,
-		}, nil
+		}, true, nil
 	}
-	return classifyAttempt(status), nil
+	return classifyAttempt(status), true, nil
+}
+
+func attemptDeadlineResult() RunResult {
+	return RunResult{
+		Result:    ResultFail,
+		Source:    ResultSourceRuntime,
+		Category:  CategoryTimeout,
+		Message:   "container execution timed out before it could start",
+		Retryable: true,
+		ExitCode:  124,
+	}
+}
+
+// Decide before recording an attempt whether the new timeout protocol can
+// reserve positive execution and cleanup budgets inside the command deadline.
+func attemptCanDispatch(request RunRequest, plan attemptPlan) (bool, error) {
+	if plan.protocolVersion == workflow.DefaultVersion {
+		return true, nil
+	}
+	_, _, _, commandTimeout, err := deriveAttemptTimeouts(request.Timeout, plan.timeoutPolicy.ImageImportTimeout, plan.timeoutPolicy.ImportRetryAllowance)
+	if err != nil {
+		return false, err
+	}
+	if plan.commandTimeoutLimit > 0 && plan.commandTimeoutLimit < commandTimeout {
+		commandTimeout = plan.commandTimeoutLimit
+	}
+	_, _, _, err = attemptProtocolBudgets(commandTimeout)
+	if errors.Is(err, errAttemptDeadlineExhausted) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Keep shell control values separate from opaque caller values while preserving
 // deterministic environment ordering and caller-provided mount precedence.
 //
 //workflowcheck:ignore map iteration only collects keys before deterministic sorting.
-func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt uint, timeoutPolicy attemptTimeoutPolicy) (command.ExecuteCommandArgs, error) {
+func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt uint, plan attemptPlan) (command.ExecuteCommandArgs, error) {
+	if plan.protocolVersion == workflow.DefaultVersion && len(request.SecretEnvironment) > 0 {
+		return command.ExecuteCommandArgs{}, fmt.Errorf("secret environment requires the protected attempt protocol")
+	}
 	imageReference, err := normalizeImageReference(request.ImageRef)
 	if err != nil {
 		return command.ExecuteCommandArgs{}, err
 	}
 	// Use the same checked derivation as request validation so the serialized
 	// activity timeout cannot exceed the executor contract.
-	importTimeout, preparationTimeout, workloadTimeout, outerTimeout, err := deriveAttemptTimeouts(request.Timeout, timeoutPolicy.ImageImportTimeout, timeoutPolicy.ImportRetryAllowance)
+	importTimeout, preparationTimeout, workloadTimeout, outerTimeout, err := deriveAttemptTimeouts(request.Timeout, plan.timeoutPolicy.ImageImportTimeout, plan.timeoutPolicy.ImportRetryAllowance)
 	if err != nil {
 		return command.ExecuteCommandArgs{}, err
 	}
+	commandScript := attemptScript
+	cleanupTimeoutSeconds := int64(cleanupTimeout / time.Second)
+	cleanupKillAfterSeconds := int64(cleanupKillAfter / time.Second)
+	attemptSeconds := int64(0)
+	if plan.protocolVersion != workflow.DefaultVersion {
+		commandScript = attemptTimeoutScript
+		if plan.commandTimeoutLimit > 0 && plan.commandTimeoutLimit < outerTimeout {
+			outerTimeout = plan.commandTimeoutLimit
+		}
+		attemptSeconds, cleanupTimeoutSeconds, cleanupKillAfterSeconds, err = attemptProtocolBudgets(outerTimeout)
+		if err != nil {
+			return command.ExecuteCommandArgs{}, err
+		}
+	}
 
-	names := make([]string, 0, len(request.Environment))
+	names := make([]string, 0, len(request.Environment)+len(request.SecretEnvironment))
 	for name := range request.Environment {
+		names = append(names, name)
+	}
+	for name := range request.SecretEnvironment {
 		names = append(names, name)
 	}
 	// Numbered protocol slots must be replay-stable despite Go map iteration order.
@@ -108,8 +180,8 @@ func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt 
 		"MAESTRO_CONTAINER_SQUASH_PATH":                paths.squashPath,
 		"MAESTRO_CONTAINER_LOG_DIRECTORY":              path.Join(paths.logDirectory, attemptName),
 		"MAESTRO_CONTAINER_TIMEOUT_SECONDS":            strconv.FormatInt(int64(workloadTimeout/time.Second), 10),
-		"MAESTRO_CONTAINER_CLEANUP_TIMEOUT_SECONDS":    strconv.FormatInt(int64(cleanupTimeout/time.Second), 10),
-		"MAESTRO_CONTAINER_CLEANUP_KILL_AFTER_SECONDS": strconv.FormatInt(int64(cleanupKillAfter/time.Second), 10),
+		"MAESTRO_CONTAINER_CLEANUP_TIMEOUT_SECONDS":    strconv.FormatInt(cleanupTimeoutSeconds, 10),
+		"MAESTRO_CONTAINER_CLEANUP_KILL_AFTER_SECONDS": strconv.FormatInt(cleanupKillAfterSeconds, 10),
 		"MAESTRO_CONTAINER_RUN_AS_ROOT":                strconv.FormatBool(request.RunAsRoot),
 		"MAESTRO_IMPORT_TIMEOUT_SECONDS":               strconv.FormatInt(int64(importTimeout/time.Second), 10),
 		"MAESTRO_IMPORT_INITIAL_BACKOFF_SECONDS":       strconv.FormatInt(int64(importInitialBackoff/time.Second), 10),
@@ -117,6 +189,9 @@ func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt 
 		"MAESTRO_CONTAINER_ENVIRONMENT_COUNT":          strconv.Itoa(len(names)),
 		"MAESTRO_CONTAINER_MOUNT_COUNT":                strconv.Itoa(len(request.Mounts)),
 		"MAESTRO_CONTAINER_COMMAND_COUNT":              strconv.Itoa(len(request.Command)),
+	}
+	if plan.protocolVersion != workflow.DefaultVersion {
+		environment["MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS"] = strconv.FormatInt(attemptSeconds, 10)
 	}
 	if request.RegistryCredentials != nil {
 		// Preserve placeholders here; the command module resolves secrets only at
@@ -131,7 +206,16 @@ func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt 
 	}
 	for index, name := range names {
 		environment[fmt.Sprintf("MAESTRO_CONTAINER_ENVIRONMENT_%d_NAME", index)] = name
-		environment[fmt.Sprintf("MAESTRO_CONTAINER_ENVIRONMENT_%d_VALUE", index)] = request.Environment[name]
+		value, ok := request.Environment[name]
+		if plan.protocolVersion != workflow.DefaultVersion {
+			// Preserve literal value semantics, including newline handling, while
+			// making the resolved-secret restriction explicit in the protocol.
+			environment[fmt.Sprintf("MAESTRO_CONTAINER_ENVIRONMENT_%d_SECRET", index)] = strconv.FormatBool(!ok)
+		}
+		if !ok {
+			value = request.SecretEnvironment[name].Placeholder
+		}
+		environment[fmt.Sprintf("MAESTRO_CONTAINER_ENVIRONMENT_%d_VALUE", index)] = value
 	}
 	for index, mount := range request.Mounts {
 		target := mount.Target
@@ -149,10 +233,36 @@ func (m *Module) attemptCommandArgs(request RunRequest, paths runPaths, attempt 
 	}
 	return command.ExecuteCommandArgs{
 		NodeID:      request.NodeID,
-		Command:     attemptScript,
+		Command:     commandScript,
 		Environment: environment,
 		Timeout:     outerTimeout,
 	}, nil
+}
+
+func attemptProtocolBudgets(commandTimeout time.Duration) (int64, int64, int64, error) {
+	attemptTimeout := reducedAttemptTimeout(commandTimeout)
+	commandSeconds := int64(commandTimeout / time.Second)
+	attemptSeconds := int64(attemptTimeout / time.Second)
+	headroomSeconds := commandSeconds - attemptSeconds
+	if attemptSeconds <= int64(cleanupKillAfter/time.Second) || headroomSeconds < 2 {
+		return 0, 0, 0, errAttemptDeadlineExhausted
+	}
+	cleanupBudgetSeconds := headroomSeconds
+	cleanupTimeoutSeconds := min(int64(cleanupTimeout/time.Second), cleanupBudgetSeconds/2)
+	cleanupKillAfterSeconds := min(int64(cleanupKillAfter/time.Second), cleanupBudgetSeconds-cleanupTimeoutSeconds)
+	if cleanupTimeoutSeconds < 1 || cleanupKillAfterSeconds < 1 {
+		return 0, 0, 0, errAttemptDeadlineExhausted
+	}
+	return attemptSeconds, cleanupTimeoutSeconds, cleanupKillAfterSeconds, nil
+}
+
+// End the remote attempt before the enclosing command activity so timeout
+// status and best-effort cleanup can complete without becoming a transport retry.
+func reducedAttemptTimeout(commandTimeout time.Duration) time.Duration {
+	if commandTimeout >= 10*time.Minute {
+		return commandTimeout - time.Minute
+	}
+	return commandTimeout * 9 / 10
 }
 
 // Normalize shell-facing durations once and reserve headroom below the SSH
@@ -252,25 +362,25 @@ func parseAttemptOutput(stdout string) (attemptStatus, error) {
 func classifyAttempt(status attemptStatus) RunResult {
 	// Fail closed before JSON parsing when the remote size boundary rejected the file.
 	if status.resultsOversized {
-		return RunResult{Result: ResultFail, Category: CategoryResult, Message: oversizeResultMessage, ExitCode: status.exitCode}
+		return RunResult{Result: ResultFail, Source: ResultSourceRuntime, Category: CategoryResult, Message: oversizeResultMessage, ExitCode: status.exitCode}
 	}
 	// A container-produced report is authoritative over generic process status.
 	if status.resultsPresent {
 		var payload resultPayload
 		if err := json.Unmarshal(status.resultsJSON, &payload); err != nil {
-			return RunResult{Result: ResultFail, Category: CategoryResult, Message: boundDiagnostic("results.json was invalid: " + err.Error()), ExitCode: status.exitCode}
+			return RunResult{Result: ResultFail, Source: ResultSourceRuntime, Category: CategoryResult, Message: boundDiagnostic("results.json was invalid: " + err.Error()), ExitCode: status.exitCode}
 		}
 		if payload.Result != ResultPass && payload.Result != ResultFail {
-			return RunResult{Result: ResultFail, Category: CategoryResult, Message: "results.json contained an invalid result", ExitCode: status.exitCode}
+			return RunResult{Result: ResultFail, Source: ResultSourceRuntime, Category: CategoryResult, Message: "results.json contained an invalid result", ExitCode: status.exitCode}
 		}
 		if !validResultCategory(payload.Category) {
-			return RunResult{Result: ResultFail, Category: CategoryResult, Message: "results.json contained an invalid category", ExitCode: status.exitCode}
+			return RunResult{Result: ResultFail, Source: ResultSourceRuntime, Category: CategoryResult, Message: "results.json contained an invalid category", ExitCode: status.exitCode}
 		}
 		// Preserve the observed process status when results.json omits exit_code,
 		// while allowing an explicit zero to remain authoritative.
 		exitCode := status.exitCode
 		if payload.ExitCode != nil && *payload.ExitCode < 0 {
-			return RunResult{Result: ResultFail, Category: CategoryResult, Message: "results.json contained an invalid exit code", ExitCode: status.exitCode}
+			return RunResult{Result: ResultFail, Source: ResultSourceRuntime, Category: CategoryResult, Message: "results.json contained an invalid exit code", ExitCode: status.exitCode}
 		}
 		if payload.ExitCode != nil {
 			exitCode = *payload.ExitCode
@@ -281,6 +391,7 @@ func classifyAttempt(status attemptStatus) RunResult {
 		}
 		return RunResult{
 			Result:             payload.Result,
+			Source:             ResultSourceProducer,
 			Category:           category,
 			Message:            boundDiagnostic(payload.Message),
 			Retryable:          payload.Retryable,
@@ -290,11 +401,11 @@ func classifyAttempt(status attemptStatus) RunResult {
 	}
 	// Synthesize success only when clean completion produced no report at all.
 	if status.phase == "complete" && status.exitCode == 0 {
-		return RunResult{Result: ResultPass, Category: CategorySuccess}
+		return RunResult{Result: ResultPass, Source: ResultSourceRuntime, Category: CategorySuccess}
 	}
 	// Preserve preparation-specific diagnostics before falling back to a generic
 	// execution failure.
-	result := RunResult{Result: ResultFail, ExitCode: status.exitCode}
+	result := RunResult{Result: ResultFail, Source: ResultSourceRuntime, ExitCode: status.exitCode}
 	switch {
 	case status.phase == "import" && status.reason == "not_found":
 		result.Category = CategoryImageImport

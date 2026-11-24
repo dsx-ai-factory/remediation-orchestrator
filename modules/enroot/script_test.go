@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 )
 
 type attemptScriptFixture struct {
@@ -42,7 +44,14 @@ set -euo pipefail
 	for argument in "$@"; do printf '\t%s' "$argument"; done
 	printf '\n'
 } >>"$FAKE_ENROOT_CAPTURE"
+preserved_environment=()
 while [[ "${1:-}" == --* ]]; do
+	if [[ "$1" == --preserve-env=* ]]; then
+		IFS=, read -r -a preserved_names <<< "${1#--preserve-env=}"
+		for name in "${preserved_names[@]}"; do
+			preserved_environment+=("$name=${!name}")
+		done
+	fi
 	shift
 done
 command="${1:?}"
@@ -63,6 +72,7 @@ if [[ "$command" == "dd" ]]; then
 	done
 fi
 exec env -i \
+	${preserved_environment[@]+"${preserved_environment[@]}"} \
 	PATH="$PATH" \
 	ENROOT_ALLOW_SUPERUSER="${ENROOT_ALLOW_SUPERUSER:-}" \
 	FAKE_CREDENTIALS_PATH="${FAKE_CREDENTIALS_PATH:-}" \
@@ -83,11 +93,7 @@ func writeTestExecutable(t *testing.T, directory, name, contents string) {
 func newAttemptScriptFixture(t *testing.T) attemptScriptFixture {
 	t.Helper()
 	root := t.TempDir()
-	binDirectory := filepath.Join(root, "bin")
-	if err := os.Mkdir(binDirectory, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestExecutable(t, binDirectory, "timeout", passthroughTimeoutScript)
+	binDirectory := newFakeBinDirectory(t, nil)
 	writeTestExecutable(t, binDirectory, "dd", `#!/bin/bash
 set -euo pipefail
 input=""
@@ -109,7 +115,6 @@ if [[ "${1:-}" == "-T" ]]; then
 fi
 exec /bin/mv "$@"
 `)
-	writeTestExecutable(t, binDirectory, "sudo", recordingSudoScript)
 	writeTestExecutable(t, binDirectory, "enroot", `#!/bin/bash
 set -euo pipefail
 {
@@ -181,10 +186,10 @@ esac
 		logDirectory:  filepath.Join(root, "run-0123456789abcdef", "logs"),
 		squashPath:    filepath.Join(root, "run-0123456789abcdef", "image.sqsh"),
 	}
-	commandArgs, err := module.attemptCommandArgs(request, paths, 1, attemptTimeoutPolicy{
+	commandArgs, err := module.attemptCommandArgs(request, paths, 1, attemptPlan{protocolVersion: attemptTimeoutProtocolVersion, timeoutPolicy: attemptTimeoutPolicy{
 		ImageImportTimeout:   module.imageImportTimeout,
 		ImportRetryAllowance: module.importRetryAllowance,
-	})
+	}})
 	if err != nil {
 		t.Fatalf("attemptCommandArgs() error = %v", err)
 	}
@@ -208,27 +213,66 @@ func (f attemptScriptFixture) run(t *testing.T, overrides map[string]string) str
 
 func (f attemptScriptFixture) runWithStdin(t *testing.T, overrides map[string]string, stdin string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	command := exec.CommandContext(ctx, "bash", "-c", f.script)
-	command.Stdin = strings.NewReader(stdin)
-	command.Env = append(os.Environ(),
-		"PATH="+f.binDirectory+":"+os.Getenv("PATH"),
-		"FAKE_ENROOT_CAPTURE="+f.capturePath,
-		"FAKE_CREDENTIALS_PATH="+f.credentialsPath,
-		"FAKE_ENROOT_STDIN_CAPTURE="+f.stdinCapturePath,
-	)
-	for name, value := range f.args {
-		command.Env = append(command.Env, name+"="+value)
-	}
-	for name, value := range overrides {
-		command.Env = append(command.Env, name+"="+value)
-	}
+	command := f.command(t, overrides, stdin)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("attempt script error = %v\n%s", err, output)
 	}
 	return string(output)
+}
+
+func (f attemptScriptFixture) command(t *testing.T, overrides map[string]string, stdin string) *exec.Cmd {
+	t.Helper()
+	environment := make(map[string]string, len(f.args)+len(overrides))
+	for name, value := range f.args {
+		environment[name] = value
+	}
+	for name, value := range overrides {
+		environment[name] = value
+	}
+	cmd := runCommandArgs(t, f.binDirectory, command.ExecuteCommandArgs{Command: f.script, Environment: environment},
+		"FAKE_ENROOT_CAPTURE="+f.capturePath, "FAKE_CREDENTIALS_PATH="+f.credentialsPath, "FAKE_ENROOT_STDIN_CAPTURE="+f.stdinCapturePath)
+	cmd.Stdin = strings.NewReader(stdin)
+	return cmd
+}
+
+func newFakeBinDirectory(t *testing.T, fakes map[string]string) string {
+	t.Helper()
+	directory := filepath.Join(t.TempDir(), "bin")
+	if err := os.Mkdir(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defaults := map[string]string{"timeout": passthroughTimeoutScript, "sudo": recordingSudoScript, "mountpoint": "#!/bin/bash\nexit 1\n"}
+	for name, contents := range defaults {
+		writeTestExecutable(t, directory, name, contents)
+	}
+	for name, contents := range fakes {
+		writeTestExecutable(t, directory, name, contents)
+	}
+	writeMountTableFixture(t, directory, ordinaryMountTable, 0)
+	return directory
+}
+
+func runCommandArgs(t *testing.T, binDirectory string, args command.ExecuteCommandArgs, extraEnv ...string) *exec.Cmd {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "bash", "-c", args.Command)
+	cmd.Env = append(os.Environ(), "PATH="+binDirectory+":"+os.Getenv("PATH"))
+	cmd.Env = append(cmd.Env, extraEnv...)
+	for name, value := range args.Environment {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	return cmd
+}
+
+func fixtureText(t *testing.T, path string) string {
+	t.Helper()
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(contents)
 }
 
 func TestAttemptScriptDoesNotExposeScriptStdinToEnroot(t *testing.T) {
@@ -237,10 +281,7 @@ func TestAttemptScriptDoesNotExposeScriptStdinToEnroot(t *testing.T) {
 	if _, err := parseAttemptOutput(output); err != nil {
 		t.Fatalf("parseAttemptOutput() error = %v\n%s", err, output)
 	}
-	captured, err := os.ReadFile(fixture.stdinCapturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	captured := fixtureText(t, fixture.stdinCapturePath)
 	if len(captured) != 0 {
 		t.Fatalf("enroot inherited script stdin: %q", captured)
 	}
@@ -249,12 +290,71 @@ func TestAttemptScriptDoesNotExposeScriptStdinToEnroot(t *testing.T) {
 func TestAttemptScriptMakesItsBackoffTheOnlyImportRetryOwner(t *testing.T) {
 	fixture := newAttemptScriptFixture(t)
 	fixture.run(t, map[string]string{"MAESTRO_IMPORT_TIMEOUT_SECONDS": "37"})
-	captured, err := os.ReadFile(fixture.capturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	captured := fixtureText(t, fixture.capturePath)
 	if !strings.Contains(string(captured), "IMPORT_ENV\t30\t0\t37\n") {
 		t.Fatalf("enroot import environment = %q, want explicit connect, retry, and transfer controls", captured)
+	}
+}
+
+func TestAttemptScriptCapsPhaseBudgetsAndReportsTimeout(t *testing.T) {
+	phases := []string{"import", "create", "start"}
+	for index, phase := range phases {
+		t.Run(phase, func(t *testing.T) {
+			fixture := newAttemptScriptFixture(t)
+			writeTestExecutable(t, fixture.binDirectory, "timeout", `#!/bin/bash
+set -euo pipefail
+kill_after=""
+duration=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--signal=*) shift ;;
+	--kill-after=*) kill_after="${1#*=}"; shift ;;
+	*s) duration="$1"; shift; break ;;
+	*) exit 64 ;;
+	esac
+done
+if [[ "${1:-}" == enroot ]]; then
+	phase="${2:?}"
+	printf '%s %s %s\n' "$phase" "$duration" "$kill_after" >>"$FAKE_TIMEOUT_CAPTURE"
+	if [[ "$phase" == "$FAKE_TIMEOUT_PHASE" ]]; then exit 124; fi
+fi
+exec "$@"
+`)
+			output := fixture.run(t, map[string]string{
+				"MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS": "25",
+				"FAKE_TIMEOUT_CAPTURE":                      fixture.capturePath + ".timeouts",
+				"FAKE_TIMEOUT_PHASE":                        phase,
+			})
+			if want := statusPrefix + phase + ":timeout:124\n"; output != want {
+				t.Fatalf("status = %q, want %q", output, want)
+			}
+			calls := strings.Split(strings.TrimSpace(fixtureText(t, fixture.capturePath+".timeouts")), "\n")
+			if len(calls) != index+1 {
+				t.Fatalf("phase calls = %q, want execution to stop at %s", calls, phase)
+			}
+			for i, call := range calls {
+				fields := strings.Fields(call)
+				if len(fields) != 3 || fields[0] != phases[i] {
+					t.Fatalf("phase call = %q, want ordered phase and timeout budgets", call)
+				}
+				duration, err := time.ParseDuration(fields[1])
+				if err != nil || duration <= 0 || duration > 15*time.Second {
+					t.Errorf("%s timeout = %q, want positive budget capped at 25s minus 10s termination grace", fields[0], fields[1])
+				}
+				grace, err := time.ParseDuration(fields[2])
+				if err != nil || grace <= 0 || duration+grace > 25*time.Second {
+					t.Errorf("%s timeout/grace = %q/%q, want positive grace inside shared 25s budget", fields[0], fields[1], fields[2])
+				}
+			}
+			status, err := parseAttemptOutput(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := classifyAttempt(status)
+			if result.Result != ResultFail || result.Source != ResultSourceRuntime || result.Category != CategoryTimeout || !result.Retryable || result.ExitCode != 124 {
+				t.Fatalf("phase timeout = %#v, want retryable runtime timeout", result)
+			}
+		})
 	}
 }
 
@@ -269,10 +369,7 @@ func TestAttemptScriptPreservesLiteralInputsAndClearsCredentials(t *testing.T) {
 	if result.Result != ResultPass || result.Category != "caller" {
 		t.Fatalf("classifyAttempt() = %#v", result)
 	}
-	capture, err := os.ReadFile(fixture.capturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	capture := fixtureText(t, fixture.capturePath)
 	captured := string(capture)
 	if strings.Contains(captured, "SUDO\t") {
 		t.Fatalf("default lifecycle unexpectedly used sudo: %q", captured)
@@ -301,10 +398,7 @@ func TestAttemptScriptRunsPrivilegedLifecycleThroughSudo(t *testing.T) {
 	if result := classifyAttempt(status); result.Result != ResultPass {
 		t.Fatalf("classifyAttempt() = %#v", result)
 	}
-	capture, err := os.ReadFile(fixture.capturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	capture := fixtureText(t, fixture.capturePath)
 	captured := string(capture)
 	for _, command := range []string{"remove", "create", "start"} {
 		if !strings.Contains(captured, "SUDO\t--non-interactive\t--preserve-env=ENROOT_ALLOW_SUPERUSER\tenroot\t"+command) {
@@ -335,10 +429,7 @@ func TestAttemptScriptReadsRootOwnedResultSafely(t *testing.T) {
 	if result := classifyAttempt(status); result.Result != ResultPass || result.Category != "caller" {
 		t.Fatalf("classifyAttempt() = %#v", result)
 	}
-	capture, err := os.ReadFile(fixture.capturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	capture := fixtureText(t, fixture.capturePath)
 	if !strings.Contains(string(capture), "SUDO\t--non-interactive\tdd\tiflag=nofollow,count_bytes") {
 		t.Fatalf("root result was not read through the bounded privileged reader: %q", capture)
 	}
@@ -366,12 +457,7 @@ func TestAttemptScriptDoesNotFollowResultSymlink(t *testing.T) {
 
 func TestCleanupScriptRemovesKnownAttemptContainersAndOwnedRunDirectory(t *testing.T) {
 	root := t.TempDir()
-	binDirectory := filepath.Join(root, "bin")
-	if err := os.Mkdir(binDirectory, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestExecutable(t, binDirectory, "timeout", passthroughTimeoutScript)
-	writeTestExecutable(t, binDirectory, "sudo", recordingSudoScript)
+	binDirectory := newFakeBinDirectory(t, nil)
 	writeTestExecutable(t, binDirectory, "enroot", `#!/bin/bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$FAKE_ENROOT_CAPTURE"
@@ -423,19 +509,12 @@ exec /bin/rm "${arguments[@]}"
 	if args.Environment["MAESTRO_CONTAINER_RUN_AS_ROOT"] != "true" {
 		t.Fatalf("cleanup run-as-root control = %q", args.Environment["MAESTRO_CONTAINER_RUN_AS_ROOT"])
 	}
-	command := exec.Command("bash", "-c", args.Command)
 	capturePath := filepath.Join(root, "enroot-calls")
-	command.Env = append(os.Environ(), "PATH="+binDirectory+":"+os.Getenv("PATH"), "FAKE_ENROOT_CAPTURE="+capturePath)
-	for name, value := range args.Environment {
-		command.Env = append(command.Env, name+"="+value)
-	}
+	command := runCommandArgs(t, binDirectory, args, "FAKE_ENROOT_CAPTURE="+capturePath)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("cleanup script error = %v\n%s", err, output)
 	}
-	captured, err := os.ReadFile(capturePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	captured := fixtureText(t, capturePath)
 	for _, fragment := range []string{
 		"SUDO\t--non-interactive\t--preserve-env=ENROOT_ALLOW_SUPERUSER\tenroot\tremove\t-f\tmaestro-0123456789abcdef-attempt-1",
 		"remove -f maestro-0123456789abcdef-attempt-1",

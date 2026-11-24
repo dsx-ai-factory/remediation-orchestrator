@@ -11,8 +11,11 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 )
+
+const missingSecretRetryChangeID = "enroot-missing-secret-stop-outer-retry"
 
 // Run keeps retry and upload policy caller-owned while hiding the Enroot shell protocol.
 func (m *Module) Run(ctx workflow.Context, request RunRequest) (RunResult, error) {
@@ -51,61 +54,47 @@ func (m *Module) Run(ctx workflow.Context, request RunRequest) (RunResult, error
 	if err != nil {
 		return RunResult{}, err
 	}
+	// Preserve the recorded protocol for requests supported by the old worker.
+	plan := attemptPlan{
+		protocolVersion: workflow.GetVersion(ctx, attemptTimeoutProtocolChangeID, workflow.DefaultVersion, attemptTimeoutProtocolVersion),
+		timeoutPolicy:   timeoutPolicy,
+	}
+	// These fields were introduced with the protected protocol and cannot occur
+	// in old requests. An earlier Run can pin the shared version marker to legacy,
+	// but must not disable secret protection or the deadline for a new request.
+	if len(request.SecretEnvironment) > 0 || request.RetryPolicy.Execution.GroupTimeout > 0 {
+		plan.protocolVersion = attemptTimeoutProtocolVersion
+	}
 
 	outerDelay := request.RetryPolicy.InitialInterval
 	maximumExecutions := request.RetryPolicy.MaximumAttempts * request.RetryPolicy.Execution.MaximumAttempts
 	attempts := make([]Attempt, 0, maximumExecutions)
 	var final RunResult
-	var finalTransportError error
-	physicalAttempt := uint(0)
+	remoteAttempted := false
 	// Keep short producer-directed retries inside each group so callers can use a
 	// slower category-filtered policy for transport and infrastructure recovery.
 	for group := uint(1); group <= request.RetryPolicy.MaximumAttempts; group++ {
-		for execution := uint(1); execution <= request.RetryPolicy.Execution.MaximumAttempts; execution++ {
-			physicalAttempt++
-			started := workflow.Now(ctx)
-			result, executeErr := m.executeAttempt(ctx, request, paths, physicalAttempt, timeoutPolicy)
-			duration := workflow.Now(ctx).Sub(started)
-			if executeErr != nil {
-				attempts = append(attempts, Attempt{
-					Number:    physicalAttempt,
-					Result:    ResultFail,
-					Category:  CategoryTransport,
-					Message:   "container command request failed",
-					Retryable: group < request.RetryPolicy.MaximumAttempts,
-					Duration:  duration,
-				})
-				finalTransportError = executeErr
-				break
-			}
-			finalTransportError = nil
-			attempts = append(attempts, Attempt{
-				Number:    physicalAttempt,
-				Result:    result.Result,
-				Category:  result.Category,
-				Message:   result.Message,
-				Retryable: result.Retryable,
-				ExitCode:  result.ExitCode,
-				Duration:  duration,
-			})
-			final = result
-			if !shouldRetryExecution(result) || execution == request.RetryPolicy.Execution.MaximumAttempts {
-				break
-			}
-			if request.RetryPolicy.Execution.Interval > 0 {
-				if err := workflow.Sleep(ctx, request.RetryPolicy.Execution.Interval); err != nil {
-					return RunResult{}, fmt.Errorf("waiting to retry container execution: %w", err)
-				}
-			}
+		outcome, groupErr := m.runGroup(ctx, request, paths, group, uint(len(attempts)), plan)
+		if groupErr != nil {
+			return RunResult{}, groupErr
 		}
+		attempts = append(attempts, outcome.attempts...)
+		remoteAttempted = remoteAttempted || outcome.remoteAttempted
+		final = outcome.result
 
-		if finalTransportError != nil {
+		if outcome.transportError != nil {
+			// Retained histories may already contain the retry timer; only new
+			// decisions can stop before it without changing their command sequence.
+			if group < request.RetryPolicy.MaximumAttempts && command.IsSecretNotFoundError(outcome.transportError) &&
+				workflow.GetVersion(ctx, missingSecretRetryChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+				return RunResult{}, fmt.Errorf("container attempt %d: %w", len(attempts), outcome.transportError)
+			}
 			if group == request.RetryPolicy.MaximumAttempts {
 				workflow.GetLogger(ctx).Warn(
 					"Container run retained node-local files after transport failure",
 					"run_directory", path.Dir(paths.logDirectory),
 				)
-				return RunResult{}, fmt.Errorf("container attempt %d: %w", physicalAttempt, finalTransportError)
+				return RunResult{}, fmt.Errorf("container attempt %d: %w", len(attempts), outcome.transportError)
 			}
 		} else if !shouldRetry(final, request.RetryPolicy) || group == request.RetryPolicy.MaximumAttempts {
 			break
@@ -117,12 +106,12 @@ func (m *Module) Run(ctx workflow.Context, request RunRequest) (RunResult, error
 		}
 		outerDelay = nextRetryDelay(outerDelay, request.RetryPolicy.BackoffFactor)
 	}
-	if finalTransportError != nil {
-		return RunResult{}, finalTransportError
-	}
 	// Bound workflow history before deciding whether node-local diagnostics can
 	// be removed; a failed upload retains them for later recovery.
 	final.Attempts = attempts
+	if !remoteAttempted {
+		return boundRunResult(final), nil
+	}
 	uploadReady := true
 	if request.RunAsRoot && request.LogUploadPrefix != "" && m.filetransfer != nil {
 		if err := m.prepareRootOutputForUpload(ctx, request.NodeID, paths); err != nil {
