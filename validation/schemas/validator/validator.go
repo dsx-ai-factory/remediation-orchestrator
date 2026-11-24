@@ -5,9 +5,11 @@ package validator
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -126,7 +128,7 @@ func schemaErrors(schema *compiledSchema, data []byte) ([]SchemaError, error) {
 	var errs []SchemaError
 	collectSchemaErrors(validationErr, message.NewPrinter(language.English), &errs)
 	// Object members are visited in map order, so sort violations for stable output.
-	slices.SortStableFunc(errs, func(a, b SchemaError) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortStableFunc(errs, func(a, b SchemaError) int { return comparePaths(a.Path, b.Path) })
 	return errs, nil
 }
 
@@ -222,6 +224,28 @@ func jsonPointer(location []string) string {
 // escapePointerToken escapes a key for a JSON pointer: ~ becomes ~0 and / becomes ~1.
 func escapePointerToken(token string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(token, "~", "~0"), "/", "~1")
+}
+
+// comparePaths orders JSON pointer paths naturally so array indices compare
+// numerically: /results/2 sorts before /results/10, not after it. Non-numeric
+// segments and unmatched tails compare lexicographically.
+func comparePaths(a, b string) int {
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	for i := 1; i < len(as) && i < len(bs); i++ {
+		if c := compareSegments(as[i], bs[i]); c != 0 {
+			return c
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+func compareSegments(a, b string) int {
+	an, aerr := strconv.ParseUint(a, 10, 64)
+	bn, berr := strconv.ParseUint(b, 10, 64)
+	if aerr == nil && berr == nil {
+		return cmp.Compare(an, bn)
+	}
+	return strings.Compare(a, b)
 }
 
 // getOrCompileSchema gets cached schema or compiles it
