@@ -6,6 +6,11 @@
     "type": "object",
     "required": ["component", "version"],
     "properties": {
+        "collected_at": {
+            "description": "Observation time for this component. Defaults to the enclosing target metadata timestamp, then the document metadata timestamp.",
+            "type": "string",
+            "format": "date-time"
+        },
         "component": {
             "description": "Which firmware component this is. Closed, so a consumer can group and compare units by component without guessing whether two spellings name the same thing. BIOS is the system firmware. BMC is the baseboard management controller. CPLD is a board-level programmable logic device. GPU_VBIOS is one GPU's video BIOS. NIC is one network adapter's firmware. DPU is one DPU's firmware. NVSWITCH is one NVSwitch's firmware. NVME is one NVMe drive's firmware. OTHER is none of these.",
             "type": "string",

@@ -26,6 +26,7 @@ const DispatchContractLaunchArg = "dispatch_contract"
 // Firmware is what the requester's inventory says the node runs, carried so a
 // framework does not have to collect it
 type DispatchNode struct {
+	CollectedAt      string
 	Hostname         string
 	DatacenterNodeID string
 	Firmware         []v3.FirmwareEntry
@@ -42,14 +43,15 @@ type DispatchInvocation struct {
 // plain data so the contract is a pure function of it: a replay that supplies
 // the same input sends the same bytes
 type DispatchContractInput struct {
-	RunID             string
-	LaunchSequence    uint64
-	SentAt            time.Time
-	SuiteName         string
-	Sender            string
-	Nodes             []DispatchNode
-	ExecutionMetadata *v3.ExecutionMetadata
-	Invocations       []DispatchInvocation
+	MetadataCollectedAt string
+	RunID               string
+	LaunchSequence      uint64
+	SentAt              time.Time
+	SuiteName           string
+	Sender              string
+	Nodes               []DispatchNode
+	ExecutionMetadata   *v3.ExecutionMetadata
+	Invocations         []DispatchInvocation
 }
 
 // BuildDispatchContract encodes a test invocation message for one launch.
@@ -75,10 +77,11 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 	}
 
 	targets, metadata := dispatchInventory(input.Nodes)
-	if input.ExecutionMetadata != nil {
+	if input.ExecutionMetadata != nil || input.MetadataCollectedAt != "" {
 		if metadata == nil {
 			metadata = &v3.Metadata{}
 		}
+		metadata.CollectedAt = input.MetadataCollectedAt
 		metadata.Execution = input.ExecutionMetadata
 	}
 	invocations := make([]v3.Invocation, 0, len(input.Invocations))
@@ -178,11 +181,11 @@ func dispatchInventory(nodes []DispatchNode) ([]v3.Target, *v3.Metadata) {
 			TargetType: v3.TargetTypeNode,
 		}
 		targets = append(targets, target)
-		if len(node.Firmware) > 0 || len(node.Software) > 0 {
+		if node.CollectedAt != "" || len(node.Firmware) > 0 || len(node.Software) > 0 {
 			if metadata == nil {
 				metadata = &v3.Metadata{}
 			}
-			metadata.Targets = append(metadata.Targets, v3.TargetMetadata{Target: target, Firmware: node.Firmware, Software: node.Software})
+			metadata.Targets = append(metadata.Targets, v3.TargetMetadata{CollectedAt: node.CollectedAt, Target: target, Firmware: node.Firmware, Software: node.Software})
 		}
 	}
 	return targets, metadata

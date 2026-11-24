@@ -91,7 +91,10 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 			ComponentIdentifier: &v3.TargetIdentifier{TargetID: "0000:1b:00.0", TargetIDType: v3.TargetIDTypePCIBusID},
 		},
 	}
-	input.ExecutionMetadata = &v3.ExecutionMetadata{Software: []v3.SoftwareEntry{{Name: "runner", Version: "1"}}}
+	input.MetadataCollectedAt = "2026-09-04T07:00:00Z"
+	input.Nodes[1].CollectedAt = "2026-09-04T06:00:00Z"
+	firmware[1].CollectedAt = "2026-09-03T06:00:00Z"
+	input.ExecutionMetadata = &v3.ExecutionMetadata{CollectedAt: "2026-09-04T07:10:00Z", Software: []v3.SoftwareEntry{{Name: "runner", Version: "1"}}}
 	input.Nodes[1].Software = []v3.SoftwareEntry{{Name: "driver", Version: "2"}}
 	input.Nodes[1].Firmware = firmware // node-a
 	contract, err := BuildDispatchContract(input)
@@ -113,6 +116,9 @@ func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
 		t.Fatalf("software metadata = %+v", message.Metadata)
 	}
 	entry := message.Metadata.Targets[0]
+	if message.Metadata.CollectedAt != input.MetadataCollectedAt || entry.CollectedAt != input.Nodes[1].CollectedAt {
+		t.Fatalf("collection timestamps lost: %+v", message.Metadata)
+	}
 	if entry.Target.TargetIdentifiers[0].TargetID != "node-a" || !reflect.DeepEqual(entry.Firmware, firmware) {
 		t.Errorf("unexpected target metadata: %+v", entry)
 	}

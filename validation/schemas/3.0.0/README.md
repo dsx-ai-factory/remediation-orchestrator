@@ -165,6 +165,12 @@ Dispatches and records may carry optional envelope `metadata`. Each entry in
 `software` as name/version pairs. `metadata.execution.software` describes the
 execution environment and supplies no defaults for targets.
 
+An optional RFC 3339 `collected_at` records when the source observed the data.
+For each firmware or software entry, use the first timestamp supplied by the
+entry, its enclosing target or execution metadata, or the document's metadata.
+If all are absent, the observation time is unknown. Dispatch and result timestamps
+resolve independently. Reading cached inventory preserves its observation time.
+
 Each metadata entry may list the `firmware` its unit runs, one entry per component,
 with a `component_identifier` naming the instance for components a node carries
 several of, such as `GPU_VBIOS`. A requester supplies it in a dispatch from its

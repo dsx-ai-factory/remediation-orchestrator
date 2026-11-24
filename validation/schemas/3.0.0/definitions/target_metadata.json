@@ -4,6 +4,11 @@
     "title": "Target Metadata",
     "type": "object",
     "properties": {
+        "collected_at": {
+            "description": "Observation time for this target metadata. Defaults to metadata.collected_at when omitted.",
+            "type": "string",
+            "format": "date-time"
+        },
         "target": {
             "$ref": "target.json"
         },

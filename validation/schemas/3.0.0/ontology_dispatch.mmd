@@ -39,6 +39,7 @@ classDiagram
     }
 
     class firmware {
+        -datetime collected_at
         +enum component
         +string version
         -target_identifier component_identifier
@@ -57,11 +58,13 @@ classDiagram
     }
 
     class metadata {
+        -datetime collected_at
         -execution execution
         -target_metadata[] targets
     }
 
     class software {
+        -datetime collected_at
         +string name
         +string version
     }
@@ -78,6 +81,7 @@ classDiagram
     }
 
     class target_metadata {
+        -datetime collected_at
         +target target
         -firmware[] firmware
         -software[] software
@@ -102,6 +106,7 @@ classDiagram
 
     class execution {
         <<inline>>
+        -datetime collected_at
         -software[] software
     }
 

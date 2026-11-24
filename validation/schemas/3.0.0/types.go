@@ -305,28 +305,48 @@ type Target struct {
 }
 
 type Metadata struct {
-	Execution *ExecutionMetadata `json:"execution,omitempty"`
-	Targets   []TargetMetadata   `json:"targets,omitempty"`
+	CollectedAt string             `json:"collected_at,omitempty"`
+	Execution   *ExecutionMetadata `json:"execution,omitempty"`
+	Targets     []TargetMetadata   `json:"targets,omitempty"`
+}
+
+// EffectiveCollectedAt resolves an item's observation time within this document.
+// scope is the enclosing execution or target timestamp. Empty means unknown.
+func (m *Metadata) EffectiveCollectedAt(scope, item string) string {
+	if item != "" {
+		return item
+	}
+	if scope != "" {
+		return scope
+	}
+	if m != nil {
+		return m.CollectedAt
+	}
+	return ""
 }
 
 type ExecutionMetadata struct {
-	Software []SoftwareEntry `json:"software,omitempty"`
+	CollectedAt string          `json:"collected_at,omitempty"`
+	Software    []SoftwareEntry `json:"software,omitempty"`
 }
 
 type SoftwareEntry struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	CollectedAt string `json:"collected_at,omitempty"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
 }
 
 type TargetMetadata struct {
-	Target   Target          `json:"target"`
-	Software []SoftwareEntry `json:"software,omitempty"`
-	Firmware []FirmwareEntry `json:"firmware,omitempty"`
+	CollectedAt string          `json:"collected_at,omitempty"`
+	Target      Target          `json:"target"`
+	Software    []SoftwareEntry `json:"software,omitempty"`
+	Firmware    []FirmwareEntry `json:"firmware,omitempty"`
 }
 
 // FirmwareEntry is one firmware component of a Target and the version it runs. A nil
 // ComponentIdentifier means the entry describes the Target itself.
 type FirmwareEntry struct {
+	CollectedAt         string            `json:"collected_at,omitempty"`
 	Component           string            `json:"component"`
 	Version             string            `json:"version"`
 	ComponentIdentifier *TargetIdentifier `json:"component_identifier,omitempty"`

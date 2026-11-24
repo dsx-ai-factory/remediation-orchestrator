@@ -691,3 +691,29 @@ func TestSchemaErrors_PreservesLargeIntegers(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataCollectionTimeFormats(t *testing.T) {
+	v := NewValidator(NewEmbeddedSchemaLoader())
+	const target = `"target":{"target_type":"NODE","target_identifiers":[{"target_id_type":"HOSTNAME","target_id":"n-01"}]}`
+	const timestamp = `"collected_at":"yesterday"`
+	for name, fragment := range map[string]string{
+		"document":  timestamp,
+		"execution": `"execution":{` + timestamp + `}`,
+		"target":    `"targets":[{` + target + `,` + timestamp + `}]`,
+		"firmware":  `"targets":[{` + target + `,"firmware":[{"component":"BIOS","version":"1",` + timestamp + `}]}]`,
+		"software":  `"execution":{"software":[{"name":"runner","version":"1",` + timestamp + `}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := "{" + fragment + "}"
+			for _, valid := range []bool{false, true} {
+				if valid {
+					data = strings.Replace(data, "yesterday", "2026-09-04T10:00:00-07:00", 1)
+				}
+				errs, err := v.DefinitionErrors([]byte(data), "3.0.0", "metadata")
+				if err != nil || (len(errs) == 0) != valid {
+					t.Fatalf("valid=%v: errors=%v, err=%v", valid, errs, err)
+				}
+			}
+		})
+	}
+}

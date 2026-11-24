@@ -1,5 +1,6 @@
 {
     "metadata": {
+        "collected_at": "2026-09-04T08:00:20Z",
         "execution": {
             "software": [{ "name": "test-runner", "version": "2.4.0" }]
         },
@@ -46,6 +47,7 @@
                     },
                     {
                         "component": "NIC",
+                        "collected_at": "2026-09-03T18:00:00Z",
                         "version": "28.40.1000",
                         "component_identifier": {
                             "target_id": "0000:2a:00.0",

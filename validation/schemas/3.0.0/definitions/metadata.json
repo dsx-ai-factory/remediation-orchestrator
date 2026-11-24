@@ -4,9 +4,19 @@
     "title": "Metadata",
     "type": "object",
     "properties": {
+        "collected_at": {
+            "description": "When the source observed the metadata. This timestamp supplies the default within this document. Without a timestamp at any applicable level the collection time is unknown.",
+            "type": "string",
+            "format": "date-time"
+        },
         "execution": {
             "type": "object",
             "properties": {
+                "collected_at": {
+                    "description": "Observation time for execution metadata. Defaults to metadata.collected_at when omitted.",
+                    "type": "string",
+                    "format": "date-time"
+                },
                 "software": {
                     "type": "array",
                     "minItems": 1,
