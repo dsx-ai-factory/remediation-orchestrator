@@ -178,7 +178,10 @@ with a `component_identifier` naming the instance for components a node carries
 several of, such as `GPU_VBIOS`. A requester supplies it in a dispatch from its
 own inventory. A framework may report firmware it found, but it does not need to
 collect firmware or echo the dispatched list, because the dispatch is published
-alongside the record. A component instance appears at most once per target in a snapshot;
+alongside the record. For platform firmware reported by class, use `FW_CLASS`
+with the reported class GUID. For GPU GSP and InfoROM versions, use the
+specific firmware component and identify the GPU by its PCI bus ID or serial.
+A component instance appears at most once per target in a snapshot;
 validators enforce that outside the schema.
 
 ## Reading a policy

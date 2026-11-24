@@ -81,6 +81,7 @@ const (
 	TargetIDTypeAssetTag     = "ASSET_TAG"
 	TargetIDTypeRegistryID   = "REGISTRY_ID"
 	TargetIDTypeUUID         = "UUID"
+	TargetIDTypeFWClass      = "FW_CLASS"
 	TargetIDTypeMACAddress   = "MAC_ADDRESS"
 	TargetIDTypeIPAddress    = "IP_ADDRESS"
 	TargetIDTypePCIBusID     = "PCI_BUS_ID"
@@ -89,17 +90,22 @@ const (
 	TargetIDTypeOther        = "OTHER"
 
 	// FirmwareEntry.Component — closed so consumers can group units by component.
-	// GPU_VBIOS, NIC, DPU, NVSWITCH and NVME must name their instance, because a node
+	// GPU firmware components, NIC, DPU, NVSWITCH and NVME must name their instance, because a node
 	// carries several of each.
-	FirmwareComponentBIOS     = "BIOS"
-	FirmwareComponentBMC      = "BMC"
-	FirmwareComponentCPLD     = "CPLD"
-	FirmwareComponentGPUVBIOS = "GPU_VBIOS"
-	FirmwareComponentNIC      = "NIC"
-	FirmwareComponentDPU      = "DPU"
-	FirmwareComponentNVSwitch = "NVSWITCH"
-	FirmwareComponentNVMe     = "NVME"
-	FirmwareComponentOther    = "OTHER"
+	FirmwareComponentBIOS          = "BIOS"
+	FirmwareComponentBMC           = "BMC"
+	FirmwareComponentCPLD          = "CPLD"
+	FirmwareComponentGPUVBIOS      = "GPU_VBIOS"
+	FirmwareComponentGPUGSP        = "GPU_GSP"
+	FirmwareComponentGPUInfoROMIMG = "GPU_INFOROM_IMG"
+	FirmwareComponentGPUInfoROMOEM = "GPU_INFOROM_OEM"
+	FirmwareComponentGPUInfoROMECC = "GPU_INFOROM_ECC"
+	FirmwareComponentGPUInfoROMPWR = "GPU_INFOROM_PWR"
+	FirmwareComponentNIC           = "NIC"
+	FirmwareComponentDPU           = "DPU"
+	FirmwareComponentNVSwitch      = "NVSWITCH"
+	FirmwareComponentNVMe          = "NVME"
+	FirmwareComponentOther         = "OTHER"
 )
 
 // Comparison operators a Criterion may apply. GE/LE/GT/LT/EQ/NE read Limit; IN/OUT read

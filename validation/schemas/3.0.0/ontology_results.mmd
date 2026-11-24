@@ -15,7 +15,7 @@ classDiagram
         -string hardware
         -enum topology
         -location location
-        -TestDecisionRecord_execution execution
+        -test_decision_record_execution execution
         -object framework_config
         -string output_location
         -test_definition test_definition
@@ -177,7 +177,7 @@ classDiagram
         +string name
     }
 
-    class TestDecisionRecord_execution {
+    class test_decision_record_execution {
         <<inline>>
         -string host
         -enum method
@@ -247,12 +247,12 @@ classDiagram
         -integer tensor_parallel
     }
 
-    TestDecisionRecord "1" *-- "1" TestDecisionRecord_execution : execution
     TestDecisionRecord "1" *-- "*" artifact : artifacts
     TestDecisionRecord "1" *-- "1" framework : framework
     TestDecisionRecord "1" *-- "1" location : location
     TestDecisionRecord "1" *-- "1" metadata : metadata
     TestDecisionRecord "1" *-- "*" result : results
+    TestDecisionRecord "1" *-- "1" test_decision_record_execution : execution
     TestDecisionRecord "1" *-- "1" test_definition : test_definition
     artifact "1" *-- "1" checksum : checksum
     criterion "1" *-- "1" metric : metric

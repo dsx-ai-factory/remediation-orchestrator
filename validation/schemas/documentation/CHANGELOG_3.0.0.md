@@ -196,7 +196,7 @@ to present everything as a node.
 
 A target carries every identifier it goes by, each a `target_id` typed by a
 `target_id_type`: `HOSTNAME`, `SERIAL_NUMBER`, `ASSET_TAG`, `REGISTRY_ID`,
-`UUID`, `MAC_ADDRESS`, `IP_ADDRESS`, `PCI_BUS_ID`, `INSTANCE_ID`, `NAME` or
+`UUID`, `FW_CLASS`, `MAC_ADDRESS`, `IP_ADDRESS`, `PCI_BUS_ID`, `INSTANCE_ID`, `NAME` or
 `OTHER`.
 One unit has several names, and the one a framework finds natural is often not
 the one a consumer keys on, so the record carries them all and a consumer
