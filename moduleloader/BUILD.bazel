@@ -57,6 +57,21 @@ go_library(
     ],
 )
 
+go_test(
+    name = "moduleloader_test",
+    srcs = ["dynamic_http_mux_cache_test.go"],
+    embed = [":moduleloader"],
+    deps = [
+        "//modules",
+        "//sdk/router",
+        "//sdk/scriptrt",
+        "//sdk/tenant",
+        "//sdk/worker",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)
+
 copy_to_bin(
     name = "templates_copy_to_bin",
     srcs = [":templates"],
