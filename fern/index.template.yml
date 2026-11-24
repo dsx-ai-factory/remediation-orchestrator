@@ -85,6 +85,9 @@ navigation:
     slug: reference
     path: ./pages/reference/index.md
     contents:
+      - page: FAQ
+        slug: faq
+        path: ./pages/reference/faq.md
       - page: OCI termination evidence
         slug: oci-termination
         path: ./pages/reference/oci-termination.md
