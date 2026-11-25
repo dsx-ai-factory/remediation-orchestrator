@@ -74,7 +74,7 @@ func TestCollectViolations_RefDetail(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := make(map[string]string)
-	for _, v := range collectViolations(ve, nil) {
+	for _, v := range collectViolations(ve, nil, true) {
 		got[v.location] = v.message
 	}
 	for loc, want := range map[string]string{
@@ -83,6 +83,49 @@ func TestCollectViolations_RefDetail(t *testing.T) {
 	} {
 		if got[loc] != want {
 			t.Errorf("violation at %s = %q, want %q; all: %+v", loc, got[loc], want, got)
+		}
+	}
+}
+
+// TestDefinitionWithDistinctID checks that a $ref to a definition's retrieval URL still
+// resolves when the definition file declares a $id different from that URL.
+func TestDefinitionWithDistinctID(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "definitions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Definition declares a $id that differs from its retrieval URL.
+	definition := `{"$id":"https://example.com/types/positive-integer","type":"integer","minimum":1}`
+	if err := os.WriteFile(filepath.Join(root, "definitions", "value.json"), []byte(definition), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Main schema references the definition by retrieval URL, not by $id.
+	schema := `{"$id":"https://example.com/schema","$ref":"https://example.com/schema/definitions/value.json"}`
+	schemaPath := filepath.Join(root, "schema.json")
+	if err := os.WriteFile(schemaPath, []byte(schema), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := loadSchema(schemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		data  string
+		valid bool
+	}{
+		{"42", true},
+		{"0", false},
+	} {
+		input := filepath.Join(root, "input.json")
+		if err := os.WriteFile(input, []byte(tc.data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		validationErr, readErr := validateFile(compiled, input)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if (validationErr == nil) != tc.valid {
+			t.Errorf("data %s: valid=%v, got error %v", tc.data, tc.valid, validationErr)
 		}
 	}
 }
