@@ -63,7 +63,7 @@ func main() {
 	}
 
 	fmt.Printf("%s is invalid:\n", filepath.Base(jsonPath))
-	for _, v := range collectViolations(validationErr, nil) {
+	for _, v := range collectViolations(validationErr, nil, true) {
 		fmt.Printf("  - %s: %s\n", v.location, v.message)
 	}
 	os.Exit(1)
@@ -80,12 +80,12 @@ type violation struct {
 // in place of the mismatch, which hides the reason in every schema built from
 // definitions. anyOf and oneOf are kept whole, matching the embedded validator: their
 // causes describe every branch and would bury the one failure the author needs to fix.
-func collectViolations(e *jsonschema.ValidationError, violations []violation) []violation {
+func collectViolations(e *jsonschema.ValidationError, violations []violation, doSort bool) []violation {
 	switch e.ErrorKind.(type) {
 	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
 		if len(e.Causes) > 0 {
 			for _, cause := range e.Causes {
-				violations = collectViolations(cause, violations)
+				violations = collectViolations(cause, violations, false)
 			}
 			return violations
 		}
@@ -94,8 +94,10 @@ func collectViolations(e *jsonschema.ValidationError, violations []violation) []
 		location: locationLabel(e.InstanceLocation),
 		message:  e.ErrorKind.LocalizedString(printer),
 	})
-	// Object members are visited in map order, so sort violations for stable output.
-	slices.SortStableFunc(violations, func(a, b violation) int { return comparePaths(a.location, b.location) })
+	if doSort {
+		// Object members are visited in map order, so sort violations for stable output.
+		slices.SortStableFunc(violations, func(a, b violation) int { return comparePaths(a.location, b.location) })
+	}
 	return violations
 }
 
@@ -203,15 +205,17 @@ func loadSchema(absSchemaPath string) (*jsonschema.Schema, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read definition %s: %w", e.Name(), err)
 		}
-		// A definition that declares its own $id is referenced by it, even from a schema
-		// with a different $id.
-		url := defsBase + "definitions/" + e.Name()
-		definitionSchema, _ := definition.(map[string]any)
-		if id, ok := definitionSchema["$id"].(string); ok && id != "" {
-			url = id
-		}
-		if err := compiler.AddResource(url, definition); err != nil {
+		// Always register the retrieval URL so that $ref by filename keeps working.
+		// If the definition also declares a distinct $id, register that too.
+		retrievalURL := defsBase + "definitions/" + e.Name()
+		if err := compiler.AddResource(retrievalURL, definition); err != nil {
 			return nil, fmt.Errorf("add definition %s: %w", e.Name(), err)
+		}
+		definitionSchema, _ := definition.(map[string]any)
+		if id, ok := definitionSchema["$id"].(string); ok && id != "" && id != retrievalURL {
+			if err := compiler.AddResource(id, definition); err != nil {
+				return nil, fmt.Errorf("add definition %s ($id %s): %w", e.Name(), id, err)
+			}
 		}
 	}
 	return compiler.Compile(fileReference(absSchemaPath))
