@@ -187,7 +187,7 @@ func errorTypeStringFromKind(k jsonschema.ErrorKind) string {
 	if len(path) == 0 {
 		return "invalid"
 	}
-	return camelToSnakeCase(path[len(path)-1])
+	return camelToSnakeCase(path[0])
 }
 
 func camelToSnakeCase(keyword string) string {
