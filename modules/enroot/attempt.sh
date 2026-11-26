@@ -4,6 +4,7 @@
 set -euo pipefail
 
 # Step 1: Resolve stable host paths once so retries address the same attempt state.
+attempt_started=$SECONDS
 log_directory="$MAESTRO_CONTAINER_LOG_DIRECTORY"
 container_log_directory="$log_directory/container"
 squash_path="$MAESTRO_CONTAINER_SQUASH_PATH"
@@ -13,6 +14,7 @@ container_name="$MAESTRO_CONTAINER_NAME"
 cleanup_log="$log_directory/cleanup.log"
 enroot_config_path="$squash_directory/.maestro-enroot"
 enroot_credentials_path="$enroot_config_path/.credentials"
+environment_directory=""
 mkdir -p "$log_directory" "$squash_directory"
 
 # Step 2: Use privilege only for the runtime lifecycle; image import retains the
@@ -61,6 +63,10 @@ exec "$@" remove -f "$container_name" </dev/null
 }
 cleanup() {
 	clear_registry_credentials || true
+	if [[ -n "$environment_directory" ]]; then
+		rm -f -- "$environment_directory/environ.sh" || true
+		rmdir -- "$environment_directory" || true
+	fi
 	remove_container
 }
 trap cleanup EXIT
@@ -153,9 +159,14 @@ if [[ ! -f "$squash_path" ]]; then
 	while true; do
 		import_elapsed=$((SECONDS - preparation_started))
 		import_remaining=$((MAESTRO_IMPORT_MAX_DURATION_SECONDS - import_elapsed))
+		attempt_elapsed=$((SECONDS - attempt_started))
+		attempt_remaining=$((MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS - attempt_elapsed))
+		if ((import_remaining > attempt_remaining)); then
+			import_remaining=$attempt_remaining
+		fi
 		import_kill_after=10
 		if ((import_remaining <= import_kill_after)); then
-			emit_status import failed 124
+			emit_status import timeout 124
 			exit 0
 		fi
 		import_timeout="$MAESTRO_IMPORT_TIMEOUT_SECONDS"
@@ -204,6 +215,11 @@ if [[ ! -f "$squash_path" ]]; then
 		rm -f -- "$current_import_stderr"
 
 		import_elapsed=$((SECONDS - preparation_started))
+		attempt_elapsed=$((SECONDS - attempt_started))
+		if ((attempt_elapsed + import_delay >= MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS)); then
+			emit_status import timeout "$import_exit"
+			exit 0
+		fi
 		if ((import_elapsed + import_delay >= MAESTRO_IMPORT_MAX_DURATION_SECONDS)); then
 			emit_status import failed "$import_exit"
 			exit 0
@@ -221,6 +237,11 @@ fi
 set +e
 preparation_elapsed=$((SECONDS - preparation_started))
 preparation_remaining=$((MAESTRO_IMPORT_MAX_DURATION_SECONDS - preparation_elapsed))
+attempt_elapsed=$((SECONDS - attempt_started))
+attempt_remaining=$((MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS - attempt_elapsed))
+if ((preparation_remaining > attempt_remaining)); then
+	preparation_remaining=$attempt_remaining
+fi
 create_kill_after=10
 if ((preparation_remaining <= create_kill_after)); then
 	emit_status create timeout 124
@@ -248,18 +269,97 @@ if ((create_exit != 0)); then
 	exit 0
 fi
 
-# Step 9: Preserve caller mount order and pass environment values without evaluation.
+# Step 9: Typed secret values must stay out of argv and generated callback config.
+# Caller names remain container targets, so PATH/BASH_ENV/LD_PRELOAD cannot
+# configure the host. Since sudo resets the environment, forward only generated
+# slots across the privilege boundary for the callback to read.
 start_args=(start --rw)
 for ((i = 0; i < MAESTRO_CONTAINER_MOUNT_COUNT; i++)); do
 	mount_variable="MAESTRO_CONTAINER_MOUNT_${i}"
 	start_args+=(-m "${!mount_variable}")
 done
 start_args+=(-m "$container_log_directory:/logs")
+transport_slots=()
+has_secrets=false
 for ((i = 0; i < MAESTRO_CONTAINER_ENVIRONMENT_COUNT; i++)); do
 	name_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_NAME"
 	value_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_VALUE"
-	start_args+=(--env "${!name_variable}=${!value_variable}")
+	secret_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_SECRET"
+	if [[ "${!secret_variable:-false}" == "true" ]]; then
+		# Enroot's callback is line-based; reject only resolved typed secrets.
+		if [[ "${!value_variable}" == *[$'\r\n']* ]]; then
+			emit_status start failed 65
+			exit 0
+		fi
+		has_secrets=true
+	fi
+	transport_slots+=("$name_variable" "$value_variable")
 done
+enroot_start=("${enroot_runtime[@]}")
+if [[ "$has_secrets" == "true" ]]; then
+	# Enroot applies callback output before CLI values. Keep the complete sorted
+	# stream together so literal multiline assignments retain their precedence.
+	environment_lines="$(
+		for ((i = 0; i < MAESTRO_CONTAINER_ENVIRONMENT_COUNT; i++)); do
+			name_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_NAME"
+			value_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_VALUE"
+			printf '%s=%s\n' "${!name_variable}" "${!value_variable}"
+		done
+	)"
+	# Match Enroot's CLI line validation, including its trailing-newline trim.
+	while IFS= read -r environment_line; do
+		if [[ ! "$environment_line" =~ ^[[:alpha:]_][[:alnum:]_]*(=|$) ]]; then
+			emit_status start failed 1
+			exit 0
+		fi
+	done <<<"$environment_lines"
+	unset environment_lines environment_line
+	# A fresh private directory avoids shared retry paths, symlinks and uploads.
+	environment_directory="$(
+		umask 077
+		mktemp -d /tmp/maestro-enroot-environ.XXXXXXXXXX
+	)"
+	chmod 700 "$environment_directory"
+	(
+		umask 077
+		exec >"$environment_directory/environ.sh"
+		cat <<'MAESTRO_ENVIRON'
+environ() {
+	(
+		local i name_variable value_variable environment_lines
+		environment_lines="$(
+			for ((i = 0; i < MAESTRO_CONTAINER_ENVIRONMENT_COUNT; i++)); do
+				name_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_NAME"
+				value_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_VALUE"
+				printf '%s=%s\n' "${!name_variable}" "${!value_variable}"
+			done
+		)"
+		# Literal bare-name lookups must not expose the generated transport slots.
+		for ((i = 0; i < MAESTRO_CONTAINER_ENVIRONMENT_COUNT; i++)); do
+			unset "MAESTRO_CONTAINER_ENVIRONMENT_${i}_NAME" "MAESTRO_CONTAINER_ENVIRONMENT_${i}_VALUE" "MAESTRO_CONTAINER_ENVIRONMENT_${i}_SECRET"
+		done
+		unset MAESTRO_CONTAINER_ENVIRONMENT_COUNT
+		# Literal continuation lines may request a name from the runtime environment.
+		# Values stay on stdin; Enroot still owns quote and reserved-name formatting.
+		awk 'index($0, "=") { print; next } { print $0 "=" ENVIRON[$0] }' <<<"$environment_lines"
+	)
+}
+MAESTRO_ENVIRON
+	)
+	chmod 600 "$environment_directory/environ.sh"
+	start_args+=(--conf "$environment_directory/environ.sh")
+	if [[ "$MAESTRO_CONTAINER_RUN_AS_ROOT" == "true" ]]; then
+		preserve_environment="ENROOT_ALLOW_SUPERUSER,MAESTRO_CONTAINER_ENVIRONMENT_COUNT"
+		for slot in "${transport_slots[@]}"; do preserve_environment+=",$slot"; done
+		enroot_start=(sudo --non-interactive "--preserve-env=$preserve_environment" enroot)
+	fi
+else
+	for ((i = 0; i < MAESTRO_CONTAINER_ENVIRONMENT_COUNT; i++)); do
+		name_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_NAME"
+		value_variable="MAESTRO_CONTAINER_ENVIRONMENT_${i}_VALUE"
+		start_args+=(--env "${!name_variable}=${!value_variable}")
+	done
+fi
 
 # Step 10: Reconstruct the executable and its arguments as an opaque argv array.
 command_args=()
@@ -270,9 +370,21 @@ done
 
 # Step 11: Bound workload execution independently from preparation and cleanup.
 set +e
-timeout --signal=TERM --kill-after=10s \
-	"${MAESTRO_CONTAINER_TIMEOUT_SECONDS}s" \
-	"${enroot_runtime[@]}" "${start_args[@]}" "$container_name" "${command_args[@]}" \
+attempt_elapsed=$((SECONDS - attempt_started))
+attempt_remaining=$((MAESTRO_CONTAINER_ATTEMPT_TIMEOUT_SECONDS - attempt_elapsed))
+start_kill_after=10
+if ((attempt_remaining <= start_kill_after)); then
+	emit_status start timeout 124
+	exit 0
+fi
+start_timeout="$MAESTRO_CONTAINER_TIMEOUT_SECONDS"
+start_execution_remaining=$((attempt_remaining - start_kill_after))
+if ((start_timeout > start_execution_remaining)); then
+	start_timeout=$start_execution_remaining
+fi
+timeout --signal=TERM --kill-after="${start_kill_after}s" \
+	"${start_timeout}s" \
+	"${enroot_start[@]}" "${start_args[@]}" "$container_name" "${command_args[@]}" \
 	</dev/null \
 	>>"$log_directory/container.stdout.log" \
 	2>>"$log_directory/container.stderr.log"

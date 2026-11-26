@@ -11,19 +11,18 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	report "github.com/dsx-ai-factory/remediation-orchestrator/sdk/testreport"
 )
 
-// Package runbooks implements SNST (Single Node Screen Test) validation
-// for GPU cluster node health verification through standardized test suites.
-
-// SNST test name constants
 const (
-	SnstTestNcclLoopback = "single_node_nccl_loopback"
-	SnstTestNccl         = "single_node_nccl"
-	SnstTestNemotron     = "single_node_nemotron"
-	BucketEnvVars        = "WFRUN_AWS_ACCESS_KEY_ID,WFRUN_AWS_SECRET_ACCESS_KEY,WFRUN_AWS_S3_ENDPOINT,WFRUN_BUCKET_REGION"
+	SnstTestNcclLoopback  = "single_node_nccl_loopback"
+	SnstTestNccl          = "single_node_nccl"
+	SnstTestNemotron      = "single_node_nemotron"
+	BucketEnvVars         = "WFRUN_AWS_ACCESS_KEY_ID,WFRUN_AWS_SECRET_ACCESS_KEY,WFRUN_AWS_S3_ENDPOINT,WFRUN_BUCKET_REGION"
+	snstEnrootChangeID    = "runbooks-snst-enroot"
+	snstEnrootFeatureFlag = "snst_via_enroot"
 )
 
 // SnstTestArgs represents arguments for executing a single SNST test
@@ -72,10 +71,36 @@ func (r *SnstValidationResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-// snstTest implements the unified SNST approach with writable HOME for all tests
-// Addresses NFS root squash limitations by mounting a writable temporary directory
-// for HOME and TRITON_CACHE_DIR, ensuring consistent behavior across all SNST test types
-func snstTest(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestResult, error) {
+// snstTestAfterHostValidationImpl executes a leaf whose caller has already
+// established the host-presence precondition.
+func snstTestAfterHostValidationImpl(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestResult, error) {
+	version := workflow.GetVersion(ctx, snstEnrootChangeID, workflow.DefaultVersion, 1)
+	switch version {
+	case workflow.DefaultVersion:
+		return snstTestLegacyImpl(ctx, m, args)
+	case 1:
+		enabled, err := m.featureFlags.IsEnabled(ctx, snstEnrootFeatureFlag)
+		if err != nil {
+			// Falling back on an unknown flag state would bypass the Enroot execution contract.
+			return nil, fmt.Errorf("checking SNST Enroot feature flag: %w", err)
+		}
+		if !enabled {
+			return snstTestLegacyImpl(ctx, m, args)
+		}
+		if m.enroot == nil {
+			return nil, fmt.Errorf("enroot module is required for SNST Enroot execution")
+		}
+		config, err := m.getScreenTestContainerConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return snstTestEnrootAfterHostValidation(ctx, m, args, config.executionConfig())
+	default:
+		return nil, fmt.Errorf("unsupported SNST execution version %d", version)
+	}
+}
+
+func snstTestLegacyImpl(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestResult, error) {
 	if args.imageConfig == nil {
 		return nil, fmt.Errorf("SNST test failed: image configuration is required for test %s", args.testName)
 	}
@@ -84,7 +109,6 @@ func snstTest(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestRes
 	if err != nil {
 		return nil, fmt.Errorf("failed to get image path for test %s: %w", args.testName, err)
 	}
-
 	// Create unique temporary directory to work around NFS root squash issues
 	// This directory is bind-mounted to /wfrun_tmp in the container for writable HOME
 	tmpDir := fmt.Sprintf("/tmp/wfrun_snst_%s", workflow.GetInfo(ctx).WorkflowExecution.RunID)
@@ -176,6 +200,84 @@ func snstTest(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestRes
 	}, nil
 }
 
+func snstTestEnrootAfterHostValidation(ctx workflow.Context, m *Module, args *SnstTestArgs, containerConfig screenTestContainerExecutionConfig) (*SnstTestResult, error) {
+	if args == nil || args.imageConfig == nil {
+		return nil, fmt.Errorf("SNST test failed: image configuration is required")
+	}
+	if args.config == nil {
+		return nil, fmt.Errorf("SNST test failed: cluster configuration is required for test %s", args.testName)
+	}
+
+	imagePath, err := args.imageConfig.GetFullImagePath()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get image path for test %s: %w", args.testName, err)
+	}
+
+	tmpDir := fmt.Sprintf("/tmp/wfrun_snst_%s", workflow.GetInfo(ctx).WorkflowExecution.RunID)
+	_, err = m.createDirectoryImpl(ctx, m, &CreateDirectoryArgs{
+		nodeID:  args.nodeID,
+		dirPath: tmpDir,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create temporary directory %s: %w", tmpDir, err)
+	}
+
+	defer func() {
+		_, cleanupErr := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+			NodeID:  string(args.nodeID),
+			Command: "sudo",
+			Args:    []string{"rm", "-rf", tmpDir},
+		})
+		if cleanupErr != nil {
+			workflow.GetLogger(ctx).Warn("Failed to clean up temporary directory",
+				"directory", tmpDir,
+				"error", cleanupErr)
+		}
+	}()
+
+	mellanoxDevices := args.config.MellanoxVisibleDevices
+	if mellanoxDevices == "" {
+		mellanoxDevices = "none"
+	}
+
+	environment := map[string]string{
+		"MELLANOX_VISIBLE_DEVICES": mellanoxDevices,
+	}
+	if containerConfig.overrideMode != "" {
+		environment["SCREEN_TEST_OVERRIDE_MODE"] = containerConfig.overrideMode
+	}
+	resultsReport, err := runSingleNodeContainerAfterHostValidationImpl(ctx, m, &singleNodeContainerArgs{
+		config:   args.config,
+		nodeID:   args.nodeID,
+		imageRef: "docker://" + imagePath,
+		command: []string{
+			// Enroot's home hook can replace environment inputs before launch.
+			"/usr/bin/env", "HOME=/wfrun_tmp", "TRITON_CACHE_DIR=/wfrun_tmp/.triton",
+			"/opt/screen_test/screen.py", "snst", "--test", args.testName,
+			"--config", "/opt/screen_test_framework/" + args.config.SnstConfigFile,
+		},
+		timeout:           args.timeout,
+		environment:       environment,
+		secretEnvironment: containerConfig.secretEnvironment,
+		mounts: []enroot.Mount{{
+			Source: tmpDir,
+			Target: "/wfrun_tmp",
+		}},
+		registryCredentials: containerConfig.registryCredentials,
+		runAsRoot:           true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("enroot execution failed: %w", err)
+	}
+
+	testID, _ := getTestID(ctx)
+	success := resultsReport != nil && resultsReport.Result == "PASS"
+	return &SnstTestResult{
+		Results:       &Results{Success: success, TestID: testID},
+		ResultsReport: resultsReport,
+	}, nil
+}
+
 // getSnstImageForTest determines which image to use for a specific SNST test
 // Priority: test-specific image > ScreenTestImage (fallback)
 func getSnstImageForTest(config *ClusterConfig, testName string) (*ImageConfig, error) {
@@ -220,8 +322,10 @@ func setSnstValidationFailure(result *SnstValidationResult, testName, message st
 	})
 }
 
-// snstValidationImpl orchestrates SNST validation using runbook composition
-func snstValidationImpl(ctx workflow.Context, m *Module, args *SnstValidationArgs) (*SnstValidationResult, error) {
+// snstValidationAfterHostValidationImpl orchestrates SNST validation after its
+// caller has established the host-presence precondition.
+func snstValidationAfterHostValidationImpl(ctx workflow.Context, m *Module, args *SnstValidationArgs) (*SnstValidationResult, error) {
+	ctx = withScreenTestContainerConfigScope(ctx)
 	// withTestID is not used here to prevent wfrun context contamination that causes IMPORT_ERROR
 
 	result := &SnstValidationResult{
@@ -252,6 +356,9 @@ func snstValidationImpl(ctx workflow.Context, m *Module, args *SnstValidationArg
 	for _, testConfig := range testConfigs {
 		if !args.config.IsFeatureEnabled(testConfig.featureFlag) {
 			continue
+		}
+		if m == nil || m.snstTestAfterHostValidationImpl == nil {
+			return nil, fmt.Errorf("SNST post-host-validation test implementation is required")
 		}
 
 		// Run Slurm prolog IMEX check on the host only before Nemotron so node state is validated (e.g. nvidia-imex).
@@ -286,7 +393,7 @@ func snstValidationImpl(ctx workflow.Context, m *Module, args *SnstValidationArg
 			return result, nil
 		}
 
-		testResult, testErr := m.snstTestImpl(ctx, m, &SnstTestArgs{
+		testResult, testErr := m.snstTestAfterHostValidationImpl(ctx, m, &SnstTestArgs{
 			config:      args.config,
 			nodeID:      args.nodeID,
 			testName:    testConfig.testName,

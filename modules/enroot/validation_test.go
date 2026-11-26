@@ -32,6 +32,16 @@ func TestValidateRunRequestRejectsUnsafePublicInputs(t *testing.T) {
 		mutate  func(*RunRequest)
 		wantErr string
 	}{
+		{name: "secret environment name", mutate: func(r *RunRequest) {
+			r.SecretEnvironment = map[string]SecretReference{"INVALID-NAME": {Placeholder: "{secret:OVERRIDE_ENDPOINT}"}}
+		}, wantErr: "environment variable name"},
+		{name: "incomplete secret environment placeholder", mutate: func(r *RunRequest) {
+			r.SecretEnvironment = map[string]SecretReference{"OVERRIDE_ENDPOINT": {Placeholder: "prefix-{secret:OVERRIDE_ENDPOINT}"}}
+		}, wantErr: "secret placeholder"},
+		{name: "duplicate literal and secret name", mutate: func(r *RunRequest) {
+			r.Environment = map[string]string{"OVERRIDE_ENDPOINT": "literal"}
+			r.SecretEnvironment = map[string]SecretReference{"OVERRIDE_ENDPOINT": {Placeholder: "{secret:OVERRIDE_ENDPOINT}"}}
+		}, wantErr: "duplicate environment variable"},
 		{name: "missing node", mutate: func(r *RunRequest) { r.NodeID = "" }, wantErr: "node ID"},
 		{name: "invalid image", mutate: func(r *RunRequest) { r.ImageRef = "image only" }, wantErr: "image reference"},
 		{name: "empty command", mutate: func(r *RunRequest) { r.Command = nil }, wantErr: "command"},
@@ -92,6 +102,15 @@ func TestValidateRunRequestRejectsUnsafePublicInputs(t *testing.T) {
 		{name: "negative execution retry interval", mutate: func(r *RunRequest) {
 			r.RetryPolicy.Execution.Interval = -time.Second
 		}, wantErr: "execution retry interval"},
+		{name: "negative execution group timeout", mutate: func(r *RunRequest) {
+			r.RetryPolicy.Execution.GroupTimeout = -time.Second
+		}, wantErr: "execution group timeout"},
+		{name: "short execution group timeout", mutate: func(r *RunRequest) {
+			r.RetryPolicy.Execution.GroupTimeout = time.Millisecond
+		}, wantErr: "at least one second"},
+		{name: "excessive execution group timeout", mutate: func(r *RunRequest) {
+			r.RetryPolicy.Execution.GroupTimeout = maxAttemptCommandTimeout + time.Second
+		}, wantErr: "execution group timeout"},
 		{name: "retry factor", mutate: func(r *RunRequest) {
 			r.RetryPolicy = RetryPolicy{MaximumAttempts: 2, BackoffFactor: 0.5}
 		}, wantErr: "backoff factor"},
@@ -156,6 +175,7 @@ func TestValidateRunRequestAcceptsOpaqueValuesAndOrderedMounts(t *testing.T) {
 	request := validRunRequest()
 	request.Command = []string{"/bin/check", "$(touch should-not-run)", "line one\nline two"}
 	request.Environment = map[string]string{"LITERAL": "$(touch should-not-run)\ntrailing\n"}
+	request.SecretEnvironment = map[string]SecretReference{"OVERRIDE_ENDPOINT": {Placeholder: "{secret:OVERRIDE_ENDPOINT}"}}
 	request.Mounts = []Mount{
 		{Source: "/data/parent", Target: "/data"},
 		{Source: "/data/child", Target: "/data/child", ReadOnly: true},

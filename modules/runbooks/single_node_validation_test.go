@@ -189,7 +189,7 @@ func TestSingleNodeValidation(t *testing.T) {
 				t.Errorf("unexpected call to testSuiteHealthValidation")
 				return nil, errors.New("unexpected call to testSuiteHealthValidation")
 			}
-			m.testSuiteGb200Impl = func(ctx workflow.Context, m *Module, args *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
+			m.testSuiteGb200AfterHostValidationImpl = func(ctx workflow.Context, m *Module, args *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
 				if testCase.mockTestSuiteNvssvt != nil {
 					if testCase.mockTestSuiteNvssvt.err != nil {
 						return nil, testCase.mockTestSuiteNvssvt.err
@@ -288,6 +288,7 @@ func TestSingleNodeValidationPreservesSSHMountOption(t *testing.T) {
 				m := &Module{command: &mockCommandModule{executeCommandFunc: func(workflow.Context, command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 					return &command.ExecuteCommandResult{}, nil
 				}}}
+				m.featureFlags = &fakeFlags{enabled: false}
 				m.validateHostPresentImpl = func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error) {
 					return &validateHostPresentResult{}, nil
 				}
@@ -307,7 +308,7 @@ func TestSingleNodeValidationPreservesSSHMountOption(t *testing.T) {
 					}
 					return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
 				}
-				m.snstValidationImpl = func(ctx workflow.Context, m *Module, a *SnstValidationArgs) (*SnstValidationResult, error) {
+				m.snstValidationAfterHostValidationImpl = func(ctx workflow.Context, m *Module, a *SnstValidationArgs) (*SnstValidationResult, error) {
 					suites = append(suites, "snst")
 					want := []string{FeatureFlagSnstEnabled, FeatureFlagSnstNccl}
 					if wantSkip {
@@ -316,13 +317,13 @@ func TestSingleNodeValidationPreservesSSHMountOption(t *testing.T) {
 					if !reflect.DeepEqual(a.config.FeatureFlags, want) {
 						t.Errorf("SNST flags = %v, want %v", a.config.FeatureFlags, want)
 					}
-					result, err := snstTest(ctx, m, &SnstTestArgs{config: a.config, nodeID: a.nodeID, testName: SnstTestNccl, imageConfig: image})
+					result, err := snstTestAfterHostValidationImpl(ctx, m, &SnstTestArgs{config: a.config, nodeID: a.nodeID, testName: SnstTestNccl, imageConfig: image})
 					if err != nil {
 						return nil, err
 					}
 					return &SnstValidationResult{Healthy: true, DetailedResults: map[string]*report.Report{SnstTestNccl: result.ResultsReport}}, nil
 				}
-				m.testSuiteGb200Impl = func(ctx workflow.Context, m *Module, a *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
+				m.testSuiteGb200AfterHostValidationImpl = func(ctx workflow.Context, m *Module, a *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
 					if a.config.IsFeatureEnabled(FeatureFlagEud) {
 						suites = append(suites, "eud")
 						if !reflect.DeepEqual(a.config.FeatureFlags, []string{FeatureFlagEud}) {
@@ -370,8 +371,8 @@ func TestSingleNodeValidation_SNSTTestOutputs(t *testing.T) {
 
 	mockModule := &Module{}
 
-	// Mock snstValidationImpl to return results with DetailedResults
-	mockModule.snstValidationImpl = func(ctx workflow.Context, m *Module, args *SnstValidationArgs) (*SnstValidationResult, error) {
+	// Mock snstValidationAfterHostValidationImpl to return results with DetailedResults
+	mockModule.snstValidationAfterHostValidationImpl = func(ctx workflow.Context, m *Module, args *SnstValidationArgs) (*SnstValidationResult, error) {
 		return &SnstValidationResult{
 			Healthy: true,
 			DetailedResults: map[string]*report.Report{
@@ -593,7 +594,7 @@ func TestEUDCleanupTimingAndCancellation(t *testing.T) {
 			}
 			var got error
 			var elapsed time.Duration
-			m := &Module{testSuiteGb200Impl: func(workflow.Context, *Module, *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
+			m := &Module{testSuiteGb200AfterHostValidationImpl: func(workflow.Context, *Module, *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
 				if tc.unpublished {
 					return nil, &dcgmPublicationError{cause: errors.New("upload failed"), result: &DcgmValidationResult{}}
 				}

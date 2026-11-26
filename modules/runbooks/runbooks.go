@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -34,9 +35,10 @@ type ModuleConfig struct {
 	SnstLlmbNemotronScript      string `toml:"snst_llmb_nemotron_script"`
 	RegistryCredentialsTemplate string `toml:"registry_credentials_template"`
 
-	MaestroGroup string            `toml:"maestro_group"`
-	MNSTConfig   MNSTConfig        `toml:"multinode_screen_test"`
-	Secrets      map[string]string `toml:"secrets,omitempty"`
+	MaestroGroup        string                     `toml:"maestro_group"`
+	MNSTConfig          MNSTConfig                 `toml:"multinode_screen_test"`
+	Secrets             map[string]string          `toml:"secrets,omitempty"`
+	ScreenTestContainer *ScreenTestContainerConfig `toml:"screen_test_container,omitempty"`
 }
 
 const (
@@ -57,6 +59,9 @@ const (
 )
 
 func (mc ModuleConfig) Validate() error {
+	if mc.ScreenTestContainer != nil {
+		return mc.ScreenTestContainer.Validate()
+	}
 	return nil
 }
 
@@ -77,49 +82,54 @@ type Module struct {
 	snstLlmbNemotronScript      string
 	registryCredentialsTemplate string
 
-	command             command.CommandExecutor
-	nodeRegistry        noderegistry.NodeRegistry
-	featureFlags        featureflags.FeatureFlagGetter
-	objectstore         *objectstore.Module // optional; required for hobbits SNST presigned posts and publish_eud_results
-	filetransfer        directoryUploader
-	ssh                 command.CommandExecutor // optional; required for direct-SSH runbooks
-	datacenter          string
-	maestroGroup        string
-	publishDCGMResultFn temporalutil.ExecuteActivityFunc[dcgmPublicationArgs, dcgmPublicationResult]
+	command                   command.CommandExecutor
+	nodeRegistry              noderegistry.NodeRegistry
+	featureFlags              featureflags.FeatureFlagGetter
+	objectstore               *objectstore.Module // optional; required for hobbits SNST presigned posts and publish_eud_results
+	filetransfer              directoryUploader
+	ssh                       command.CommandExecutor // optional; required for direct-SSH runbooks
+	datacenter                string
+	maestroGroup              string
+	publishDCGMResultFn       temporalutil.ExecuteActivityFunc[dcgmPublicationArgs, dcgmPublicationResult]
+	enroot                    enrootRunner // optional; required only by Enroot-selected single-node tests
+	screenTestContainerConfig *ScreenTestContainerConfig
 
-	createDirectoryImpl           func(workflow.Context, *Module, *CreateDirectoryArgs) (*CreateDirectoryResult, error)
-	bmcResetImpl                  func(workflow.Context, *Module, *BmcResetArgs) (*BmcResetResult, error)
-	bmcPasswordResetImpl          func(workflow.Context, *Module, *bmcPasswordResetArgs) (*bmcPasswordResetResult, error)
-	fieldDiagsGpuImpl             func(workflow.Context, *Module, *fieldDiagsGpuArgs) (*fieldDiagsGpuResult, error)
-	fieldDiagsHgxImpl             func(workflow.Context, *Module, *fieldDiagsHgxArgs) (*fieldDiagsHgxResult, error)
-	fieldDiagsIstImpl             func(workflow.Context, *Module, *fieldDiagsIstArgs) (*fieldDiagsIstResult, error)
-	collectNodeDiagnosticsImpl    func(workflow.Context, *Module, *NodeDiagnosticsArgs) (*NodeDiagnosticsResult, error)
-	dcgmValidationImpl            func(workflow.Context, *Module, *DcgmValidationArgs) (*DcgmValidationResult, error)
-	wfrunExecImpl                 func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error)
-	healthCheckImpl               func(workflow.Context, *Module, *HealthCheckArgs) (*HealthCheckResult, error)
-	initializeLogDirectoryImpl    func(workflow.Context, *Module, *initializeLogDirectoryArgs) (*initializeLogDirectoryResult, error)
-	nvssvtTestImpl                func(workflow.Context, *Module, *NvssvtTestArgs) (*NvssvtTestResult, error)
-	nvssvtValidationImpl          func(workflow.Context, *Module, *NvssvtValidationArgs) (*NvssvtValidationResult, error)
-	powerCycleNodeImpl            func(workflow.Context, *Module, *PowerCycleNodeArgs) (*PowerCycleNodeResult, error)
-	powerResetNodeImpl            func(workflow.Context, *Module, *PowerResetNodeArgs) (*PowerResetNodeResult, error)
-	prepareTestRunnerImpl         func(workflow.Context, *Module, *prepareTestRunnerArgs) (*prepareTestRunnerResult, error)
-	gpuResetImpl                  func(workflow.Context, *Module, *GPUResetArgs) (*GPUResetResult, error)
-	singleNodeValidationImpl      func(workflow.Context, *Module, *SingleNodeValidationArgs) (*SingleNodeValidationResult, error)
-	testSuiteFieldDiagsImpl       func(workflow.Context, *Module, *TestSuiteFieldDiagsArgs) (*TestSuiteFieldDiagsResult, error)
-	testSuiteHealthValidationImpl func(workflow.Context, *Module, *TestSuiteHealthValidationArgs) (*TestSuiteHealthValidationResult, error)
-	testSuiteGb200Impl            func(workflow.Context, *Module, *TestSuiteGb200Args) (*TestSuiteGb200Result, error)
-	triageAttemptHealthcheckImpl  func(workflow.Context, *Module, *TriageAttemptHealthcheckArgs) (*TriageAttemptHealthcheckResult, error)
-	triageAttemptPowerCycleImpl   func(workflow.Context, *Module, *TriageAttemptPowerCycleArgs) (*TriageAttemptPowerCycleResult, error)
-	triageBmcResetImpl            func(workflow.Context, *Module, *TriageBmcResetArgs) (*TriageBmcResetResult, error)
-	triageDefaultImpl             func(workflow.Context, *Module, *TriageDefaultArgs) (*TriageDefaultResult, error)
-	triageGpuTempHistoryImpl      func(workflow.Context, *Module, *TriageGpuTempHistoryArgs) (*TriageGpuTempHistoryResult, error)
-	triageIbInterfaceImpl         func(workflow.Context, *Module, *TriageIbInterfaceArgs) (*TriageIbInterfaceResult, error)
-	triageKillTaskImpl            func(workflow.Context, *Module, *TriageKillTaskArgs) (*TriageKillTaskResult, error)
-	triageMlxFwResetImpl          func(workflow.Context, *Module, *TriageMlxFwResetArgs) (*TriageMlxFwResetResult, error)
-	validateHostPresentImpl       func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error)
-	getControlHostImpl            func(workflow.Context, *Module, *getControlHostArgs) (*getControlHostResult, error)
-	lockGPUServicesImpl           func(workflow.Context, *Module, *lockGPUServicesArgs) (*lockGPUServicesResult, error)
-	unlockGPUServicesImpl         func(workflow.Context, *Module, *unlockGPUServicesArgs) (*unlockGPUServicesResult, error)
+	createDirectoryImpl                     func(workflow.Context, *Module, *CreateDirectoryArgs) (*CreateDirectoryResult, error)
+	bmcResetImpl                            func(workflow.Context, *Module, *BmcResetArgs) (*BmcResetResult, error)
+	bmcPasswordResetImpl                    func(workflow.Context, *Module, *bmcPasswordResetArgs) (*bmcPasswordResetResult, error)
+	fieldDiagsGpuImpl                       func(workflow.Context, *Module, *fieldDiagsGpuArgs) (*fieldDiagsGpuResult, error)
+	fieldDiagsHgxImpl                       func(workflow.Context, *Module, *fieldDiagsHgxArgs) (*fieldDiagsHgxResult, error)
+	fieldDiagsIstImpl                       func(workflow.Context, *Module, *fieldDiagsIstArgs) (*fieldDiagsIstResult, error)
+	collectNodeDiagnosticsImpl              func(workflow.Context, *Module, *NodeDiagnosticsArgs) (*NodeDiagnosticsResult, error)
+	dcgmValidationImpl                      func(workflow.Context, *Module, *DcgmValidationArgs) (*DcgmValidationResult, error)
+	wfrunExecImpl                           func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error)
+	healthCheckImpl                         func(workflow.Context, *Module, *HealthCheckArgs) (*HealthCheckResult, error)
+	initializeLogDirectoryImpl              func(workflow.Context, *Module, *initializeLogDirectoryArgs) (*initializeLogDirectoryResult, error)
+	nvssvtTestImpl                          func(workflow.Context, *Module, *NvssvtTestArgs) (*NvssvtTestResult, error)
+	nvssvtValidationImpl                    func(workflow.Context, *Module, *NvssvtValidationArgs) (*NvssvtValidationResult, error)
+	powerCycleNodeImpl                      func(workflow.Context, *Module, *PowerCycleNodeArgs) (*PowerCycleNodeResult, error)
+	powerResetNodeImpl                      func(workflow.Context, *Module, *PowerResetNodeArgs) (*PowerResetNodeResult, error)
+	prepareTestRunnerImpl                   func(workflow.Context, *Module, *prepareTestRunnerArgs) (*prepareTestRunnerResult, error)
+	gpuResetImpl                            func(workflow.Context, *Module, *GPUResetArgs) (*GPUResetResult, error)
+	singleNodeValidationImpl                func(workflow.Context, *Module, *SingleNodeValidationArgs) (*SingleNodeValidationResult, error)
+	testSuiteFieldDiagsImpl                 func(workflow.Context, *Module, *TestSuiteFieldDiagsArgs) (*TestSuiteFieldDiagsResult, error)
+	testSuiteHealthValidationImpl           func(workflow.Context, *Module, *TestSuiteHealthValidationArgs) (*TestSuiteHealthValidationResult, error)
+	testSuiteGb200Impl                      func(workflow.Context, *Module, *TestSuiteGb200Args) (*TestSuiteGb200Result, error)
+	triageAttemptHealthcheckImpl            func(workflow.Context, *Module, *TriageAttemptHealthcheckArgs) (*TriageAttemptHealthcheckResult, error)
+	triageAttemptPowerCycleImpl             func(workflow.Context, *Module, *TriageAttemptPowerCycleArgs) (*TriageAttemptPowerCycleResult, error)
+	triageBmcResetImpl                      func(workflow.Context, *Module, *TriageBmcResetArgs) (*TriageBmcResetResult, error)
+	triageDefaultImpl                       func(workflow.Context, *Module, *TriageDefaultArgs) (*TriageDefaultResult, error)
+	triageGpuTempHistoryImpl                func(workflow.Context, *Module, *TriageGpuTempHistoryArgs) (*TriageGpuTempHistoryResult, error)
+	triageIbInterfaceImpl                   func(workflow.Context, *Module, *TriageIbInterfaceArgs) (*TriageIbInterfaceResult, error)
+	triageKillTaskImpl                      func(workflow.Context, *Module, *TriageKillTaskArgs) (*TriageKillTaskResult, error)
+	triageMlxFwResetImpl                    func(workflow.Context, *Module, *TriageMlxFwResetArgs) (*TriageMlxFwResetResult, error)
+	validateHostPresentImpl                 func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error)
+	getControlHostImpl                      func(workflow.Context, *Module, *getControlHostArgs) (*getControlHostResult, error)
+	lockGPUServicesImpl                     func(workflow.Context, *Module, *lockGPUServicesArgs) (*lockGPUServicesResult, error)
+	unlockGPUServicesImpl                   func(workflow.Context, *Module, *unlockGPUServicesArgs) (*unlockGPUServicesResult, error)
+	nvssvtTestAfterHostValidationImpl       func(workflow.Context, *Module, *NvssvtTestArgs) (*NvssvtTestResult, error)
+	nvssvtValidationAfterHostValidationImpl func(workflow.Context, *Module, *NvssvtValidationArgs) (*NvssvtValidationResult, error)
+	testSuiteGb200AfterHostValidationImpl   func(workflow.Context, *Module, *TestSuiteGb200Args) (*TestSuiteGb200Result, error)
 
 	// Power state and boot verification function pointers
 	getPowerStateImpl      func(workflow.Context, *Module, *GetPowerStateArgs) (*GetPowerStateResult, error)
@@ -134,8 +144,8 @@ type Module struct {
 	enhancedPowerCycleImpl func(workflow.Context, *Module, *EnhancedPowerCycleArgs) (*EnhancedPowerCycleResult, error)
 
 	// SNST
-	snstTestImpl       func(workflow.Context, *Module, *SnstTestArgs) (*SnstTestResult, error)
-	snstValidationImpl func(workflow.Context, *Module, *SnstValidationArgs) (*SnstValidationResult, error)
+	snstTestAfterHostValidationImpl       func(workflow.Context, *Module, *SnstTestArgs) (*SnstTestResult, error)
+	snstValidationAfterHostValidationImpl func(workflow.Context, *Module, *SnstValidationArgs) (*SnstValidationResult, error)
 
 	// MNST
 	mnstConfig           *MNSTConfig
@@ -144,7 +154,10 @@ type Module struct {
 	mnstMegatronTestImpl func(workflow.Context, *Module, *MNSTMegatronArgs, *MNSTMegatronConfig) (*report.Report, error)
 }
 
-func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegistry noderegistry.NodeRegistry, featureFlags featureflags.FeatureFlagGetter, objectstoreModule *objectstore.Module, filetransferModule *filetransfer.Module, sshModule *ssh.Module, datacenter string, w worker.Worker) (*Module, error) {
+func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegistry noderegistry.NodeRegistry, featureFlags featureflags.FeatureFlagGetter, objectstoreModule *objectstore.Module, filetransferModule *filetransfer.Module, sshModule *ssh.Module, enrootModule *enroot.Module, datacenter string, w worker.Worker) (*Module, error) {
+	if err := mc.Validate(); err != nil {
+		return nil, err
+	}
 	if commandModule == nil {
 		return nil, fmt.Errorf("command module is required")
 	}
@@ -199,6 +212,10 @@ func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegi
 	if m.registryCredentialsTemplate == "" {
 		m.registryCredentialsTemplate = os.Getenv("RUNBOOKS_REGISTRY_CREDENTIALS_TEMPLATE")
 	}
+	if mc.ScreenTestContainer != nil {
+		config := *mc.ScreenTestContainer
+		m.screenTestContainerConfig = &config
+	}
 	if filetransferModule != nil {
 		m.filetransfer = filetransferModule
 	}
@@ -209,6 +226,9 @@ func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegi
 	m.publishDCGMResultFn = temporalutil.RegisterActivity(w, "runbooks", "publish_dcgm_result",
 		activities.publishDCGMResult, dcgmPublicationTimeout,
 		temporalutil.WithActivityRetryPolicy(dcgmPublicationRetryPolicy()))
+	if enrootModule != nil {
+		m.enroot = enrootModule
+	}
 	if mc.MaestroGroup != "" {
 		m.maestroGroup = mc.MaestroGroup
 	} else {
@@ -227,7 +247,9 @@ func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegi
 	m.healthCheckImpl = healthCheckProdRunbook
 	m.initializeLogDirectoryImpl = initializeLogDirectoryImpl
 	m.nvssvtTestImpl = nvssvtTest
+	m.nvssvtTestAfterHostValidationImpl = nvssvtTestAfterHostValidation
 	m.nvssvtValidationImpl = nvssvtValidationImpl
+	m.nvssvtValidationAfterHostValidationImpl = nvssvtValidationAfterHostValidationImpl
 	m.powerCycleNodeImpl = powerCycleNodeImpl
 	m.powerResetNodeImpl = powerResetNode
 	m.prepareTestRunnerImpl = prepareTestRunnerProdRunbook
@@ -236,10 +258,11 @@ func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegi
 	m.testSuiteHealthValidationImpl = testSuiteHealthValidationImpl
 	m.triageAttemptHealthcheckImpl = triageAttemptHealthcheckProdRunbook
 	m.testSuiteGb200Impl = testSuiteGb200Impl
+	m.testSuiteGb200AfterHostValidationImpl = testSuiteGb200AfterHostValidationImpl
 	m.triageAttemptPowerCycleImpl = triageAttemptPowerCycle
 	m.triageBmcResetImpl = triageBmcResetProdRunbook
-	m.snstTestImpl = snstTest
-	m.snstValidationImpl = snstValidationImpl
+	m.snstTestAfterHostValidationImpl = snstTestAfterHostValidationImpl
+	m.snstValidationAfterHostValidationImpl = snstValidationAfterHostValidationImpl
 	m.mnstIperfTestImpl = MNSTIperfTestImpl
 	m.mnstNVLinkTestImpl = MNSTNVLinkTestImpl
 	m.mnstMegatronTestImpl = MNSTMegatronTestImpl
@@ -254,8 +277,6 @@ func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegi
 	m.gpuResetImpl = GPUResetImpl
 	m.lockGPUServicesImpl = lockGPUServicesImpl
 	m.unlockGPUServicesImpl = unlockGPUServicesImpl
-	m.snstTestImpl = snstTest
-	m.snstValidationImpl = snstValidationImpl
 
 	// Power state and boot verification implementations
 	m.getPowerStateImpl = getPowerStateImpl

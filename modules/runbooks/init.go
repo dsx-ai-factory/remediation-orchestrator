@@ -6,6 +6,7 @@ package runbooks
 import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -41,6 +42,10 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return NewModule(cfg, commandMod, nrMod, featureFlagsMod, objectstoreMod, filetransferMod, sshMod, infra.Config.Datacenter, w)
+		enrootMod, _, err := modules.LoadOptionalDependency[*enroot.Module](l, enroot.ModuleName)
+		if err != nil {
+			return nil, err
+		}
+		return NewModule(cfg, commandMod, nrMod, featureFlagsMod, objectstoreMod, filetransferMod, sshMod, enrootMod, infra.Config.Datacenter, w)
 	})
 }

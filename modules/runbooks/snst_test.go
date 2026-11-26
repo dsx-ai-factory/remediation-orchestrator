@@ -141,7 +141,7 @@ func TestSnstTest(t *testing.T) {
 			env := testSuite.NewTestWorkflowEnvironment()
 
 			// Mock the functions
-			mockModule := &Module{snstPrologScript: "'echo synthetic-prolog'"}
+			mockModule := &Module{featureFlags: &fakeFlags{enabled: false}, snstPrologScript: "'echo synthetic-prolog'"}
 			mockModule.command = &mockCommandModule{}
 
 			// Mock createDirectoryImpl
@@ -171,7 +171,7 @@ func TestSnstTest(t *testing.T) {
 
 			// Execute the workflow
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*SnstTestResult, error) {
-				return snstTest(ctx, mockModule, tt.args)
+				return snstTestAfterHostValidationImpl(ctx, mockModule, tt.args)
 			})
 
 			// Check results
@@ -226,7 +226,7 @@ func TestValidationSSHMountOptIn(t *testing.T) {
 					if enabled {
 						config.FeatureFlags = append(config.FeatureFlags, FeatureFlagWfrunSkipSSHMount)
 					}
-					m := &Module{command: &mockCommandModule{executeCommandFunc: func(workflow.Context, command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+					m := &Module{featureFlags: &fakeFlags{enabled: false}, command: &mockCommandModule{executeCommandFunc: func(workflow.Context, command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 						return &command.ExecuteCommandResult{}, nil
 					}}}
 					m.createDirectoryImpl = func(workflow.Context, *Module, *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
@@ -249,7 +249,7 @@ func TestValidationSSHMountOptIn(t *testing.T) {
 						return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
 					}
 					if suite == "snst" {
-						_, err := snstTest(ctx, m, &SnstTestArgs{config: config, nodeID: "node-1", testName: SnstTestNccl, imageConfig: image})
+						_, err := snstTestAfterHostValidationImpl(ctx, m, &SnstTestArgs{config: config, nodeID: "node-1", testName: SnstTestNccl, imageConfig: image})
 						return err
 					}
 					_, err := nvssvtTest(ctx, m, &NvssvtTestArgs{config: config, nodeID: "node-1", test: "dgemm"})
@@ -351,7 +351,7 @@ func TestSnstValidationImpl(t *testing.T) {
 				nodeID:   "test-node-01",
 				failFast: false,
 			},
-			expectedHealthy: false, // snstValidationImpl returns (result, nil) with failure set, not (nil, err)
+			expectedHealthy: false, // snstValidationAfterHostValidationImpl returns (result, nil) with failure set, not (nil, err)
 		},
 	}
 
@@ -360,7 +360,7 @@ func TestSnstValidationImpl(t *testing.T) {
 			env := testSuite.NewTestWorkflowEnvironment()
 
 			// Mock the module functions
-			mockModule := &Module{snstPrologScript: "'echo synthetic-prolog'"}
+			mockModule := &Module{featureFlags: &fakeFlags{enabled: false}, snstPrologScript: "'echo synthetic-prolog'"}
 
 			// Mock command so prolog (55-imex-check.sh) runs successfully before SNST tests (unmapped = success)
 			mockModule.command = commandtest.NewMockCommandExecutor(nil)
@@ -373,8 +373,8 @@ func TestSnstValidationImpl(t *testing.T) {
 				return &prepareTestRunnerResult{}, nil
 			}
 
-			// Mock snstTestImpl
-			mockModule.snstTestImpl = func(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestResult, error) {
+			// Mock snstTestAfterHostValidationImpl
+			mockModule.snstTestAfterHostValidationImpl = func(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestResult, error) {
 				if err, exists := tt.mockSnstTestErrors[args.testName]; exists {
 					return nil, err
 				}
@@ -394,7 +394,7 @@ func TestSnstValidationImpl(t *testing.T) {
 
 			// Execute the workflow
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*SnstValidationResult, error) {
-				return snstValidationImpl(ctx, mockModule, tt.args)
+				return snstValidationAfterHostValidationImpl(ctx, mockModule, tt.args)
 			})
 
 			// Check results
@@ -588,7 +588,7 @@ func TestSnstCleanupAndOutcome(t *testing.T) {
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				ctx, identity = withTestID(ctx, "cleanup")
 				directory := "/tmp/wfrun_snst_" + workflow.GetInfo(ctx).WorkflowExecution.RunID
-				m := &Module{command: &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				m := &Module{featureFlags: &fakeFlags{enabled: false}, command: &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 					trace = append(trace, "cleanup")
 					want := command.ExecuteCommandArgs{NodeID: "node-1", Command: "sudo", Args: []string{"rm", "-rf", directory}}
 					if !reflect.DeepEqual(a, want) {
@@ -625,7 +625,7 @@ func TestSnstCleanupAndOutcome(t *testing.T) {
 					}
 					return &wfrunExecResult{resultsReport: expected}, nil
 				}
-				got, gotErr = snstTest(ctx, m, &SnstTestArgs{nodeID: "node-1", config: &ClusterConfig{}, testName: SnstTestNccl, imageConfig: &ImageConfig{Host: "registry.example.test", Org: "sample", Team: "validation", Name: "screen", Tag: "v1"}})
+				got, gotErr = snstTestAfterHostValidationImpl(ctx, m, &SnstTestArgs{nodeID: "node-1", config: &ClusterConfig{}, testName: SnstTestNccl, imageConfig: &ImageConfig{Host: "registry.example.test", Org: "sample", Team: "validation", Name: "screen", Tag: "v1"}})
 				return nil
 			})
 			if err := env.GetWorkflowError(); err != nil {

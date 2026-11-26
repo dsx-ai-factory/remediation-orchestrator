@@ -530,7 +530,7 @@ func TestWfrunExec(t *testing.T) {
 					},
 				}
 
-				module, err := NewModule(moduleConfig, mockExecutor, mockNodeRegistry, &featureflags.Module{}, nil, &filetransfer.Module{}, nil, "test-dc", worker.NewMockWorker())
+				module, err := NewModule(moduleConfig, mockExecutor, mockNodeRegistry, &featureflags.Module{}, nil, &filetransfer.Module{}, nil, nil, "test-dc", worker.NewMockWorker())
 				if err != nil {
 					return fmt.Errorf("create module: %w", err)
 				}
@@ -621,7 +621,7 @@ func TestWfrunExecUnaffectedByUploadRemoval(t *testing.T) {
 					},
 				},
 			})
-			module, err := NewModule(&ModuleConfig{}, executor, &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, &filetransfer.Module{}, nil, "", worker.NewMockWorker())
+			module, err := NewModule(&ModuleConfig{}, executor, &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, &filetransfer.Module{}, nil, nil, "", worker.NewMockWorker())
 			if err != nil {
 				t.Fatalf("NewModule: %v", err)
 			}
@@ -886,7 +886,7 @@ func TestWfrunExecInfraRetry(t *testing.T) {
 					},
 				}
 
-				module, err := NewModule(moduleConfig, mockExecutor, mockNodeRegistry, &featureflags.Module{}, nil, &filetransfer.Module{}, nil, "test-dc", worker.NewMockWorker())
+				module, err := NewModule(moduleConfig, mockExecutor, mockNodeRegistry, &featureflags.Module{}, nil, &filetransfer.Module{}, nil, nil, "test-dc", worker.NewMockWorker())
 				if err != nil {
 					return fmt.Errorf("create module: %w", err)
 				}

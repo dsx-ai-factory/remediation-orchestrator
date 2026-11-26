@@ -401,7 +401,7 @@ func TestHealthCheckConfiguredPath(t *testing.T) {
 			if _, err := toml.Decode(fmt.Sprintf("healthcheck_script_path = %q", tc.module), &cfg); err != nil {
 				t.Fatal(err)
 			}
-			m, err := NewModule(&cfg, executor, &mockRegistry{}, featureflags.NewMockFeatureFlags(nil), nil, nil, nil, "synthetic", worker.NewMockWorker())
+			m, err := NewModule(&cfg, executor, &mockRegistry{}, featureflags.NewMockFeatureFlags(nil), nil, nil, nil, nil, "synthetic", worker.NewMockWorker())
 			if err != nil {
 				t.Fatal(err)
 			}

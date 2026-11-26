@@ -192,11 +192,14 @@ func validationBoundaryReplayWorkflow(scenario string, expected []command.Execut
 			_, err := e.ExecuteCommand(ctx, command.ExecuteCommandArgs{NodeID: string(a.nodeID), Command: "synthetic-present"})
 			return &validateHostPresentResult{}, err
 		}
-		m.snstTestImpl = snstTest
-		m.snstValidationImpl = snstValidationImpl
+		m.snstTestAfterHostValidationImpl = snstTestAfterHostValidationImpl
+		m.snstValidationAfterHostValidationImpl = snstValidationAfterHostValidationImpl
 		m.nvssvtTestImpl = nvssvtTest
 		m.nvssvtValidationImpl = nvssvtValidationImpl
 		m.testSuiteGb200Impl = testSuiteGb200Impl
+		m.testSuiteGb200AfterHostValidationImpl = testSuiteGb200AfterHostValidationImpl
+		m.nvssvtValidationAfterHostValidationImpl = nvssvtValidationAfterHostValidationImpl
+		m.nvssvtTestAfterHostValidationImpl = nvssvtTestAfterHostValidation
 		m.dcgmValidationImpl = dcgmValidationImpl
 		m.mnstConfig = &MNSTConfig{Iperf: MNSTIperfConfig{OrchestratorNode: "node-1", OrchestratorImage: "synthetic-image", IperfImage: "synthetic-image"}, Nvlink: MNSTNVLinkConfig{OrchestratorNode: "node-1", OrchestratorImage: "synthetic-image", WfrunTimeout: "1m"}, Megatron: MNSTMegatronConfig{OrchestratorNode: "node-1", OrchestratorImage: "synthetic-image", WfrunTimeout: "1m"}}
 		var result any
@@ -225,9 +228,9 @@ func validationBoundaryReplayWorkflow(scenario string, expected []command.Execut
 		case "dcgm-legacy":
 			result, err = dcgmValidationLegacyImpl(ctx, m, &DcgmValidationArgs{config: config, nodeID: "node-1", runLevel: 2})
 		case "snst", "snst-failure":
-			result, err = snstTest(ctx, m, &SnstTestArgs{config: config, nodeID: "node-1", testName: SnstTestNccl, timeout: time.Minute, imageConfig: image})
+			result, err = snstTestAfterHostValidationImpl(ctx, m, &SnstTestArgs{config: config, nodeID: "node-1", testName: SnstTestNccl, timeout: time.Minute, imageConfig: image})
 		case "snst-suite":
-			result, err = snstValidationImpl(ctx, m, &SnstValidationArgs{config: config, nodeID: "node-1"})
+			result, err = snstValidationAfterHostValidationImpl(ctx, m, &SnstValidationArgs{config: config, nodeID: "node-1"})
 		case "nvssvt-explicit", "nvssvt-default":
 			if scenario == "nvssvt-default" {
 				config.NvssvtTests = nil
@@ -298,7 +301,7 @@ func TestSingleNodeValidationReplaysSkipSSHMountBeforeVersionMarker(t *testing.T
 	module.validateHostPresentImpl = func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error) {
 		return &validateHostPresentResult{}, nil
 	}
-	module.snstValidationImpl = func(ctx workflow.Context, _ *Module, args *SnstValidationArgs) (*SnstValidationResult, error) {
+	module.snstValidationAfterHostValidationImpl = func(ctx workflow.Context, _ *Module, args *SnstValidationArgs) (*SnstValidationResult, error) {
 		if args.config.IsFeatureEnabled(FeatureFlagWfrunSkipSSHMount) {
 			return nil, fmt.Errorf("SNST options changed during replay")
 		}
@@ -308,7 +311,7 @@ func TestSingleNodeValidationReplaysSkipSSHMountBeforeVersionMarker(t *testing.T
 		}
 		return &SnstValidationResult{Healthy: true}, nil
 	}
-	module.testSuiteGb200Impl = func(ctx workflow.Context, _ *Module, args *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
+	module.testSuiteGb200AfterHostValidationImpl = func(ctx workflow.Context, _ *Module, args *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
 		if args.config.IsFeatureEnabled(FeatureFlagWfrunSkipSSHMount) {
 			return nil, fmt.Errorf("NVSSVT options changed during replay")
 		}

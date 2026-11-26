@@ -170,7 +170,8 @@ func TestSingleNodeValidationPropagatesPublicationFailureAfterOtherTests(t *test
 	module := directDCGMTestModule(executor)
 	module.objectstore = &objectstore.Module{}
 	module.dcgmValidationImpl = dcgmValidationImpl
-	module.testSuiteGb200Impl = testSuiteGb200Impl
+	module.testSuiteGb200AfterHostValidationImpl = testSuiteGb200AfterHostValidationImpl
+	module.nvssvtValidationAfterHostValidationImpl = nvssvtValidationAfterHostValidationImpl
 	module.validateHostPresentImpl = func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error) {
 		return &validateHostPresentResult{}, nil
 	}
@@ -259,7 +260,8 @@ func TestSingleNodeValidationDistinguishesUnavailableDCGMResult(t *testing.T) {
 				module := directDCGMTestModule(executor)
 				module.objectstore = &objectstore.Module{}
 				module.dcgmValidationImpl = dcgmValidationImpl
-				module.testSuiteGb200Impl = testSuiteGb200Impl
+				module.testSuiteGb200AfterHostValidationImpl = testSuiteGb200AfterHostValidationImpl
+				module.nvssvtValidationAfterHostValidationImpl = nvssvtValidationAfterHostValidationImpl
 				module.validateHostPresentImpl = func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error) {
 					return &validateHostPresentResult{}, nil
 				}
@@ -322,7 +324,8 @@ func TestSingleNodeValidationPublicationCancellationStopsLaterTests(t *testing.T
 			module := directDCGMTestModule(executor)
 			module.objectstore = &objectstore.Module{}
 			module.dcgmValidationImpl = dcgmValidationImpl
-			module.testSuiteGb200Impl = testSuiteGb200Impl
+			module.testSuiteGb200AfterHostValidationImpl = testSuiteGb200AfterHostValidationImpl
+			module.nvssvtValidationAfterHostValidationImpl = nvssvtValidationAfterHostValidationImpl
 			module.validateHostPresentImpl = func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error) {
 				return &validateHostPresentResult{}, nil
 			}

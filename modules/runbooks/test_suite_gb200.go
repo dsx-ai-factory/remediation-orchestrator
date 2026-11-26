@@ -23,6 +23,25 @@ type TestSuiteGb200Result struct {
 }
 
 func testSuiteGb200Impl(ctx workflow.Context, m *Module, args *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
+	return testSuiteGb200WithNvssvt(ctx, m, args, m.nvssvtValidationImpl)
+}
+
+// testSuiteGb200AfterHostValidationImpl prevents NVSSVT composition from
+// repeating the outer validation's host check. The standalone suite keeps its
+// checked path, while legacy branches preserve recorded replay ordering.
+func testSuiteGb200AfterHostValidationImpl(ctx workflow.Context, m *Module, args *TestSuiteGb200Args) (*TestSuiteGb200Result, error) {
+	if m == nil || m.nvssvtValidationAfterHostValidationImpl == nil {
+		return nil, fmt.Errorf("NVSSVT post-host-validation implementation is required")
+	}
+	return testSuiteGb200WithNvssvt(ctx, m, args, m.nvssvtValidationAfterHostValidationImpl)
+}
+
+func testSuiteGb200WithNvssvt(
+	ctx workflow.Context,
+	m *Module,
+	args *TestSuiteGb200Args,
+	nvssvtValidationImpl func(workflow.Context, *Module, *NvssvtValidationArgs) (*NvssvtValidationResult, error),
+) (*TestSuiteGb200Result, error) {
 	returnResult := TestSuiteGb200Result{
 		Healthy:     true,
 		TestOutputs: []*TestOutput{},
@@ -32,7 +51,7 @@ func testSuiteGb200Impl(ctx workflow.Context, m *Module, args *TestSuiteGb200Arg
 	shouldSkipRemaining := false
 
 	if args.config.IsFeatureEnabled(FeatureFlagNvssvt) {
-		nvssvtValidationResult, err := m.nvssvtValidationImpl(ctx, m, &NvssvtValidationArgs{
+		nvssvtValidationResult, err := nvssvtValidationImpl(ctx, m, &NvssvtValidationArgs{
 			config:   args.config,
 			nodeID:   args.nodeID,
 			failFast: args.failFast,

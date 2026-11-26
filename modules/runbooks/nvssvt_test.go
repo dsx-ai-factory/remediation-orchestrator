@@ -270,6 +270,7 @@ func TestNvssvtTest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := ts.NewTestWorkflowEnvironment()
+			env.OnGetVersion(nvssvtEnrootChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			mockCmd := commandtest.NewMockCommandExecutor(tt.commandResults)
 
 			m := &Module{
@@ -298,6 +299,12 @@ func TestNvssvtTest(t *testing.T) {
 				}
 				return nil
 			})
+			if !env.IsWorkflowCompleted() {
+				t.Fatal("legacy NVSSVT characterization workflow did not complete")
+			}
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("legacy NVSSVT characterization workflow failed: %v", err)
+			}
 		})
 	}
 }

@@ -53,6 +53,7 @@ func TestNewModuleAllowsMissingFiletransfer(t *testing.T) {
 		nil,
 		nil,
 		nil,
+		nil,
 		"test-datacenter",
 		worker.NewMockWorker(),
 	)
@@ -75,6 +76,7 @@ func TestNewModuleInjectsFiletransfer(t *testing.T) {
 		&featureflags.Module{},
 		nil,
 		filetransferModule,
+		nil,
 		nil,
 		"test-datacenter",
 		worker.NewMockWorker(),

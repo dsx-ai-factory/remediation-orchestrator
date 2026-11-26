@@ -31,6 +31,13 @@ type directoryUploader interface {
 type ExecutionRetryPolicy struct {
 	MaximumAttempts uint
 	Interval        time.Duration
+	// GroupTimeout is a shared retry budget, not a total wall-clock limit.
+	// Command budgets are fixed before dispatch, so queue and connection delays
+	// can extend a group's elapsed time beyond this value. Elapsed time, including
+	// those delays, reduces the budget for subsequent executions and retry waits.
+	// Each outer retry starts a fresh budget; log upload and run-level cleanup
+	// are outside it. Zero disables the shared budget.
+	GroupTimeout time.Duration
 }
 
 // RetryPolicy controls outer transport and caller-selected result retry groups.
@@ -68,6 +75,7 @@ type RunRequest struct {
 	Command             []string
 	Timeout             time.Duration
 	Environment         map[string]string
+	SecretEnvironment   map[string]SecretReference
 	Mounts              []Mount
 	RegistryCredentials *RegistryCredentials
 	RunAsRoot           bool
@@ -150,6 +158,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				{Name: "output_root", Doc: "Absolute node-local root owned by this invocation.", Optional: true, Default: defaultOutputRoot},
 				{Name: "log_upload_prefix", Doc: "Optional logical filetransfer prefix.", Optional: true, Default: ""},
 				{Name: "registry_username", Doc: "Literal non-secret registry username.", Optional: true, Default: ""},
+				{Name: "secret_environment", Doc: "Container environment values as complete secret placeholders.", Optional: true, Default: map[string]string{}},
 			},
 			[]scriptrt.Return{{Name: "result", Doc: "Bounded container execution result."}},
 			func(
@@ -172,6 +181,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				outputRoot string,
 				logUploadPrefix string,
 				registryUsername string,
+				secretEnvironment map[string]string,
 			) (*RunResult, error) {
 				request, err := runRequestFromStarArgs(
 					nodeID,
@@ -192,6 +202,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 					outputRoot,
 					logUploadPrefix,
 					registryUsername,
+					secretEnvironment,
 				)
 				if err != nil {
 					return nil, err
@@ -224,6 +235,7 @@ func runRequestFromStarArgs(
 	outputRoot string,
 	logUploadPrefix string,
 	registryUsername string,
+	secretEnvironment map[string]string,
 ) (RunRequest, error) {
 	timeout, err := time.ParseDuration(timeoutValue)
 	if err != nil {
@@ -255,12 +267,17 @@ func runRequestFromStarArgs(
 			Password:        SecretReference{Placeholder: registryPasswordSecret},
 		}
 	}
+	secretReferences := make(map[string]SecretReference, len(secretEnvironment))
+	for _, name := range workflow.DeterministicKeys(secretEnvironment) {
+		secretReferences[name] = SecretReference{Placeholder: secretEnvironment[name]}
+	}
 	return RunRequest{
 		NodeID:              nodeID,
 		ImageRef:            image,
 		Command:             commandArgs,
 		Timeout:             timeout,
 		Environment:         environment,
+		SecretEnvironment:   secretReferences,
 		Mounts:              mounts,
 		RegistryCredentials: credentials,
 		RunAsRoot:           runAsRoot,

@@ -66,7 +66,7 @@ const (
 	nonretryableErrorTypeSSHCommandFailed   = "SSHCommandFailedError"
 	nonretryableErrorTypeSSHUserTimeout     = "SSHUserTimeoutError"
 	nonretryableErrorTypeSSHSFTPUnavailable = "SSHSFTPUnavailableError"
-	nonretryableErrorTypeSSHSecretNotFound  = "SSHSecretNotFoundError"
+	nonretryableErrorTypeSSHSecretNotFound  = command.SecretNotFoundErrorType
 	nonretryableErrorTypeSSHCleanupFailed   = "SSHCancellationCleanupError"
 )
 

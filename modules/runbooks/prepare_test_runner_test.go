@@ -1050,7 +1050,7 @@ registry_credentials_template = ""`} {
 		if _, err := toml.Decode(input, &cfg); err != nil {
 			t.Fatal(err)
 		}
-		m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
+		m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, nil, "synthetic", worker.NewMockWorker())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1080,7 +1080,7 @@ registry_credentials_template = ""`} {
 	cfg.SnstPrologScript = "explicit-snst_prolog_script"
 	cfg.SnstLlmbNemotronScript = "explicit-snst_llmb_nemotron_script"
 	cfg.RegistryCredentialsTemplate = "explicit-registry_credentials_template"
-	m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
+	m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, nil, "synthetic", worker.NewMockWorker())
 	if err != nil {
 		t.Fatal(err)
 	}

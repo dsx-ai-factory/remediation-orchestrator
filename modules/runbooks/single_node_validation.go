@@ -76,7 +76,7 @@ func (m *Module) executeTestByFeatureFlag(ctx workflow.Context, featureFlag stri
 		preserveWfrunSkipSSHMount(ctx, args.config, &filteredConfig)
 
 		var result *SnstValidationResult
-		result, err = m.snstValidationImpl(ctx, m, &SnstValidationArgs{
+		result, err = m.snstValidationAfterHostValidationImpl(ctx, m, &SnstValidationArgs{
 			config:   &filteredConfig,
 			nodeID:   args.nodeID,
 			failFast: args.failFast,
@@ -118,7 +118,11 @@ func (m *Module) executeTestByFeatureFlag(ctx workflow.Context, featureFlag stri
 		}
 
 		var result *TestSuiteGb200Result
-		result, err = m.testSuiteGb200Impl(ctx, m, &TestSuiteGb200Args{
+		testSuiteImpl := m.testSuiteGb200AfterHostValidationImpl
+		if testSuiteImpl == nil {
+			return false, nil, fmt.Errorf("GB200 post-host-validation implementation is required")
+		}
+		result, err = testSuiteImpl(ctx, m, &TestSuiteGb200Args{
 			config:            &filteredConfig,
 			nodeID:            args.nodeID,
 			failFast:          args.failFast,
@@ -337,6 +341,7 @@ func buildHobbitsTestCommand(hobbitsPath, cmd string) string {
 // singleNodeValidationImpl orchestrates comprehensive single node validation
 // Tests execute in feature_flags order with support for duplicates and full test decoupling
 func singleNodeValidationImpl(ctx workflow.Context, m *Module, args *SingleNodeValidationArgs) (*SingleNodeValidationResult, error) {
+	ctx = withNewScreenTestContainerConfigScope(ctx)
 	healthy := true
 	if args.publishEUDResults {
 		eudCount := 0

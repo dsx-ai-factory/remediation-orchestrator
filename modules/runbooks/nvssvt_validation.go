@@ -25,6 +25,26 @@ type NvssvtValidationResult struct {
 
 // was nvssvt_validation.tf
 func nvssvtValidationImpl(ctx workflow.Context, m *Module, args *NvssvtValidationArgs) (*NvssvtValidationResult, error) {
+	return nvssvtValidationWithTest(ctx, m, args, m.nvssvtTestImpl)
+}
+
+// nvssvtValidationAfterHostValidationImpl prevents each Enroot leaf from
+// repeating the enclosing host check. A separate standalone path preserves
+// leaf-owned validation without changing legacy replay activity ordering.
+func nvssvtValidationAfterHostValidationImpl(ctx workflow.Context, m *Module, args *NvssvtValidationArgs) (*NvssvtValidationResult, error) {
+	if m == nil || m.nvssvtTestAfterHostValidationImpl == nil {
+		return nil, fmt.Errorf("NVSSVT post-host-validation test implementation is required")
+	}
+	return nvssvtValidationWithTest(ctx, m, args, m.nvssvtTestAfterHostValidationImpl)
+}
+
+func nvssvtValidationWithTest(
+	ctx workflow.Context,
+	m *Module,
+	args *NvssvtValidationArgs,
+	testImpl func(workflow.Context, *Module, *NvssvtTestArgs) (*NvssvtTestResult, error),
+) (*NvssvtValidationResult, error) {
+	ctx = withScreenTestContainerConfigScope(ctx)
 	returnResult := NvssvtValidationResult{
 		Healthy: true,
 		Results: make(map[string]*report.Report),
@@ -72,7 +92,7 @@ func nvssvtValidationImpl(ctx workflow.Context, m *Module, args *NvssvtValidatio
 
 	// Run each NVSSVT test in sequence
 	for _, test := range nvssvtTests {
-		nvssvtResult, err := m.nvssvtTestImpl(ctx, m, &NvssvtTestArgs{
+		nvssvtResult, err := testImpl(ctx, m, &NvssvtTestArgs{
 			config: args.config,
 			nodeID: args.nodeID,
 			test:   test,

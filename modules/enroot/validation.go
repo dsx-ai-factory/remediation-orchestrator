@@ -96,7 +96,7 @@ func validateRunRequest(request RunRequest) error {
 			return err
 		}
 	}
-	if len(request.Environment) > maxEnvironmentVariables {
+	if len(request.Environment)+len(request.SecretEnvironment) > maxEnvironmentVariables {
 		return fmt.Errorf("environment variables exceed limit of %d", maxEnvironmentVariables)
 	}
 	names := make([]string, 0, len(request.Environment))
@@ -115,6 +115,29 @@ func validateRunRequest(request RunRequest) error {
 			return err
 		}
 		if err := addRemotePayloadValue(&payloadBytes, fmt.Sprintf("environment variable %q value", name), request.Environment[name]); err != nil {
+			return err
+		}
+	}
+	secretNames := make([]string, 0, len(request.SecretEnvironment))
+	for name := range request.SecretEnvironment {
+		secretNames = append(secretNames, name)
+	}
+	sort.Strings(secretNames)
+	for _, name := range secretNames {
+		if !environmentNamePattern.MatchString(name) {
+			return fmt.Errorf("invalid environment variable name %q", name)
+		}
+		if _, ok := request.Environment[name]; ok {
+			return fmt.Errorf("duplicate environment variable %q", name)
+		}
+		placeholder := request.SecretEnvironment[name].Placeholder
+		if !secretPlaceholderPattern.MatchString(placeholder) {
+			return fmt.Errorf("environment variable %q must be a secret placeholder", name)
+		}
+		if err := addRemotePayloadValue(&payloadBytes, "environment variable name", name); err != nil {
+			return err
+		}
+		if err := addRemotePayloadValue(&payloadBytes, fmt.Sprintf("environment variable %q secret placeholder", name), placeholder); err != nil {
 			return err
 		}
 	}
@@ -173,6 +196,12 @@ func validateRetryPolicy(policy RetryPolicy) error {
 	}
 	if policy.Execution.Interval < 0 {
 		return fmt.Errorf("execution retry interval must not be negative")
+	}
+	if policy.Execution.GroupTimeout < 0 || policy.Execution.GroupTimeout > maxAttemptCommandTimeout {
+		return fmt.Errorf("execution group timeout must be between zero and %s", maxAttemptCommandTimeout)
+	}
+	if policy.Execution.GroupTimeout > 0 && policy.Execution.GroupTimeout < time.Second {
+		return fmt.Errorf("execution group timeout must be at least one second")
 	}
 	if len(policy.RetryableCategories) > maxRetryableCategories {
 		return fmt.Errorf("retryable categories exceed limit of %d", maxRetryableCategories)

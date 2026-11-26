@@ -29,7 +29,7 @@ func TestValidationConstructorAndBindings(t *testing.T) {
 	t.Parallel()
 	for _, storage := range []*objectstore.Module{nil, {}} {
 		w := &validationRegistrationWorker{Worker: workerimpl.NewMockWorker(), activities: map[string][]any{}}
-		m, err := NewModule(&ModuleConfig{}, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, storage, nil, nil, "", w)
+		m, err := NewModule(&ModuleConfig{}, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, storage, nil, nil, nil, "", w)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,10 +55,13 @@ func TestValidationConstructorAndBindings(t *testing.T) {
 		}{
 			{"dcgm", m.dcgmValidationImpl, dcgmValidationImpl},
 			{"single", m.singleNodeValidationImpl, singleNodeValidationImpl},
-			{"screen", m.snstValidationImpl, snstValidationImpl},
-			{"screen test", m.snstTestImpl, snstTest},
+			{"screen", m.snstValidationAfterHostValidationImpl, snstValidationAfterHostValidationImpl},
+			{"screen test", m.snstTestAfterHostValidationImpl, snstTestAfterHostValidationImpl},
 			{"report", m.nvssvtValidationImpl, nvssvtValidationImpl},
+			{"report after host validation", m.nvssvtValidationAfterHostValidationImpl, nvssvtValidationAfterHostValidationImpl},
 			{"report test", m.nvssvtTestImpl, nvssvtTest},
+			{"report test after host validation", m.nvssvtTestAfterHostValidationImpl, nvssvtTestAfterHostValidation},
+			{"gb200 suite after host validation", m.testSuiteGb200AfterHostValidationImpl, testSuiteGb200AfterHostValidationImpl},
 			{"multi image", m.mnstIperfTestImpl, MNSTIperfTestImpl},
 			{"multi scheduled", m.mnstNVLinkTestImpl, MNSTNVLinkTestImpl},
 			{"multi model", m.mnstMegatronTestImpl, MNSTMegatronTestImpl},
