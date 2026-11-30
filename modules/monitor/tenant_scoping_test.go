@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +233,47 @@ func TestMonitorNode_UsesRequestTenantContext(t *testing.T) {
 	}
 	if strings.Contains(string(configHTML), "tenant-b-config") {
 		t.Fatalf("config tab leaked tenant B config: %s", configHTML)
+	}
+}
+
+func TestMonitorNodeConfigTab_RequiresTenantWrite(t *testing.T) {
+	m, _ := setupTestModule(t)
+
+	for _, tc := range []struct {
+		name       string
+		scopes     []string
+		wantStatus int
+	}{
+		{name: "viewer", scopes: []string{rbac.ScopeNodeView}, wantStatus: http.StatusForbidden},
+		{name: "admin", scopes: []string{rbac.ScopeNodeView, rbac.ScopeTenantWrite}, wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := monitorTenantContextWithConfig(t.Context(), uuid.New(), "tenant-a", "tenant-a-config")
+			ctx = rbac.ContextWithScopeChecker(ctx, func(_ context.Context, scope string) bool {
+				return slices.Contains(tc.scopes, scope)
+			})
+			allowed := tc.wantStatus == http.StatusOK
+
+			rec := httptest.NewRecorder()
+			m.monitorNode(rec, httptest.NewRequest(http.MethodGet, "/monitor/node?nodeId=test-node", nil).WithContext(ctx))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("monitorNode status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+			}
+			if got := strings.Contains(rec.Body.String(), "/monitor/node/tab/config"); got != allowed {
+				t.Fatalf("node page shows the config tab = %v, want %v", got, allowed)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/monitor/node/tab/config?nodeId=test-node", nil).WithContext(ctx)
+			req.SetPathValue("tabId", "config")
+			rec = httptest.NewRecorder()
+			m.getNodeTabContent(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("config tab status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := strings.Contains(rec.Body.String(), "tenant-a-config"); got != allowed {
+				t.Fatalf("config tab rendered the tenant config = %v, want %v", got, allowed)
+			}
+		})
 	}
 }
 

@@ -370,7 +370,9 @@ func (m *Module) monitorNode(w http.ResponseWriter, r *http.Request) {
 	tabsID := fmt.Sprintf("node-tabs-%s", node.NodeID)
 	tabItems := []htmlutil.Tab{
 		{ID: "history", Label: "History"},
-		{ID: "config", Label: "Config"},
+	}
+	if rbac.Allowed(r.Context(), rbac.ScopeTenantWrite) {
+		tabItems = append(tabItems, htmlutil.Tab{ID: "config", Label: "Config"})
 	}
 	// Add Workflow Timeline tab if workflow ID exists
 	if node.WorkflowID != "" {
@@ -479,6 +481,11 @@ func (m *Module) getNodeTabContent(w http.ResponseWriter, r *http.Request) {
 	tabID := r.PathValue("tabId")
 	if tabID == "" {
 		http.Error(w, "tabId path parameter is required", http.StatusBadRequest)
+		return
+	}
+	// The config tab shows the raw tenant TOML, which only tenant:write may read.
+	if tabID == "config" && !rbac.Allowed(r.Context(), rbac.ScopeTenantWrite) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 
