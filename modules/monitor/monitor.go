@@ -269,6 +269,11 @@ func (m *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 	mux.HandleFunc("GET /monitor", rbac.ScopeNodeView, m.monitorOverview)
 	mux.HandleFunc("GET /monitor/node", rbac.ScopeNodeView, m.monitorNode)
 	mux.HandleFunc("GET /monitor/node/tab/{tabId}", rbac.ScopeNodeView, m.getNodeTabContent)
+	// The config tab shows the raw tenant TOML, which the tenant config API also limits to tenant:write.
+	mux.HandleFunc("GET /monitor/node/tab/config", rbac.ScopeTenantWrite, func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("tabId", "config")
+		m.getNodeTabContent(w, r)
+	})
 }
 
 // monitorOverview serves the /monitor endpoint
@@ -481,11 +486,6 @@ func (m *Module) getNodeTabContent(w http.ResponseWriter, r *http.Request) {
 	tabID := r.PathValue("tabId")
 	if tabID == "" {
 		http.Error(w, "tabId path parameter is required", http.StatusBadRequest)
-		return
-	}
-	// The config tab shows the raw tenant TOML, which only tenant:write may read.
-	if tabID == "config" && !rbac.Allowed(r.Context(), rbac.ScopeTenantWrite) {
-		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 

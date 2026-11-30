@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
@@ -238,40 +238,45 @@ func TestMonitorNode_UsesRequestTenantContext(t *testing.T) {
 
 func TestMonitorNodeConfigTab_RequiresTenantWrite(t *testing.T) {
 	m, _ := setupTestModule(t)
+	az := authz.NewRBACAuthorizer()
+	mux := http.NewServeMux()
+	m.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(mux, az))
+	handler := authz.WithAuthorizer(az, mux)
 
 	for _, tc := range []struct {
-		name       string
-		scopes     []string
-		wantStatus int
+		role    rbac.Role
+		allowed bool
 	}{
-		{name: "viewer", scopes: []string{rbac.ScopeNodeView}, wantStatus: http.StatusForbidden},
-		{name: "admin", scopes: []string{rbac.ScopeNodeView, rbac.ScopeTenantWrite}, wantStatus: http.StatusOK},
+		{role: rbac.RoleViewer},
+		{role: rbac.RoleOperator},
+		{role: rbac.RoleMaintainer},
+		{role: rbac.RoleAdmin, allowed: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.role.Name, func(t *testing.T) {
 			ctx := monitorTenantContextWithConfig(t.Context(), uuid.New(), "tenant-a", "tenant-a-config")
-			ctx = rbac.ContextWithScopeChecker(ctx, func(_ context.Context, scope string) bool {
-				return slices.Contains(tc.scopes, scope)
-			})
-			allowed := tc.wantStatus == http.StatusOK
+			ctx = rbac.ContextWithRole(ctx, tc.role)
+			ctx = token.ContextWithClaims(ctx, &token.Claims{Subject: "test-user"})
 
 			rec := httptest.NewRecorder()
-			m.monitorNode(rec, httptest.NewRequest(http.MethodGet, "/monitor/node?nodeId=test-node", nil).WithContext(ctx))
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/monitor/node?nodeId=test-node", nil).WithContext(ctx))
 			if rec.Code != http.StatusOK {
-				t.Fatalf("monitorNode status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+				t.Fatalf("node page status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 			}
-			if got := strings.Contains(rec.Body.String(), "/monitor/node/tab/config"); got != allowed {
-				t.Fatalf("node page shows the config tab = %v, want %v", got, allowed)
+			if got := strings.Contains(rec.Body.String(), "/monitor/node/tab/config"); got != tc.allowed {
+				t.Fatalf("node page shows the config tab = %v, want %v", got, tc.allowed)
 			}
 
-			req := httptest.NewRequest(http.MethodGet, "/monitor/node/tab/config?nodeId=test-node", nil).WithContext(ctx)
-			req.SetPathValue("tabId", "config")
-			rec = httptest.NewRecorder()
-			m.getNodeTabContent(rec, req)
-			if rec.Code != tc.wantStatus {
-				t.Fatalf("config tab status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			wantStatus := http.StatusForbidden
+			if tc.allowed {
+				wantStatus = http.StatusOK
 			}
-			if got := strings.Contains(rec.Body.String(), "tenant-a-config"); got != allowed {
-				t.Fatalf("config tab rendered the tenant config = %v, want %v", got, allowed)
+			rec = httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/monitor/node/tab/config?nodeId=test-node", nil).WithContext(ctx))
+			if rec.Code != wantStatus {
+				t.Fatalf("config tab status = %d, want %d: %s", rec.Code, wantStatus, rec.Body.String())
+			}
+			if got := strings.Contains(rec.Body.String(), "tenant-a-config"); got != tc.allowed {
+				t.Fatalf("config tab rendered the tenant config = %v, want %v", got, tc.allowed)
 			}
 		})
 	}
