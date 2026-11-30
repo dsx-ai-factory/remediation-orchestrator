@@ -72,6 +72,7 @@ Modules and named families inherit the Experimental project default unless they 
 | [`runbooks`](#runbooks) | Deprecated |
 | [`screentest`](#screentest) | Experimental |
 | [`screentest_results`](#screentest_results) | Experimental |
+| [`screentestfact`](#screentestfact) | Experimental |
 | [`scriptnoderegistrypopulator`](#scriptnoderegistrypopulator) | Experimental |
 | [`signalstore`](#signalstore) | Experimental |
 | [`slack`](#slack) | Experimental |
@@ -1092,6 +1093,22 @@ Parses and stores screening results. Unavailable for public use as part of the e
 #### Setup
 
 - Loads automatically with screentest; no configuration needed.
+
+### screentestfact
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Submits and launches fact-driven screen test requests through Starlark workflows.
+
+#### Prerequisites
+
+- Registered test workflow.
+- PostgreSQL and Temporal.
+
+#### Setup
+
+- Enable `[modules.screentestfact]` in the tenant configuration.
+- See the [module guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentestfact/README.md) for an example.
 
 ### scriptnoderegistrypopulator
 

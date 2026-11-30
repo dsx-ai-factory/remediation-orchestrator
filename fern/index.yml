@@ -236,6 +236,9 @@ navigation:
               - page: "screentest_results"
                 slug: "screentest_results"
                 path: ./pages/reference/starlark/modules/screentest_results.mdx
+              - page: "screentestfact"
+                slug: "screentestfact"
+                path: ./pages/reference/starlark/modules/screentestfact.mdx
               - page: "signalstore"
                 slug: "signalstore"
                 path: ./pages/reference/starlark/modules/signalstore.mdx
@@ -633,6 +636,12 @@ navigation:
               - page: "screentest.Validator"
                 slug: "screentest.validator"
                 path: ./pages/reference/starlark/types/screentest.validator.mdx
+              - page: "screentestfact.Fact"
+                slug: "screentestfact.fact"
+                path: ./pages/reference/starlark/types/screentestfact.fact.mdx
+              - page: "screentestfact.FactCatalog"
+                slug: "screentestfact.factcatalog"
+                path: ./pages/reference/starlark/types/screentestfact.factcatalog.mdx
               - page: "signalstore.WorkflowSignal"
                 slug: "signalstore.workflowsignal"
                 path: ./pages/reference/starlark/types/signalstore.workflowsignal.mdx
