@@ -28,7 +28,7 @@ The issue fields configure ticket and queue links. Leave `provider_issue_prefix`
 
 The hostname fields optionally group rows on the overview page.
 
-The Config tab appears only with the `tenant:write` permission.
+The node page shows the Config tab only to viewers with the `tenant:write` permission.
 
 Console links appear on the node page when all of these hold:
 
