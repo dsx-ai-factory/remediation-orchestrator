@@ -1641,6 +1641,83 @@ func TestHandleCreateNewTenant_ValidateOnly_MissingDependency(t *testing.T) {
 	}
 }
 
+// The Advanced Config check sends only the textarea, so card_modules carries
+// the modules the form cards will save with it. A dependency a card supplies
+// is met there, and nowhere else, since the create and step saves send every
+// table themselves.
+func TestHandleCreateNewTenant_CardModulesMeetDependenciesOnlyInValidateOnly(t *testing.T) {
+	const tunneledBCM = "[bcm_primary]\nurl = \"https://bcm.example.com\"\nuse_ssh_tunnel = true\n"
+	const wantMissing = `module "bcm_primary" requires "ssh"`
+	for _, tc := range []struct {
+		name        string
+		body        map[string]any
+		wantStatus  int
+		wantValid   bool
+		wantErr     string
+		wantModules []string
+	}{
+		{
+			name:        "validate_only with the ssh card",
+			body:        map[string]any{"validate_only": true, "module_configs_toml": tunneledBCM, "card_modules": []string{" ssh "}},
+			wantStatus:  http.StatusOK,
+			wantValid:   true,
+			wantModules: []string{"bcm_primary"},
+		},
+		{
+			name:       "validate_only with another card",
+			body:       map[string]any{"validate_only": true, "module_configs_toml": tunneledBCM, "card_modules": []string{"slurm"}},
+			wantStatus: http.StatusOK,
+			wantErr:    wantMissing,
+		},
+		{
+			name:       "validate_only without cards",
+			body:       map[string]any{"validate_only": true, "module_configs_toml": tunneledBCM},
+			wantStatus: http.StatusOK,
+			wantErr:    wantMissing,
+		},
+		{
+			name: "create ignores card_modules",
+			body: map[string]any{
+				"id":                  "tenant-card-modules",
+				"display_name":        "Card Modules Tenant",
+				"cluster_name":        "card-modules-cluster",
+				"created_by":          "ops@example.com",
+				"module_configs_toml": tunneledBCM,
+				"card_modules":        []string{"ssh"},
+			},
+			wantStatus: http.StatusBadRequest,
+			wantErr:    wantMissing,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := tenantstore.NewMockTenantStore()
+			srv := NewServer(slogt.New(t), store)
+
+			rec := postJSON(t, srv, http.MethodPost, "/api/v1/tenant", tc.body)
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("got status %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if len(store.Tenants) != 0 || len(store.Configs) != 0 {
+				t.Fatal("the request persisted a tenant or config")
+			}
+			if tc.wantStatus != http.StatusOK {
+				if !strings.Contains(rec.Body.String(), tc.wantErr) {
+					t.Fatalf("body %q does not contain %q", rec.Body.String(), tc.wantErr)
+				}
+				return
+			}
+			var resp validateOnlyResponse
+			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if resp.Valid != tc.wantValid || !strings.Contains(resp.Error, tc.wantErr) || !slices.Equal(resp.Modules, tc.wantModules) {
+				t.Fatalf("got %+v, want valid=%v error containing %q modules=%v", resp, tc.wantValid, tc.wantErr, tc.wantModules)
+			}
+		})
+	}
+}
+
 // TestWizardCreateTenant_GeneralStepOnly verifies that POST /api/v1/tenant
 // with a General-step-only body (no module_configs / module_configs_toml)
 // creates a tenant in TenantStatusConfiguring with no active config. This is
