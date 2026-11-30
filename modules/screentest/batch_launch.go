@@ -418,6 +418,12 @@ type loadedScreenTest struct {
 }
 
 func (l *screenTestBatchLauncher) run(ctx context.Context, args launchScreenTestsArgs) (*launchScreenTestsResult, error) {
+	// a repeat could start a test twice, so a second attempt is refused whatever
+	// retry policy the caller sets
+	if attempt := activity.GetInfo(ctx).Attempt; attempt > 1 {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"launch call is attempted once", "LaunchRetried", nil)
+	}
 	stagger := time.Duration(args.StaggerSeconds) * time.Second
 	started := args.StartedEarlier
 	loaded := map[[2]string]loadedScreenTest{}

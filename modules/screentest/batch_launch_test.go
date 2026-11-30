@@ -587,6 +587,39 @@ func TestLaunchScreenTestsEndingContextFailsTheCall(t *testing.T) {
 	}
 }
 
+func TestLaunchScreenTestsRefusesARetriedCall(t *testing.T) {
+	t.Parallel()
+	h := newLaunchHarness(t)
+	h.sleepErr = context.Canceled
+	launcher := h.launcher(singleTenantWorkflowExecutor())
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	attempts := 0
+	env.RegisterActivityWithOptions(func(ctx context.Context, args launchScreenTestsArgs) (*launchScreenTestsResult, error) {
+		attempts++
+		return launcher.run(ctx, args)
+	}, activity.RegisterOptions{Name: launchTestActivity})
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+			StartToCloseTimeout: time.Minute,
+			RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
+		})
+		return workflow.ExecuteActivity(ctx, launchTestActivity, launchScreenTestsArgs{
+			StaggerSeconds: 5,
+			Requests:       []LaunchScreenTestRequest{launchTestRequest("a", "a"), launchTestRequest("b", "b")},
+		}).Get(ctx, nil)
+	})
+	var appErr *temporal.ApplicationError
+	if err := env.GetWorkflowError(); !errors.As(err, &appErr) || appErr.Type() != "LaunchRetried" || !appErr.NonRetryable() {
+		t.Fatalf("launch error = %v, want a non-retryable LaunchRetried", err)
+	}
+	if attempts != 2 {
+		t.Errorf("attempts = %d, want 2: the refusal must not be retried", attempts)
+	}
+	if len(h.starts) != 1 {
+		t.Errorf("starts = %d, want only the first attempt's, none on the retry", len(h.starts))
+	}
+}
+
 func TestLaunchScreenTestsPinsTheLoadedScriptVersion(t *testing.T) {
 	t.Parallel()
 	h := newLaunchHarness(t)
