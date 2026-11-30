@@ -315,6 +315,7 @@ func TestNautobot_GetDeviceScope(t *testing.T) {
 		{name: "VLAN only", module: newModule(nil, []string{"vlan-b", "vlan-a"}, nil), locations: []string{}, vlans: []string{"vlan-b", "vlan-a"}},
 		{name: "one location only", module: newModule([]string{"  example-location  "}, nil, []string{"model-z", "model-a", "model-z"}), locations: []string{"example-location"}, vlans: []string{}, computeModels: []string{"model-a", "model-z"}},
 		{name: "multiple locations only", module: newModule([]string{"location-b", "location-a"}, nil, nil), locations: []string{"location-b", "location-a"}, vlans: []string{}},
+		{name: "padded VLANs are trimmed", module: newModule(nil, []string{" vlan-b ", "vlan-a"}, nil), locations: []string{}, vlans: []string{"vlan-b", "vlan-a"}},
 		{name: "locations and VLANs", module: newModule([]string{"location-b", "location-a"}, []string{"vlan-a"}, nil), locations: []string{"location-b", "location-a"}, vlans: []string{"vlan-a"}},
 		{name: "neither", module: newModule(nil, nil, nil), wantErr: true},
 	}

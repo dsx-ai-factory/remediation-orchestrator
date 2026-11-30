@@ -103,8 +103,10 @@ func (mc *ModuleConfig) deviceScope() (*DeviceScope, error) {
 	if len(mc.Vlans) == 0 && len(locations) == 0 {
 		return nil, nil
 	}
-	for _, vlan := range mc.Vlans {
-		if strings.TrimSpace(vlan) == "" {
+	vlans := make([]string, len(mc.Vlans))
+	for i, vlan := range mc.Vlans {
+		vlans[i] = strings.TrimSpace(vlan)
+		if vlans[i] == "" {
 			return nil, errors.New("vlans entries must be non-empty")
 		}
 	}
@@ -124,7 +126,7 @@ func (mc *ModuleConfig) deviceScope() (*DeviceScope, error) {
 
 	return &DeviceScope{
 		Locations:     locations,
-		Vlans:         mc.Vlans,
+		Vlans:         vlans,
 		ComputeModels: slices.Compact(models),
 	}, nil
 }
