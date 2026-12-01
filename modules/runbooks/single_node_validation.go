@@ -308,6 +308,9 @@ func validateHobbitsSnstArgs(ctx workflow.Context, m *Module, args *SingleNodeVa
 	if err != nil {
 		return nil, fmt.Errorf("failed to get target node for hobbits SNST test: %w", err)
 	}
+	if targetNode.Hostname == "" {
+		return nil, fmt.Errorf("target node %s has no hostname", args.nodeID)
+	}
 	return targetNode, nil
 }
 

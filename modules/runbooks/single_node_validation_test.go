@@ -696,7 +696,7 @@ func TestHobbitsQuotedArgs(t *testing.T) {
 		{"host.example.test", "--target-node 'host.example.test'", "", ""},
 		{"host.example.test", "--target-node 'host.example.test'", "synthetic-account", " --slurm-account 'synthetic-account'"},
 		{"host.example.test", "--target-node 'host.example.test'", "synthetic'account", ` --slurm-account 'synthetic'"'"'account'`},
-		{"", "--target-node ''", "", ""},
+		{"", "", "", ""},
 		{"host'$(id)'", `--target-node 'host'"'"'$(id)'"'"''`, "", ""},
 	} {
 		hostname, wantTarget, account, wantArg := tc.hostname, tc.wantTarget, tc.account, tc.wantArg
@@ -720,6 +720,12 @@ func TestHobbitsQuotedArgs(t *testing.T) {
 				_, _, err := m.runHobbitsSnstTest(ctx, args, &hobbitsSnstTestSpec{featureFlag: FeatureFlagSnstLlmbNemotron, script: "/operator/validate", testLabel: "synthetic", timeout: time.Minute})
 				return err
 			})
+			if wantTarget == "" {
+				if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "has no hostname") || gotCommand != "" {
+					t.Errorf("empty hostname err=%v command=%q", err, gotCommand)
+				}
+				return
+			}
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
 			}
@@ -727,8 +733,8 @@ func TestHobbitsQuotedArgs(t *testing.T) {
 			if !strings.HasSuffix(gotCommand, wantSuffix) {
 				t.Errorf("command=%q want suffix %q", gotCommand, wantSuffix)
 			}
-			if wantTarget = "python3 /operator/validate " + wantTarget + " --ng-validator-presigned-post "; !strings.Contains(gotCommand, wantTarget) {
-				t.Errorf("command=%q want %q", gotCommand, wantTarget)
+			if want := "python3 /operator/validate " + wantTarget + " --ng-validator-presigned-post "; !strings.Contains(gotCommand, want) {
+				t.Errorf("command=%q want %q", gotCommand, want)
 			}
 			if account == "" && strings.Contains(gotCommand, "--slurm-account") {
 				t.Errorf("unset account must not pass --slurm-account: %q", gotCommand)

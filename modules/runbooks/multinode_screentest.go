@@ -23,10 +23,9 @@ import (
 
 const defaultPlaceholder string = "default_placeholder"
 
-// Hostnames reach commands that the shell parses more than once, so no quoting
-// survives every layer. Empty is allowed because stale registry nodes have no
-// hostname.
-var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
+// Hostnames reach commands that the shell parses more than once, so they are
+// limited to characters that no layer treats specially.
+var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Single quotes suppress expansion, so the exit code is spliced out of them and
 // back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
@@ -440,6 +439,11 @@ func MNSTNVLinkTestImpl(
 		return nil, fmt.Errorf("failed to parse config.wfrunTimeout: %w", err)
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, err
+	}
+
 	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve cluster slurm configuration file path: %w", err)
@@ -480,11 +484,6 @@ func MNSTNVLinkTestImpl(
 		NcclTests        string
 		NcclTestsArgs    string
 		Constraints      string
-	}
-
-	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
-	if err != nil {
-		return nil, err
 	}
 
 	cmd, err := renderTemplate(commandTempate, &CommandVars{
@@ -622,6 +621,11 @@ func MNSTMegatronTestImpl(
 		return nil, fmt.Errorf("failed to parse config.wfrunTimeout: %w", err)
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, err
+	}
+
 	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve cluster slurm configuration file path: %w", err)
@@ -662,11 +666,6 @@ func MNSTMegatronTestImpl(
 		MegatronArgs     string
 		PretrainGPT      string
 		Throughput       string
-	}
-
-	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
-	if err != nil {
-		return nil, err
 	}
 
 	cmd, err := renderTemplate(commandTempate, &CommandVars{
