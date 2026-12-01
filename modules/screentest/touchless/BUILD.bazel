@@ -306,6 +306,7 @@ go_test(
         "spec_shape.go",
         "spec_shape_test.go",
     ],
+    tags = ["cpu:2"],
     deps = [
         "//modules/builtins",
         "//modules/command",
