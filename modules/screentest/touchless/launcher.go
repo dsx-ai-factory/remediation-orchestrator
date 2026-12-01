@@ -281,7 +281,7 @@ func (l *screentestLauncher) ResetPhaseTest(ctx workflow.Context, scope pipeline
 	return l.screentest.ResetPipelineTests(ctx, pipeline.ResetPipelineTestsArgs{
 		Scope: scope.Scope(),
 		Phase: req.Phase,
-		Tests: []pipeline.ResetTest{{
+		Tests: []pipeline.Test{{
 			ScriptName: req.Test.ScriptName, WorkflowName: req.Test.WorkflowName, SuiteName: recordedPhaseName(req.Phase, req.Test),
 		}},
 		DomainName:              req.DomainName,
