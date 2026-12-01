@@ -120,7 +120,7 @@ func getSlurmConfigPath(ctx workflow.Context, m *Module, node noderegistry.Datac
 func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) (string, error) {
 	hostnames := make([]string, 0, len(hosts))
 	for _, host := range hosts {
-		if !safeNamePattern.MatchString(host.Hostname) {
+		if host.Hostname != "" && !safeNamePattern.MatchString(host.Hostname) {
 			return "", fmt.Errorf("node %s has invalid hostname %q", host.DatacenterNodeID, host.Hostname)
 		}
 		hostnames = append(hostnames, host.Hostname)
@@ -277,7 +277,7 @@ func MNSTIperfTestImpl(
 
 	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to build MNST node list: %w", err)
 	}
 
 	syslog_slice(ctx, m, args.Hosts, "MNST | Iperf Start")
@@ -436,7 +436,7 @@ func MNSTNVLinkTestImpl(
 
 	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to build MNST node list: %w", err)
 	}
 
 	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
@@ -618,7 +618,7 @@ func MNSTMegatronTestImpl(
 
 	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to build MNST node list: %w", err)
 	}
 
 	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)

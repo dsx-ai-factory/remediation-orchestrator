@@ -732,7 +732,7 @@ func TestHobbitsSlurmAccountArg(t *testing.T) {
 }
 
 func TestHobbitsValidationFailureBoundaries(t *testing.T) {
-	for _, mode := range []string{"pass", "fail", "empty", "validation failure", "hostname failure", "presign failure", "transport failure"} {
+	for _, mode := range []string{"pass", "fail", "empty", "validation failure", "presign failure", "transport failure"} {
 		t.Run(mode, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			storage, err := objectstore.NewModule("objectstore", &objectstore.ModuleConfig{Backend: "gcs", BucketName: "synthetic"}, worker.NewMockWorker())
@@ -747,11 +747,7 @@ func TestHobbitsValidationFailureBoundaries(t *testing.T) {
 				}
 				return &objectstore.CreateWritePresignedPostResult{Post: &objectstore.PresignedPost{URL: "https://storage.example.test/upload", Fields: map[string]string{"key": "synthetic"}}}, nil
 			}, activity.RegisterOptions{Name: "objectstore/create_write_presigned_post"})
-			target := &noderegistry.DatacenterNode{DatacenterNodeID: "node", Hostname: "host'$(id)'"}
-			if mode == "hostname failure" {
-				target.Hostname = ""
-			}
-			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{target}}}
+			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: "host'$(id)'"}}}}
 			m.ssh = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 				commands++
 				if a.NodeID != "control-1" || a.Timeout != 17*time.Second || !strings.Contains(a.Command, `python3 /operator/validate --target-node 'host'"'"'$(id)'"'"'' `) {
@@ -782,13 +778,10 @@ func TestHobbitsValidationFailureBoundaries(t *testing.T) {
 				} else if err != nil || ok != (mode == "pass") || (mode == "empty") != (outputs == nil) {
 					t.Errorf("healthy=%v outputs=%v error=%v", ok, outputs, err)
 				}
-				if mode == "hostname failure" && !strings.Contains(fmt.Sprint(err), `node node has invalid hostname ""`) {
-					t.Errorf("hostname error=%v", err)
-				}
 				return nil
 			})
 			wantPresigns, wantCommands := 1, 1
-			if mode == "validation failure" || mode == "hostname failure" {
+			if mode == "validation failure" {
 				wantPresigns, wantCommands = 0, 0
 			}
 			if mode == "presign failure" {

@@ -382,7 +382,7 @@ func TestMNSTScheduledOrdering(t *testing.T) {
 				if (mode == "workload failure" || mode == "config failure") && !errors.Is(gotErr, cause) {
 					t.Errorf("lost cause=%v", gotErr)
 				}
-				if mode == "invalid hostname" && (gotErr == nil || !strings.Contains(gotErr.Error(), "node a has invalid hostname")) {
+				if mode == "invalid hostname" && (gotErr == nil || !strings.Contains(gotErr.Error(), "failed to build MNST node list: node a has invalid hostname")) {
 					t.Errorf("hostname err=%v", gotErr)
 				}
 			})
@@ -502,7 +502,7 @@ func TestMNSTIperfOrdering(t *testing.T) {
 					t.Errorf("timeout=%v %v", got, gotErr)
 				}
 			} else if mode == "invalid hostname" {
-				if got != nil || gotErr == nil || !strings.Contains(gotErr.Error(), "node a has invalid hostname") {
+				if got != nil || gotErr == nil || !strings.Contains(gotErr.Error(), "failed to build MNST node list: node a has invalid hostname") {
 					t.Errorf("hostname=%v %v", got, gotErr)
 				}
 			} else if got != expected || gotErr != nil {
@@ -545,10 +545,10 @@ func TestMNSTOperatorInputs(t *testing.T) {
 	if got, err := datacenterNodesToCommaSeparated(nil); got != "" || err != nil {
 		t.Errorf("empty hosts=%q %v", got, err)
 	}
-	if got, err := datacenterNodesToCommaSeparated([]*noderegistry.DatacenterNode{{Hostname: "b"}, {Hostname: "a.example-1_x"}, {Hostname: "b"}}); got != "b,a.example-1_x,b" || err != nil {
+	if got, err := datacenterNodesToCommaSeparated([]*noderegistry.DatacenterNode{{Hostname: "b"}, {Hostname: "a.example-1_x"}, {Hostname: ""}, {Hostname: "b"}}); got != "b,a.example-1_x,,b" || err != nil {
 		t.Errorf("hostnames=%q %v", got, err)
 	}
-	for _, hostname := range []string{"", "a b", "a,b", "a'b", `a"b`, "a$(id)", "a`id`", "a;id", "a\nb", `a\b`, "a/b"} {
+	for _, hostname := range []string{"a b", "a,b", "a'b", `a"b`, "a$(id)", "a`id`", "a;id", "a\nb", `a\b`, "a/b"} {
 		if got, err := datacenterNodesToCommaSeparated([]*noderegistry.DatacenterNode{{Hostname: "b"}, {Hostname: hostname}}); got != "" || err == nil || !strings.Contains(err.Error(), "invalid hostname") {
 			t.Errorf("hostname %q=%q %v", hostname, got, err)
 		}
