@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
@@ -717,12 +718,68 @@ func scopeSpecSimPipeline(t *testing.T, env *TestEnvironment, nodeIDFilter strin
 // under another scope
 func scopeSpecSimPipelineForScope(t *testing.T, env *TestEnvironment, scope pipeline.PipelineScope, nodeIDFilter string) {
 	t.Helper()
+	registerSpecSimPipeline(t, env, scope)
 	if _, err := pipeline.SetPipelineEligibleNodesFilter(specSimTenantContext(t), env.Pool, "integration-test", pipeline.SetPipelineEligibleNodesFilterArgs{
 		Scope:        scope,
 		NodeIDFilter: nodeIDFilter,
 		Reason:       "mcs spec harness scope",
 	}); err != nil {
 		t.Fatalf("seed eligible-node filter: %v", err)
+	}
+}
+
+// specSimStandInPhases stand in for the scenario's spec until its first tick
+// registers the real one: every phase at the level a spec groups it at, so an
+// override filed before that tick finds its phase
+var specSimStandInPhases = []map[string]any{
+	{"name": string(pipeline.PhaseSNST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+	{"name": string(pipeline.PhaseMNST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+	{"name": string(pipeline.PhaseMRST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+	{"name": string(pipeline.PhaseWLST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+	{"name": string(pipeline.PhaseFastInRack), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelRack)}},
+	{"name": string(pipeline.PhaseFastInDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+	{"name": string(pipeline.PhaseFastCrossDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
+}
+
+// registerSpecSimPipeline registers scope under the uploaded engine script the
+// way a tick does, since the store refuses pipeline-scoped writes for a scope
+// no tick has registered. A scope a tick or an earlier call already registered
+// is left alone: the tick's spec row is the newest under the same script, and
+// a later stand-in row would replace it
+func registerSpecSimPipeline(t *testing.T, env *TestEnvironment, scope pipeline.PipelineScope) {
+	t.Helper()
+	ctx := specSimTenantContext(t)
+	var registered bool
+	var scriptID uuid.UUID
+	if err := env.Pool.QueryRow(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM screentest_pipeline_specs
+			        WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name),
+			(SELECT id FROM tenant_visible_scripts WHERE tenant_uuid = @tenant_uuid AND name = @script_name)`,
+		pgx.NamedArgs{"tenant_uuid": tenant.DefaultTenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName},
+	).Scan(&registered, &scriptID); err != nil {
+		t.Fatalf("read pipeline %s/%s registration: %v", scope.ScriptName, scope.EntrypointName, err)
+	}
+	if registered {
+		return
+	}
+	var name string
+	for _, entry := range pipeline.RegisteredPipelines() {
+		if entry.Scope == scope && len(entry.RunSelectionTags) == 1 {
+			name = entry.RunSelectionTags[0]
+		}
+	}
+	if name == "" {
+		t.Fatalf("pipeline %s/%s has no one-tag catalog entry to name it", scope.ScriptName, scope.EntrypointName)
+	}
+	spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "phases": specSimStandInPhases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = pipeline.RegisterPipeline(ctx, env.Pool, pipeline.RegisterPipelineArgs{
+		Scope: scope, ScriptID: scriptID, Name: name, Spec: spec,
+	}); err != nil {
+		t.Fatalf("register pipeline %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
 	}
 }
 
