@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/sourcegraph/conc/panics"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/starlarkutil"
@@ -159,23 +160,23 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 	// Track function definitions (pass the thread to access ThreadLocalStorage)
 	s.trackFunctionDefinitions(file, code, thread)
 
+	// A panic in the cell, such as a paged module listing whose page fetch
+	// fails, would otherwise break the users whole REPL session. Instead
+	// convert panics to an individual cell error.
 	var resultVal starlark.Value
-	if expr := soleExpr(file); expr != nil {
-		// Single expression case:  Evaluate directly.
-		resultVal, err = starlark.EvalExprOptions(replFileOptions, thread, expr, s.globals)
-		if err != nil {
-			return nil, "", fmt.Errorf("error evaluating code: %w", err)
+	recovered := panics.Try(func() {
+		resultVal, err = s.eval(thread, file, &output)
+	})
+	if recovered != nil {
+		err = fmt.Errorf("panic in REPL cell: %w", recovered.AsError())
+		// Use the workflow logger to prevent spamming if this gets replayed.
+		if wctx, ok := TemporalWorkflowContextFromThread(thread); ok {
+			workflow.GetLogger(wctx).Error("Recovered panic in REPL cell", "error", err)
 		}
-
-		if resultVal != starlark.None {
-			output.WriteString(formatStarlarkValue(resultVal, 0))
-		}
-	} else {
-		// Multi-statement case: Use ExecREPLChunk.
-		err = starlark.ExecREPLChunk(file, thread, s.globals)
-		if err != nil {
-			return nil, "", fmt.Errorf("error evaluating code: %w", err)
-		}
+		return nil, "", err
+	}
+	if err != nil {
+		return nil, "", err
 	}
 
 	if output.Len() == 0 && resultVal == starlark.None {
@@ -183,6 +184,26 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 	}
 
 	return resultVal, output.String(), nil
+}
+
+func (s *REPLSession) eval(thread *starlark.Thread, file *syntax.File, output *strings.Builder) (starlark.Value, error) {
+	if expr := soleExpr(file); expr != nil {
+		// Single expression case:  Evaluate directly.
+		resultVal, err := starlark.EvalExprOptions(replFileOptions, thread, expr, s.globals)
+		if err != nil {
+			return nil, fmt.Errorf("error evaluating code: %w", err)
+		}
+		if resultVal != starlark.None {
+			output.WriteString(formatStarlarkValue(resultVal, 0))
+		}
+		return resultVal, nil
+	}
+
+	// Multi-statement case: Use ExecREPLChunk.
+	if err := starlark.ExecREPLChunk(file, thread, s.globals); err != nil {
+		return nil, fmt.Errorf("error evaluating code: %w", err)
+	}
+	return nil, nil
 }
 
 func soleExpr(f *syntax.File) syntax.Expr {

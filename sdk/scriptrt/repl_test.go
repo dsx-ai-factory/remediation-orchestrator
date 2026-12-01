@@ -5,9 +5,12 @@ package scriptrt
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/sourcegraph/conc/panics"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
@@ -116,6 +119,33 @@ print(x + y)
 				t.Errorf("Execute() gotResult = %v, want %v", gotResult, tt.wantResult)
 			}
 		})
+	}
+}
+
+func TestREPLSession_ExecuteRecoversCellPanic(t *testing.T) {
+	repl := setupREPLTest(t)
+	if _, _, err := repl.Execute("x = 1"); err != nil {
+		t.Fatalf("Execute(x = 1) error = %v", err)
+	}
+
+	fetchErr := errors.New("failed to get paginated nodes for page 1: canceled")
+	fetch := starlark.NewBuiltin("fetch", func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+		panic(fetchErr)
+	})
+	_, _, err := repl.Execute("fetch()", WithExtraBuiltin("fetch", fetch))
+	if _, ok := errors.AsType[*panics.ErrRecovered](err); !ok {
+		t.Fatalf("Execute(fetch()) error = %v, want a recovered panic", err)
+	}
+	if !errors.Is(err, fetchErr) {
+		t.Fatalf("Execute(fetch()) error = %v, want it to wrap %v", err, fetchErr)
+	}
+
+	got, _, err := repl.Execute("x + 1")
+	if err != nil {
+		t.Fatalf("Execute(x + 1) after panic error = %v", err)
+	}
+	if got.String() != "2" {
+		t.Fatalf("Execute(x + 1) after panic = %v, want 2", got)
 	}
 }
 
