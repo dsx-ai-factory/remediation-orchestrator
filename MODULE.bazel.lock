@@ -324,6 +324,19 @@
   },
   "selectedYankedVersions": {},
   "moduleExtensions": {
+    "//rules/playwright:extensions.bzl%playwright": {
+      "general": {
+        "bzlTransitiveDigest": "TF2rOeiuywXLQMGr1JXaWFTIFFcaXNVDSNeJ5NPLP1o=",
+        "usagesDigest": "E3/FMzXO7RXfIfVvCADKDklojhJqf/G1rqQ0dhE/Frs=",
+        "recordedInputs": [],
+        "generatedRepoSpecs": {
+          "playwright": {
+            "repoRuleId": "@@//rules/playwright:extensions.bzl%_playwright_repository",
+            "attributes": {}
+          }
+        }
+      }
+    },
     "//third_party/embedded_postgres:extensions.bzl%non_module_deps": {
       "general": {
         "bzlTransitiveDigest": "Em7yOKkEJA42KTK8uB6VW/3XlAKuPrQw30vzZXvnHaU=",
@@ -838,7 +851,7 @@
     "@@rules_nodejs+//nodejs:extensions.bzl%node": {
       "general": {
         "bzlTransitiveDigest": "4pUxCNc22K4I+6+4Nxu52Hur12tFRfa1JMsN5mdDv60=",
-        "usagesDigest": "9qsW9a+x0QDMIiGDE9r91yK5rDIAB5nvgat2lrr4Frg=",
+        "usagesDigest": "z6OqFx9C0E0do99ldHby0/UsIic3OBF/YjT43Tr95b0=",
         "recordedInputs": [],
         "generatedRepoSpecs": {
           "nodejs_linux_amd64": {
