@@ -191,6 +191,9 @@ nodes_per_rack = 18
 		if _, err := slurm.PrepopulateDB(ctx, env.Pool, 2, 1, 1, true, true, false); err != nil {
 			env.T.Fatalf("seed Slurm topology for the default tenant: %v", err)
 		}
+		if err := registerUITestPipelines(ctx, env.Pool); err != nil {
+			env.T.Fatal(err)
+		}
 		PassDataToPlaywrightTest(env.T, "screen-test-domain-threshold-overrides.spec.ts", map[string]string{
 			"DOMAIN": "nvl72001",
 		})
@@ -207,6 +210,11 @@ nodes_per_rack = 18
 			// The request context carries the default tenant, which would win over this UUID.
 			ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenantUUID.String())
 			if _, err := slurm.PrepopulateDB(ctx, env.Pool, 2, 1, 1, true, true, false); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			// each tenant's pages offer only the pipelines registered for it
+			if err := registerUITestPipelines(ctx, env.Pool); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}

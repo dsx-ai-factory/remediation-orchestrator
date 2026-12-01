@@ -5,9 +5,12 @@ package uitest
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/slacksim"
@@ -16,6 +19,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // domainsSummaryDomain is the single domain used to compare Touchless, spec, and
@@ -227,6 +231,9 @@ nodes_per_rack = 1
 			env.T.Fatalf("failed to insert manual history event: %v", err)
 		}
 
+		if err := registerUITestPipelines(ctx, env.Pool); err != nil {
+			env.T.Fatal(err)
+		}
 		for _, registered := range pipeline.RegisteredPipelines() {
 			run := env.RunWorkflow("domain-summary-notifications.star", "seed_notifications", map[string]any{
 				"domain": domainsSummaryDomain, "hostname": domainsSummaryHostname,
@@ -259,4 +266,65 @@ nodes_per_rack = 1
 			"NODE":   domainsSummaryHostname,
 		})
 	})
+}
+
+// uiTestPipelinePhases are the phases each cataloged pipeline's spec ticks
+// with, in spec order
+var uiTestPipelinePhases = map[pipeline.PipelineScope][]pipeline.SpecPhase{
+	pipeline.TouchlessPipelineScope(): {
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	},
+	pipeline.TouchlessPipelineSpecScope(): {
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseFastInDomain, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseFastCrossDomain, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	},
+}
+
+// registerUITestPipelines registers every cataloged pipeline for ctx's tenant
+// the way its tick does, so the pages read its phases from the registry and
+// the store accepts its pipeline-scoped writes. It returns an error rather
+// than failing the test so an HTTP handler can call it
+func registerUITestPipelines(ctx context.Context, pool *pgxpool.Pool) error {
+	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
+	if tenantUUID == nil {
+		return fmt.Errorf("register ui-test pipelines: no tenant in context")
+	}
+	for _, registered := range pipeline.RegisteredPipelines() {
+		scope := registered.Scope
+		if len(registered.RunSelectionTags) != 1 {
+			return fmt.Errorf("register %s: catalog entry has %d run-selection tags, want 1", registered.ID, len(registered.RunSelectionTags))
+		}
+		// the registry records a spec under the script version that ticked
+		// with it, so each registration gets a version of its own
+		var scriptID uuid.UUID
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
+			pgx.NamedArgs{"tenant_uuid": *tenantUUID, "name": scope.ScriptName, "contents": "# " + uuid.NewString()},
+		).Scan(&scriptID); err != nil {
+			return fmt.Errorf("register %s: insert script: %w", registered.ID, err)
+		}
+		rawPhases := make([]any, 0, len(uiTestPipelinePhases[scope]))
+		for _, phase := range uiTestPipelinePhases[scope] {
+			rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}})
+		}
+		name := registered.RunSelectionTags[0]
+		spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "phases": rawPhases})
+		if err != nil {
+			return fmt.Errorf("register %s: %w", registered.ID, err)
+		}
+		if err = pipeline.RegisterPipeline(ctx, pool, pipeline.RegisterPipelineArgs{
+			Scope: scope, ScriptID: scriptID, Name: name, Spec: spec,
+		}); err != nil {
+			return fmt.Errorf("register %s: %w", registered.ID, err)
+		}
+	}
+	return nil
 }

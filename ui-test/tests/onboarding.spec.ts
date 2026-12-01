@@ -966,10 +966,12 @@ execution_method = "ssh"
 })
 
 test('keeps a list of tables when a module step is saved', async ({ page }) => {
+    // A script populator depends on scriptnoderegistrypopulator, so the tenant
+    // selects it and every step carries its table.
     const tenantUUID = await createResumableTenant(
         page,
         `onboarding-table-list-${Date.now()}`,
-        ['syncnoderegistry']
+        ['syncnoderegistry', 'scriptnoderegistrypopulator']
     )
     // hardcoded_nodes has no form control, so every save rebuilds it from the
     // stored table. The "bmc.serial" identifier key only survives if quoted.
@@ -977,7 +979,9 @@ test('keeps a list of tables when a module step is saved', async ({ page }) => {
         `/api/v1/tenant/${tenantUUID}/config/step`,
         {
             data: {
-                module_configs_toml: `[syncnoderegistry]
+                module_configs_toml: `[scriptnoderegistrypopulator]
+
+[syncnoderegistry]
 sync_interval = "5m"
 populator = "script"
 
@@ -1037,8 +1041,10 @@ test('saves a module with nothing to configure when a tenant resumes', async ({
     await expect(metricsStep.getByText('Saved', { exact: true })).toBeVisible()
 })
 
-// TODO: switch to another module with a parser and no form once mqtt has a
-// form, because the resume then puts [mqtt] in an unselected card.
+// nexus has a parser and no form, since no form field holds its list of
+// services, so it stands in for any module whose table has no form card.
+// TODO: switch to another module if nexus gets a form; today no other
+// module has a parser and no form.
 test('keeps a table without a form when a created tenant resumes', async ({
     page,
 }) => {
@@ -1053,9 +1059,8 @@ test('keeps a table without a form when a created tenant resumes', async ({
             data: {
                 module_configs_toml: `[signalstore]
 
-[mqtt]
-broker_url = "tcp://broker.example.com:1883"
-auth_method = "none"
+[nexus]
+services = [{ endpoint = "formless-endpoint", name = "formless-service" }]
 `,
             },
         }
@@ -1074,9 +1079,7 @@ auth_method = "none"
     await expect(
         signalstoreStep.getByText('Saved', { exact: true })
     ).toBeVisible()
-    expect(await loadResumeHTML(page, tenantUUID)).toContain(
-        'tcp://broker.example.com:1883'
-    )
+    expect(await loadResumeHTML(page, tenantUUID)).toContain('formless-service')
 })
 
 test('redirects to the new tenant detail page on successful onboarding', async ({
