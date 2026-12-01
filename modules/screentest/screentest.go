@@ -810,7 +810,7 @@ type ScreentestWorkflowOperations interface {
 	HasEntrypoint(workflow.Context, scriptrt.EntrypointType, string, string) (bool, error)
 	GetEntrypoints(workflow.Context, scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error)
 	GetEntrypoint(workflow.Context, scriptrt.EntrypointType, string, string) (*scriptrt.Entrypoint, error)
-	ExecuteFn(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)
+	ExecuteFn(context.Context, *starlark.Function, map[string]any, ...scriptrt.ThreadModifier) (*scriptrt.ExecuteHandle, error)
 	GetEntrypointsByScriptID(workflow.Context, uuid.UUID, scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error)
 }
 

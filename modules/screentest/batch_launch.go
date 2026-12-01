@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sourcegraph/conc/panics"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/log"
@@ -21,8 +23,10 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // A serial launch costs a gate activity, a child start and their history
@@ -56,6 +60,12 @@ const (
 	// attempted once, so this is the only slack beyond its own run time
 	launchQueueBudget = 5 * time.Minute
 )
+
+// maxLaunchStaggerSeconds is the largest stagger whose full-chunk call
+// timeout, launchScreenTestsTimeout's ScheduleToClose, still fits a
+// time.Duration; a larger one wraps the deadline negative and with it the
+// stagger itself
+const maxLaunchStaggerSeconds = int(((math.MaxInt64-launchQueueBudget)/launchChunkSize - (launchStartBudget + launchGateTimeout + launchStartBudget)) / time.Second)
 
 // launchScreenTestsRetryPolicy attempts a call once: a retry could start a test
 // twice, and a failed request waits for the next tick instead
@@ -101,6 +111,12 @@ func (m *Module) LaunchScreenTests(ctx workflow.Context, call pipeline.LaunchScr
 		// only by a stagger of at least that
 		for i := range results {
 			results[i] = erroredLaunch(fmt.Errorf("stagger of %d seconds is below the 1 second that keeps workflow IDs apart; refusing to launch", call.StaggerSeconds))
+		}
+		return results
+	}
+	if call.StaggerSeconds > maxLaunchStaggerSeconds {
+		for i := range results {
+			results[i] = erroredLaunch(fmt.Errorf("stagger of %d seconds is over the %d seconds a call timeout can hold; refusing to launch", call.StaggerSeconds, maxLaunchStaggerSeconds))
 		}
 		return results
 	}
@@ -294,7 +310,7 @@ func (sta *screentestActivities) launchScreenTests(ctx context.Context, args lau
 			}
 			return &launchableScreenTest{gate: func(ctx context.Context, hostnames []string) ([]string, error) {
 				logger := log.With(activity.GetLogger(ctx), "script_name", scriptName, "entrypoint_name", entrypointName)
-				return sta.runCanLaunchFn(ctx, logger, entrypoint, hostnames)
+				return sta.runCanLaunchFn(ctx, logger, entrypoint, hostnames, cancelWhenDone(ctx))
 			}, options: options}, nil
 		},
 		executor:                m.tenantWorkflowExecutor,
@@ -318,6 +334,15 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// cancelWhenDone stops the thread once ctx ends, so a gate past its deadline
+// stops running instead of running on beside the next request. It never
+// unregisters: gate always ends its context on return, which releases it
+func cancelWhenDone(ctx context.Context) scriptrt.ThreadModifier {
+	return func(thread *starlark.Thread) {
+		context.AfterFunc(ctx, func() { thread.Cancel(ctx.Err().Error()) })
 	}
 }
 
@@ -407,6 +432,11 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 				return fail("dispatch names hostname %q twice; refusing a producer bug", hostname)
 			}
 			seen[hostname] = true
+		}
+		// the suite is the run's phase name, and a run without one is no
+		// evidence for its phase
+		if req.PhaseName == "" {
+			return fail("dispatch needs a phase name, the suite recorded on the run")
 		}
 	}
 
@@ -599,8 +629,8 @@ func withinRequest(requested, accepted []string) error {
 }
 
 // gate runs the test's can_launch under the serial path's deadline. The
-// deadline reaches context-aware calls inside can_launch, but the starlark
-// call itself cannot be interrupted, so a late answer is abandoned
+// deadline cancels the starlark thread, but a context-unaware builtin it is
+// inside runs on, so the answer is not waited for past the deadline
 func (l *screenTestBatchLauncher) gate(ctx context.Context, test *launchableScreenTest, hostnames []string) ([]string, error) {
 	type verdict struct {
 		hostnames []string
@@ -610,8 +640,13 @@ func (l *screenTestBatchLauncher) gate(ctx context.Context, test *launchableScre
 	defer cancel()
 	answered := make(chan verdict, 1)
 	go func() {
-		accepted, err := test.gate(gateCtx, hostnames)
-		answered <- verdict{accepted, err}
+		// Temporal recovers a panic only on the activity's own goroutine, so one
+		// here would take the worker down with it
+		var v verdict
+		if recovered := panics.Try(func() { v.hostnames, v.err = test.gate(gateCtx, hostnames) }); recovered != nil {
+			v = verdict{err: recovered.AsError()}
+		}
+		answered <- v
 	}()
 	select {
 	case v := <-answered:

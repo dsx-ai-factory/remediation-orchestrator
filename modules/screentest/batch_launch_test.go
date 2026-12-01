@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -32,6 +33,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
@@ -1425,5 +1428,97 @@ func TestLaunchScreenTestsCapsAnErrorByItsEncodedSize(t *testing.T) {
 	}
 	if short := "can_launch refused <node-a>"; capEncodedError(short) != short {
 		t.Errorf("capEncodedError changed an error that fits: %q", capEncodedError(short))
+	}
+}
+
+// a panic in can_launch runs on the gate's own goroutine, past Temporal's
+// recovery, so it must come back as that request's error and not end the worker
+func TestLaunchScreenTestsGatePanicFailsOnlyItsRequest(t *testing.T) {
+	t.Parallel()
+	h := newLaunchHarness(t)
+	h.gate = func(_ string, hostnames []string) ([]string, error) {
+		if hostnames[0] == "panics" {
+			panic("can_launch blew up")
+		}
+		return hostnames, nil
+	}
+	results, err := runLaunchActivity(t, h.launcher(singleTenantWorkflowExecutor()), nil, launchScreenTestsArgs{
+		StaggerSeconds: 1,
+		Requests:       []pipeline.LaunchScreenTestRequest{launchTestRequest("panics", "panics"), launchTestRequest("fine", "fine")},
+	})
+	if err != nil {
+		t.Fatalf("launch call: %v", err)
+	}
+	if results[0].Kind != pipeline.LaunchScreenTestErrored || !strings.Contains(results[0].Error, "can_launch blew up") {
+		t.Errorf("panicking gate result = %+v, want errored with the panic", results[0])
+	}
+	if results[1].Kind != pipeline.LaunchScreenTestLaunched {
+		t.Errorf("later result = %+v, want it launched after the panicking gate", results[1])
+	}
+}
+
+// a dispatch run without a suite cannot count as evidence for its phase
+func TestLaunchScreenTestsRefusesADispatchWithoutAPhaseName(t *testing.T) {
+	t.Parallel()
+	h := newLaunchHarness(t)
+	unnamed := launchTestRequest("unnamed", "node-a")
+	unnamed.Dispatch = &pipeline.LaunchScreenTestDispatch{LaunchSequence: 1, DatacenterNodeIDs: []string{"id-a"}, InvocationsKey: "smoke"}
+	results, err := runLaunchActivity(t, h.launcher(singleTenantWorkflowExecutor()), nil, launchScreenTestsArgs{
+		RunID: "11111111-1111-1111-1111-111111111111", DispatchSender: "maestro/touchless",
+		DispatchInvocations: map[string][]sharedresultstore.DispatchInvocation{"smoke": launchTestInvocations()},
+		Requests:            []pipeline.LaunchScreenTestRequest{unnamed},
+	})
+	if err != nil {
+		t.Fatalf("launch call: %v", err)
+	}
+	if results[0].Kind != pipeline.LaunchScreenTestErrored || !strings.Contains(results[0].Error, "phase name") {
+		t.Errorf("result = %+v, want the unnamed dispatch refused", results[0])
+	}
+	if len(h.gated) != 0 || len(h.starts) != 0 {
+		t.Errorf("gated = %v, starts = %d; want the request refused before its gate", h.gated, len(h.starts))
+	}
+}
+
+// a stagger past the bound wraps the call timeout negative, so it is refused
+// before any call; the bound itself keeps a full chunk's timeout positive
+func TestLaunchScreenTestsRefusesAStaggerOverTheTimeoutBound(t *testing.T) {
+	t.Parallel()
+	bound := launchScreenTestsTimeout(launchChunkSize, time.Duration(maxLaunchStaggerSeconds)*time.Second)
+	if bound.StartToClose <= 0 || bound.ScheduleToClose <= bound.StartToClose {
+		t.Errorf("timeout at the bound = %+v, want it positive and unwrapped", bound)
+	}
+	for _, stagger := range []int{maxLaunchStaggerSeconds + 1, math.MaxInt} {
+		stagger := stagger
+		t.Run(fmt.Sprintf("stagger_%d", stagger), func(t *testing.T) {
+			t.Parallel()
+			requests := []pipeline.LaunchScreenTestRequest{launchTestRequest("a", "a"), launchTestRequest("b", "b")}
+			results, calls, err := runLaunchWorkflow(t, pipeline.LaunchScreenTestsCall{StaggerSeconds: stagger, Requests: requests}, launchEveryRequest)
+			if err != nil {
+				t.Fatalf("launch: %v", err)
+			}
+			if len(calls) != 0 {
+				t.Errorf("calls = %d, want none for a stagger its timeout cannot hold", len(calls))
+			}
+			for i, result := range results {
+				if result.Kind != pipeline.LaunchScreenTestErrored || !strings.Contains(result.Error, "stagger") {
+					t.Errorf("result %d = %+v, want errored for the stagger", i, result)
+				}
+			}
+		})
+	}
+}
+
+// the gate's deadline must stop the starlark thread itself, not only the wait
+// for its answer
+func TestCancelWhenDoneStopsTheThread(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	thread := &starlark.Thread{}
+	cancelWhenDone(ctx)(thread)
+	const forever = "def gate():\n    for i in range(2147483647):\n        for j in range(2147483647):\n            pass\ngate()\n"
+	_, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, "gate.star", forever, nil)
+	if err == nil || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		t.Errorf("thread ended with %v, want it cancelled at the deadline", err)
 	}
 }
