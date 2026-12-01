@@ -1910,12 +1910,10 @@ describe('backend table preferences', () => {
                 unobserve: jest.fn(),
                 disconnect: jest.fn(),
             }
-        }) as unknown as typeof ResizeObserver
+        })
         const whenDefined = jest
             .spyOn(customElements, 'whenDefined')
-            .mockResolvedValue(
-                HTMLElement as unknown as CustomElementConstructor
-            )
+            .mockResolvedValue(HTMLElement)
         try {
             const { columns, setAvailable } = prepareFitWidthTable(600, {
                 name: 200,
