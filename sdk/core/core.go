@@ -528,7 +528,13 @@ func CreateOrUpdateWorkflowSchedule(ctx context.Context, tc client.Client, tenan
 }
 
 // ExecuteFn calls fn from an activity in the calling tenant's runtime.
-func (m *Maestro) ExecuteFn(ctx context.Context, fn *starlark.Function, argsMap map[string]any, threadModifiers ...scriptrt.ThreadModifier) (*scriptrt.ExecuteHandle, error) {
+func (m *Maestro) ExecuteFn(ctx context.Context, fn *starlark.Function, argsMap map[string]any) (*scriptrt.ExecuteHandle, error) {
+	return m.ExecuteFnWithThreadModifiers(ctx, fn, argsMap)
+}
+
+// ExecuteFnWithThreadModifiers is ExecuteFn with threadModifiers applied to
+// the call's thread, so a caller can opt into behaviour such as cancellation
+func (m *Maestro) ExecuteFnWithThreadModifiers(ctx context.Context, fn *starlark.Function, argsMap map[string]any, threadModifiers ...scriptrt.ThreadModifier) (*scriptrt.ExecuteHandle, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String()
 	rt, err := m.runtimeForTenant(ctx, tenantUUID)
 	if err != nil {
