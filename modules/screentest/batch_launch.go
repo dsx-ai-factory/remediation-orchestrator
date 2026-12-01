@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -72,80 +74,6 @@ func launchScreenTestsTimeout(requests int, stagger time.Duration) temporalutil.
 	}
 }
 
-// LaunchScreenTestResultKind is a batch request's outcome
-type LaunchScreenTestResultKind string
-
-const (
-	// LaunchScreenTestLaunched started the test on every requested node
-	LaunchScreenTestLaunched LaunchScreenTestResultKind = "launched"
-	// LaunchScreenTestPartial started the test on the gate's accepted subset,
-	// which met the request's floor
-	LaunchScreenTestPartial LaunchScreenTestResultKind = "partial"
-	// LaunchScreenTestRefused is the gate's verdict below the floor, not an error
-	LaunchScreenTestRefused LaunchScreenTestResultKind = "refused"
-	// LaunchScreenTestErrored started nothing: the request was refused before
-	// its start was sent
-	LaunchScreenTestErrored LaunchScreenTestResultKind = "errored"
-	// LaunchScreenTestUnknown may have started the test: its start failed after
-	// it may have reached the frontend, or its whole call failed or answered
-	// unusably. Treating it as nothing started risks launching the test twice
-	LaunchScreenTestUnknown LaunchScreenTestResultKind = "unknown"
-)
-
-// LaunchScreenTestRequest is one gated launch. It carries identifiers only:
-// the test's registered options are loaded on the worker
-type LaunchScreenTestRequest struct {
-	// Group names the request in errors and logs; it plays no part in the launch
-	Group         string
-	ScriptName    string
-	WorkflowName  string
-	Hostnames     []string
-	MinLaunchable int
-	Tags          []string
-	// MaxParallelTests at zero takes the module default
-	MaxParallelTests int
-	// PhaseName names the run's single phase for dispatch launches
-	PhaseName string
-	// WorkflowIDPipelineName selects the suite-aware workflow ID format
-	WorkflowIDPipelineName string
-	Dispatch               *LaunchScreenTestDispatch `json:",omitempty"`
-}
-
-// LaunchScreenTestDispatch is what a dispatch launch adds to its request; the
-// contract itself is built on the worker from the gate's accepted nodes
-type LaunchScreenTestDispatch struct {
-	LaunchSequence uint64
-	// DatacenterNodeIDs pairs with the request's Hostnames by position
-	DatacenterNodeIDs []string
-	// InvocationsKey names the call's invocation set, so a suite's invocations
-	// cross history once per call rather than once per group
-	InvocationsKey string
-}
-
-// LaunchScreenTestsCall is one phase's batch of launches
-type LaunchScreenTestsCall struct {
-	StaggerSeconds int
-	// StartedEarlier says a test already started earlier in this phase, so this
-	// call waits a full stagger before its first start
-	StartedEarlier bool
-	// DispatchSender names who sends this call's dispatch contracts
-	DispatchSender string
-	// DispatchInvocations holds each invocation set the requests name
-	DispatchInvocations map[string][]sharedresultstore.DispatchInvocation
-	Requests            []LaunchScreenTestRequest
-}
-
-// LaunchScreenTestResult answers one request
-type LaunchScreenTestResult struct {
-	Kind LaunchScreenTestResultKind
-	// Accepted is the gate's answer when it is smaller than the request
-	Accepted []string `json:",omitempty"`
-	// WorkflowID and RunID are the execution actually started
-	WorkflowID string `json:",omitempty"`
-	RunID      string `json:",omitempty"`
-	Error      string `json:",omitempty"`
-}
-
 type (
 	launchScreenTestsArgs struct {
 		// RunID comes from the launching workflow so a contract's identities are
@@ -156,18 +84,18 @@ type (
 		StartedEarlier      bool
 		DispatchSender      string                                            `json:",omitempty"`
 		DispatchInvocations map[string][]sharedresultstore.DispatchInvocation `json:",omitempty"`
-		Requests            []LaunchScreenTestRequest
+		Requests            []pipeline.LaunchScreenTestRequest
 	}
 	launchScreenTestsResult struct {
-		Results []LaunchScreenTestResult
+		Results []pipeline.LaunchScreenTestResult
 	}
 )
 
 // LaunchScreenTests gates and starts a phase's screen tests, one activity call
 // per chunk, and answers every request in request order. Each request fails on
 // its own; a call that fails whole answers each of its requests as unknown
-func (m *Module) LaunchScreenTests(ctx workflow.Context, call LaunchScreenTestsCall) []LaunchScreenTestResult {
-	results := make([]LaunchScreenTestResult, len(call.Requests))
+func (m *Module) LaunchScreenTests(ctx workflow.Context, call pipeline.LaunchScreenTestsCall) []pipeline.LaunchScreenTestResult {
+	results := make([]pipeline.LaunchScreenTestResult, len(call.Requests))
 	if call.StaggerSeconds < 1 {
 		// workflow IDs carry only a second, so two starts of one test stay apart
 		// only by a stagger of at least that
@@ -220,7 +148,7 @@ func (m *Module) LaunchScreenTests(ctx workflow.Context, call LaunchScreenTestsC
 				continue
 			}
 			results[index] = out.Results[j]
-			if kind := out.Results[j].Kind; kind == LaunchScreenTestLaunched || kind == LaunchScreenTestPartial || kind == LaunchScreenTestUnknown {
+			if kind := out.Results[j].Kind; kind == pipeline.LaunchScreenTestLaunched || kind == pipeline.LaunchScreenTestPartial || kind == pipeline.LaunchScreenTestUnknown {
 				startedEarlier = true
 			}
 		}
@@ -236,16 +164,16 @@ func (m *Module) LaunchScreenTests(ctx workflow.Context, call LaunchScreenTestsC
 // the chunk unknown
 const maxLaunchErrorBytes = 1024
 
-func erroredLaunch(err error) LaunchScreenTestResult {
-	return failedLaunch(LaunchScreenTestErrored, err)
+func erroredLaunch(err error) pipeline.LaunchScreenTestResult {
+	return failedLaunch(pipeline.LaunchScreenTestErrored, err)
 }
 
-func unknownLaunch(err error) LaunchScreenTestResult {
-	return failedLaunch(LaunchScreenTestUnknown, err)
+func unknownLaunch(err error) pipeline.LaunchScreenTestResult {
+	return failedLaunch(pipeline.LaunchScreenTestUnknown, err)
 }
 
-func failedLaunch(kind LaunchScreenTestResultKind, err error) LaunchScreenTestResult {
-	return LaunchScreenTestResult{Kind: kind, Error: capEncodedError(err.Error())}
+func failedLaunch(kind pipeline.LaunchScreenTestResultKind, err error) pipeline.LaunchScreenTestResult {
+	return pipeline.LaunchScreenTestResult{Kind: kind, Error: capEncodedError(err.Error())}
 }
 
 // capEncodedError keeps text whole when its JSON form fits the cap, and
@@ -280,7 +208,7 @@ func encodedLen(text string) int {
 
 type launchChunk struct {
 	indexes     []int
-	requests    []LaunchScreenTestRequest
+	requests    []pipeline.LaunchScreenTestRequest
 	invocations map[string][]sharedresultstore.DispatchInvocation
 }
 
@@ -289,7 +217,7 @@ type launchChunk struct {
 // measured the way the recorder measures its writes. An invocation set counts
 // once per chunk that names it. A request that cannot be sent is answered in
 // results as errored
-func chunkLaunchRequests(requests []LaunchScreenTestRequest, results []LaunchScreenTestResult, invocations map[string][]sharedresultstore.DispatchInvocation, limit, budget int) []launchChunk {
+func chunkLaunchRequests(requests []pipeline.LaunchScreenTestRequest, results []pipeline.LaunchScreenTestResult, invocations map[string][]sharedresultstore.DispatchInvocation, limit, budget int) []launchChunk {
 	var chunks []launchChunk
 	var current launchChunk
 	currentBytes := 0
@@ -427,7 +355,7 @@ func (l *screenTestBatchLauncher) run(ctx context.Context, args launchScreenTest
 	stagger := time.Duration(args.StaggerSeconds) * time.Second
 	started := args.StartedEarlier
 	loaded := map[[2]string]loadedScreenTest{}
-	results := make([]LaunchScreenTestResult, 0, len(args.Requests))
+	results := make([]pipeline.LaunchScreenTestResult, 0, len(args.Requests))
 	for i, req := range args.Requests {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -437,7 +365,7 @@ func (l *screenTestBatchLauncher) run(ctx context.Context, args launchScreenTest
 			return nil, err
 		}
 		// a start that may have happened paces the next like one that did
-		if result.Kind == LaunchScreenTestLaunched || result.Kind == LaunchScreenTestPartial || result.Kind == LaunchScreenTestUnknown {
+		if result.Kind == pipeline.LaunchScreenTestLaunched || result.Kind == pipeline.LaunchScreenTestPartial || result.Kind == pipeline.LaunchScreenTestUnknown {
 			started = true
 		}
 		results = append(results, result)
@@ -448,15 +376,18 @@ func (l *screenTestBatchLauncher) run(ctx context.Context, args launchScreenTest
 
 // launch answers one request; its error is reserved for the call's context
 // ending, which fails the whole call
-func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenTestsArgs, req LaunchScreenTestRequest,
+func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenTestsArgs, req pipeline.LaunchScreenTestRequest,
 	loaded map[[2]string]loadedScreenTest, started bool, stagger time.Duration,
-) (LaunchScreenTestResult, error) {
+) (pipeline.LaunchScreenTestResult, error) {
 	test := req.ScriptName + "/" + req.WorkflowName
-	fail := func(format string, a ...any) (LaunchScreenTestResult, error) {
+	fail := func(format string, a ...any) (pipeline.LaunchScreenTestResult, error) {
 		return erroredLaunch(fmt.Errorf("launch %s for group %s: %w", test, req.Group, fmt.Errorf(format, a...))), nil
 	}
 	if req.ScriptName == "" || req.WorkflowName == "" {
 		return fail("script_name and workflow_name are required")
+	}
+	if req.Phase == "" {
+		return fail("the launching phase is required, since workflow IDs carry it")
 	}
 	if len(req.Tags) == 0 {
 		return fail("at least one tag must be specified before launching a screen test")
@@ -491,7 +422,7 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 		entry.test, entry.err = l.loadTest(loadCtx, req.ScriptName, entrypointName)
 		cancel()
 		if ctx.Err() != nil {
-			return LaunchScreenTestResult{}, ctx.Err()
+			return pipeline.LaunchScreenTestResult{}, ctx.Err()
 		}
 		if entry.err != nil && errors.Is(loadCtx.Err(), context.DeadlineExceeded) {
 			entry.err = fmt.Errorf("loading the test did not finish within %s: %w", l.loadTimeout, entry.err)
@@ -507,13 +438,13 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 	// than the gate itself; whatever the verdict, the wait was owed
 	if started && stagger > 0 {
 		if err := l.pace(ctx, stagger); err != nil {
-			return LaunchScreenTestResult{}, err
+			return pipeline.LaunchScreenTestResult{}, err
 		}
 	}
 	activity.RecordHeartbeat(ctx, "gating "+test)
 	accepted, err := l.gate(ctx, entry.test, req.Hostnames)
 	if ctx.Err() != nil {
-		return LaunchScreenTestResult{}, ctx.Err()
+		return pipeline.LaunchScreenTestResult{}, ctx.Err()
 	}
 	if err != nil {
 		return fail("execute can-launch gate: %w", err)
@@ -532,7 +463,7 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 		activity.GetLogger(ctx).Info("screen test launch refused by the can_launch gate",
 			"test", test, "group", req.Group, "min_launchable", req.MinLaunchable,
 			"requested", len(req.Hostnames), "launchable", accepted)
-		return LaunchScreenTestResult{Kind: LaunchScreenTestRefused, Accepted: subset}, nil
+		return pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestRefused, Accepted: subset}, nil
 	}
 
 	var overrides map[string]any
@@ -599,18 +530,20 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 	if err != nil {
 		// the start may have reached the frontend before failing, and an
 		// already-started answer may be this start's own retried request
-		return unknownLaunch(fmt.Errorf("launch %s for group %s: start on %d launchable nodes: %w", test, req.Group, len(accepted), err)), nil
+		result := unknownLaunch(fmt.Errorf("launch %s for group %s: start on %d launchable nodes: %w", test, req.Group, len(accepted), err))
+		result.WorkflowID = workflowID
+		return result, nil
 	}
-	kind := LaunchScreenTestLaunched
+	kind := pipeline.LaunchScreenTestLaunched
 	if subset != nil {
-		kind = LaunchScreenTestPartial
+		kind = pipeline.LaunchScreenTestPartial
 	}
-	return LaunchScreenTestResult{Kind: kind, Accepted: subset, WorkflowID: run.GetID(), RunID: run.GetRunID()}, nil
+	return pipeline.LaunchScreenTestResult{Kind: kind, Accepted: subset, WorkflowID: run.GetID(), RunID: run.GetRunID()}, nil
 }
 
 // dispatchContract targets the gate's accepted nodes, which withinRequest has
 // already held to the request, by both names the request planned for them
-func dispatchContract(args launchScreenTestsArgs, req LaunchScreenTestRequest, accepted []string, sentAt time.Time) (string, error) {
+func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestRequest, accepted []string, sentAt time.Time) (string, error) {
 	nodeIDs := make(map[string]string, len(req.Hostnames))
 	for i, hostname := range req.Hostnames {
 		nodeIDs[hostname] = req.Dispatch.DatacenterNodeIDs[i]
@@ -630,23 +563,25 @@ func dispatchContract(args launchScreenTestsArgs, req LaunchScreenTestRequest, a
 	})
 }
 
-// workflowID names a start the way the serial path does: tenant scope before
+// workflowID names a start in the serial path's formats: tenant scope before
 // the clamp, so the clamp's hash covers the prefix. The name carries only a
 // second. Every request after a phase's first start waits out its stagger,
 // which LaunchScreenTests holds to at least a second, between the previous
 // start and this clock read; that wait is what keeps two starts of one test
-// apart. A collision still fails at start
-func (l *screenTestBatchLauncher) workflowID(ctx context.Context, req LaunchScreenTestRequest, entrypointName string) (string, error) {
-	naming := screenTestWorkflowNaming{PipelineName: req.WorkflowIDPipelineName, PhaseName: req.PhaseName}
+// in one phase apart. The stagger does not carry from one phase's call to the
+// next, so an ID that does not name a suite, which belongs to one phase,
+// names the launching phase instead. A collision still fails at start
+func (l *screenTestBatchLauncher) workflowID(ctx context.Context, req pipeline.LaunchScreenTestRequest, entrypointName string) (string, error) {
+	naming := screenTestWorkflowNaming{Prefix: req.ScriptName + "-" + string(req.Phase)}
+	if req.WorkflowIDPipelineName != "" {
+		naming = screenTestWorkflowNaming{PipelineName: req.WorkflowIDPipelineName, PhaseName: cmp.Or(req.PhaseName, string(req.Phase))}
+	}
 	logical := generateScreenTestWorkflowIDWithTimestamp(naming, req.ScriptName, entrypointName, func() int64 { return l.now().Unix() })
 	workflowID, err := l.executor.ResolveID(ctx, workflowexec.LogicalID(logical))
 	if err != nil {
 		return "", err
 	}
-	if req.WorkflowIDPipelineName != "" {
-		workflowID = ClampWorkflowID(workflowID, MaxWorkflowIDLength)
-	}
-	return workflowID, nil
+	return ClampWorkflowID(workflowID, MaxWorkflowIDLength), nil
 }
 
 func withinRequest(requested, accepted []string) error {
