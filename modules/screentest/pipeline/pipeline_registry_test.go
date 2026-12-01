@@ -551,7 +551,7 @@ func TestDecodeSpecPhasesRefusesSuitesTheParserRefuses(t *testing.T) {
 func TestActivePipelineSpecs(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.NewString()
-	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (uuid,id,status) VALUES ($1,$2,'active')`, tenant, "reset-"+tenant); err != nil {
+	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (uuid,id,status) VALUES ($1,$2,'active')`, tenant, "registry-"+tenant); err != nil {
 		t.Fatal(err)
 	}
 	f := registryFixture{pool: pool, tenant: tenant, ctx: tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)}
@@ -564,8 +564,8 @@ func TestActivePipelineSpecs(t *testing.T) {
 	}
 	register(f.script(t, scope.ScriptName), "old")
 	active := f.script(t, scope.ScriptName)
-	if _, err := ActivePipelineSpecs(f.ctx, pool, "versioned"); !errors.Is(err, ErrResetValidation) {
-		t.Fatalf("unregistered active version: %v", err)
+	if specs, err := ActivePipelineSpecs(f.ctx, pool, "versioned"); err != nil || len(specs) != 0 {
+		t.Fatalf("unregistered active version: got %v, %v; want no specs", specs, err)
 	}
 	register(active, "first")
 	register(active, "second")
