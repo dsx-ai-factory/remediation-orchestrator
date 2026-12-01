@@ -1267,7 +1267,7 @@ func TestResetPhasesFromSpec(t *testing.T) {
 	}
 }
 
-func TestPhaseRestartSharedValidator(t *testing.T) {
+func TestResetFromPhaseSharedValidator(t *testing.T) {
 	raw := rootDict()
 	suites := raw["suites"].(map[string]any)
 	for _, name := range []string{"snst", "mnst"} {
