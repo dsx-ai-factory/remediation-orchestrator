@@ -81,12 +81,19 @@ type violation struct {
 // definitions. anyOf and oneOf are kept whole, matching the embedded validator: their
 // causes describe every branch and would bury the one failure the author needs to fix.
 func collectViolations(e *jsonschema.ValidationError, violations []violation, doSort bool) []violation {
+	sort := func() {
+		if doSort {
+			slices.SortStableFunc(violations, func(a, b violation) int { return comparePaths(a.location, b.location) })
+		}
+	}
 	switch e.ErrorKind.(type) {
 	case *kind.Schema, *kind.Group, *kind.Reference, *kind.AllOf:
+		for _, cause := range e.Causes {
+			violations = collectViolations(cause, violations, false)
+		}
 		if len(e.Causes) > 0 {
-			for _, cause := range e.Causes {
-				violations = collectViolations(cause, violations, false)
-			}
+			// Object members are visited in map order, so sort violations for stable output.
+			sort()
 			return violations
 		}
 	}
@@ -94,10 +101,7 @@ func collectViolations(e *jsonschema.ValidationError, violations []violation, do
 		location: locationLabel(e.InstanceLocation),
 		message:  e.ErrorKind.LocalizedString(printer),
 	})
-	if doSort {
-		// Object members are visited in map order, so sort violations for stable output.
-		slices.SortStableFunc(violations, func(a, b violation) int { return comparePaths(a.location, b.location) })
-	}
+	sort()
 	return violations
 }
 
@@ -212,9 +216,16 @@ func loadSchema(absSchemaPath string) (*jsonschema.Schema, error) {
 			return nil, fmt.Errorf("add definition %s: %w", e.Name(), err)
 		}
 		definitionSchema, _ := definition.(map[string]any)
-		if id, ok := definitionSchema["$id"].(string); ok && id != "" && id != retrievalURL {
-			if err := compiler.AddResource(id, definition); err != nil {
-				return nil, fmt.Errorf("add definition %s ($id %s): %w", e.Name(), id, err)
+		if rawID, ok := definitionSchema["$id"].(string); ok && rawID != "" {
+			id := rawID
+			if u, err := url.Parse(rawID); err == nil {
+				u.Fragment = ""
+				id = u.String()
+			}
+			if id != retrievalURL {
+				if err := compiler.AddResource(id, definition); err != nil {
+					return nil, fmt.Errorf("add definition %s ($id %s): %w", e.Name(), rawID, err)
+				}
 			}
 		}
 	}

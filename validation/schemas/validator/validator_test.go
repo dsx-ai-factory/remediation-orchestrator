@@ -619,6 +619,7 @@ func TestSchemaErrors_RuleTypes(t *testing.T) {
 		{"allOf", `{"allOf":[{"type":"string"}]}`, `42`, "invalid_type", ""},
 		{"anyOf", `{"anyOf":[{"type":"string"},{"type":"boolean"}]}`, `42`, "any_of", ""},
 		{"oneOf", `{"oneOf":[{"type":"number"},{"type":"integer"}]}`, `42`, "one_of", ""},
+		{"dependency", `{"$schema":"http://json-schema.org/draft-07/schema#","dependencies":{"b":["a"]}}`, `{"b":1}`, "dependency", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := NewValidator(inlineSchemaLoader(tc.schema))

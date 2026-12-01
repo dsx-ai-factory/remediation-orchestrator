@@ -144,6 +144,10 @@ func collectSchemaErrors(e *jsonschema.ValidationError, printer *message.Printer
 			}
 			return
 		}
+	case *kind.AdditionalProperties:
+		// jsonschema emits these in map-iteration order, and they end up in the
+		// LocalizedString() output for this error type.  Sort them for determinism / comparision purposes.
+		slices.Sort(e.ErrorKind.(*kind.AdditionalProperties).Properties)
 	}
 
 	location := locationLabel(e.InstanceLocation)
