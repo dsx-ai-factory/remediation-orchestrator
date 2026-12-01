@@ -80,7 +80,9 @@ type LaunchScreenTestsCall struct {
 // LaunchScreenTestResult answers one request
 type LaunchScreenTestResult struct {
 	Kind LaunchScreenTestResultKind
-	// Accepted is the gate's answer when it is smaller than the request
+	// Accepted is the gate's answer when it is smaller than the request, on a
+	// refused, partial or launched result only; other kinds leave it empty, so
+	// a caller takes every requested node as possibly under test
 	Accepted []string `json:",omitempty"`
 	// WorkflowID is the execution started, or for an unknown start the ID it
 	// attempted, which an already-started answer means another run holds. It
