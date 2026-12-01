@@ -28,7 +28,7 @@ const (
 	domainsSummaryDomain   = "dsumm001"
 	domainsSummaryHostname = "dsumm001-N01"
 	// cluster01 is the slurm module's default configured cluster_id in this
-	// test harness (see integration.SetupE2E's base config); the seeded
+	// test harness (see [modules.slurm] in ui_test_config.toml); the seeded
 	// topology block's cluster_id must match it or GetTopologyCtx's
 	// tenant_uuid+cluster_id-scoped query never finds the row.
 	domainsSummaryClusterID = "cluster01"

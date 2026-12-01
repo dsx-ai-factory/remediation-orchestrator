@@ -49,7 +49,7 @@ After running tests via `bazel test`, view the merged HTML report with:
 bazel run //ui-test:show-report
 ```
 
-This single command handles everything: it detects per-spec blob reports, merges them into a unified HTML report with a combined screenshot gallery, and opens it in your browser. In CI, it writes the report to `playwright-report/` for artifact collection.
+This single command handles everything: it detects per-spec blob reports, merges them into a unified HTML report with a combined screenshot gallery, and opens it in your browser.
 
 The trace/report it generates is immensely useful and should be used frequently when debugging failed tests.
 

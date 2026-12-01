@@ -56,8 +56,7 @@ if [ ! -f "$PLAYWRIGHT_CLI" ]; then
 fi
 
 TESTLOGS_BASE="$BUILD_WORKSPACE_DIRECTORY/out/testlogs/ui-test"
-# Write merged report to playwright-report/ at workspace root -- this is where
-# CI artifact collection and post-playwright-mr-comment.sh expect it.
+# Write merged report to playwright-report/ at workspace root.
 MERGED_REPORT_DIR="$BUILD_WORKSPACE_DIRECTORY/playwright-report"
 FLAKY_REPORT_DIR="$BUILD_WORKSPACE_DIRECTORY/playwright-report-flaky"
 
