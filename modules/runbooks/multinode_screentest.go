@@ -117,11 +117,18 @@ func getSlurmConfigPath(ctx workflow.Context, m *Module, node noderegistry.Datac
 	return strings.TrimSpace(slurmConfResult.Stdout), nil
 }
 
+func checkHostname(nodeID, hostname string) error {
+	if hostname != "" && !safeNamePattern.MatchString(hostname) {
+		return fmt.Errorf("node %s has invalid hostname %q", nodeID, hostname)
+	}
+	return nil
+}
+
 func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) (string, error) {
 	hostnames := make([]string, 0, len(hosts))
 	for _, host := range hosts {
-		if host.Hostname != "" && !safeNamePattern.MatchString(host.Hostname) {
-			return "", fmt.Errorf("node %s has invalid hostname %q", host.DatacenterNodeID, host.Hostname)
+		if err := checkHostname(host.DatacenterNodeID, host.Hostname); err != nil {
+			return "", err
 		}
 		hostnames = append(hostnames, host.Hostname)
 	}
