@@ -690,14 +690,17 @@ func TestHobbitsPresigning(t *testing.T) {
 	}
 }
 
-func TestHobbitsSlurmAccountArg(t *testing.T) {
+func TestHobbitsQuotedArgs(t *testing.T) {
 	t.Parallel()
-	for account, wantArg := range map[string]string{
-		"":                  "",
-		"synthetic-account": " --slurm-account 'synthetic-account'",
-		"synthetic'account": ` --slurm-account 'synthetic'"'"'account'`,
+	for _, tc := range []struct{ hostname, wantTarget, account, wantArg string }{
+		{"host.example.test", "--target-node 'host.example.test'", "", ""},
+		{"host.example.test", "--target-node 'host.example.test'", "synthetic-account", " --slurm-account 'synthetic-account'"},
+		{"host.example.test", "--target-node 'host.example.test'", "synthetic'account", ` --slurm-account 'synthetic'"'"'account'`},
+		{"", "--target-node ''", "", ""},
+		{"host'$(id)'", `--target-node 'host'"'"'$(id)'"'"''`, "", ""},
 	} {
-		t.Run("account="+account, func(t *testing.T) {
+		hostname, wantTarget, account, wantArg := tc.hostname, tc.wantTarget, tc.account, tc.wantArg
+		t.Run("hostname="+hostname+"/account="+account, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			storage, err := objectstore.NewModule("objectstore", &objectstore.ModuleConfig{Backend: "gcs", BucketName: "synthetic"}, worker.NewMockWorker())
 			if err != nil {
@@ -707,7 +710,7 @@ func TestHobbitsSlurmAccountArg(t *testing.T) {
 				return &objectstore.CreateWritePresignedPostResult{Post: &objectstore.PresignedPost{URL: "https://storage.example.test/upload", Fields: map[string]string{"key": "synthetic"}}}, nil
 			}, activity.RegisterOptions{Name: "objectstore/create_write_presigned_post"})
 			var gotCommand string
-			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: "host.example.test"}}}}
+			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: hostname}}}}
 			m.ssh = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 				gotCommand = a.Command
 				return &command.ExecuteCommandResult{Stdout: "----TESTBEGIN---\n{\"result\":\"PASS\"}\n----TESTEND---"}, nil
@@ -723,6 +726,9 @@ func TestHobbitsSlurmAccountArg(t *testing.T) {
 			wantSuffix := "--slurm-reservation 'synthetic'" + wantArg
 			if !strings.HasSuffix(gotCommand, wantSuffix) {
 				t.Errorf("command=%q want suffix %q", gotCommand, wantSuffix)
+			}
+			if wantTarget = "python3 /operator/validate " + wantTarget + " --ng-validator-presigned-post "; !strings.Contains(gotCommand, wantTarget) {
+				t.Errorf("command=%q want %q", gotCommand, wantTarget)
 			}
 			if account == "" && strings.Contains(gotCommand, "--slurm-account") {
 				t.Errorf("unset account must not pass --slurm-account: %q", gotCommand)

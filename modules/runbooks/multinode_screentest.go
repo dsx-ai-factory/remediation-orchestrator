@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -21,6 +22,11 @@ import (
 )
 
 const defaultPlaceholder string = "default_placeholder"
+
+// Hostnames reach commands that the shell parses more than once, so no quoting
+// survives every layer. Empty is allowed because stale registry nodes have no
+// hostname.
+var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
 
 // Single quotes suppress expansion, so the exit code is spliced out of them and
 // back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
@@ -117,12 +123,15 @@ func getSlurmConfigPath(ctx workflow.Context, m *Module, node noderegistry.Datac
 	return strings.TrimSpace(slurmConfResult.Stdout), nil
 }
 
-func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) string {
+func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) (string, error) {
 	hostnames := make([]string, 0, len(hosts))
 	for _, host := range hosts {
+		if !hostnamePattern.MatchString(host.Hostname) {
+			return "", fmt.Errorf("invalid hostname %q", host.Hostname)
+		}
 		hostnames = append(hostnames, host.Hostname)
 	}
-	return strings.Join(hostnames, ",")
+	return strings.Join(hostnames, ","), nil
 }
 
 func renderTemplate(templateString string, vars any) (string, error) {
@@ -272,6 +281,11 @@ func MNSTIperfTestImpl(
 		wfrunTimeout = 30 * time.Minute
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, err
+	}
+
 	syslog_slice(ctx, m, args.Hosts, "MNST | Iperf Start")
 
 	// Write a static SQFS out to each of the test hosts containing iperf so we don't hit the registry for every test call
@@ -331,7 +345,7 @@ func MNSTIperfTestImpl(
 				--tests='%s' \
 				--output-file='/logs/extended_results.json' \
 				--startup-command='numactl --cpunodebind=0 --localalloc enroot start --mount="/tmp:/tmp" %s' \
-				--json%s`, datacenterNodesToCommaSeparated(args.Hosts), config.Tests, imageSqfs, knownHostsArg) + mnstIperfResultsFromExtended,
+				--json%s`, nodeList, config.Tests, imageSqfs, knownHostsArg) + mnstIperfResultsFromExtended,
 			IgnoreOutput: true,
 		},
 	})
@@ -468,12 +482,17 @@ func MNSTNVLinkTestImpl(
 		Constraints      string
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, err
+	}
+
 	cmd, err := renderTemplate(commandTempate, &CommandVars{
 		SlurmConf:        slurmConfigPath,
 		SlurmTimeout:     config.SlurmTimeout,
 		SlurmAccount:     "root",
 		SlurmReservation: config.SlurmReservation,
-		NodeList:         datacenterNodesToCommaSeparated(args.Hosts),
+		NodeList:         nodeList,
 		PytorchImage:     config.PytorchImage,
 		NcclTests:        config.NCCLTests,
 		NcclTestsArgs:    config.NCCLTestsArgs,
@@ -645,12 +664,17 @@ func MNSTMegatronTestImpl(
 		Throughput       string
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, err
+	}
+
 	cmd, err := renderTemplate(commandTempate, &CommandVars{
 		SlurmConf:        slurmConfigPath,
 		SlurmTimeout:     config.SlurmTimeout,
 		SlurmAccount:     "root",
 		SlurmReservation: config.SlurmReservation,
-		NodeList:         datacenterNodesToCommaSeparated(args.Hosts),
+		NodeList:         nodeList,
 		PytorchImage:     config.PytorchImage,
 		MegatronArgs:     config.MegatronArgs,
 		PretrainGPT:      config.PretrainGPT,

@@ -381,6 +381,32 @@ func TestFieldDiagsGpuUploadOrdering(t *testing.T) {
 	}
 }
 
+func TestFieldDiagsGpuRejectsInvalidHostname(t *testing.T) {
+	t.Parallel()
+
+	m := &Module{
+		gpuFieldDiagSource: "diagnostics.example.invalid::bundle/synthetic",
+		nodeRegistry:       &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host1'$(id)'"}},
+		command: &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+			t.Errorf("command ran: %q", a.Command)
+			return &command.ExecuteCommandResult{}, nil
+		}},
+		createDirectoryImpl: func(_ workflow.Context, _ *Module, a *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
+			t.Errorf("directory created: %q", a.dirPath)
+			return &CreateDirectoryResult{}, nil
+		},
+	}
+
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, err := fieldDiagsGpuProdRunbook(ctx, m, &fieldDiagsGpuArgs{config: &ClusterConfig{}, nodeID: NodeID("node-1")})
+		return err
+	})
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "invalid hostname") {
+		t.Fatalf("fieldDiagsGpuProdRunbook() error = %v, want invalid hostname", err)
+	}
+}
+
 func TestFieldDiagsGpuRequiresTestID(t *testing.T) {
 	t.Parallel()
 
