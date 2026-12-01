@@ -382,7 +382,7 @@ func TestMNSTScheduledOrdering(t *testing.T) {
 				if (mode == "workload failure" || mode == "config failure") && !errors.Is(gotErr, cause) {
 					t.Errorf("lost cause=%v", gotErr)
 				}
-				if mode == "invalid hostname" && (gotErr == nil || !strings.Contains(gotErr.Error(), "invalid hostname")) {
+				if mode == "invalid hostname" && (gotErr == nil || !strings.Contains(gotErr.Error(), "node a has invalid hostname")) {
 					t.Errorf("hostname err=%v", gotErr)
 				}
 			})
@@ -502,7 +502,7 @@ func TestMNSTIperfOrdering(t *testing.T) {
 					t.Errorf("timeout=%v %v", got, gotErr)
 				}
 			} else if mode == "invalid hostname" {
-				if got != nil || gotErr == nil || !strings.Contains(gotErr.Error(), "invalid hostname") {
+				if got != nil || gotErr == nil || !strings.Contains(gotErr.Error(), "node a has invalid hostname") {
 					t.Errorf("hostname=%v %v", got, gotErr)
 				}
 			} else if got != expected || gotErr != nil {

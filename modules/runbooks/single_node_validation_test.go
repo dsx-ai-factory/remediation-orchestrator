@@ -690,17 +690,14 @@ func TestHobbitsPresigning(t *testing.T) {
 	}
 }
 
-func TestHobbitsQuotedArgs(t *testing.T) {
+func TestHobbitsSlurmAccountArg(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ hostname, wantTarget, account, wantArg string }{
-		{"host.example.test", "--target-node 'host.example.test'", "", ""},
-		{"host.example.test", "--target-node 'host.example.test'", "synthetic-account", " --slurm-account 'synthetic-account'"},
-		{"host.example.test", "--target-node 'host.example.test'", "synthetic'account", ` --slurm-account 'synthetic'"'"'account'`},
-		{"", "", "", ""},
-		{"host'$(id)'", `--target-node 'host'"'"'$(id)'"'"''`, "", ""},
+	for account, wantArg := range map[string]string{
+		"":                  "",
+		"synthetic-account": " --slurm-account 'synthetic-account'",
+		"synthetic'account": ` --slurm-account 'synthetic'"'"'account'`,
 	} {
-		hostname, wantTarget, account, wantArg := tc.hostname, tc.wantTarget, tc.account, tc.wantArg
-		t.Run("hostname="+hostname+"/account="+account, func(t *testing.T) {
+		t.Run("account="+account, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			storage, err := objectstore.NewModule("objectstore", &objectstore.ModuleConfig{Backend: "gcs", BucketName: "synthetic"}, worker.NewMockWorker())
 			if err != nil {
@@ -710,7 +707,7 @@ func TestHobbitsQuotedArgs(t *testing.T) {
 				return &objectstore.CreateWritePresignedPostResult{Post: &objectstore.PresignedPost{URL: "https://storage.example.test/upload", Fields: map[string]string{"key": "synthetic"}}}, nil
 			}, activity.RegisterOptions{Name: "objectstore/create_write_presigned_post"})
 			var gotCommand string
-			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: hostname}}}}
+			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: "host.example.test"}}}}
 			m.ssh = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 				gotCommand = a.Command
 				return &command.ExecuteCommandResult{Stdout: "----TESTBEGIN---\n{\"result\":\"PASS\"}\n----TESTEND---"}, nil
@@ -720,21 +717,12 @@ func TestHobbitsQuotedArgs(t *testing.T) {
 				_, _, err := m.runHobbitsSnstTest(ctx, args, &hobbitsSnstTestSpec{featureFlag: FeatureFlagSnstLlmbNemotron, script: "/operator/validate", testLabel: "synthetic", timeout: time.Minute})
 				return err
 			})
-			if wantTarget == "" {
-				if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "has no hostname") || gotCommand != "" {
-					t.Errorf("empty hostname err=%v command=%q", err, gotCommand)
-				}
-				return
-			}
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
 			}
 			wantSuffix := "--slurm-reservation 'synthetic'" + wantArg
 			if !strings.HasSuffix(gotCommand, wantSuffix) {
 				t.Errorf("command=%q want suffix %q", gotCommand, wantSuffix)
-			}
-			if want := "python3 /operator/validate " + wantTarget + " --ng-validator-presigned-post "; !strings.Contains(gotCommand, want) {
-				t.Errorf("command=%q want %q", gotCommand, want)
 			}
 			if account == "" && strings.Contains(gotCommand, "--slurm-account") {
 				t.Errorf("unset account must not pass --slurm-account: %q", gotCommand)
@@ -744,7 +732,7 @@ func TestHobbitsQuotedArgs(t *testing.T) {
 }
 
 func TestHobbitsValidationFailureBoundaries(t *testing.T) {
-	for _, mode := range []string{"pass", "fail", "empty", "validation failure", "presign failure", "transport failure"} {
+	for _, mode := range []string{"pass", "fail", "empty", "validation failure", "hostname failure", "presign failure", "transport failure"} {
 		t.Run(mode, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			storage, err := objectstore.NewModule("objectstore", &objectstore.ModuleConfig{Backend: "gcs", BucketName: "synthetic"}, worker.NewMockWorker())
@@ -759,10 +747,14 @@ func TestHobbitsValidationFailureBoundaries(t *testing.T) {
 				}
 				return &objectstore.CreateWritePresignedPostResult{Post: &objectstore.PresignedPost{URL: "https://storage.example.test/upload", Fields: map[string]string{"key": "synthetic"}}}, nil
 			}, activity.RegisterOptions{Name: "objectstore/create_write_presigned_post"})
-			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: "host.example.test"}}}}
+			target := &noderegistry.DatacenterNode{DatacenterNodeID: "node", Hostname: "host'$(id)'"}
+			if mode == "hostname failure" {
+				target.Hostname = ""
+			}
+			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{target}}}
 			m.ssh = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 				commands++
-				if a.NodeID != "control-1" || a.Timeout != 17*time.Second || !strings.Contains(a.Command, "python3 /operator/validate --target-node 'host.example.test'") {
+				if a.NodeID != "control-1" || a.Timeout != 17*time.Second || !strings.Contains(a.Command, `python3 /operator/validate --target-node 'host'"'"'$(id)'"'"'' `) {
 					t.Errorf("command=%+v", a)
 				}
 				if mode == "transport failure" {
@@ -790,10 +782,13 @@ func TestHobbitsValidationFailureBoundaries(t *testing.T) {
 				} else if err != nil || ok != (mode == "pass") || (mode == "empty") != (outputs == nil) {
 					t.Errorf("healthy=%v outputs=%v error=%v", ok, outputs, err)
 				}
+				if mode == "hostname failure" && !strings.Contains(fmt.Sprint(err), `node node has invalid hostname ""`) {
+					t.Errorf("hostname error=%v", err)
+				}
 				return nil
 			})
 			wantPresigns, wantCommands := 1, 1
-			if mode == "validation failure" {
+			if mode == "validation failure" || mode == "hostname failure" {
 				wantPresigns, wantCommands = 0, 0
 			}
 			if mode == "presign failure" {

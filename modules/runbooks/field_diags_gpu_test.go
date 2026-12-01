@@ -402,8 +402,8 @@ func TestFieldDiagsGpuRejectsInvalidHostname(t *testing.T) {
 		_, err := fieldDiagsGpuProdRunbook(ctx, m, &fieldDiagsGpuArgs{config: &ClusterConfig{}, nodeID: NodeID("node-1")})
 		return err
 	})
-	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "invalid hostname") {
-		t.Fatalf("fieldDiagsGpuProdRunbook() error = %v, want invalid hostname", err)
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "node node-1 has invalid hostname") {
+		t.Fatalf("fieldDiagsGpuProdRunbook() error = %v, want invalid hostname for node-1", err)
 	}
 }
 

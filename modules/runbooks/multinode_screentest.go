@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"text/template"
 	"time"
@@ -22,10 +21,6 @@ import (
 )
 
 const defaultPlaceholder string = "default_placeholder"
-
-// Hostnames reach commands that the shell parses more than once, so they are
-// limited to characters that no layer treats specially.
-var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Single quotes suppress expansion, so the exit code is spliced out of them and
 // back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
@@ -125,8 +120,8 @@ func getSlurmConfigPath(ctx workflow.Context, m *Module, node noderegistry.Datac
 func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) (string, error) {
 	hostnames := make([]string, 0, len(hosts))
 	for _, host := range hosts {
-		if !hostnamePattern.MatchString(host.Hostname) {
-			return "", fmt.Errorf("invalid hostname %q", host.Hostname)
+		if !safeNamePattern.MatchString(host.Hostname) {
+			return "", fmt.Errorf("node %s has invalid hostname %q", host.DatacenterNodeID, host.Hostname)
 		}
 		hostnames = append(hostnames, host.Hostname)
 	}
