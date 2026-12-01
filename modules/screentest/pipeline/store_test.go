@@ -4458,7 +4458,7 @@ func TestResetPipelineTests_HappyPath(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4507,7 +4507,7 @@ func TestGetPipelineRetestMarks_NewestFromAnyCreator(t *testing.T) {
 
 	// an older reset, superseded by newer ones
 	if _, err := ResetPipelineTests(ctx, pool, "touchless-engine", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
+		Scope: scope, Phase: PhaseMNST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4517,7 +4517,7 @@ func TestGetPipelineRetestMarks_NewestFromAnyCreator(t *testing.T) {
 	}
 	newestPipelineResetAt := now.Add(2 * time.Hour)
 	if _, err := ResetPipelineTests(ctx, pool, "touchless-engine", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
+		Scope: scope, Phase: PhaseMNST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4527,7 +4527,7 @@ func TestGetPipelineRetestMarks_NewestFromAnyCreator(t *testing.T) {
 	}
 	// a later operator reset answers too
 	if _, err := ResetPipelineTests(ctx, pool, "operator", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
+		Scope: scope, Phase: PhaseMNST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4567,7 +4567,7 @@ func TestResetPipelineTests_RackScopeNamesTheRack(t *testing.T) {
 	seedTestHistory(t, ctx, pool, tenantUUID, node, "example_screen_test.star", "screen_test_rack_screen_test", now)
 
 	if _, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseFastInRack, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_rack_screen_test"}},
+		Scope: scope, Phase: PhaseFastInRack, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_rack_screen_test"}},
 		DomainName:              "topo72001",
 		RackName:                "topo72001-r1",
 		DatacenterNodeIDs:       []string{node},
@@ -4614,7 +4614,7 @@ func TestResetPipelineTests_NormalizesTestWorkflowName(t *testing.T) {
 
 	// Note the missing screen_test_ prefix: the binding is no longer the thing that adds it.
 	if _, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "multi_rack_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4651,7 +4651,7 @@ func TestResetPipelineTests_FailsWhenTestTargetHasNoHistory(t *testing.T) {
 	// The node is parked correctly, but the test target is misspelled. A cutoff written for it
 	// would match nothing in get_status, so the reset must refuse rather than report success.
 	_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_tset"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_tset"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4699,7 +4699,7 @@ func TestResetPipelineTests_ScopesTheCutoffToTheSuite(t *testing.T) {
 	reset := func(suite string) error {
 		_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
 			Scope: scope, Phase: PhaseMRST,
-			Tests:                   []ResetTest{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", SuiteName: suite}},
+			Tests:                   []Test{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", SuiteName: suite}},
 			DomainName:              "topo72001",
 			DatacenterNodeIDs:       []string{nodeID},
 			DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4753,7 +4753,7 @@ func TestResetPipelineTests_AdmitsNodeAdvancedPastPhase(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4792,7 +4792,7 @@ func TestResetPipelineTests_AdmitsNodeWithoutProjectionRow(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4946,7 +4946,7 @@ func TestResetPipelineTests_AdmitsSettledAtPhaseShape(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4980,7 +4980,7 @@ func TestResetPipelineTests_AdmitsCanceledParkShape(t *testing.T) {
 		"example_screen_test.star", "screen_test_workload_screen_test_example_a_only", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseWLST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_workload_screen_test_example_a_only"}},
+		Scope: scope, Phase: PhaseWLST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_workload_screen_test_example_a_only"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T02"},
 		DatacenterNodeHostnames: map[string]string{
@@ -5108,7 +5108,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	seedNodeState(t, ctx, pool, tenantUUID, scope, peer, "MNST", "FAILED", "MNST", now)
 	seedTestHistory(t, ctx, pool, tenantUUID, node, "example_screen_test.star", "screen_test_ran", now)
 	seedTestHistory(t, ctx, pool, tenantUUID, peer, "example_screen_test.star", "screen_test_also_ran", now)
-	args := func(tests ...ResetTest) ResetPipelineTestsArgs {
+	args := func(tests ...Test) ResetPipelineTestsArgs {
 		return ResetPipelineTestsArgs{
 			Scope: scope, Phase: PhaseMNST, Tests: tests, DomainName: "topo72001",
 			DatacenterNodeIDs:       []string{node, peer},
@@ -5129,7 +5129,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	// a bad entry refuses the whole call before anything is written
-	if _, err := ResetPipelineTests(ctx, pool, "tester", args(ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: " "})); !errors.Is(err, ErrResetValidation) {
+	if _, err := ResetPipelineTests(ctx, pool, "tester", args(Test{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, Test{ScriptName: "example_screen_test.star", WorkflowName: " "})); !errors.Is(err, ErrResetValidation) {
 		t.Fatalf("err = %v, want the malformed test refused", err)
 	}
 	if got := cutoffs(); got != 0 {
@@ -5137,7 +5137,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	if _, err := ResetPipelineTests(ctx, pool, "tester", args(
-		ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"})); err != nil {
+		Test{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, Test{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_ran"}, Test{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"})); err != nil {
 		t.Fatalf("multi-test reset: %v", err)
 	}
 	if got := cutoffs(); got != 2 {
@@ -5148,7 +5148,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	// a call where no test has history is refused, whatever its length
-	for _, tests := range [][]ResetTest{
+	for _, tests := range [][]Test{
 		{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"}},
 		{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"}, {ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_never_ran"}},
 	} {
@@ -5183,7 +5183,7 @@ func TestGetPipelineRetestMarks_CarriesTheRoutingFromThePhase(t *testing.T) {
 	resetNode := func(node string, at time.Time) {
 		t.Helper()
 		if _, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-			Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}}, DomainName: "topo72001",
+			Scope: scope, Phase: PhaseMNST, Tests: []Test{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}}, DomainName: "topo72001",
 			DatacenterNodeIDs: []string{node}, DatacenterNodeHostnames: map[string]string{node: "h-" + node},
 			ResetAt: at, CreatedBy: "tester",
 		}); err != nil {
@@ -5392,9 +5392,9 @@ func TestResetDomainToPhaseAtomic(t *testing.T) {
 		seedNodeState(t, ctx, pool, tenant, scope, id, phase, "PASSED", "NONE", at.Add(-time.Minute))
 	}
 	args := ResetDomainToPhaseArgs{
-		Definition: PhaseResetDefinition{Scope: scope, Phases: []PhaseResetTests{
-			{Phase: "MNST", Tests: []ResetTest{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-			{Phase: "MRST", Tests: []ResetTest{{ScriptName: "test.star", WorkflowName: "mrst", SuiteName: "late"}}},
+		ResetTargets: PipelinePhases{Scope: scope, Phases: []PhaseTests{
+			{Phase: "MNST", Tests: []Test{{ScriptName: "test.star", WorkflowName: "mnst"}}},
+			{Phase: "MRST", Tests: []Test{{ScriptName: "test.star", WorkflowName: "mrst", SuiteName: "late"}}},
 		}}, DomainName: "domain", DatacenterNodeIDs: []string{"early", "target", "later", "missing"},
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
 		CreatedBy:               "operator", ResetAt: at,
@@ -5406,8 +5406,8 @@ func TestResetDomainToPhaseAtomic(t *testing.T) {
 	seedTestHistory(t, ctx, pool, tenant, "later", "test.star", "screen_test_snst", at.Add(-time.Second))
 	// A malformed second phase aborts after the first phase's inserts.
 	bad := args
-	bad.Definition.Phases = slices.Clone(args.Definition.Phases)
-	bad.Definition.Phases[1].Tests = nil
+	bad.ResetTargets.Phases = slices.Clone(args.ResetTargets.Phases)
+	bad.ResetTargets.Phases[1].Tests = nil
 	if err := ResetDomainToPhase(ctx, pool, bad); !errors.Is(err, ErrResetValidation) {
 		t.Fatalf("invalid phase: %v", err)
 	}
@@ -5472,9 +5472,9 @@ func TestPhaseRestartPreservesEarlierPass(t *testing.T) {
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionRoutedToBreakfix, PhaseSNST), baseStateArgs("node", PhaseSNST, PhaseStatusFailed, PhaseNone))
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionMovedToNextPhaseReservation, PhaseMRST), baseStateArgs("node", PhaseMRST, PhaseStatusPassed, PhaseNone))
 	scope := testPipelineScope()
-	args := ResetDomainToPhaseArgs{Definition: PhaseResetDefinition{Scope: scope, Phases: []PhaseResetTests{
-		{Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-		{Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "test.star", WorkflowName: "mrst"}}},
+	args := ResetDomainToPhaseArgs{ResetTargets: PipelinePhases{Scope: scope, Phases: []PhaseTests{
+		{Phase: PhaseMNST, Tests: []Test{{ScriptName: "test.star", WorkflowName: "mnst"}}},
+		{Phase: PhaseMRST, Tests: []Test{{ScriptName: "test.star", WorkflowName: "mrst"}}},
 	}}, CreatedBy: "operator", DomainName: "domain", ResetAt: time.Now().Add(time.Minute), DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"}}
 	if err := ResetDomainToPhase(ctx, pool, args); err != nil {
 		t.Fatal(err)
