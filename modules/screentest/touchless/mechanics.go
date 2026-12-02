@@ -363,13 +363,14 @@ type BCMCapability interface {
 
 // FitnessCapability asks the shared result store to decide and keep a fitness
 // decision. The store decides from the runs it holds, so only the policy and
-// the subject cross; the pipeline keeps the kept record's id and verdict
+// the subject cross; the pipeline keeps the kept record's id and verdict, or
+// the message id of a published request
 type FitnessCapability interface {
 	// FitnessStoreConfigured reports whether a store is configured to decide,
 	// so a spec asking for decisions refuses the tick before any effect
 	// without one
 	FitnessStoreConfigured(ctx workflow.Context) (bool, error)
-	DecideFitness(ctx workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (recordID, verdict string, err error)
+	DecideFitness(ctx workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (DomainFitness, error)
 }
 
 // rejectedNodes reports the subset of a bulk platform call the platform

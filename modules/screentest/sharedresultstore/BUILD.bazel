@@ -42,6 +42,7 @@ go_test(
         "retry_test.go",
         "verified_publication_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":sharedresultstore"],
     deps = [
         "//modules/http",

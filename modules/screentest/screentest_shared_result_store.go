@@ -40,7 +40,8 @@ func (m *Module) SharedResultStoreConfigured(ctx workflow.Context) (bool, error)
 // DecideSharedResultStoreFitness asks the shared result store to decide and
 // keep the subject's fitness under the kept policy. Unlike the publish methods,
 // it fails with sharedresultstore.ErrNotConfigured when no store is configured:
-// the spec asked for a decision, so skipping it would read as success.
+// the spec asked for a decision, so skipping it would read as success. With
+// the envelope format it publishes a request for the decision instead.
 func (m *Module) DecideSharedResultStoreFitness(ctx workflow.Context, policyID, policyVersion string, subject sharedresultstore.FitnessSubject) (sharedresultstore.FitnessDecision, error) {
 	if m.sharedResultStore == nil {
 		return sharedresultstore.FitnessDecision{}, sharedresultstore.ErrNotConfigured

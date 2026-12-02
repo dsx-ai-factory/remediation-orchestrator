@@ -572,13 +572,13 @@ func (f *fakeCluster) FitnessStoreConfigured(workflow.Context) (bool, error) {
 
 // DecideFitness joins the mutation log after the moves it records, so a test
 // can pin that a decision follows the move that landed
-func (f *fakeCluster) DecideFitness(_ workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (string, string, error) {
+func (f *fakeCluster) DecideFitness(_ workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (DomainFitness, error) {
 	f.fitnessCalls = append(f.fitnessCalls, fitnessCall{policy: policy, subject: subject})
 	f.log("decide_fitness:" + subject.Target.TargetIdentifiers[0].TargetID)
 	if f.fitnessErr != nil {
-		return "", "", f.fitnessErr
+		return DomainFitness{}, f.fitnessErr
 	}
-	return fmt.Sprintf("fdr-%d", len(f.fitnessCalls)), v3.FitnessVerdictFit, nil
+	return DomainFitness{RecordID: fmt.Sprintf("fdr-%d", len(f.fitnessCalls)), Verdict: v3.FitnessVerdictFit}, nil
 }
 
 type metricCall struct {

@@ -355,9 +355,9 @@ func TestSharedStoreFitnessSendsTheSubjectInTheStoresShape(t *testing.T) {
 	if configured, err := fitness.FitnessStoreConfigured(nil); err != nil || !configured {
 		t.Errorf("FitnessStoreConfigured = %t, %v; want the module's answer", configured, err)
 	}
-	recordID, verdict, err := fitness.DecideFitness(nil, fitnessPolicyRef{PolicyID: "domain.screen", PolicyVersion: "v1"}, testDomainSubject("dom1", "d-n1", "d-n2"))
-	if err != nil || recordID != "fdr-1" || verdict != v3.FitnessVerdictFit {
-		t.Fatalf("DecideFitness = %q, %q, %v; want the module's kept decision", recordID, verdict, err)
+	decision, err := fitness.DecideFitness(nil, fitnessPolicyRef{PolicyID: "domain.screen", PolicyVersion: "v1"}, testDomainSubject("dom1", "d-n1", "d-n2"))
+	if err != nil || decision != (DomainFitness{RecordID: "fdr-1", Verdict: v3.FitnessVerdictFit}) {
+		t.Fatalf("DecideFitness = %+v, %v; want the module's kept decision", decision, err)
 	}
 	want := fitnessRequest{policyID: "domain.screen", policyVersion: "v1", subject: sharedresultstore.FitnessSubject{
 		Target: testDomainSubject("dom1").Target,
@@ -368,5 +368,21 @@ func TestSharedStoreFitnessSendsTheSubjectInTheStoresShape(t *testing.T) {
 	}}
 	if len(screentest.fitnessRequests) != 1 || !reflect.DeepEqual(screentest.fitnessRequests[0], want) {
 		t.Errorf("requests = %+v, want %+v", screentest.fitnessRequests, want)
+	}
+}
+
+// a requested decision shows the script its message id, with no record or
+// verdict
+func TestFitnessDecisionsByDomainShowsARequestByItsMessageID(t *testing.T) {
+	outcome := PhaseOutcome{FitnessDecisions: []DomainFitness{
+		{Domain: "dom1", RecordID: "fdr-1", Verdict: v3.FitnessVerdictFit},
+		{Domain: "dom2", MessageID: "msg-2"},
+	}}
+	want := map[string]map[string]string{
+		"dom1": {"record_id": "fdr-1", "verdict": v3.FitnessVerdictFit},
+		"dom2": {"message_id": "msg-2"},
+	}
+	if got := outcome.fitnessDecisionsByDomain(); !reflect.DeepEqual(got, want) {
+		t.Errorf("fitnessDecisionsByDomain = %v, want %v", got, want)
 	}
 }

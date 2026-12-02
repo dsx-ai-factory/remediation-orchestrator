@@ -498,12 +498,13 @@ func (t *tickRun) decideMovedFitness(ctx workflow.Context) error {
 			lost(domain, subjectErr)
 			continue
 		}
-		recordID, verdict, decideErr := t.tick.deps.Fitness.DecideFitness(ctx, *policy, subject)
+		decision, decideErr := t.tick.deps.Fitness.DecideFitness(ctx, *policy, subject)
 		if decideErr != nil {
 			lost(domain, decideErr)
 			continue
 		}
-		t.outcome.FitnessDecisions = append(t.outcome.FitnessDecisions, DomainFitness{Domain: domain, RecordID: recordID, Verdict: verdict})
+		decision.Domain = domain
+		t.outcome.FitnessDecisions = append(t.outcome.FitnessDecisions, decision)
 	}
 	return nil
 }

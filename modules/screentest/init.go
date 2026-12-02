@@ -80,7 +80,7 @@ func init() {
 					Label: "Shared Result Store Publisher",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy."},
+							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. With the envelope format, a touchless on_pass fitness_policy publishes fitness_request documents here for a reader to decide."},
 						}},
 						{Fields: []modules.FormField{
 							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "Optional Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile for posting requests. Leave blank to send without a bearer token."},

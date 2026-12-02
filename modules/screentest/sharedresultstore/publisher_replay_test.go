@@ -5,6 +5,7 @@ package sharedresultstore
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/testresultstore/routes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
@@ -117,6 +119,140 @@ func TestPublisherReplaysRecordedConfigurationWithoutLiveHTTP(t *testing.T) {
 			}
 		})
 	}
+}
+
+// activityPoster sends Post through an activity, as the HTTP module does, so
+// a replay checks the command against the history
+type activityPoster struct {
+	*fakeFilePoster
+}
+
+func (activityPoster) Post(ctx workflow.Context, _, _ string, _ map[string]string, _, _ string, _ bool) (*httpmodule.Response, error) {
+	ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second})
+	var response httpmodule.Response
+	if err := workflow.ExecuteActivity(ctx, "http/post").Get(ctx, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
+// A history that recorded the direct request under an envelope configuration
+// replays it; one that recorded the change replays the publication
+func TestDecideFitnessReplaysTheRecordedRequest(t *testing.T) {
+	const workflowName = "shared-result-store-fitness-replay"
+	recorded := workflowConfig{Enabled: true, Config: Config{
+		BaseURL: "https://recorded.example.com/documents", AuthProfile: "recorded-uploader", Format: "envelope",
+	}}
+	for _, test := range []struct {
+		name      string
+		published bool
+		want      func(FitnessDecision) bool
+	}{
+		{name: "direct request recorded before the change", want: func(d FitnessDecision) bool {
+			return d == FitnessDecision{RecordID: "fdr-1", Verdict: "FIT"}
+		}},
+		{name: "publication recorded after the change", published: true, want: func(d FitnessDecision) bool {
+			return d.MessageID != "" && d.RecordID == "" && d.Verdict == ""
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := validConfig()
+			publisher, err := New(&config, activityPoster{&fakeFilePoster{}}, workertest.NewRecordingWorker())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decision FitnessDecision
+			reachedCompletion := false
+			replayer := worker.NewWorkflowReplayer()
+			replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+				var err error
+				if decision, err = publisher.DecideFitness(ctx, "domain.screen", "v1", testDomainSubject); err != nil {
+					return err
+				}
+				reachedCompletion = true
+				return nil
+			}, workflow.RegisterOptions{Name: workflowName})
+			if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)),
+				fitnessReplayHistory(t, workflowName, recorded, test.published)); err != nil {
+				t.Fatalf("replay fitness decision: %v", err)
+			}
+			if !reachedCompletion || !test.want(decision) {
+				t.Fatalf("replay completed = %t with decision %+v", reachedCompletion, decision)
+			}
+		})
+	}
+}
+
+// fitnessReplayHistory is one DecideFitness call: the recorded configuration,
+// then the HTTP activity or, after the change marker, the publication activity
+func fitnessReplayHistory(t *testing.T, workflowName string, recorded workflowConfig, published bool) *historypb.History {
+	t.Helper()
+	const taskQueue = "shared-result-store-replay"
+	h := &publisherHistory{t: t}
+	h.add(&historypb.HistoryEvent{
+		EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED,
+		Attributes: &historypb.HistoryEvent_WorkflowExecutionStartedEventAttributes{WorkflowExecutionStartedEventAttributes: &historypb.WorkflowExecutionStartedEventAttributes{
+			WorkflowType: &commonpb.WorkflowType{Name: workflowName}, TaskQueue: &taskqueuepb.TaskQueue{Name: taskQueue},
+			OriginalExecutionRunId: requestTestRunID, FirstExecutionRunId: requestTestRunID,
+		}},
+	})
+	completed := h.task()
+	h.add(&historypb.HistoryEvent{
+		EventType: enumspb.EVENT_TYPE_MARKER_RECORDED,
+		Attributes: &historypb.HistoryEvent_MarkerRecordedEventAttributes{MarkerRecordedEventAttributes: &historypb.MarkerRecordedEventAttributes{
+			MarkerName: "SideEffect", WorkflowTaskCompletedEventId: completed,
+			Details: map[string]*commonpb.Payloads{"side-effect-id": h.payloads(int64(1)), "data": h.payloads(recorded)},
+		}},
+	})
+	activityType, result := "http/post", any(httpmodule.Response{StatusCode: http.StatusCreated, Body: `{"record_id":"fdr-1","fitness_verdict":"FIT"}`})
+	if published {
+		h.add(&historypb.HistoryEvent{
+			EventType: enumspb.EVENT_TYPE_MARKER_RECORDED,
+			Attributes: &historypb.HistoryEvent_MarkerRecordedEventAttributes{MarkerRecordedEventAttributes: &historypb.MarkerRecordedEventAttributes{
+				MarkerName: "Version", WorkflowTaskCompletedEventId: completed,
+				Details: map[string]*commonpb.Payloads{"change-id": h.payloads(fitnessRequestChangeID), "version": h.payloads(workflow.Version(1))},
+			}},
+		})
+		// GetVersion records the change in a search attribute after its marker
+		h.add(&historypb.HistoryEvent{
+			EventType: enumspb.EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES,
+			Attributes: &historypb.HistoryEvent_UpsertWorkflowSearchAttributesEventAttributes{UpsertWorkflowSearchAttributesEventAttributes: &historypb.UpsertWorkflowSearchAttributesEventAttributes{
+				WorkflowTaskCompletedEventId: completed,
+				SearchAttributes: &commonpb.SearchAttributes{IndexedFields: map[string]*commonpb.Payload{
+					"TemporalChangeVersion": h.payloads([]string{fitnessRequestChangeID + "-1"}).Payloads[0],
+				}},
+			}},
+		})
+		activityType, result = "screentest/publish_shared_result_store", struct{}{}
+	}
+	scheduled := h.add(&historypb.HistoryEvent{
+		EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
+		Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
+			ActivityId: strconv.Itoa(len(h.events) + 1), ActivityType: &commonpb.ActivityType{Name: activityType},
+			TaskQueue: &taskqueuepb.TaskQueue{Name: taskQueue}, WorkflowTaskCompletedEventId: completed,
+			StartToCloseTimeout: durationpb.New(30 * time.Second), ScheduleToCloseTimeout: durationpb.New(30 * time.Second),
+		}},
+	})
+	started := h.add(&historypb.HistoryEvent{
+		EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_STARTED,
+		Attributes: &historypb.HistoryEvent_ActivityTaskStartedEventAttributes{ActivityTaskStartedEventAttributes: &historypb.ActivityTaskStartedEventAttributes{
+			ScheduledEventId: scheduled,
+		}},
+	})
+	h.add(&historypb.HistoryEvent{
+		EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+		Attributes: &historypb.HistoryEvent_ActivityTaskCompletedEventAttributes{ActivityTaskCompletedEventAttributes: &historypb.ActivityTaskCompletedEventAttributes{
+			ScheduledEventId: scheduled, StartedEventId: started, Result: h.payloads(result),
+		}},
+	})
+	completed = h.task()
+	h.add(&historypb.HistoryEvent{
+		EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED,
+		Attributes: &historypb.HistoryEvent_WorkflowExecutionCompletedEventAttributes{WorkflowExecutionCompletedEventAttributes: &historypb.WorkflowExecutionCompletedEventAttributes{
+			WorkflowTaskCompletedEventId: completed,
+		}},
+	})
+	return &historypb.History{Events: h.events}
 }
 
 func publisherReplayHistory(t *testing.T, workflowName string, recorded workflowConfig, publication publishActivityArgs) *historypb.History {

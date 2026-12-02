@@ -1,0 +1,43 @@
+{
+    "schema_version": "fitness-request/1",
+    "message_id": "6f1c3a9e-1b7d-5c2e-9a44-0d8e2f61b3c7",
+    "sent_at": "2026-11-05T09:00:00Z",
+    "fitness_policies": [
+        {
+            "fitness_policy_schema_policy_id": "domain.snst",
+            "fitness_policy_schema_policy_version": "v1"
+        }
+    ],
+    "subject": {
+        "target": {
+            "target_type": "DOMAIN",
+            "target_identifiers": [
+                { "target_id": "rack-a07", "target_id_type": "NAME" }
+            ]
+        },
+        "members": [
+            {
+                "target": {
+                    "target_type": "NODE",
+                    "target_identifiers": [
+                        {
+                            "target_id": "S000000000000001",
+                            "target_id_type": "REGISTRY_ID"
+                        }
+                    ]
+                }
+            },
+            {
+                "target": {
+                    "target_type": "NODE",
+                    "target_identifiers": [
+                        {
+                            "target_id": "S000000000000002",
+                            "target_id_type": "REGISTRY_ID"
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+}
