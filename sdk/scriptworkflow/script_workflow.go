@@ -354,6 +354,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			}
 		}
 
+		scriptCtx := core.WithAttachedChildren(ctx, ctx)
 		defer func() {
 			if !args.SkipIndexing {
 				return
@@ -365,12 +366,17 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			// Use a disconnected context so the activity can run when the workflow was canceled
 			// (the original ctx is canceled at that point).
 			disconnectedCtx, _ := workflow.NewDisconnectedContext(ctx)
+			wasCanceled := ctx.Err() != nil
 			if _, err := wr.selfCompleteSkipIndexingFn(disconnectedCtx, selfCompleteSkipIndexingWorkflowRunArgs{
 				WorkflowID:  workflowID,
 				RunID:       runID,
 				CompletedAt: completedAt,
 			}).Get(disconnectedCtx); err != nil {
 				workflow.GetLogger(ctx).Warn("failed to record completion time for skip-indexing workflow run", "error", err)
+			}
+			// Cancellation can arrive while the disconnected activity is running.
+			if !wasCanceled && ctx.Err() != nil {
+				core.CancelAttachedChildren(scriptCtx)
 			}
 		}()
 
@@ -734,7 +740,6 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 		}
 
 		runScriptWorkflow := func(scriptCtx workflow.Context) error {
-			scriptCtx = core.WithAttachedChildren(scriptCtx, ctx)
 			err := runScript(scriptCtx)
 			// Only a cancelled workflow cancels its children. The control loop
 			// below also cancels scriptCtx when it restarts the workflow.
@@ -745,10 +750,10 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 		}
 
 		if workflow.GetVersion(ctx, "script-workflow-control", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
-			return runScriptWorkflow(ctx)
+			return runScriptWorkflow(scriptCtx)
 		}
 
-		cctx, cancel := workflow.WithCancel(ctx)
+		cctx, cancel := workflow.WithCancel(scriptCtx)
 		fut, setter := workflow.NewFuture(cctx)
 		defer cancel()
 

@@ -32,6 +32,7 @@ go_test(
     tags = ["cpu:2"],
     deps = [
         "//modules/all",
+        "//sdk/core",
         "//sdk/scriptrt",
         "//sdk/scriptworkflow",
         "//testenv",

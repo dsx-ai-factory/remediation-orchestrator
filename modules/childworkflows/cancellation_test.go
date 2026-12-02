@@ -27,6 +27,7 @@ import (
 	// builtins looks up its optional slurm dependency by name, which fails
 	// unless slurm is linked, so the tests link every public module.
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
@@ -59,6 +60,22 @@ def parent(attached, detached):
         childworkflow.run_workflow("cancellation.star", name, {}, workflow_id = workflow_id, detached = True, parent_close_policy = getattr(childworkflow.ParentClosePolicy, policy))
     sleep("1h")
 
+def wait_for_cleanup():
+    '''Stay open through cancellation so the parent has a child to clean up.'''
+    testsignal.notify_parent("ready")
+    testsignal.wait("release")
+
+def launch(child_id):
+    '''Start an attached survivor and return without waiting for it.
+
+    Args:
+        child_id: string, workflow ID of the survivor.
+    '''
+    childworkflow.run_workflow("cancellation.star", "wait_for_cleanup", {}, workflow_id = child_id)
+    testsignal.wait("ready")
+
+register_workflow(wait_for_cleanup)
+register_workflow(launch)
 register_workflow(child)
 register_workflow(survivor)
 register_workflow(parent)
@@ -160,6 +177,57 @@ func TestCancelParent(t *testing.T) {
 	}
 }
 
+func TestCancelDuringCompletion(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	env := newEnvironment(t, func(ctx context.Context, activity string, _ int32, _ []any) error {
+		if activity != "scriptserver/self_complete_skip_indexing_workflow_run" {
+			return nil
+		}
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	releaseCompletion := sync.OnceFunc(func() { close(release) })
+	defer releaseCompletion()
+	childID := t.Name() + "-child"
+	parent, err := env.Maestro.ExecuteWorkflow(env.Context(), core.WorkflowExecutionRequest{
+		TaskQueue:    env.TemporalWorker.TaskQueue(),
+		ScriptName:   "cancellation.star",
+		WorkflowName: "launch",
+		Args:         map[string]any{"child_id": childID},
+		Options:      []core.ExecuteWorkflowOption{core.WithSkipIndexing(true)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-env.Context().Done():
+		t.Fatal("parent never started its completion activity")
+	}
+	cancelWorkflow(t, env, parent.GetID(), parent.GetRunID())
+	releaseCompletion()
+	if err := parent.Get(env.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range history(t, env, parent.GetID(), parent.GetRunID()) {
+		if event.GetActivityTaskScheduledEventAttributes().GetActivityType().GetName() == cancelWorkflowsActivity {
+			if len(cancelRequested(t, env, childID, "")) == 0 {
+				t.Fatal("attached child received no cancellation request before parent returned")
+			}
+			completeSurvivor(t, env, childID, "")
+			return
+		}
+	}
+	t.Fatal("parent closed without requesting attached-child cancellation through the cleanup activity")
+}
+
 // TestRestartDuringCancellation sends a restart command while a cancelled
 // parent is cancelling its attached child. The parent finishes cancelling
 // instead of restarting.
@@ -239,6 +307,15 @@ func (testSignal) Doc() string { return "Wait for test signals." }
 
 func (testSignal) ToStarDict(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"notify_parent": scriptrt.MakeStarFn(
+			"Notify the parent that the child has started its script.",
+			[]scriptrt.Param{{Name: "name", Doc: "Signal name."}},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, name string) error {
+				parent := workflow.GetInfo(ctx).ParentWorkflowExecution
+				return workflow.SignalExternalWorkflow(ctx, parent.ID, parent.RunID, name, nil).Get(ctx, nil)
+			},
+		),
 		"wait": scriptrt.MakeStarFn(
 			"Wait for a signal.",
 			[]scriptrt.Param{{Name: "name", Doc: "Signal name."}},
