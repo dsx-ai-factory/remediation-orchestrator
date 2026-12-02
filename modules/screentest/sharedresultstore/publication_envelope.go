@@ -20,10 +20,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// Bound formatted input separately so whitespace does not consume the wire budget.
 const (
-	maxPublicationDocumentBytes = 16_000_000
 	maxPublicationEnvelopeBytes = 4_000_000
+	maxPublicationDocumentBytes = 5 * maxPublicationEnvelopeBytes
 )
 
 type envelopePublicationAdapter struct{}
@@ -61,7 +60,6 @@ func (s publicationEnvelopeFileSource) OpenFile(ctx context.Context, _, _ string
 	if err != nil {
 		return nil, err
 	}
-	// Bound the read before compacting to limit worker memory use.
 	body, readErr := io.ReadAll(io.LimitReader(reader, maxPublicationDocumentBytes+1))
 	closeErr := reader.Close()
 	if readErr != nil {
@@ -71,8 +69,9 @@ func (s publicationEnvelopeFileSource) OpenFile(ctx context.Context, _, _ string
 		return nil, closeErr
 	}
 	if len(body) > maxPublicationDocumentBytes {
-		return nil, temporal.NewNonRetryableApplicationError("HTTP export document exceeds the input limit", "InvalidExportDocument", nil)
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("HTTP export document exceeds the %d-byte input limit", maxPublicationDocumentBytes), "InvalidExportDocument", nil)
 	}
+
 	documentID, err := s.metadata.documentID(body)
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("HTTP export document: "+err.Error(), "InvalidExportDocument", nil)
@@ -85,9 +84,6 @@ func (s publicationEnvelopeFileSource) OpenFile(ctx context.Context, _, _ string
 }
 
 func encodePublicationEnvelope(body []byte, kind, documentID string, publishedAt int64) ([]byte, error) {
-	if len(body) > maxPublicationDocumentBytes {
-		return nil, fmt.Errorf("document exceeds the %d-byte input limit", maxPublicationDocumentBytes)
-	}
 	// encoding/json replaces invalid UTF-8, which would violate lossless delivery.
 	if !utf8.Valid(body) {
 		return nil, fmt.Errorf("document must be valid UTF-8")
