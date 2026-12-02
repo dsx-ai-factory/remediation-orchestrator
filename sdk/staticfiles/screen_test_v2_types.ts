@@ -27,6 +27,7 @@ export type V2Overview = {
     run_id: string
     status: string
     started_at: string | null
+    completed_at: string | null
     warnings: string[]
     phases: { groups: V2Group[] }[]
     sources: V2Summary[]

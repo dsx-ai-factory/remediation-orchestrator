@@ -119,8 +119,8 @@ export function SummaryNotice({
     if (state?.kind === 'loaded' && !state.matched)
         return (
             <nve-alert status="warning" data-testid="report-source-notice">
-                Analysis could not be matched for {label}. Its results are shown
-                as recorded.
+                Could not load {label}: its result document doesn't match the
+                results parsed from it.
             </nve-alert>
         )
     if (state?.kind !== 'error') return null

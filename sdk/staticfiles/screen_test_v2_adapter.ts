@@ -35,7 +35,7 @@ function participants(groups: V2Group[]): {
     }
 }
 
-function reportVerdict(
+export function reportVerdict(
     summaryCount: number,
     loaded: number,
     recordedAttention: boolean,
@@ -43,12 +43,10 @@ function reportVerdict(
 ): Verdict {
     if (summaryCount === 0)
         return { status: 'unknown', text: 'NO RESULTS RECORDED' }
-    if (hasEffectiveAttention || (loaded === summaryCount && recordedAttention))
-        return { status: 'danger', text: 'NEEDS ATTENTION' }
+    if (hasEffectiveAttention || recordedAttention)
+        return { status: 'danger', text: 'FAILED' }
     if (loaded === summaryCount)
         return { status: 'success', text: 'ALL PASSED' }
-    if (recordedAttention)
-        return { status: 'danger', text: 'NEEDS ATTENTION (STORED)' }
     return { status: 'unknown', text: 'RESULTS NOT LOADED' }
 }
 
@@ -110,7 +108,6 @@ export type HeaderFacts = {
     overriddenCount: number
     loaded: number
     unavailable: number
-    unmatched: number
 }
 
 export function headerFacts(
@@ -125,7 +122,6 @@ export function headerFacts(
         overriddenCount: 0,
         loaded: 0,
         unavailable: 0,
-        unmatched: 0,
     }
     let recordedAttention = false
     const schemas = new Set<string>()
@@ -138,8 +134,8 @@ export function headerFacts(
         const state = states.get(summary.summary_id)
         if (state?.kind !== 'loaded' || !state.matched) {
             facts.storedAttention += summary.flagged_results.length
-            if (state?.kind === 'error') facts.unavailable++
-            else if (state?.kind === 'loaded') facts.unmatched++
+            if (state?.kind === 'error' || state?.kind === 'loaded')
+                facts.unavailable++
             continue
         }
         facts.loaded++

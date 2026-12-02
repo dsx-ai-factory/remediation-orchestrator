@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { useAbortableFetch } from './components/useAbortableFetch'
 import { announceContentLoaded } from './fragment_target_page'
+import { formatWorkflowDuration } from './timeline_utils.js'
 import { headerFacts } from './screen_test_v2_adapter'
 import type { HeaderFacts, Verdict } from './screen_test_v2_adapter'
 import { readOverview } from './screen_test_v2_api'
@@ -39,7 +40,7 @@ function countLabel(count: number, noun: string): string {
 
 function nodesFact(facts: HeaderFacts): { value: string; note?: string } {
     if (facts.nodeCount === null) return { value: 'Not recorded' }
-    const label = countLabel(facts.nodeCount, 'unique node')
+    const label = countLabel(facts.nodeCount, 'node')
     if (facts.partialNodes)
         return {
             value: `At least ${label}`,
@@ -108,9 +109,53 @@ function WorkflowStatusTag({ status }: { status: string }) {
     )
 }
 
-function StartTime({ startedAt }: { startedAt: string | null }) {
-    if (!startedAt) return <>Not recorded</>
-    return <time-renderer timestamp={startedAt}></time-renderer>
+function RecordedTime({ timestamp }: { timestamp: string | null }) {
+    if (!timestamp) return <>Not recorded</>
+    return <time-renderer timestamp={timestamp}></time-renderer>
+}
+
+function WorkflowFact({
+    overview,
+    schemas,
+}: {
+    overview: V2Overview
+    schemas: string[]
+}) {
+    const unfinished = ['NOT_STARTED', 'RUNNING'].includes(overview.status)
+    const duration =
+        overview.started_at && overview.completed_at
+            ? formatWorkflowDuration(
+                  Date.parse(overview.completed_at) -
+                      Date.parse(overview.started_at)
+              )
+            : 'Not recorded'
+    return (
+        <SummaryFact
+            testId="report-workflow-status"
+            label="Workflow status"
+            value={
+                <span nve-layout="row gap:md align:wrap">
+                    <WorkflowStatusTag status={overview.status} />
+                    <span nve-text="body">
+                        Started:{' '}
+                        <RecordedTime timestamp={overview.started_at} />
+                    </span>
+                    <span nve-text="body">
+                        {!unfinished && 'Finished: '}
+                        {unfinished ? (
+                            'Not finished'
+                        ) : (
+                            <RecordedTime timestamp={overview.completed_at} />
+                        )}
+                    </span>
+                    {!unfinished && (
+                        <span nve-text="body">Duration: {duration}</span>
+                    )}
+                </span>
+            }
+            note={`Schema ${schemas.join(', ') || 'not recorded'}`}
+        />
+    )
 }
 
 function Warnings({ warnings }: { warnings: string[] }) {
@@ -131,39 +176,36 @@ function Warnings({ warnings }: { warnings: string[] }) {
     )
 }
 
-// Stored attention is labeled as stored, because it cannot tell a producer
-// FAIL from an ERROR.
-function attentionValue(facts: HeaderFacts): string {
+function failureValue(facts: HeaderFacts): string {
+    const count = facts.effectiveAttention.reduce((total, [, value]) => {
+        return total + value
+    }, facts.storedAttention)
+    if (count > 0) return countLabel(count, 'test')
+    if (facts.loaded !== facts.summaryCount) return 'Not known'
+    return facts.recordedAttention ? 'Reported failure' : 'None'
+}
+
+function failureNote(facts: HeaderFacts): string {
     const parts = facts.effectiveAttention.map(([status, count]) => {
         return `${count} ${status}`
     })
-    if (facts.storedAttention > 0) parts.push(`${facts.storedAttention} stored`)
-    if (parts.length > 0) return parts.join(' · ')
-    if (facts.loaded !== facts.summaryCount) return 'Not known'
-    return facts.recordedAttention ? 'Recorded summary needs attention' : 'None'
-}
-
-function attentionNote(facts: HeaderFacts): string {
-    const parts = [
-        facts.loaded === facts.summaryCount
-            ? `${countLabel(facts.summaryCount, 'summary')} loaded`
-            : `${facts.loaded} of ${countLabel(facts.summaryCount, 'summary')} loaded`,
-    ]
-    if (facts.unavailable > 0) parts.push(`${facts.unavailable} unavailable`)
-    if (facts.unmatched > 0) parts.push(`${facts.unmatched} unmatched`)
+    if (facts.unavailable > 0)
+        parts.push(
+            `${facts.unavailable} of ${countLabel(facts.summaryCount, 'summary')} failed to load`
+        )
     if (facts.overriddenCount > 0)
         parts.push(countLabel(facts.overriddenCount, 'overridden result'))
     return parts.join(' · ')
 }
 
-function AttentionFact({ facts }: { facts: HeaderFacts }) {
+function FailedTestsFact({ facts }: { facts: HeaderFacts }) {
     if (facts.summaryCount === 0) return null
-    const value = attentionValue(facts)
-    const note = attentionNote(facts)
+    const value = failureValue(facts)
+    const note = failureNote(facts)
     return (
         <SummaryFact
             testId="report-summary-attention"
-            label="Needs attention"
+            label="Failed tests"
             value={value}
             note={note}
         />
@@ -179,7 +221,7 @@ function ReportHeader({
 }) {
     const facts = headerFacts(overview, states)
     const resultsText = facts.summaryCount
-        ? `${facts.passed} / ${facts.total} passed`
+        ? `${facts.passed} / ${facts.total} tests passed`
         : 'No results recorded'
     const nodeFact = nodesFact(facts)
     return (
@@ -193,23 +235,16 @@ function ReportHeader({
                             {overview.workflow_id} · {overview.run_id}
                         </span>
                         <div nve-layout="row gap:xl align:wrap">
-                            <SummaryFact
-                                testId="report-workflow-status"
-                                label="Workflow status"
-                                value={
-                                    <WorkflowStatusTag
-                                        status={overview.status}
-                                    />
-                                }
-                                note="Execution status · separate from report verdict"
+                            <WorkflowFact
+                                overview={overview}
+                                schemas={facts.schemas}
                             />
                             <SummaryFact
                                 testId="report-summary-results"
                                 label="Report summary"
                                 value={resultsText}
-                                note="Stored effective counts"
                             />
-                            <AttentionFact facts={facts} />
+                            <FailedTestsFact facts={facts} />
                             <SummaryFact
                                 testId="report-summary-phases"
                                 label="Phase results"
@@ -217,23 +252,12 @@ function ReportHeader({
                                     overview.phases.length,
                                     'phase'
                                 )}
-                                note={countLabel(facts.summaryCount, 'summary')}
                             />
                             <SummaryFact
                                 testId="report-summary-nodes"
                                 label="Participating nodes"
                                 value={nodeFact.value}
                                 note={nodeFact.note}
-                            />
-                            <SummaryFact
-                                testId="report-summary-start"
-                                label="Recorded start"
-                                value={
-                                    <StartTime
-                                        startedAt={overview.started_at}
-                                    />
-                                }
-                                note={`Schema ${facts.schemas.join(', ') || 'not recorded'}`}
                             />
                         </div>
                         <Warnings warnings={overview.warnings} />
