@@ -141,6 +141,29 @@ func TestParseConfig_EmptyAppliesRuntimeDefaults(t *testing.T) {
 	}
 }
 
+func TestParseConfig_FactDrivenEnabled(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{name: "omitted"},
+		{name: "disabled", input: "fact_driven_enabled = false"},
+		{name: "enabled", input: "fact_driven_enabled = true", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := modules.ParseModuleTOMLInput(ModuleName, tt.input)
+			if err != nil {
+				t.Fatalf("parse config: %v", err)
+			}
+			if got := parsed.(*ModuleConfig).FactDrivenEnabled; got != tt.want {
+				t.Errorf("FactDrivenEnabled = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestParseConfig_ExplicitZeroRetries proves an operator can configure zero
 // retries. RetryAttempts is a pointer, so an explicit retry_attempts = 0 is
 // distinguishable from an omitted field and survives applyRuntimeDefaults as 0
