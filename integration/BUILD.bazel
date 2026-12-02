@@ -11,7 +11,6 @@ go_library(
         "command_executor_simulator.go",
         "integration.go",
         "integration_dpu_fixture.go",
-        "integration_files.go",
         "integration_helpers.go",
         "integration_noderegistry_helpers.go",
         "integration_schedule_helpers.go",
