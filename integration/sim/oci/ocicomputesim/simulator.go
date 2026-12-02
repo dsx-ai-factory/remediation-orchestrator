@@ -21,8 +21,8 @@ import (
 
 var (
 	TenancyID          = "some-tenancy-id"
-	compartmentId      = "ocid1.compartment.oc1..aaaaaaaa3zmtgebmggc3wfz7lmhtuorqnu5dcnvs2d3tko3qv3amkg2e5dbq"
-	availabilityDomain = "rWUM:AP-SYDNEY-1-AD-1"
+	compartmentId      = "ocid1.compartment.oc1..examplecompartment"
+	availabilityDomain = "EXAMPLE:AP-SYDNEY-1-AD-1"
 	gpuMemoryFabricId  = "ocid1.computegpumemoryfabric.oc1.ap-sydney-1.amaaaaaa77777777777777777777777777777777"
 
 	numInstances = 5
