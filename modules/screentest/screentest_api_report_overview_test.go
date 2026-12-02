@@ -280,7 +280,9 @@ func testAPIReportOverview(t *testing.T, pool *pgxpool.Pool) {
 				t.Fatal(err)
 			}
 			got := overview(t)
-			if got.Status != string(tc.status) || got.StartedAt == nil || !got.StartedAt.Equal(started) || !reflect.DeepEqual(got.CompletedAt, completed) || !reflect.DeepEqual(got.Warnings, tc.want) {
+			completedMatches := got.CompletedAt == nil && completed == nil ||
+				got.CompletedAt != nil && completed != nil && got.CompletedAt.Equal(*completed)
+			if got.Status != string(tc.status) || got.StartedAt == nil || !got.StartedAt.Equal(started) || !completedMatches || !reflect.DeepEqual(got.Warnings, tc.want) {
 				t.Fatalf("run=%+v warnings=%v", got.Status, got.Warnings)
 			}
 		})
