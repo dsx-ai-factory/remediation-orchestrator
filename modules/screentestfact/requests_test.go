@@ -4,36 +4,26 @@
 package screentestfact
 
 import (
-	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
-	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/mocks"
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
@@ -179,9 +169,15 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 			}
 			var request screenTestRequestOptions
 			var published bool
-			if scanErr := pool.QueryRow(ctx, `SELECT options, fact_published_at IS NOT NULL FROM screentestfact_requests
-				WHERE tenant_uuid = $1 AND request_id = $2`, tenantID, id).Scan(&request, &published); scanErr != nil {
+			var hasRun bool
+			if scanErr := pool.QueryRow(ctx, `SELECT options, fact_published_at IS NOT NULL,
+				EXISTS (SELECT 1 FROM screentestfact_runs WHERE tenant_uuid = $1 AND request_id = $2)
+				FROM screentestfact_requests WHERE tenant_uuid = $1 AND request_id = $2`, tenantID, id).Scan(
+				&request, &published, &hasRun); scanErr != nil {
 				t.Fatalf("load saved request: %v", scanErr)
+			}
+			if hasRun {
+				t.Fatal("request submission created a run before callback admission")
 			}
 			if !reflect.DeepEqual(request.Options, wantOptions) || request.CustomWorkflowIDPrefix != prefix || published != tc.published {
 				t.Fatalf("saved request = %+v, published = %v, want options %+v, prefix %q, published = %v", request, published, wantOptions, prefix, tc.published)
@@ -272,171 +268,5 @@ func TestRequestScreenTestFromWorkflow(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("published facts = %d, want one for request %s", count, id)
-	}
-}
-
-func TestStartScreenTestRequestReusesSavedOptionsAndWorkflowID(t *testing.T) {
-	const (
-		tenantID   = "test-tenant"
-		callbackID = "request-callback"
-		runID      = "screen-test-run"
-	)
-	prefix := strings.Repeat("operator", 40)
-	tenantUUID := uuid.NewString()
-	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID)
-	ctx = tenantcontext.WithTenantIDInContext(ctx, tenantID)
-	pool := dbtest.NewMaestroTestDB(t)
-	m := &Module{
-		pool:                   pool,
-		kg:                     knowledge.New(pool),
-		logger:                 slogt.New(t),
-		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti),
-	}
-	requestID := uuid.New()
-	nodes := make([]any, 1024)
-	for i := range nodes {
-		nodes[i] = fmt.Sprintf("node-%04d", i)
-	}
-	scriptID := uuid.New()
-	options := screenTestLaunchOptions{
-		ScriptName:   "validation.star",
-		ScriptID:     &scriptID,
-		WorkflowName: "validate",
-		Args:         map[string]any{"nodes": nodes, "mode": "full"},
-		RequestedBy:  "operator@example.com",
-	}
-	if err := m.recordScreenTestRequest(ctx, requestID, options, prefix); err != nil {
-		t.Fatalf("record screen test request: %v", err)
-	}
-	trigger := orchestration.Trigger{Source: ModuleName, FactName: requestedFactName}
-	facts, _, queryErr := m.kg.Query(ctx, &knowledge.Query{
-		System:     ModuleName,
-		SystemKeys: []string{requestID.String()},
-	})
-	if queryErr != nil {
-		t.Fatalf("query request fact: %v", queryErr)
-	}
-	var fact *knowledge.Fact
-	for candidate, err := range facts {
-		if err != nil {
-			t.Fatalf("read request fact: %v", err)
-		}
-		fact = candidate
-		break
-	}
-	if fact == nil {
-		t.Fatal("request fact was not published")
-	}
-	prepared, prepareErr := m.PrepareFactLaunch(ctx, nil, trigger, fact, callbackID)
-	if prepareErr != nil || prepared == nil {
-		t.Fatalf("prepare request launch = %+v, %v, want prepared callback", prepared, prepareErr)
-	}
-
-	for _, tc := range []struct {
-		name      string
-		ctx       context.Context
-		requestID uuid.UUID
-	}{
-		{name: "missing request", ctx: ctx, requestID: uuid.New()},
-		{name: "request in another tenant", ctx: tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString()), requestID: requestID},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			result, err := m.startScreenTestRequest(tc.ctx, startScreenTestRequestArgs{RequestID: tc.requestID.String()})
-			var appErr *temporal.ApplicationError
-			if result != nil || !errors.As(err, &appErr) || appErr.Type() != "InvalidScreenTestRequest" || !appErr.NonRetryable() {
-				t.Fatalf("start request = %+v, %v, want nonretryable InvalidScreenTestRequest", result, err)
-			}
-		})
-	}
-
-	store := orchestration.NewRunStore(pool)
-	if _, _, err := store.Insert(ctx, orchestration.Run{
-		OrchestrationType: ModuleName,
-		ScriptID:          uuid.New(),
-		ScriptName:        "request_callback.star",
-		CallbackName:      "start_request",
-		WorkflowName:      "start_request",
-		Source:            fact.System,
-		Fact:              trigger.FactName,
-		SystemKey:         fact.SystemKey,
-		FactObservedAt:    fact.ValidFrom,
-		WorkflowID:        callbackID,
-		IngestionDeadline: time.Now().Add(time.Minute),
-	}); err != nil {
-		t.Fatalf("insert callback run: %v", err)
-	}
-
-	fullWorkflowID := tenantID + ":" + tenantUUID + ":screentestfact-" + prefix + "-validate-" + strings.ReplaceAll(requestID.String(), "-", "")
-	hashSuffix := fmt.Sprintf("-%x", sha256.Sum256([]byte(fullWorkflowID)))
-	wantWorkflowID := fullWorkflowID[:255-len(hashSuffix)] + hashSuffix
-	var starts []core.WorkflowExecutionRequest
-	run := mocks.NewWorkflowRun(t)
-	run.On("GetID").Return(wantWorkflowID)
-	run.On("GetRunID").Return(runID)
-	m.executeWorkflow = func(startCtx context.Context, start core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-		if got := tenantcontext.TenantIdentityFromContext(startCtx); got.TenantID != tenantID || got.TenantUUID != tenantUUID {
-			return nil, fmt.Errorf("workflow start tenant = %+v, want %s (%s)", got, tenantID, tenantUUID)
-		}
-		starts = append(starts, start)
-		return run, nil
-	}
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: callbackID})
-	env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator()})
-	env.RegisterActivityWithOptions(m.startScreenTestRequest, activity.RegisterOptions{Name: "start_screen_test_request"})
-	env.ExecuteWorkflow(func(ctx workflow.Context, fact map[string]any) error {
-		requestKey, ok := fact["system_key"].(string)
-		if !ok || requestKey != requestID.String() {
-			return fmt.Errorf("callback fact has system key %q, want request ID %q", requestKey, requestID)
-		}
-		ctx = tenantcontext.WithTenantUUID(ctx, tenantUUID)
-		ctx = tenantcontext.WithTenantID(ctx, tenantID)
-		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-			StartToCloseTimeout: time.Minute,
-			RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 1},
-		})
-		args := startScreenTestRequestArgs{RequestID: requestKey}
-		for range 2 {
-			var result startScreenTestRequestResult
-			if err := workflow.ExecuteActivity(ctx, "start_screen_test_request", args).Get(ctx, &result); err != nil {
-				return err
-			}
-			if result.WorkflowID != wantWorkflowID || result.RunID != runID {
-				return fmt.Errorf("start result = %+v, want workflow %q and run %q", result, wantWorkflowID, runID)
-			}
-		}
-		return nil
-	}, prepared.Args["fact"])
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("run screen test callback: %v", err)
-	}
-	if len(starts) != 2 {
-		t.Fatalf("workflow start attempts = %d, want 2", len(starts))
-	}
-	for _, start := range starts {
-		if start.ScriptName != options.ScriptName || start.ScriptID == nil || *start.ScriptID != scriptID || start.WorkflowName != options.WorkflowName {
-			t.Errorf("start script = %q (%v), workflow = %q, want %q (%v), workflow %q", start.ScriptName, start.ScriptID, start.WorkflowName, options.ScriptName, scriptID, options.WorkflowName)
-		}
-		if !reflect.DeepEqual(start.Args, options.Args) {
-			t.Error("start arguments differ from the saved workflow arguments")
-		}
-		if start.WorkflowID != wantWorkflowID || start.TaskQueue != core.ScriptWorkflowName {
-			t.Errorf("start workflow ID = %q and queue = %q, want %q and %q", start.WorkflowID, start.TaskQueue, wantWorkflowID, core.ScriptWorkflowName)
-		}
-		var opts core.ExecuteWorkflowOptions
-		for _, opt := range start.Options {
-			opt(&opts)
-		}
-		if !opts.AuthoritativeWorkflowID || opts.WorkflowIDReusePolicy != enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE || opts.WorkflowIDConflictPolicy != enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING {
-			t.Errorf("start options = %+v, want authoritative workflow ID, REJECT_DUPLICATE and USE_EXISTING", opts)
-		}
-	}
-	admitted, err := store.Get(ctx, ModuleName, callbackID)
-	if err != nil {
-		t.Fatalf("get callback run: %v", err)
-	}
-	if admitted.IngestionState != orchestration.Accepted {
-		t.Errorf("callback run ingestion state = %q, want accepted", admitted.IngestionState)
 	}
 }

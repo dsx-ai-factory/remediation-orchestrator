@@ -1098,11 +1098,11 @@ Parses and stores screening results. Unavailable for public use as part of the e
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Submits and launches fact-driven screen test requests through Starlark workflows.
+Submits fact-driven screen test requests from Starlark and records the test workflow's status and outcome.
 
 #### Prerequisites
 
-- Registered test workflow.
+- Registered Starlark workflow that runs the test.
 - PostgreSQL and Temporal.
 
 #### Setup

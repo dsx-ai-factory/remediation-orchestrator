@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package screentestfact
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+)
+
+func TestRunScreenTest(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		outcome    any
+		startErr   error
+		childErr   error
+		queryErr   error
+		runningErr error
+		finalErr   error
+		cancel     bool
+		wantStatus RunStatus
+		wantError  string
+	}{
+		{name: "opaque outcome", outcome: map[string]any{"diagnostic": "check finished", "nodes": []any{"node-001"}}, wantStatus: RunStatusCompleted},
+		{name: "false outcome", outcome: false, wantStatus: RunStatusCompleted},
+		{name: "nil outcome", wantStatus: RunStatusCompleted},
+		{name: "None without a query", queryErr: temporal.NewNonRetryableApplicationError("query not registered", "UnknownQueryType", nil), wantStatus: RunStatusCompleted},
+		{name: "start failed", startErr: errors.New("unable to start test"), wantStatus: RunStatusFailed, wantError: "unable to start test"},
+		{name: "child failed", childErr: errors.New("test did not execute"), wantStatus: RunStatusFailed, wantError: "test did not execute"},
+		{name: "child canceled", childErr: temporal.NewCanceledError(), wantStatus: RunStatusCanceled},
+		{name: "query failed", queryErr: errors.New("outcome unavailable"), wantStatus: RunStatusFailed, wantError: "outcome unavailable"},
+		{name: "running update canceled", runningErr: temporal.NewCanceledError(), wantStatus: RunStatusCanceled},
+		{name: "canceled", cancel: true, wantStatus: RunStatusCanceled},
+		{name: "terminal save failed", finalErr: errors.New("save unavailable"), wantStatus: RunStatusCompleted, wantError: "save unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requestID := uuid.NewString()
+			id := uuid.NewString()
+			const wrapperID = "screen-test-wrapper"
+			const childID = wrapperID + "-test"
+			scriptID := uuid.New()
+			options := screenTestLaunchOptions{
+				ScriptName:   "verify.star",
+				ScriptID:     &scriptID,
+				WorkflowName: "check_nodes",
+				Args:         map[string]any{"nodes": []any{"node-001"}, "verbose": false},
+			}
+			if tc.name == "nil outcome" {
+				options.Args = nil
+			}
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: wrapperID})
+			const loadActivity = "load_screen_test_run"
+			const updateActivity = "update_screen_test_run"
+			m := &Module{
+				loadScreenTestRunFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestRequestOptions](
+					ModuleName, loadActivity, nil, temporalutil.DefaultFastTimeout),
+				updateScreenTestRunFn: temporalutil.NewExecuteActivityFunc[RunState, struct{}](
+					ModuleName, updateActivity, nil, temporalutil.DefaultFastTimeout),
+			}
+			var loaded loadScreenTestRunArgs
+			env.RegisterActivityWithOptions(func(_ context.Context, args loadScreenTestRunArgs) (*screenTestRequestOptions, error) {
+				loaded = args
+				return &screenTestRequestOptions{Options: options}, nil
+			}, activity.RegisterOptions{Name: ModuleName + "/" + loadActivity})
+			var states []RunState
+			env.RegisterActivityWithOptions(func(_ context.Context, state RunState) (*struct{}, error) {
+				states = append(states, state)
+				if state.Status == RunStatusRunning && tc.runningErr != nil {
+					return nil, tc.runningErr
+				}
+				if state.Status != RunStatusRunning && tc.finalErr != nil {
+					return nil, temporal.NewNonRetryableApplicationError(tc.finalErr.Error(), "SaveFailed", tc.finalErr)
+				}
+				return &struct{}{}, nil
+			}, activity.RegisterOptions{Name: ModuleName + "/" + updateActivity})
+			childWorkflow := func(ctx workflow.Context) error {
+				if tc.cancel {
+					return workflow.Sleep(ctx, time.Minute)
+				}
+				return tc.childErr
+			}
+			env.RegisterWorkflow(childWorkflow)
+			if tc.cancel {
+				env.SetOnChildWorkflowStartedListener(func(*workflow.Info, workflow.Context, converter.EncodedValues) {
+					env.RegisterDelayedCallback(env.CancelWorkflow, time.Second)
+				})
+			}
+			var starts []core.WorkflowExecutionRequest
+			m.executeChildWorkflow = func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
+				starts = append(starts, req)
+				if tc.startErr != nil {
+					return nil, tc.startErr
+				}
+				var opts core.ExecuteWorkflowOptions
+				for _, option := range req.Options {
+					option(&opts)
+				}
+				if !opts.AuthoritativeWorkflowID || opts.ParentClosePolicy != enums.PARENT_CLOSE_POLICY_REQUEST_CANCEL {
+					return nil, fmt.Errorf("unexpected child options: %+v", opts)
+				}
+				childCtx := workflow.WithChildOptions(ctx, workflow.ChildWorkflowOptions{
+					WorkflowID: req.WorkflowID, ParentClosePolicy: opts.ParentClosePolicy,
+				})
+				future := workflow.ExecuteChildWorkflow(childCtx, childWorkflow)
+				var execution workflow.Execution
+				if err := future.GetChildWorkflowExecution().Get(ctx, &execution); err != nil {
+					return nil, err
+				}
+				return &core.ChildWorkflowResult{Future: future, WorkflowID: execution.ID, RunID: execution.RunID}, nil
+			}
+			m.queryWorkflowResult = func(_ workflow.Context, workflowID, runID, workflowName, queryName string, failUnknown bool) (any, error) {
+				if workflowID != childID || runID == "" || workflowName != options.WorkflowName || queryName != scriptrt.WorkFlowQueryName || !failUnknown {
+					return nil, fmt.Errorf("unexpected result query for %s/%s", workflowID, runID)
+				}
+				return tc.outcome, tc.queryErr
+			}
+
+			env.ExecuteWorkflow(m.runScreenTest, runScreenTestArgs{ID: id, RequestID: requestID})
+			err := env.GetWorkflowError()
+			switch {
+			case tc.wantStatus == RunStatusCanceled:
+				if !temporal.IsCanceledError(err) {
+					t.Fatalf("workflow error = %v, want cancellation", err)
+				}
+			case tc.wantError != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("workflow error = %v, want %q", err, tc.wantError)
+				}
+			default:
+				if err != nil {
+					t.Fatal(err)
+				}
+				var result RunResult
+				if err := env.GetWorkflowResult(&result); err != nil || !reflect.DeepEqual(result.Outcome, tc.outcome) {
+					t.Fatalf("workflow result = %+v, %v, want %v", result, err, tc.outcome)
+				}
+			}
+			if loaded.ID != id || loaded.RequestID != requestID || loaded.WorkflowID != wrapperID || loaded.RunID == "" || loaded.StartedAt.IsZero() {
+				t.Fatalf("request load = %+v, want wrapper identity and start time", loaded)
+			}
+			if len(starts) != 1 {
+				t.Fatalf("child starts = %d, want one", len(starts))
+			}
+			start := starts[0]
+			if start.WorkflowID != childID || start.TaskQueue != core.ScriptWorkflowName || start.ScriptName != options.ScriptName ||
+				start.ScriptID == nil || *start.ScriptID != scriptID || start.WorkflowName != options.WorkflowName || !reflect.DeepEqual(start.Args, options.Args) {
+				t.Fatalf("child start = %+v, want saved script and arguments with workflow ID %s", start, childID)
+			}
+			wantStates := 2
+			if tc.startErr != nil {
+				wantStates = 1
+			}
+			if len(states) != wantStates {
+				t.Fatalf("saved states = %+v, want %d", states, wantStates)
+			}
+			final := states[len(states)-1]
+			if final.Status != tc.wantStatus || final.ID != id || final.RequestID != requestID || final.WorkflowID != wrapperID || final.RunID != loaded.RunID ||
+				final.ScriptID == nil || *final.ScriptID != scriptID || !final.StartedAt.Equal(loaded.StartedAt) || !reflect.DeepEqual(final.Outcome, tc.outcome) {
+				t.Fatalf("final state = %+v, want %s with wrapper identity and outcome %v", final, tc.wantStatus, tc.outcome)
+			}
+			if wantStates == 2 && (states[0].Status != RunStatusRunning || states[0].ID != id || final.TestWorkflowID != childID || final.TestRunID == "" ||
+				states[0].TestWorkflowID != final.TestWorkflowID || states[0].TestRunID != final.TestRunID) {
+				t.Fatalf("saved states = %+v, want running and final state with identical child IDs", states)
+			}
+			if tc.wantStatus == RunStatusCompleted && final.Error != "" || tc.wantStatus != RunStatusCompleted && final.Error == "" {
+				t.Fatalf("final error = %q does not match status %s", final.Error, tc.wantStatus)
+			}
+		})
+	}
+}
