@@ -265,8 +265,9 @@ describe('failureAction', () => {
 
     test('reingested analysis requires an overview reload', async () => {
         fetchReport.mockImplementation(async function read(input) {
+            const url = input instanceof Request ? input.url : String(input)
             return Response.json(
-                String(input).endsWith('/report-data')
+                url.endsWith('/report-data')
                     ? { ...analysis, updated_at: '2026-10-20T08:30:00.000001Z' }
                     : document
             )
