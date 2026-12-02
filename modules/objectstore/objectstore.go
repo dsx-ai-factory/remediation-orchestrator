@@ -39,14 +39,19 @@ type ModuleConfig struct {
 	// Backend selects the storage backend: "s3" (default) or "gcs".
 	Backend string `toml:"backend"`
 
-	// AccessKeyID is the S3 access key. Required for the s3 backend.
+	// AccessKeyID is the S3 access key. Required for the s3 backend unless
+	// web_identity_token_file is set.
 	AccessKeyID string `toml:"access_key_id"`
 	// SecretAccessKey is the secret for access_key_id. Required for the s3
-	// backend.
+	// backend unless web_identity_token_file is set.
 	SecretAccessKey string `toml:"secret_access_key" form:"secret"`
-	// RoleArn is an IAM role S3 requests run as, assumed with the access key
-	// above. Leave it blank to use the access key directly.
+	// RoleArn is an IAM role S3 requests run as, assumed with static keys or
+	// a web identity token. Required when web_identity_token_file is set.
 	RoleArn string `toml:"role_arn"`
+	// WebIdentityTokenFile selects JWT-based role assumption instead of static
+	// keys, using an absolute non-root path. Requires role_arn and region.
+	// The SDK rereads the file when it refreshes the temporary credentials.
+	WebIdentityTokenFile string `toml:"web_identity_token_file"`
 
 	// BucketName is the bucket the module reads and writes.
 	BucketName string `toml:"bucket_name" form:"required"`
@@ -83,11 +88,23 @@ func (mc ModuleConfig) Validate() error {
 		if mc.SignerServiceAccountEmail != "" {
 			return errors.New("signer service account email is only supported for gcs backend")
 		}
-		if mc.AccessKeyID == "" {
-			return errors.New("access key id must be specified")
-		}
-		if mc.SecretAccessKey == "" {
-			return errors.New("secret access key must be specified")
+		if mc.WebIdentityTokenFile != "" {
+			if mc.AccessKeyID != "" || mc.SecretAccessKey != "" {
+				return errors.New("web identity token file cannot be combined with static access keys")
+			}
+			if mc.RoleArn == "" {
+				return errors.New("role arn must be specified when web identity token file is set")
+			}
+			if !filepath.IsAbs(mc.WebIdentityTokenFile) || filepath.Clean(mc.WebIdentityTokenFile) == string(filepath.Separator) {
+				return errors.New("web identity token file must be an absolute non-root path")
+			}
+		} else {
+			if mc.AccessKeyID == "" {
+				return errors.New("access key id must be specified")
+			}
+			if mc.SecretAccessKey == "" {
+				return errors.New("secret access key must be specified")
+			}
 		}
 		if mc.RoleArn != "" && mc.Region == "" {
 			return errors.New("region must be specified when role arn is set")
@@ -96,6 +113,9 @@ func (mc ModuleConfig) Validate() error {
 			return errors.New("endpoint must be specified")
 		}
 	case backendGCS:
+		if mc.WebIdentityTokenFile != "" {
+			return errors.New("web identity token file is only supported for s3 backend")
+		}
 		// GCS uses default Google credentials; no extra config needed.
 		if mc.CredentialsFile != "" && (!filepath.IsAbs(mc.CredentialsFile) || filepath.Clean(mc.CredentialsFile) == string(filepath.Separator)) {
 			return errors.New("credentials file must be an absolute non-root path")
