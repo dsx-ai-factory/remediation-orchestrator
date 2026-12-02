@@ -18,7 +18,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-func TestPublicationEnvelopePreservesOriginalBytesAndIdentity(t *testing.T) {
+func TestPublicationEnvelopeCompactsPayloadAndPreservesValuesAndIdentity(t *testing.T) {
 	for _, test := range []struct {
 		kind, idField, hash string
 	}{
@@ -38,7 +38,7 @@ func TestPublicationEnvelopePreservesOriginalBytesAndIdentity(t *testing.T) {
   "SCHEMA_VERSION": "0.0.0",
   "CONTENT_HASH": "other-hash",
 `
-			body += "  \"framework_config\": {\"gate.posture\": \"strict\", \"value\": 1.00, \"label\": \"原文<&>\"}\n}\n"
+			body += "  \"framework_config\": {\"gate.posture\": \"strict\", \"value\": 1.00, \"label\": \"原文 <&>  words\"}\n}\n"
 			const publishedAt = int64(1794247200123)
 			encoded, err := encodePublicationEnvelope([]byte(body), test.kind, "caller-document", publishedAt)
 			if err != nil {
@@ -48,9 +48,15 @@ func TestPublicationEnvelopePreservesOriginalBytesAndIdentity(t *testing.T) {
 			if err := json.Unmarshal(encoded, &fields); err != nil {
 				t.Fatal(err)
 			}
+			hashField := ""
+			if test.hash != "" {
+				hashField = `"content_hash":"` + test.hash + `",`
+			}
+			wantPayload := `{"` + test.idField + `":"document-1","correlation_id":"run-1","schema_version":"4.2.0",` + hashField +
+				`"MESSAGE_ID":"other-message","RECORD_ID":"other-record","CORRELATION_ID":"other-run","SCHEMA_VERSION":"0.0.0","CONTENT_HASH":"other-hash","framework_config":{"gate.posture":"strict","value":1.00,"label":"原文 <&>  words"}}`
 			want := map[string]string{
 				"s_document_kind": test.kind, "s_document_id": "caller-document",
-				"s_correlation_id": "run-1", "s_schema_version": "4.2.0", "ni_payload": body,
+				"s_correlation_id": "run-1", "s_schema_version": "4.2.0", "ni_payload": wantPayload,
 			}
 			if test.hash != "" {
 				want["s_content_hash"] = test.hash
@@ -86,7 +92,7 @@ func TestPublicationEnvelopeRejectsUnusableDocuments(t *testing.T) {
 		{name: "missing version", body: `{"record_id":"record-1","correlation_id":"run-1"}`},
 		{name: "uppercase version", body: `{"record_id":"record-1","correlation_id":"run-1","SCHEMA_VERSION":"3.0.0"}`},
 		{name: "missing kind", body: valid, missingKind: true},
-		{name: "oversized original", body: strings.Repeat("x", maxPublicationEnvelopeBytes+1)},
+		{name: "oversized original", body: strings.Repeat("x", maxPublicationDocumentBytes+1)},
 		{name: "escaping exceeds envelope limit", body: valid[:len(valid)-1] + `,"value":"` + strings.Repeat(`\n`, maxPublicationEnvelopeBytes/3) + `"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -111,6 +117,10 @@ func TestPublicationEnvelopeSizeIncludesMetadataAndEscaping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	largeResult := prefix + strings.Repeat("x", 3_100_000) + suffix
+	if _, encodeErr := encodePublicationEnvelope([]byte(largeResult), "result", "record-1", 1794247200123); encodeErr != nil {
+		t.Fatalf("encode multi-node result: %v", encodeErr)
+	}
 	padding := strings.Repeat("x", maxPublicationEnvelopeBytes-len(base))
 	body := prefix + padding + suffix
 	encoded, err := encodePublicationEnvelope([]byte(body), "result", "record-1", 1794247200123)
@@ -127,7 +137,7 @@ func TestOversizedPublicationEnvelopeClosesOriginalAndFailsWithoutRetryOrFailove
 	config.BaseURL = "https://ingest.example.com/posting"
 	client := &fakeFilePoster{readFileBodies: true, responses: []httpmodule.Response{{StatusCode: 201, Body: `{"status":"Created"}`}}}
 	publisher, env := newTestPublisher(t, &config, client)
-	source := &observedFileSource{body: strings.Repeat("x", maxPublicationEnvelopeBytes+1)}
+	source := &observedFileSource{body: strings.Repeat("x", maxPublicationDocumentBytes+1)}
 	registry := scriptrt.NewFileSourceRegistry()
 	registry.Register("original", source)
 	env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
@@ -154,7 +164,7 @@ func TestPublicationEnvelopeUsesReadContext(t *testing.T) {
 			type requestKey struct{}
 			const body = `{"record_id":"record-1","correlation_id":"run-1","schema_version":"3.0.0"}`
 			observed := 0
-			source := &observedFileSource{body: body, onOpen: func(ctx context.Context) error {
+			source := &observedFileSource{body: strings.Repeat(" ", maxPublicationEnvelopeBytes) + body, onOpen: func(ctx context.Context) error {
 				observed++
 				if got := ctx.Value(requestKey{}); got != "read" {
 					t.Errorf("original source received context value %v, want read", got)

@@ -20,7 +20,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-const maxPublicationEnvelopeBytes = 1_000_000
+// Bound formatted input separately so whitespace does not consume the wire budget.
+const (
+	maxPublicationDocumentBytes = 16_000_000
+	maxPublicationEnvelopeBytes = 4_000_000
+)
 
 type envelopePublicationAdapter struct{}
 
@@ -57,14 +61,17 @@ func (s publicationEnvelopeFileSource) OpenFile(ctx context.Context, _, _ string
 	if err != nil {
 		return nil, err
 	}
-	// The encoded envelope cannot be smaller than its original document.
-	body, readErr := io.ReadAll(io.LimitReader(reader, maxPublicationEnvelopeBytes+1))
+	// Bound the read before compacting to limit worker memory use.
+	body, readErr := io.ReadAll(io.LimitReader(reader, maxPublicationDocumentBytes+1))
 	closeErr := reader.Close()
 	if readErr != nil {
 		return nil, readErr
 	}
 	if closeErr != nil {
 		return nil, closeErr
+	}
+	if len(body) > maxPublicationDocumentBytes {
+		return nil, temporal.NewNonRetryableApplicationError("HTTP export document exceeds the input limit", "InvalidExportDocument", nil)
 	}
 	documentID, err := s.metadata.documentID(body)
 	if err != nil {
@@ -78,8 +85,8 @@ func (s publicationEnvelopeFileSource) OpenFile(ctx context.Context, _, _ string
 }
 
 func encodePublicationEnvelope(body []byte, kind, documentID string, publishedAt int64) ([]byte, error) {
-	if len(body) > maxPublicationEnvelopeBytes {
-		return nil, fmt.Errorf("envelope exceeds the 1 MB limit")
+	if len(body) > maxPublicationDocumentBytes {
+		return nil, fmt.Errorf("document exceeds the %d-byte input limit", maxPublicationDocumentBytes)
 	}
 	// encoding/json replaces invalid UTF-8, which would violate lossless delivery.
 	if !utf8.Valid(body) {
@@ -93,6 +100,11 @@ func encodePublicationEnvelope(body []byte, kind, documentID string, publishedAt
 	if err := jsonv2.Unmarshal(body, &identity); err != nil {
 		return nil, fmt.Errorf("read document identity: %w", err)
 	}
+	// Compact without decoding and re-encoding values, preserving number and string representations.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, body); err != nil {
+		return nil, fmt.Errorf("compact document: %w", err)
+	}
 	envelope := publicationEnvelope{
 		Kind:          kind,
 		DocumentID:    documentID,
@@ -100,7 +112,7 @@ func encodePublicationEnvelope(body []byte, kind, documentID string, publishedAt
 		SchemaVersion: identity.SchemaVersion,
 		ContentHash:   identity.ContentHash,
 		PublishedAt:   publishedAt,
-		Payload:       string(body),
+		Payload:       compact.String(),
 	}
 	if envelope.Kind == "" || envelope.DocumentID == "" || envelope.CorrelationID == "" || envelope.SchemaVersion == "" {
 		return nil, fmt.Errorf("document kind, identity, correlation_id, and schema_version are required")
@@ -111,7 +123,7 @@ func encodePublicationEnvelope(body []byte, kind, documentID string, publishedAt
 	}
 	// JSON string escaping can push an otherwise small document over the limit.
 	if len(encoded) > maxPublicationEnvelopeBytes {
-		return nil, fmt.Errorf("envelope exceeds the 1 MB limit")
+		return nil, fmt.Errorf("envelope exceeds the %d-byte limit", maxPublicationEnvelopeBytes)
 	}
 	return encoded, nil
 }
