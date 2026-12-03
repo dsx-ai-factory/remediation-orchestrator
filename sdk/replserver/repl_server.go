@@ -553,7 +553,8 @@ func (rs *REPLServer) updateSessionNameHandler(w http.ResponseWriter, r *http.Re
 func (rs *REPLServer) startWorkflow(ctx context.Context, userID, clusterID, datacenterID, sessionName string) (string, error) {
 	workflowID := fmt.Sprintf("repl_%s", uuid.New().String())
 	workflowOptions := client.StartWorkflowOptions{
-		TaskQueue: rs.worker.TaskQueue(),
+		TaskQueue:                rs.worker.TaskQueue(),
+		WorkflowExecutionTimeout: workflowTimeout,
 	}
 
 	if rs.requireAuth {

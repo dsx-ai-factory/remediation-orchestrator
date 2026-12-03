@@ -40,7 +40,7 @@ type mockClient struct {
 	capturedIdentity       identity.Identity
 	capturedTenantIdentity identity.TenantIdentity
 	capturedArgs           *REPLWorkflowArgs
-	capturedSearchAttrs    temporal.SearchAttributes
+	capturedStartOptions   client.StartWorkflowOptions
 	signalWorkflowID       string
 	signalMessage          string
 	signalSenderID         string
@@ -69,7 +69,7 @@ func (m *mockClient) ExecuteWorkflow(ctx context.Context, options client.StartWo
 		TenantUUID: tenantcontext.FromActivityContext(ctx),
 		TenantID:   tenantcontext.TenantIDFromActivityContext(ctx),
 	}
-	m.capturedSearchAttrs = options.TypedSearchAttributes
+	m.capturedStartOptions = options
 	if len(args) > 0 {
 		if wfArgs, ok := args[0].(REPLWorkflowArgs); ok {
 			m.capturedArgs = &wfArgs
@@ -140,12 +140,27 @@ func TestStartWorkflowPropagatesIdentity(t *testing.T) {
 	}); got != want {
 		t.Errorf("identity = %+v, want %+v", got, want)
 	}
-	createdBy, ok := mockCli.capturedSearchAttrs.GetKeyword(temporal.NewSearchAttributeKeyKeyword("CreatedBy"))
+	createdBy, ok := mockCli.capturedStartOptions.TypedSearchAttributes.GetKeyword(temporal.NewSearchAttributeKeyKeyword("CreatedBy"))
 	if !ok {
 		t.Fatal("CreatedBy search attribute missing")
 	}
 	if createdBy != "user@nvidia.com" {
 		t.Errorf("CreatedBy = %q, want user@nvidia.com", createdBy)
+	}
+}
+
+func TestStartWorkflowSetsExecutionTimeout(t *testing.T) {
+	mockCli := &mockClient{}
+	rt := scriptrt.NewRuntimeWithModules(nil, scriptrt.NewModules())
+	ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+	server := NewREPLServer(worker.NewMockWorker(), rt, false, ms, nil, testSingleTenantWorkflowExecutor(t))
+
+	ctx := temporalutil.WithClient(t.Context(), mockCli)
+	if _, err := server.startWorkflow(ctx, "test-user", "", "", ""); err != nil {
+		t.Fatalf("startWorkflow: %v", err)
+	}
+	if got := mockCli.capturedStartOptions.WorkflowExecutionTimeout; got != workflowTimeout {
+		t.Errorf("execution timeout = %v, want %v", got, workflowTimeout)
 	}
 }
 
