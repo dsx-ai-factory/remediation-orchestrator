@@ -185,6 +185,21 @@ authentication: teleport
 teleport_app: maestro-site-c
 ```
 
+### 3.3 Proxies
+
+`maestroctl` reads `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`. With an
+`http://`, `https://`, `socks5://`, or `socks5h://` proxy, the proxy resolves
+the server's name. When it cannot, such as an `ssh -D` tunnel through a jump
+host without the server's DNS, use `socks4://`: `maestroctl` resolves the name
+locally and sends the proxy an IPv4 address. A user name in the URL is sent as
+the SOCKS4 user ID; the port defaults to 1080.
+
+```sh
+ssh -fN -o ExitOnForwardFailure=yes -D 127.0.0.1:1080 jump.example.com &&
+  HTTPS_PROXY=socks4://127.0.0.1:1080 maestroctl scripts plan \
+    -deployments deployments/site-a/deployment.yaml
+```
+
 ## 4. Add a tenant
 
 For each tenant on the server, create

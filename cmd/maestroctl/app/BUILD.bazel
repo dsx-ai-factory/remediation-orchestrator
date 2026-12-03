@@ -17,6 +17,7 @@ go_library(
         "postgresql.go",
         "prepare.go",
         "repository.go",
+        "socks4.go",
         "tenants.go",
         "test.go",
     ],
@@ -37,6 +38,7 @@ go_library(
         "@com_github_peterbourgon_ff_v3//ffcli",
         "@com_github_xi2_xz//:xz",
         "@in_gopkg_yaml_v3//:yaml_v3",
+        "@org_golang_x_net//http/httpproxy",
         "@org_golang_x_oauth2//:oauth2",
         "@org_golang_x_oauth2//clientcredentials",
     ],
@@ -56,6 +58,7 @@ go_test(
         "postgresql_test.go",
         "prepare_test.go",
         "repository_test.go",
+        "socks4_test.go",
         "test_test.go",
     ],
     data = [
@@ -85,6 +88,7 @@ go_test(
         "//sdk/scriptbundlerelease",
         "//sdk/version",
         "@com_github_neilotoole_slogt//:slogt",
+        "@org_golang_x_net//http/httpproxy",
         "@rules_go//go/runfiles",
     ],
 )
