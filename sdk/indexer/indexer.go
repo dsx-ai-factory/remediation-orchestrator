@@ -569,8 +569,6 @@ func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) (bool
 	neverAnalyzed := run.LastAnalyzedAt == nil
 	run.LastAnalyzedAt = &now
 	run.IndexedByVersion = IndexerVersion
-	run.IndexingError = nil
-	run.IndexingRetries = 0
 	runCtx := contextForRun(ctx, run)
 
 	historyLength, err := UpdateRunFromWorkflowExecution(ctx, idx.temporalClient, run)

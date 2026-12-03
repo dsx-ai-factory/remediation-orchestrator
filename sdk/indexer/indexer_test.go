@@ -455,10 +455,6 @@ func TestIndexBatchActivity_UsesRunScopedTenantContextForErrorWriteback(t *testi
 // replayer just can't correlate it to current code. It should flow through
 // the normal retry path (retries++, status stays RUNNING this pass), not the
 // isNotFound short-circuit that would prematurely flip status to EXPIRED.
-//
-// Note: indexWorkflowRun zeroes IndexingRetries at the start of each pass;
-// persistence across ticks happens through the store. So a single activity
-// invocation only ever bumps retries 0 -> 1.
 func TestIndexBatchActivity_TMPRL1100DoesNotShortCircuitToExpired(t *testing.T) {
 	tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 	store := &fakeIndexerStore{
@@ -498,6 +494,66 @@ func TestIndexBatchActivity_TMPRL1100DoesNotShortCircuitToExpired(t *testing.T) 
 	}
 	if update.IndexingError == nil || !strings.Contains(*update.IndexingError, "TMPRL1100") {
 		t.Errorf("IndexingError lost the original message: %v", update.IndexingError)
+	}
+}
+
+// A run that keeps failing must stop being retried, and a run that recovers
+// must get its full retry budget back. Failures count up from the stored
+// IndexingRetries across indexer passes.
+func TestIndexBatchActivity_RetriesCountFromStoredAttempts(t *testing.T) {
+	tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	priorErr := "failed to store events"
+	store := &fakeIndexerStore{
+		runs: []*IndexerRun{
+			{
+				TenantUUID:      &tenantA,
+				WorkflowID:      "wf-still-failing",
+				RunID:           "run-still-failing",
+				WorkflowType:    "script-workflow",
+				Status:          "RUNNING",
+				StartedAt:       time.Now().Add(-time.Hour),
+				IndexingError:   &priorErr,
+				IndexingRetries: MaxRetryAttempts - 1,
+			},
+			{
+				TenantUUID:      &tenantA,
+				WorkflowID:      "wf-recovered",
+				RunID:           "run-recovered",
+				WorkflowType:    "script-workflow",
+				Status:          "RUNNING",
+				StartedAt:       time.Now().Add(-time.Hour),
+				IndexingError:   &priorErr,
+				IndexingRetries: MaxRetryAttempts - 1,
+			},
+		},
+	}
+
+	idx := NewIndexer(store, &fakeTemporalClient{}, nil, "script-workflow", func(ctx context.Context, run *IndexerRun) error {
+		if run.WorkflowID == "wf-still-failing" {
+			return errors.New(priorErr)
+		}
+		return nil
+	}, DefaultIndexerConfig())
+
+	executeIndexBatchActivity(t, idx, IndexBatchActivityArgs{BatchSize: 10})
+	if len(store.updateCalls) != 2 {
+		t.Fatalf("UpdateRun calls = %d, want 2", len(store.updateCalls))
+	}
+
+	failed := store.updateCalls[0].update
+	if failed.IndexingRetries != MaxRetryAttempts {
+		t.Errorf("failing run retries = %d, want %d", failed.IndexingRetries, MaxRetryAttempts)
+	}
+	if failed.Status != "INDEXING_ERROR" {
+		t.Errorf("failing run status = %q, want INDEXING_ERROR once retries are exhausted", failed.Status)
+	}
+
+	recovered := store.updateCalls[1].update
+	if recovered.IndexingRetries != 0 || recovered.IndexingError != nil {
+		t.Errorf("recovered run retries = %d, error = %v; want 0 and nil", recovered.IndexingRetries, recovered.IndexingError)
+	}
+	if recovered.Status != "RUNNING" {
+		t.Errorf("recovered run status = %q, want RUNNING", recovered.Status)
 	}
 }
 
