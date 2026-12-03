@@ -52,6 +52,9 @@ type Service struct {
 	cdcCleanSourceFn       temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcNoResult]
 	cdcRepairBeginFn       temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcRepairBeginResult]
 	cdcRepairCleanupFn     temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcNoResult]
+
+	// script holds the Starlark surface's activities (starlark.go); nil unless cdc_agentic_workflows_enabled.
+	script *cdcScriptFns
 }
 
 // NewService builds the CDC service and registers its activities + workflows on
@@ -145,6 +148,9 @@ func NewService(cfg *ModuleConfig, w worker.Worker, pool *pgxpool.Pool, logger *
 	w.RegisterWorkflow(CDCApplierWorkflowName, mod.cdcApplierWorkflow)
 	mod.registerCDCRepair(w) // cdc_repair_workflow.go: the repair workflow + its two activities
 
+	if cfg.CDCAgenticWorkflowsEnabled {
+		mod.registerScriptActivities(w)
+	}
 	return mod
 }
 
