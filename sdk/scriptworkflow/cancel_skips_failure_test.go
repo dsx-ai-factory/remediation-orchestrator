@@ -28,6 +28,11 @@ def fail_now():
     '''Fail before cancellation.'''
     fail("expected failure")
 
+def swallow():
+    '''Turn the cancellation into a plain failure.'''
+    result = sleep("1h", maestro = {"use_result": True})
+    fail("sleep returned %s" % result)
+
 def ignore(error=None, errors=None):
     '''Return without calling a module.
 
@@ -50,6 +55,7 @@ def retry(error=None, errors=None):
 
 register_workflow(wait, on_failure = ignore)
 register_workflow(fail_now, on_failure = retry)
+register_workflow(swallow, on_failure = ignore)
 `
 
 func TestCancelSkipsOnFailureWithoutOnCancel(t *testing.T) {
@@ -76,6 +82,7 @@ func TestCancelSkipsOnFailureWithoutOnCancel(t *testing.T) {
 	}{
 		{name: "canceled before on_failure", function: "wait"},
 		{name: "canceled during on_failure", function: "fail_now"},
+		{name: "cancellation turned into a failure", function: "swallow"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			run, err := env.StartWorkflow("cancel_skips_failure.star", test.function, nil, nil)
