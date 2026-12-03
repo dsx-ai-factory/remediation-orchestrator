@@ -55,10 +55,17 @@ type ingestStream interface {
 	Close() error
 }
 
+// schemaEnsurer is the part of *schemaManager the applier needs: make the
+// Delta table exist with (at least) the record's columns. A test double
+// stands in for it.
+type schemaEnsurer interface {
+	ensureTableAndColumns(ctx context.Context, table string, record map[string]interface{}, colTypes map[string]string) (bool, error)
+}
+
 type applier struct {
 	cl        changeLog
 	zb        *zerobusClient
-	sm        *schemaManager
+	sm        schemaEnsurer
 	plans     map[string]*tablePlan // keyed by source table name
 	cFloor    uint64
 	pollEvery time.Duration
@@ -71,14 +78,17 @@ type applier struct {
 	openStream func(deltaTable string) (ingestStream, error)
 
 	streams map[string]ingestStream // per delta table, lazily opened
-	ensured map[string]bool         // delta tables whose schema is ensured
+	// seen holds, per delta table, the record columns already checked against
+	// the table in this applier; a record with a column outside the set runs
+	// the schema check again (see ensureColumns).
+	seen map[string]map[string]bool
 }
 
 // run polls the changeLog and applies new marker-gated transactions until ctx is
 // cancelled.
 func (a *applier) run(ctx context.Context) error {
 	a.streams = map[string]ingestStream{}
-	a.ensured = map[string]bool{}
+	a.seen = map[string]map[string]bool{}
 	defer a.closeStreams()
 
 	if err := a.recoverSkippedSegments(ctx); err != nil {
@@ -526,16 +536,13 @@ func (a *applier) applyChanges(ctx context.Context, changes []decodedChange) (in
 				slog.String("table", ch.Table), slog.String("op", string(ch.Op)), slog.String("key_col", col))
 			continue
 		}
+		rec := recordFromChange(ch)
+		if err := a.ensureColumns(ctx, plan, rec); err != nil {
+			return applied, err
+		}
 		st, sErr := a.stream(plan.deltaTable)
 		if sErr != nil {
 			return applied, sErr
-		}
-		rec := recordFromChange(ch)
-		if !a.ensured[plan.deltaTable] {
-			if _, eErr := a.sm.ensureTableAndColumns(ctx, plan.deltaTable, rec, plan.colTypes); eErr != nil {
-				return applied, fmt.Errorf("ensure delta table %s: %w", plan.deltaTable, eErr)
-			}
-			a.ensured[plan.deltaTable] = true
 		}
 		payload, oversized, mErr := fitRecord(rec, plan.keyCols, a.maxRecordBytes)
 		if mErr != nil {
@@ -550,6 +557,66 @@ func (a *applier) applyChanges(ctx context.Context, changes []decodedChange) (in
 		applied++
 	}
 	return applied, nil
+}
+
+// ensureColumns makes sure the Delta table holds every column of rec before
+// rec is ingested, and keeps the table's open stream consistent with it.
+//
+// The schema check runs for the first record of a table in this applier and
+// again for any later record that carries a column not checked yet. Once per
+// table is not enough: a schema migration on the source can land in the
+// middle of a batch, so the first record (a row staged before the migration,
+// or a delete tombstone, which carries key columns only) passes the check
+// while a later one brings the new column. The Zerobus stream, opened against
+// the old table, then rejects that field on every attempt and the batch
+// never moves.
+//
+// The check runs before the table's first stream is opened, and when a later
+// record widens the table the stream already open for it (created against
+// the old schema) is flushed and closed, so the next record opens one that
+// sees the new column.
+func (a *applier) ensureColumns(ctx context.Context, plan *tablePlan, rec map[string]any) error {
+	if a.seen == nil {
+		a.seen = map[string]map[string]bool{}
+	}
+	seen, checked := a.seen[plan.deltaTable]
+	if checked && recordColumnsIn(rec, seen) {
+		return nil
+	}
+	if _, err := a.sm.ensureTableAndColumns(ctx, plan.deltaTable, rec, plan.colTypes); err != nil {
+		return fmt.Errorf("ensure delta table %s: %w", plan.deltaTable, err)
+	}
+	if seen == nil {
+		seen = make(map[string]bool, len(rec))
+		a.seen[plan.deltaTable] = seen
+	}
+	for col := range rec {
+		seen[col] = true
+	}
+	if !checked {
+		return nil
+	}
+	if st, ok := a.streams[plan.deltaTable]; ok {
+		if err := st.Flush(); err != nil {
+			return fmt.Errorf("flush stream %s before reopening it: %w", plan.deltaTable, err)
+		}
+		delete(a.streams, plan.deltaTable)
+		if err := st.Close(); err != nil {
+			return fmt.Errorf("close stream %s before reopening it: %w", plan.deltaTable, err)
+		}
+		a.logger.Info("reopening ingest stream after the table gained columns", slog.String("table", plan.deltaTable))
+	}
+	return nil
+}
+
+// recordColumnsIn reports whether every column of rec is in seen.
+func recordColumnsIn(rec map[string]any, seen map[string]bool) bool {
+	for col := range rec {
+		if !seen[col] {
+			return false
+		}
+	}
+	return true
 }
 
 type gatedTxn struct {
