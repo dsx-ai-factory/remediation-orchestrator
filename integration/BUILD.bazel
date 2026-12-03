@@ -2088,7 +2088,6 @@ go_test(
 
 go_test(
     name = "stable_integration_bucket_03_01_test",
-    size = "small",
     timeout = "eternal",
     srcs = [
         "integration_dynamic_workflow_test.go",

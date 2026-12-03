@@ -347,6 +347,21 @@ func attrIsTrue(r *rule.Rule, attr string) bool {
 	return name.IsValid() && name.Kind() == reflect.String && name.String() == "True"
 }
 
+// bucketSize returns the largest member size. Bazel treats a test without a size
+// as medium, so an unsized member keeps the bucket at the default medium size.
+func bucketSize(tests []*bucketTest) string {
+	size := maxStringAttr(tests, "size", sizeRank)
+	if sizeRank[size] >= sizeRank["medium"] {
+		return size
+	}
+	for _, test := range tests {
+		if test.rule.AttrString("size") == "" {
+			return ""
+		}
+	}
+	return size
+}
+
 func maxStringAttr(tests []*bucketTest, attr string, ranks map[string]int) string {
 	var maxValue string
 	var maxRank int

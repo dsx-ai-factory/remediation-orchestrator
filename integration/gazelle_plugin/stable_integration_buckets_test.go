@@ -149,6 +149,37 @@ func TestBucketTimeoutPreservesSizeTimeout(t *testing.T) {
 	}
 }
 
+func TestStableIntegrationBucketSizeCountsUnsizedTestsAsMedium(t *testing.T) {
+	small := rule.NewRule("go_test", "small_test")
+	small.SetAttr("size", "small")
+	otherSmall := rule.NewRule("go_test", "other_small_test")
+	otherSmall.SetAttr("size", "small")
+
+	cases := []struct {
+		name  string
+		other *rule.Rule
+		want  string
+	}{
+		// Bazel treats a test without a size as medium, which outranks small.
+		{name: "unsized member", other: rule.NewRule("go_test", "unsized_test"), want: ""},
+		{name: "all small", other: otherSmall, want: "small"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bucket := &testBucket{tests: []*bucketTest{
+				{name: small.Name(), rule: small},
+				{name: tc.other.Name(), rule: tc.other},
+			}}
+			f := rule.EmptyFile(integrationBuildPath, "integration")
+			upsertStableIntegrationBucketRule(f, "stable_integration_bucket_01_01_test", bucket, mapAllTimeouts(3600))
+
+			if got := findRule(f, "go_test", "stable_integration_bucket_01_01_test").AttrString("size"); got != tc.want {
+				t.Fatalf("size = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseTopLevelSymbolsPanicsOnInvalidSource(t *testing.T) {
 	dir := t.TempDir()
 	invalidSource := filepath.Join(dir, "invalid.go")
