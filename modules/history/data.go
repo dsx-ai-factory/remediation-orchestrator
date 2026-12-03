@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -189,7 +190,9 @@ func (mod *Module) SetClusterID(ctx context.Context, id int, clusterID string) (
 	return err
 }
 
-// CloseTicket records a record history to close the tickets associated with the event history record.
+// CloseTicket appends a resolution associated with the opening assignment's episode.
+// A review opened after an episode exited can close without changing that exit.
+// Concurrent retries of the same opening assignment append at most one resolution.
 func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time, reason string) (err error) {
 	if occurredAt.IsZero() {
 		occurredAt = time.Now()
@@ -197,11 +200,30 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	if reason == "" {
 		reason = "Ticket closed" // Default reason
 	}
-	_, records, err := mod.Query(ctx, QueryConditions{
-		ID:        id,
-		SortBy:    "occurred_at",
-		SortOrder: "ASC",
-	})
+	tx, err := mod.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin ticket resolution: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	query := func(filter QueryConditions, lock bool) ([]*NodeHistory, error) {
+		if validateErr := filter.Validate(); validateErr != nil {
+			return nil, validateErr
+		}
+		selectClause, whereClause, orderByClause, limitClause, args := filter.prepareSQL(tenantUUID)
+		statement := selectClause + " FROM node_history " + whereClause + orderByClause + limitClause
+		if lock {
+			statement += " FOR UPDATE"
+		}
+		rows, queryErr := tx.Query(ctx, statement, args)
+		if queryErr != nil {
+			return nil, queryErr
+		}
+		return pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
+	}
+	// Lock the opening assignment so overlapping activity attempts cannot append
+	// competing resolutions after reading the same unresolved state.
+	records, err := query(QueryConditions{ID: id}, true)
 	if err != nil {
 		return err
 	}
@@ -218,25 +240,35 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	if recordToClose.Tags["resolved"] == "true" {
 		return nil // Already closed
 	}
-	_, records, err = mod.Query(ctx, QueryConditions{
+	records, err = query(QueryConditions{
 		BreakfixID: recordToClose.BreakfixID,
 		EventTypes: []string{recordToClose.EventType, EXITED_BREAKFIX},
 		SortBy:     "occurred_at",
 		SortOrder:  "ASC",
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
+	// A previous attempt may already have committed its resolution after an exit.
+	// Check that receipt before rejecting the requested close time against the exit.
+	for _, rec := range records {
+		if rec.IsAssignmentEvent() && rec.Tags["ticket"] == recordToClose.Tags["ticket"] &&
+			rec.Tags["resolved"] == "true" &&
+			(rec.OccurredAt.After(recordToClose.OccurredAt) ||
+				(rec.OccurredAt.Equal(recordToClose.OccurredAt) && rec.ID > recordToClose.ID)) {
+			return nil
+		}
+	}
+	lateAssignment := false
 	for _, rec := range records {
 		if rec.EventType == EXITED_BREAKFIX {
-			if occurredAt.After(rec.OccurredAt) {
+			openedAfterExit := recordToClose.OccurredAt.After(rec.OccurredAt) ||
+				(recordToClose.OccurredAt.Equal(rec.OccurredAt) && recordToClose.ID > rec.ID)
+			if occurredAt.After(rec.OccurredAt) && !openedAfterExit {
 				return fmt.Errorf("ticket can't be closed after %v because that is when the breakfix was closed", rec.OccurredAt)
 			}
+			lateAssignment = lateAssignment || openedAfterExit
 		} else if rec.Tags["ticket"] == recordToClose.Tags["ticket"] {
-			// Only consider records that happened AFTER the record we're trying to close
-			if rec.OccurredAt.After(recordToClose.OccurredAt) && rec.Tags["resolved"] == "true" {
-				return nil // Already closed by a later record
-			}
 			if occurredAt.Before(rec.OccurredAt) {
 				return fmt.Errorf("ticket can't be closed before %v because that is when it was opened", rec.OccurredAt)
 			}
@@ -244,13 +276,21 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	}
 	closeTicketEvent := *recordToClose
 	closeTicketEvent.ID = 0
+	closeTicketEvent.CreatedAt = time.Time{}
+	closeTicketEvent.Tags = maps.Clone(recordToClose.Tags)
 	closeTicketEvent.Tags["status"] = "CLOSED"
 	closeTicketEvent.Tags["resolved"] = "true"
 	closeTicketEvent.Tags["reason"] = reason
 	closeTicketEvent.OccurredAt = occurredAt
+	if lateAssignment {
+		// Resolving a late review does not reopen or re-date its finished episode.
+		closeTicketEvent.Tags["resolution_after_exit"] = "true"
+	}
 
-	err = mod.Insert(ctx, &closeTicketEvent)
-	return err
+	if err := mod.insert(ctx, tx, &closeTicketEvent); err != nil {
+		return fmt.Errorf("append ticket resolution: %w", err)
+	}
+	return tx.Commit(ctx)
 }
 
 // CloseBreakfix records events to close all tickets associated with the breakfix, and an exit event.
@@ -367,12 +407,19 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 			)`,
 			rec.Hostname, rec.WorkflowID, rec.RunID, rec.EventType, tags, createdAt, occurredAt, rec.ClusterID, tenantUUID)
 	default:
+		var resolutionBreakfixID *int
+		if rec.IsAssignmentEvent() && rec.Tags["resolved"] == "true" && rec.BreakfixID > 0 {
+			// A newer episode may have started while this ticket was under review.
+			// Its resolution must remain associated with the opening assignment.
+			resolutionBreakfixID = &rec.BreakfixID
+		}
 		_, err = pg.Exec(ctx,
 			`INSERT INTO node_history (hostname, workflow_id, run_id, event_type, tags, created_at, occurred_at, breakfix_id, cluster_id, tenant_uuid)
 			VALUES (@hostname, @workflow_id, @run_id, @event_type, @tags,
 				COALESCE(@created_at, now()),
 				COALESCE(@occurred_at, now()),
 				COALESCE(
+					@resolution_breakfix_id,
 					(SELECT breakfix_id FROM node_history
 					 WHERE hostname=@hostname AND tenant_uuid=@tenant_uuid AND event_type=@entered_breakfix
 					   AND occurred_at<=COALESCE(@occurred_at, now())
@@ -385,16 +432,17 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 				@tenant_uuid
 			)`,
 			pgx.NamedArgs{
-				"hostname":         rec.Hostname,
-				"workflow_id":      rec.WorkflowID,
-				"run_id":           rec.RunID,
-				"event_type":       rec.EventType,
-				"tags":             tags,
-				"created_at":       createdAt,
-				"occurred_at":      occurredAt,
-				"cluster_id":       rec.ClusterID,
-				"tenant_uuid":      tenantUUID,
-				"entered_breakfix": ENTERED_BREAKFIX,
+				"resolution_breakfix_id": resolutionBreakfixID,
+				"hostname":               rec.Hostname,
+				"workflow_id":            rec.WorkflowID,
+				"run_id":                 rec.RunID,
+				"event_type":             rec.EventType,
+				"tags":                   tags,
+				"created_at":             createdAt,
+				"occurred_at":            occurredAt,
+				"cluster_id":             rec.ClusterID,
+				"tenant_uuid":            tenantUUID,
+				"entered_breakfix":       ENTERED_BREAKFIX,
 			})
 	}
 	return err
