@@ -200,7 +200,6 @@ func New(config *Config, client filePoster, w worker.Worker, options ...Option) 
 		}
 		copied := *config
 		// Persist the effective default so future default changes cannot reinterpret new snapshots.
-		copied.Type = config.TransportType()
 		copied.Format = config.publicationFormat()
 		config = &copied
 	}
