@@ -37,6 +37,9 @@ func TestConstructPicksTheAgentWorkflowNameByLoader(t *testing.T) {
 				// A nil metrics module skips metric definitions, which this
 				// test does not read.
 				leafSpec("metrics", (*metrics.Module)(nil)),
+				// A deployment without [modules.slack]: the approval
+				// notifier stays unset.
+				notConfiguredSpec("slack"),
 			)
 			infra := modules.Infra{Core: tc.core, TenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle)}
 			mod, err := construct(&ModuleConfig{}, l, infra, worker.NewMockWorker())
@@ -48,6 +51,12 @@ func TestConstructPicksTheAgentWorkflowNameByLoader(t *testing.T) {
 			}
 		})
 	}
+}
+
+func notConfiguredSpec(name string) modules.ModuleSpec {
+	return modules.ModuleSpec{Name: name, Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+		return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+	}}
 }
 
 func leafSpec(name string, mod scriptrt.Module) modules.ModuleSpec {

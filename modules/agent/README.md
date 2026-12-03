@@ -23,6 +23,8 @@ result = agent.execute(prompt, choices, tools, tool_params)
 - `choices`: Dict of possible outcomes (key: choice ID, value: description)
 - `tools`: List of tools (functions or inline expressions)
 - `tool_params`: Parameters accessible to tools via `param()`
+- `label` (optional): name of this agent in the run index
+- `reflect_gaps`, `reflect_handoff` (optional): best-effort reflection passes after the choice
 
 ## Defining Tools
 
@@ -201,14 +203,80 @@ def good_tool():  #No parameters
     return ssh.execute(hostname, "ls")
 ```
 
-### Approval Required (not currently in use)
-Set `approval_required: true` for sensitive operations:
+### Approval Required
+Set `approval_required: true` on a tool that changes something:
 
 ```starlark
 tools = [
     {"tool": "reboot", "source": 'power.reboot(param("sys", "host"))', "approval_required": True},
 ]
 ```
+
+Such a call waits for a person when `require_approval` in `[modules.agent]` is on. The module's switch decides
+whether calls wait at all; the mark says which tools do, and a tool without it never waits. With the switch off
+a marked call does not wait. The person answers on the run page's Approve/Deny panel, or with
+`POST /system/agents/{workflowID}/approve` and `run_id`, `decision` and `call_id`.
+
+The decision is bound to the call that waits:
+
+- **The call is `name()` and nothing else.** Tools take no arguments, so the validator refuses an argument or
+  anything nested in a tool call: Starlark would evaluate it beside the tool and under the tool's name, outside
+  the wait and the policy check.
+- **The decision names the call.** Every proposal that waits has a call ID. The route reads the pending proposal
+  from the workflow and answers 409 when the run is not waiting or the decision names another call (the page
+  showed an earlier request). The workflow takes only the decision that names the pending call, so a second
+  click, a second approver or an answer that arrives after its request expired cannot answer the next call.
+- **The record.** The workflow keeps who decided (the signed-in caller the route saw), when, and the hash of the
+  code decided on, on the tool-call row (`approval_result`, `approved_by`, `approved_at`, `approval_code_hash`).
+
+The wait expires after `approval_timeout`. When `policy_data_file` is set, the approved call is evaluated by the
+embedded policy engine (`agentpolicy/`: OPA as a library, the data document from that file; `policy_rules_dir`
+names a directory of `.rego` files that replaces the compiled-in rules, for a deployment that must run other
+rules without a release) before it runs and executes only on an explicit allow (`policy_decision`,
+`policy_reasons`, `policy_decision_id`). A marked call that did not wait, because `require_approval` is off, is
+put to the policy as well, with no approval in its input: rules that ask for one, as the compiled-in rules do,
+refuse it. With neither the switch nor `policy_data_file`, a marked tool runs like any other. When
+`approval_notify` names a Slack channel or user id and the slack module is loaded, the engine posts the request,
+its outcome and the verdict there.
+
+**Policy first, and the choices of an approval.** With `policy_first = true` and `policy_data_file` set, a
+marked call is put to the policy before anyone is asked, with the live remembered approvals for the tool in its
+input (`grants`), and the policy's `answer` decides what happens next:
+
+| Answer | What the engine does | The tool-call row |
+|---|---|---|
+| `refuse` | does not run the call, nobody is asked, and the reasons go back to the model | `approval_result = not_required`, `policy_decision = deny`, the reasons, and the refusal as the call's error |
+| `allow`, naming a remembered approval | counts one use of that approval and runs the call; nobody is asked | `approval_result = approved` with the person and the time of the remembered approval, `approval_grant_id`, `policy_decision = allow` and a reason that names the approval |
+| any other (`ask`, none) | waits for a person as described above, offering the choices the policy named (`offer`); the approved call is then put to the policy again, with the approval in its input | as described above, plus `approval_choice` |
+
+A person who is asked approves the one call, as before, or picks a wider choice when the policy offered one:
+
+| Choice | The approval then also covers |
+|---|---|
+| `once` | nothing more: the next call asks again |
+| `run` | later calls of the same tool in the same workflow run, in every agent that run starts |
+| `workflow` | later calls of the same tool by the same workflow on the same cluster or environment |
+| `cluster` | later calls of the same tool by any workflow on that cluster or environment |
+
+A wider choice is kept as a row of `agent_approval_grants`, written after the policy allowed the approved call,
+with the life the policy named (`max_ttl_hours`, 24 hours when it names none). The row is only what a person
+chose. Whether it covers a later call is the policy's decision at every use, on the input of that call: the
+compiled-in rules ask for the same tool, the same environment and the same code, a giver who is still an
+approver, a life that has not ended, and a reach the policy data still admits. The approve route refuses a
+choice the pending question did not offer. `GET /system/agent-approvals` lists the remembered approvals with
+their uses, and `POST /system/agent-approvals/{id}/revoke` ends one; the next call it covered asks a person again.
+
+`policy_query` names the decision the engine evaluates; empty means the compiled-in default,
+`data.maestro.cdc.decision`. Rules that give no `answer` send every marked call to the wait, as before. Both
+settings are read once at the start of a run, with the other approval settings, so a run keeps the order it
+started with, and with `policy_first` off nothing changes: no question is asked earlier, no row is read or written.
+
+### Decision record
+Every run has one row in the `decision_records` view (who decided: label, model, `started_by`, approver; what it
+saw: the run's context and the ids of its messages and tool calls; what it concluded: status, final choice, verdict text,
+the handoff reflection as the recommendation; what it caused: the mutating calls with approval time, code hash, policy
+decision id and bundle revision, whether each reached the tool (`executed`), finished without an error (`succeeded`) and the recorded error or refusal reason). The run page links to it;
+`GET /system/agents/{workflowID}/decision_record?run_id=...` returns it as JSON for the caller's tenant.
 
 ### Tool Results
 The agent receives tool results and uses them for decision-making. Structure your returns for clarity:
@@ -236,7 +304,21 @@ default_model = ""
 max_iterations = 20
 workflow_timeout = "4h"
 require_approval = false
+
+# Approval and policy for tools flagged approval_required (see "Approval Required"); all optional.
+approval_timeout = "30m"                                  # how long a call waits for a person; 0 = until the workflow times out
+policy_data_file = "/etc/config/agent-policy/data.json"   # the policy engine's data document; empty = no policy gate
+policy_timeout = "5s"                                     # one policy evaluation; the default
+policy_rules_dir = ""                                     # a directory of .rego files that replaces the compiled-in rules
+policy_query = ""                                         # the decision to evaluate; empty = data.maestro.cdc.decision
+policy_first = false                                      # ask the policy before any person and offer the choices of an approval; see "Policy first"
+approval_notify = ""                                      # a Slack channel or user id for the request, the decision and the verdict
 ```
+
+With `policy_data_file` set, set `approval_timeout` as well: the rules refuse an approval that carries no
+expiry, so without it every approved call is denied. A deployment whose programs mark tools `approval_required`
+sets `require_approval = true`: with it off those calls do not wait, and the compiled-in rules then refuse them
+for want of an approval.
 
 ## How it works
 

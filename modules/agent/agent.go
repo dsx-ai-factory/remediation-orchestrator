@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,6 +20,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/agentpolicy"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
@@ -123,6 +125,13 @@ type AgentWorkflowArgs struct {
 	// passes. They run after the decision is made and never affect it.
 	ReflectGaps    bool `json:"reflect_gaps,omitempty"`
 	ReflectHandoff bool `json:"reflect_handoff,omitempty"`
+	// StartedBy is the identity that started the parent workflow (its CreatedBy
+	// search attribute), carried into the policy input for tool calls.
+	StartedBy string `json:"started_by,omitempty"`
+	// Workflow is the name of the workflow that called the agent (its
+	// ScriptWorkflowName search attribute): what an approval "for the workflow"
+	// holds for. Empty when the caller carries none; the agent's label stands in.
+	Workflow string `json:"workflow,omitempty"`
 }
 
 type AgentWorkflowResults struct {
@@ -178,9 +187,18 @@ type Module struct {
 	indexReflections       temporalutil.ExecuteActivityFunc[indexReflectionsArgs, struct{}]
 	hydratePage            temporalutil.ExecuteActivityFunc[hydratePageArgs, hydratePageResult]
 	reconcileStale         temporalutil.ExecuteActivityFunc[reconcileStaleArgs, reconcileStaleResult]
+	evaluatePolicy         temporalutil.ExecuteActivityFunc[policyEvalArgs, policyEvalResult]
+	loadApprovalGrants     temporalutil.ExecuteActivityFunc[loadGrantsArgs, loadGrantsResult]
+	saveApprovalGrant      temporalutil.ExecuteActivityFunc[saveGrantArgs, saveGrantResult]
+	useApprovalGrant       temporalutil.ExecuteActivityFunc[useGrantArgs, useGrantResult]
+	notifyApproval         temporalutil.ExecuteActivityFunc[notifyArgs, notifyResult]
+	policyMu               sync.Mutex
+	policyEngines          map[string]*agentpolicy.Engine
 	tenantWorkflowExecutor *workflowexec.TenantExecutor
 	agentWorkflowName      string
 	functionHooks          []scriptrt.FunctionHook
+	notifier               ApprovalNotifier
+	maestroHostname        string
 }
 
 // ModuleOption supplies construction-only module dependencies.
@@ -275,6 +293,7 @@ type indexRunArgs struct {
 	TimeoutSeconds   *int64            `json:"timeout_seconds,omitempty"`
 	MaxIterations    *int              `json:"max_iterations,omitempty"`
 	RequireApproval  *bool             `json:"require_approval,omitempty"`
+	StartedBy        *string           `json:"started_by,omitempty"`
 	StartedAt        time.Time         `json:"started_at"`
 }
 
@@ -297,6 +316,19 @@ type indexToolCallArgs struct {
 	ToolOutput *string `json:"tool_output,omitempty"`
 	Error      *string `json:"error,omitempty"`
 	DurationMs *int    `json:"duration_ms,omitempty"`
+	// Approval and policy records (nil when the call needed neither).
+	ApprovalResult   *string    `json:"approval_result,omitempty"`
+	ApprovedBy       *string    `json:"approved_by,omitempty"`
+	ApprovedAt       *time.Time `json:"approved_at,omitempty"`
+	ApprovalCodeHash *string    `json:"approval_code_hash,omitempty"`
+	PolicyDecision   *string    `json:"policy_decision,omitempty"`
+	PolicyReasons    []string   `json:"policy_reasons,omitempty"`
+	PolicyDecisionID *string    `json:"policy_decision_id,omitempty"`
+	PolicyBundleRev  *string    `json:"policy_bundle_rev,omitempty"`
+	// ApprovalChoice is how far the person's approval of this call reaches;
+	// ApprovalGrantID is the remembered approval the call ran on instead.
+	ApprovalChoice  *string `json:"approval_choice,omitempty"`
+	ApprovalGrantID *int64  `json:"approval_grant_id,omitempty"`
 }
 
 type indexStateUpdateArgs struct {
@@ -305,6 +337,8 @@ type indexStateUpdateArgs struct {
 	Iteration          int     `json:"iteration"`
 	WaitingForApproval bool    `json:"waiting_for_approval"`
 	LastError          *string `json:"last_error,omitempty"`
+	// PendingCodeHash is the hash of the code waiting for approval; empty clears it.
+	PendingCodeHash string `json:"pending_code_hash,omitempty"`
 }
 
 type indexCompleteArgs struct {
@@ -316,6 +350,7 @@ type indexCompleteArgs struct {
 	FinalChoice      *string   `json:"final_choice,omitempty"`
 	FinalDescription *string   `json:"final_description,omitempty"`
 	TotalErrors      *int      `json:"total_errors,omitempty"`
+	Model            *string   `json:"model,omitempty"`
 }
 
 type indexReflectionsArgs struct {
@@ -381,6 +416,29 @@ func NewModule(
 	m.indexReflections = temporalutil.RegisterActivity(w, ModuleName, "index_reflections", m.indexReflectionsActivity, temporalutil.DefaultFastTimeout, agentRetryPolicy)
 	m.hydratePage = temporalutil.RegisterActivity(w, ModuleName, "hydrate_page", m.hydratePageActivity, temporalutil.DefaultSlowTimeout, agentRetryPolicy)
 	m.reconcileStale = temporalutil.RegisterActivity(w, ModuleName, "reconcile_stale", m.reconcileStaleActivity, temporalutil.DefaultSlowTimeout, agentRetryPolicy)
+	// The policy call fails closed, so it gets a short, bounded retry: an unreachable
+	// policy engine refuses the tool call within about half a minute instead of
+	// holding the run for the module's long LLM retry schedule.
+	policyRetryPolicy := temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+		InitialInterval:    2 * time.Second,
+		BackoffCoefficient: 2.0,
+		MaximumInterval:    10 * time.Second,
+		MaximumAttempts:    3,
+	})
+	policyTimeout := temporalutil.Timeout{StartToClose: 20 * time.Second, ScheduleToClose: 60 * time.Second}
+	m.evaluatePolicy = temporalutil.RegisterActivity(w, ModuleName, "evaluate_policy", m.evaluatePolicyActivity, policyTimeout, policyRetryPolicy)
+	// The remembered approvals (grants.go). A read or a count that fails asks a
+	// person; a write that fails leaves the approval for the one call.
+	m.loadApprovalGrants = temporalutil.RegisterActivity(w, ModuleName, "load_approval_grants", m.loadApprovalGrantsActivity, policyTimeout, policyRetryPolicy)
+	m.saveApprovalGrant = temporalutil.RegisterActivity(w, ModuleName, "save_approval_grant", m.saveApprovalGrantActivity, policyTimeout, policyRetryPolicy)
+	m.useApprovalGrant = temporalutil.RegisterActivity(w, ModuleName, "use_approval_grant", m.useApprovalGrantActivity, policyTimeout, policyRetryPolicy)
+	// A notification is a courtesy: one attempt, short timeouts, no retry (a
+	// Slack post is not idempotent and a retry after an ambiguous completion
+	// would open a second approval thread). The workflow never waits on it
+	// except, briefly, for the final verdict message.
+	notifyRetryPolicy := temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 1})
+	notifyTimeout := temporalutil.Timeout{StartToClose: 10 * time.Second, ScheduleToClose: 20 * time.Second}
+	m.notifyApproval = temporalutil.RegisterActivity(w, ModuleName, "notify_approval", m.notifyActivity, notifyTimeout, notifyRetryPolicy)
 
 	w.RegisterWorkflow(AgentWorkflowName, m.AgentWorkflow)
 	w.RegisterWorkflow(HydrateAgentsWorkflowName, m.HydrateAgentsWorkflow)
@@ -429,7 +487,10 @@ func (mod *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 	mux.HandleFunc("GET /dashboards/agents/choice_stats", rbac.ScopeWorkflowView, mod.getChoiceStatsHandler)
 	mux.HandleFunc("GET /dashboards/agents/choice_over_time_stats", rbac.ScopeWorkflowView, mod.getChoiceOverTimeStatsHandler)
 	mux.HandleFunc("GET /system/agents/{workflowID}", rbac.ScopeWorkflowView, mod.getAgentDetailHandler)
+	mux.HandleFunc("GET /system/agents/{workflowID}/decision_record", rbac.ScopeWorkflowView, mod.getDecisionRecordHandler)
 	mux.HandleFunc("POST /system/agents/{workflowID}/approve", rbac.ScopeWorkflowAdmin, mod.sendApprovalHandler)
+	mux.HandleFunc("GET /system/agent-approvals", rbac.ScopeWorkflowView, mod.getGrantsHandler)
+	mux.HandleFunc("POST /system/agent-approvals/{id}/revoke", rbac.ScopeWorkflowAdmin, mod.revokeGrantHandler)
 }
 
 // MaterializedViewManagerConfigs returns the materialized view configurations for this module.
@@ -541,6 +602,8 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 						InitialFeatureFlags: scriptworkflow.GetAllAmbientFeatureFlags(ctx),
 						ReflectGaps:         reflectGaps,
 						ReflectHandoff:      reflectHandoff,
+						StartedBy:           startedByFromSearchAttributes(ctx),
+						Workflow:            workflowNameFromSearchAttributes(ctx),
 					},
 				)
 
@@ -692,6 +755,7 @@ func (mod *Module) indexRunActivity(ctx context.Context, args indexRunArgs) (*st
 		TimeoutSeconds:   args.TimeoutSeconds,
 		MaxIterations:    args.MaxIterations,
 		RequireApproval:  args.RequireApproval,
+		StartedBy:        args.StartedBy,
 		Status:           "RUNNING",
 		StartedAt:        args.StartedAt,
 		IndexedByVersion: AgentIndexerVersion,
@@ -718,8 +782,14 @@ func (mod *Module) indexToolCallActivity(ctx context.Context, args indexToolCall
 	if mod.indexStore == nil {
 		return nil, fmt.Errorf("index store not configured")
 	}
-
-	if err := mod.indexStore.InsertToolCall(ctx, args.WorkflowID, args.RunID, args.SequenceID, args.Iteration, args.ToolName, args.ToolInput, args.ToolOutput, args.Error, args.DurationMs); err != nil {
+	rec := ToolCallRecord{
+		WorkflowID: args.WorkflowID, RunID: args.RunID, SequenceID: args.SequenceID, Iteration: args.Iteration,
+		ToolName: args.ToolName, ToolInput: args.ToolInput, ToolOutput: args.ToolOutput, Error: args.Error, DurationMs: args.DurationMs,
+		ApprovalResult: args.ApprovalResult, ApprovedBy: args.ApprovedBy, ApprovedAt: args.ApprovedAt, ApprovalCodeHash: args.ApprovalCodeHash,
+		PolicyDecision: args.PolicyDecision, PolicyReasons: args.PolicyReasons, PolicyDecisionID: args.PolicyDecisionID, PolicyBundleRev: args.PolicyBundleRev,
+		ApprovalChoice: args.ApprovalChoice, ApprovalGrantID: args.ApprovalGrantID,
+	}
+	if err := mod.indexStore.InsertToolCall(ctx, rec); err != nil {
 		return nil, fmt.Errorf("failed to insert tool call: %w", err)
 	}
 	return &struct{}{}, nil
@@ -730,7 +800,7 @@ func (mod *Module) indexStateUpdateActivity(ctx context.Context, args indexState
 		return nil, fmt.Errorf("index store not configured")
 	}
 
-	if err := mod.indexStore.UpdateRunState(ctx, args.WorkflowID, args.RunID, args.Iteration, args.WaitingForApproval, args.LastError); err != nil {
+	if err := mod.indexStore.UpdateRunState(ctx, args.WorkflowID, args.RunID, args.Iteration, args.WaitingForApproval, args.LastError, args.PendingCodeHash); err != nil {
 		return nil, fmt.Errorf("failed to update run state: %w", err)
 	}
 	return &struct{}{}, nil
@@ -741,7 +811,7 @@ func (mod *Module) indexCompleteActivity(ctx context.Context, args indexComplete
 		return nil, fmt.Errorf("index store not configured")
 	}
 
-	if err := mod.indexStore.UpdateRunCompletion(ctx, args.WorkflowID, args.RunID, args.Status, args.CompletedAt, args.ElapsedSeconds, args.FinalChoice, args.FinalDescription, args.TotalErrors); err != nil {
+	if err := mod.indexStore.UpdateRunCompletion(ctx, args.WorkflowID, args.RunID, args.Status, args.CompletedAt, args.ElapsedSeconds, args.FinalChoice, args.FinalDescription, args.TotalErrors, args.Model); err != nil {
 		return nil, fmt.Errorf("failed to update agent run completion: %w", err)
 	}
 
@@ -761,4 +831,24 @@ func (mod *Module) indexReflectionsActivity(ctx context.Context, args indexRefle
 		}
 	}
 	return &struct{}{}, nil
+}
+
+// workflowNameFromSearchAttributes reads the ScriptWorkflowName search
+// attribute of the workflow that is calling the agent, when it carries one.
+func workflowNameFromSearchAttributes(ctx workflow.Context) string {
+	defer func() { _ = recover() }()
+	if v, ok := workflow.GetTypedSearchAttributes(ctx).GetKeyword(temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeScriptWorkflowName)); ok {
+		return v
+	}
+	return ""
+}
+
+// startedByFromSearchAttributes reads the CreatedBy search attribute of the
+// workflow that is calling the agent, when the caller set one.
+func startedByFromSearchAttributes(ctx workflow.Context) string {
+	defer func() { _ = recover() }()
+	if v, ok := workflow.GetTypedSearchAttributes(ctx).GetKeyword(temporal.NewSearchAttributeKeyKeyword("CreatedBy")); ok {
+		return v
+	}
+	return ""
 }

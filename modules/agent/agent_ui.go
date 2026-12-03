@@ -13,6 +13,8 @@ import (
 	"html/template"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/md"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -35,6 +38,7 @@ type AgentWorkflowInfo struct {
 	MaxIterations      int
 	LastError          string
 	WaitingForApproval bool
+	PendingCodeHash    string
 	Choices            map[string]string
 	InitialPrompt      string
 	Result             *AgentWorkflowResults
@@ -460,6 +464,98 @@ type MessageForUI struct {
 	Time        string
 }
 
+// ToolRecordForUI is one tool call that needed an approval or a policy decision,
+// shown on the run page so an operator can see who approved what and how the
+// policy engine decided, after the run has ended as well as while it runs.
+type ToolRecordForUI struct {
+	Sequence         int
+	Iteration        int
+	ToolName         string
+	ApprovalResult   string
+	ApprovedBy       string
+	ApprovedAt       string
+	ApprovalCodeHash string
+	PolicyDecision   string
+	PolicyReasons    string
+	PolicyDecisionID string
+	Error            string
+	Executed         bool
+	// ApprovalChoice is how far the person's approval of this call reaches, in
+	// words; GrantID is the remembered approval the call ran on instead.
+	ApprovalChoice string
+	GrantID        string
+}
+
+// ChoiceForUI is one choice of a pending approval, with its meaning in words.
+type ChoiceForUI struct {
+	Value string
+	Label string
+}
+
+// approvalChoiceLabel says in words how far a choice reaches.
+func approvalChoiceLabel(choice, cluster, workflow string) string {
+	switch choice {
+	case approvalChoiceRun:
+		return "the rest of this workflow run"
+	case approvalChoiceWorkflow:
+		return "the workflow " + workflow + " on " + cluster
+	case approvalChoiceCluster:
+		return "every workflow on " + cluster
+	default:
+		return "this call only"
+	}
+}
+
+// approvalChoicesForUI lists what a pending question may be answered with. A
+// question that offers only the one call gets no list, and the page shows the
+// two buttons as before.
+func approvalChoicesForUI(pending *ApprovalRequest) []ChoiceForUI {
+	if pending == nil || len(pending.Offer) < 2 {
+		return nil
+	}
+	out := make([]ChoiceForUI, 0, len(pending.Offer))
+	for _, choice := range pending.Offer {
+		out = append(out, ChoiceForUI{Value: choice, Label: approvalChoiceLabel(choice, pending.Cluster, pending.Workflow)})
+	}
+	return out
+}
+
+func toolRecordsForUI(calls []AgentToolCallRow) []ToolRecordForUI {
+	var out []ToolRecordForUI
+	for _, c := range calls {
+		// Read tools record "not_required"; only calls that waited for a person or
+		// went to the policy engine belong on the card.
+		if (c.ApprovalResult == nil || *c.ApprovalResult == approvalResultNotRequired) && c.PolicyDecision == nil {
+			continue
+		}
+		rec := ToolRecordForUI{
+			Sequence:         c.SequenceID,
+			Iteration:        c.Iteration,
+			ToolName:         c.ToolName,
+			ApprovalResult:   valueOrEmpty(c.ApprovalResult),
+			ApprovedBy:       valueOrEmpty(c.ApprovedBy),
+			ApprovalCodeHash: valueOrEmpty(c.ApprovalCodeHash),
+			PolicyDecision:   valueOrEmpty(c.PolicyDecision),
+			PolicyReasons:    strings.Join(c.PolicyReasons, "; "),
+			PolicyDecisionID: valueOrEmpty(c.PolicyDecisionID),
+			Error:            valueOrEmpty(c.Error),
+			Executed:         c.DurationMs != nil,
+		}
+		if c.ApprovedAt != nil {
+			rec.ApprovedAt = c.ApprovedAt.UTC().Format("2006-01-02 15:04:05 UTC")
+		}
+		// A wider choice was kept only when the policy then allowed the call.
+		if c.ApprovalChoice != nil && remembers(*c.ApprovalChoice) && c.PolicyDecision != nil && *c.PolicyDecision == policyDecisionAllow {
+			rec.ApprovalChoice = *c.ApprovalChoice
+		}
+		if c.ApprovalGrantID != nil {
+			rec.GrantID = strconv.FormatInt(*c.ApprovalGrantID, 10)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
 // getAgentDetailHandler displays details of a specific agent workflow
 func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
@@ -517,6 +613,9 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 		WaitingForApproval: run.WaitingForApproval,
 		Choices:            choices,
 		InitialPrompt:      run.InitialPrompt,
+	}
+	if run.PendingCodeHash != nil {
+		info.PendingCodeHash = *run.PendingCodeHash
 	}
 
 	// Build result if completed
@@ -599,6 +698,13 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
+	// Approval and policy records per tool call; best-effort like the reflections.
+	var toolRecords []ToolRecordForUI
+	if calls, cerr := mod.indexStore.GetToolCalls(r.Context(), run.ID); cerr != nil {
+		mod.logger.Warn("Failed to load tool calls", "workflow_id", workflowID, "error", cerr)
+	} else {
+		toolRecords = toolRecordsForUI(calls)
+	}
 	data := htmlutil.MapPage{
 		"Title":               fmt.Sprintf("Agent: %s", workflowID),
 		"ContentLayoutType":   "None",
@@ -611,7 +717,9 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 		"StartTime":           run.StartedAt,
 		"LastUpdate":          lastUpdate,
 		"Info":                info,
+		"ToolRecords":         toolRecords,
 		"PendingApproval":     pending,
+		"ApprovalChoices":     approvalChoicesForUI(pending),
 		"ApprovalUnavailable": approvalUnavailable,
 		"Messages":            messagesForUI,
 		"Tools":               tools,
@@ -757,7 +865,23 @@ func (mod *Module) sendApprovalHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		signalName = approveCallSignalName
-		payload = ApprovalDecision{CallID: callID, Decision: decision}
+		// A wider choice than the one call counts only when this question
+		// offered it: the policy decides what may be remembered.
+		choice := r.FormValue("choice")
+		if choice == "" {
+			choice = approvalChoiceOnce
+		}
+		if choice != approvalChoiceOnce && (decision != "approve" || !slices.Contains(state.Pending.Offer, choice)) {
+			http.Error(w, "This choice was not offered for the call", http.StatusConflict)
+			return
+		}
+		// The call ID binds the decision; who sent it and when go along for the
+		// run's record.
+		approver := auth.UserIDFromContext(r.Context())
+		if approver == "" {
+			approver = "anonymous"
+		}
+		payload = ApprovalDecision{CallID: callID, Decision: decision, Approver: approver, ApprovedAt: time.Now().UTC(), Choice: choice}
 	}
 	err = temporalutil.ClientFromContext(r.Context()).SignalWorkflow(r.Context(), run.WorkflowID, run.RunID, signalName, payload)
 	if err != nil {
@@ -772,6 +896,34 @@ func (mod *Module) sendApprovalHandler(w http.ResponseWriter, r *http.Request) {
 		"status":  "success",
 		"message": fmt.Sprintf("Sent %s signal to workflow", decision),
 	})
+}
+
+// getDecisionRecordHandler returns the run's decision record, the
+// decision_records view row, as JSON: who decided, what it saw (message and
+// tool-call ids), what it concluded and what it caused.
+func (mod *Module) getDecisionRecordHandler(w http.ResponseWriter, r *http.Request) {
+	if mod.indexStore == nil {
+		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		return
+	}
+	workflowID := r.PathValue("workflowID")
+	runID := r.URL.Query().Get("run_id")
+	if workflowID == "" || runID == "" {
+		http.Error(w, "workflowID and run_id are required", http.StatusBadRequest)
+		return
+	}
+	doc, err := mod.indexStore.GetDecisionRecord(r.Context(), workflowID, runID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "decision record not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		mod.logger.Warn("Failed to load decision record", "workflow_id", workflowID, "run_id", runID, "error", err)
+		http.Error(w, "failed to load decision record", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(doc)
 }
 
 func renderAgentMessage(content string) (template.HTML, error) {

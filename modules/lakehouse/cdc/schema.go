@@ -42,11 +42,15 @@ type databricksConfig struct {
 // ---------------------------------------------------------------------------
 
 type schemaManager struct {
-	cfg               databricksConfig
-	pat               string
-	logger            *slog.Logger
-	client            *http.Client
-	knownColumns      map[string]map[string]bool
+	cfg          databricksConfig
+	pat          string
+	logger       *slog.Logger
+	client       *http.Client
+	knownColumns map[string]map[string]bool
+	// knownColumnTypes holds, per table DESCRIBE answered for, each column's
+	// Delta type as the catalog prints it. Only the drift report reads it (a
+	// table this process created has no entry: its types are the mapping's).
+	knownColumnTypes  map[string]map[string]string
 	schemaInitialized bool
 	warehouseID       string
 }
@@ -60,12 +64,13 @@ func newSchemaManager(cfg databricksConfig, pat string, logger *slog.Logger) (*s
 		return nil, fmt.Errorf("cannot extract warehouse ID from databricks_http_path: %q", cfg.DatabricksHTTPPath)
 	}
 	return &schemaManager{
-		cfg:          cfg,
-		pat:          pat,
-		logger:       logger,
-		client:       &http.Client{Timeout: 60 * time.Second},
-		knownColumns: make(map[string]map[string]bool),
-		warehouseID:  warehouseID,
+		cfg:              cfg,
+		pat:              pat,
+		logger:           logger,
+		client:           &http.Client{Timeout: 60 * time.Second},
+		knownColumns:     make(map[string]map[string]bool),
+		knownColumnTypes: make(map[string]map[string]string),
+		warehouseID:      warehouseID,
 	}, nil
 }
 
@@ -151,6 +156,42 @@ func (sm *schemaManager) cancelStatement(id string) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// tokenInfo is one entry of the workspace token API's list for the caller.
+type tokenInfo struct {
+	TokenID      string `json:"token_id"`
+	CreationTime int64  `json:"creation_time"`
+	ExpiryTime   int64  `json:"expiry_time"`
+	Comment      string `json:"comment"`
+}
+
+// listTokens returns the caller's personal access tokens (GET /api/2.0/token/list):
+// the token in use is not identified by the API, so the caller reasons over the
+// set (the nearest expiry is the reminder's trigger).
+func (sm *schemaManager) listTokens(ctx context.Context) ([]tokenInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET",
+		strings.TrimRight(sm.cfg.DatabricksWorkspace, "/")+"/api/2.0/token/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+sm.pat)
+	resp, err := sm.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("token list: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		TokenInfos []tokenInfo `json:"token_infos"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("token list: decode: %w", err)
+	}
+	return out.TokenInfos, nil
 }
 
 // getStatementState fetches a statement's current state (GET, no result data).
@@ -331,15 +372,29 @@ func (sm *schemaManager) loadExistingColumns(ctx context.Context, table string) 
 	}
 
 	cols := make(map[string]bool)
+	// The types are taken from the column list only: DESCRIBE prints the
+	// columns first, and a blank row or a "# ..." header starts the
+	// partitioning and clustering sections, whose rows are not column types.
+	types := make(map[string]string)
+	inColumnList := true
 	for _, row := range resp.Result.DataArray {
 		if len(row) > 0 {
 			colName, ok := row[0].(string)
 			if ok && !strings.HasPrefix(colName, "#") {
 				cols[colName] = true
 			}
+			if !ok || colName == "" || strings.HasPrefix(colName, "#") {
+				inColumnList = false
+			}
+			if inColumnList && len(row) > 1 {
+				if typ, tok := row[1].(string); tok {
+					types[colName] = typ
+				}
+			}
 		}
 	}
 	sm.knownColumns[table] = cols
+	sm.knownColumnTypes[table] = types
 	sm.logger.Info("loaded existing columns", "table", table, "count", len(cols))
 	return nil
 }

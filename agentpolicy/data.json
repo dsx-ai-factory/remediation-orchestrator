@@ -1,0 +1,73 @@
+{
+    "_comment": "Example data document for the embedded policy engine (policy_data_file in [modules.agent]): the whole object is OPA's data root, so the maestro.cdc policy reads it as data.cdc. One test rig and one example environment, the two tenants, the DDL allowlist. A deployment provides its own document (tenants, environments, approver groups, the allowlist) at the configured path; the real names never live in this tree. The rule tests in cdc/cdc_test.rego carry their own fixture; the four example_data tests there and the Go test TestEngineWithExampleDocument (engine_test.go) load this file and run the approved test-rig call through it; a local stack can point policy_data_file at it as it is. The keys of the remembered approvals are here as well: envs.<env>.remember_approvals turns them on for an environment (the test rig has it, the example environment does not, and a missing key is off). On such an environment a person is offered every choice for every tool: the one call, the rest of the run, the workflow, the environment. tools.<tool>.remember narrows that for one tool by naming its widest choice (once, run, workflow or cluster), and tools.<tool>.max_ttl_hours is the life of a remembered approval for it (24 hours when missing; one hour here for the smoke's tool).",
+    "cdc": {
+        "tenants": {
+            "cdc-ops": {
+                "tools": [
+                    "prepare_source",
+                    "start_repair",
+                    "start_bootstrap",
+                    "resume_pipeline",
+                    "stop_pipeline",
+                    "drop_slot_remnant",
+                    "ensure_raw_table",
+                    "restart_pods",
+                    "cancel_statement",
+                    "force_sync_secret",
+                    "vault_patch"
+                ],
+                "envs": ["test-rig", "example-uat"],
+                "approvers": ["anonymous", "operator"]
+            },
+            "default": {
+                "tools": [
+                    "prepare_source",
+                    "start_repair",
+                    "start_bootstrap",
+                    "resume_pipeline",
+                    "stop_pipeline",
+                    "drop_slot_remnant",
+                    "ensure_raw_table",
+                    "mark",
+                    "restart_pods"
+                ],
+                "envs": ["test-rig"],
+                "approvers": ["anonymous", "operator"],
+                "note": "the test rig tenant: 'mark' is the approval-gate smoke tool of cdc_probe.star (it writes a kv marker and nothing else); 'restart_pods' is reviewed on the test rig so the stall responder's decision path can be drilled (the tool refuses honestly there, no pod exists)"
+            }
+        },
+        "envs": {
+            "test-rig": {
+                "catalog": "example-catalog",
+                "schema": "lakehouse_mt_agent",
+                "production": false,
+                "kind": "test-rig",
+                "repair_armed": true,
+                "allow_all": true,
+                "remember_approvals": true,
+                "approvers": ["anonymous", "operator"],
+                "source": "the test rig's compose PostgreSQL (the agent build's own source); catalog and schema as configured in the lakehouse module",
+                "budget_bytes_unverified": true
+            },
+            "example-uat": {
+                "catalog": "example-catalog",
+                "schema": "lakehouse_cdc_example",
+                "production": false,
+                "kind": "cnpg",
+                "tenant": "default",
+                "repair_armed": false,
+                "approvers": ["operator"],
+                "business_hours": {
+                    "tz": "UTC",
+                    "start": 8,
+                    "end": 18
+                },
+                "budget_bytes_unverified": true
+            }
+        },
+        "tools": {
+            "mark": { "max_ttl_hours": 1 }
+        },
+        "ddl_allowlist": ["create_table_if_not_exists", "add_columns"]
+    }
+}

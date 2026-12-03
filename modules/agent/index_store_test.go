@@ -166,7 +166,7 @@ func TestAgentIndexStoreTenantScopedMutations(t *testing.T) {
 	}
 
 	lastError := "tenant A error"
-	if err := store.UpdateRunState(ctxA, workflowID, runID, 3, true, &lastError); err != nil {
+	if err := store.UpdateRunState(ctxA, workflowID, runID, 3, true, &lastError, ""); err != nil {
 		t.Fatalf("UpdateRunState for tenant A: %v", err)
 	}
 	completedAt := time.Now().UTC()
@@ -174,13 +174,13 @@ func TestAgentIndexStoreTenantScopedMutations(t *testing.T) {
 	finalChoice := "PASS"
 	finalDescription := "tenant A completed"
 	totalErrors := 2
-	if err := store.UpdateRunCompletion(ctxA, workflowID, runID, "COMPLETED", completedAt, &elapsedSeconds, &finalChoice, &finalDescription, &totalErrors); err != nil {
+	if err := store.UpdateRunCompletion(ctxA, workflowID, runID, "COMPLETED", completedAt, &elapsedSeconds, &finalChoice, &finalDescription, &totalErrors, nil); err != nil {
 		t.Fatalf("UpdateRunCompletion for tenant A: %v", err)
 	}
-	if err := store.UpdateRunState(ctxC, workflowID, runID, 9, true, nil); err != nil {
+	if err := store.UpdateRunState(ctxC, workflowID, runID, 9, true, nil, ""); err != nil {
 		t.Fatalf("unmatched UpdateRunState: %v", err)
 	}
-	if err := store.UpdateRunCompletion(ctxC, workflowID, runID, "FAILED", completedAt, nil, nil, nil, nil); err != nil {
+	if err := store.UpdateRunCompletion(ctxC, workflowID, runID, "FAILED", completedAt, nil, nil, nil, nil, nil); err != nil {
 		t.Fatalf("unmatched UpdateRunCompletion: %v", err)
 	}
 
@@ -259,10 +259,10 @@ WHERE tenant_uuid = @tenant_uuid
 	if err := store.InsertMessage(ctxB, workflowID, runID, 1, 1, "assistant", "tenant B message"); err != nil {
 		t.Fatalf("InsertMessage for tenant B: %v", err)
 	}
-	if err := store.InsertToolCall(ctxA, workflowID, runID, 1, 1, "tenant_a_tool", &toolInputA, &toolOutputA, nil, nil); err != nil {
+	if err := store.InsertToolCall(ctxA, ToolCallRecord{WorkflowID: workflowID, RunID: runID, SequenceID: 1, Iteration: 1, ToolName: "tenant_a_tool", ToolInput: &toolInputA, ToolOutput: &toolOutputA}); err != nil {
 		t.Fatalf("InsertToolCall for tenant A: %v", err)
 	}
-	if err := store.InsertToolCall(ctxB, workflowID, runID, 1, 1, "tenant_b_tool", &toolInputB, &toolOutputB, nil, nil); err != nil {
+	if err := store.InsertToolCall(ctxB, ToolCallRecord{WorkflowID: workflowID, RunID: runID, SequenceID: 1, Iteration: 1, ToolName: "tenant_b_tool", ToolInput: &toolInputB, ToolOutput: &toolOutputB}); err != nil {
 		t.Fatalf("InsertToolCall for tenant B: %v", err)
 	}
 
@@ -1085,5 +1085,115 @@ func TestAgentIndexStoreRejectsUnindexedDebugMetadataKey(t *testing.T) {
 		if runs != nil {
 			t.Fatalf("key %q returned %d runs, want nil", key, len(runs))
 		}
+	}
+}
+
+func TestDecisionRecordView(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewAgentIndexStore(pool)
+	tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	tenantB := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+	ctxA := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantA.String())
+	ctxB := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantB.String())
+	startedBy, choice, verdict := "test-user", "HELP_NEEDED", "renew example-resource by hand"
+	now := time.Now().UTC()
+	if err := store.InsertRun(ctxA, AgentRunRow{
+		WorkflowID: "wf-record", RunID: "run-record", AgentLabel: "example-agent", InitialPrompt: "p",
+		Choices: []byte("{}"), Tools: []byte("[]"), DebugMetadata: []byte(`{"certificate":"example-resource"}`), StartedBy: &startedBy,
+		Status: "COMPLETED", StartedAt: now, IndexedByVersion: AgentIndexerVersion, CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("InsertRun: %v", err)
+	}
+	if err := store.UpdateRunCompletion(ctxA, "wf-record", "run-record", "COMPLETED", now, nil, &choice, &verdict, nil, nil); err != nil {
+		t.Fatalf("UpdateRunCompletion: %v", err)
+	}
+	if err := store.InsertMessage(ctxA, "wf-record", "run-record", 1, 1, "assistant", "looking"); err != nil {
+		t.Fatalf("InsertMessage: %v", err)
+	}
+	refused, reason := approvalResultDenied, "approval denied"
+	approved, allow, deny, notRequired := approvalResultApproved, policyDecisionAllow, policyDecisionDeny, approvalResultNotRequired
+	approverOne, approverTwo := "approver-one", "approver-two"
+	policyReason, toolFailure := "namespace is not a pilot target", "example_action: timed out"
+	calls := []ToolCallRecord{
+		{SequenceID: 1, ToolName: "example_action", ApprovalResult: &refused, Error: &reason},
+		{SequenceID: 2, ToolName: "example_action", ApprovalResult: &approved, ApprovedBy: &approverOne, PolicyDecision: &allow},
+		{SequenceID: 3, ToolName: "example_action", ApprovalResult: &approved, ApprovedBy: &approverOne, PolicyDecision: &deny, Error: &policyReason},
+		{SequenceID: 4, ToolName: "example_action", ApprovalResult: &approved, ApprovedBy: &approverTwo, PolicyDecision: &allow, Error: &toolFailure},
+		{SequenceID: 5, ToolName: "example_read", ApprovalResult: &notRequired},
+	}
+	for _, c := range calls {
+		c.WorkflowID, c.RunID, c.Iteration = "wf-record", "run-record", 1
+		if err := store.InsertToolCall(ctxA, c); err != nil {
+			t.Fatalf("InsertToolCall %d: %v", c.SequenceID, err)
+		}
+	}
+	doc, err := store.GetDecisionRecord(ctxA, "wf-record", "run-record")
+	if err != nil {
+		t.Fatalf("GetDecisionRecord: %v", err)
+	}
+	var rec map[string]any
+	if err = json.Unmarshal(doc, &rec); err != nil {
+		t.Fatalf("decode: %v\n%s", err, doc)
+	}
+	for k, want := range map[string]any{"started_by": "test-user", "final_choice": "HELP_NEEDED", "verdict": verdict, "agent_label": "example-agent", "approver": approverTwo} {
+		if rec[k] != want {
+			t.Errorf("%s = %v, want %v", k, rec[k], want)
+		}
+	}
+	if ids, _ := rec["message_ids"].([]any); len(ids) != 1 {
+		t.Errorf("message_ids = %v, want one id", rec["message_ids"])
+	}
+	if ids, _ := rec["tool_call_ids"].([]any); len(ids) != len(calls) {
+		t.Errorf("tool_call_ids = %v, want %d ids", rec["tool_call_ids"], len(calls))
+	}
+	// The read-only call (not_required) is not a mutating call; the others are, in sequence order.
+	want := []struct {
+		result   string
+		executed bool
+		ok       bool
+		errText  any
+	}{
+		{refused, false, false, reason},
+		{approved, true, true, nil},
+		{approved, false, false, policyReason},
+		{approved, true, false, toolFailure},
+	}
+	mutating, _ := rec["mutating_calls"].([]any)
+	if len(mutating) != len(want) {
+		t.Fatalf("mutating_calls = %v, want %d calls", rec["mutating_calls"], len(want))
+	}
+	for i, w := range want {
+		call := mutating[i].(map[string]any)
+		if call["approval_result"] != w.result || call["executed"] != w.executed || call["succeeded"] != w.ok || call["error"] != w.errText {
+			t.Errorf("mutating call %d = %v, want result %s executed %v succeeded %v error %v", i+1, call, w.result, w.executed, w.ok, w.errText)
+		}
+	}
+	// A run with no children: empty arrays and nulls.
+	if err = store.InsertRun(ctxA, AgentRunRow{
+		WorkflowID: "wf-record", RunID: "run-empty", AgentLabel: "example-agent", InitialPrompt: "p",
+		Choices: []byte("{}"), Tools: []byte("[]"), DebugMetadata: []byte(`{}`),
+		Status: "RUNNING", StartedAt: now, IndexedByVersion: AgentIndexerVersion, CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("InsertRun empty: %v", err)
+	}
+	doc, err = store.GetDecisionRecord(ctxA, "wf-record", "run-empty")
+	if err != nil {
+		t.Fatalf("GetDecisionRecord empty: %v", err)
+	}
+	var empty map[string]any
+	if err = json.Unmarshal(doc, &empty); err != nil {
+		t.Fatalf("decode empty: %v\n%s", err, doc)
+	}
+	if empty["started_by"] != nil || empty["approver"] != nil || empty["recommendation"] != nil {
+		t.Errorf("empty run record = %v; want null started_by, approver and recommendation", empty)
+	}
+	if ids, _ := empty["message_ids"].([]any); len(ids) != 0 {
+		t.Errorf("empty run message_ids = %v, want []", empty["message_ids"])
+	}
+	if mutating, _ := empty["mutating_calls"].([]any); len(mutating) != 0 {
+		t.Errorf("empty run mutating_calls = %v, want []", empty["mutating_calls"])
+	}
+	if _, err = store.GetDecisionRecord(ctxB, "wf-record", "run-record"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("another tenant must get ErrNoRows, got %v", err)
 	}
 }

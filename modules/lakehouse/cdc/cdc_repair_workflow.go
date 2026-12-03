@@ -36,6 +36,8 @@ import (
 	"net/http"
 	"time"
 
+	"go.temporal.io/sdk/activity"
+
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -164,6 +166,14 @@ func (mod *Service) cdcRepairBeginActivity(ctx context.Context, _ cdcNoArgs) (*c
 	defer stop()
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
 	defer ctrl.close()
+	// The cdc-stager's state, for the begin step's remnant check: a slot a live
+	// stager holds refuses the repair; the begin step cannot read "manager
+	// running" itself because it runs under the manager's workflow id.
+	if tc := activity.GetClient(ctx); tc != nil {
+		if id, ierr := mod.cdcWorkflowPhysicalID(ctx, cdcStagerWorkflowID); ierr == nil {
+			_, ctrl.stagerRunning = describeWorkflowStatus(ctx, tc, id)
+		}
+	}
 	m, err := ctrl.repairBegin(ctx)
 	if err != nil {
 		return nil, err

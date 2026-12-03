@@ -430,7 +430,10 @@ func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID str
 
 	// Insert tool calls
 	for _, tc := range toolCalls {
-		if err := mod.indexStore.InsertToolCall(ctx, workflowID, runID, tc.SequenceID, tc.Iteration, tc.ToolName, tc.ToolInput, tc.ToolOutput, tc.Error, tc.DurationMs); err != nil {
+		if err := mod.indexStore.InsertToolCall(ctx, ToolCallRecord{
+			WorkflowID: workflowID, RunID: runID, SequenceID: tc.SequenceID, Iteration: tc.Iteration,
+			ToolName: tc.ToolName, ToolInput: tc.ToolInput, ToolOutput: tc.ToolOutput, Error: tc.Error, DurationMs: tc.DurationMs,
+		}); err != nil {
 			mod.logger.Warn("Failed to insert tool call during hydration", "workflow_id", workflowID, "error", err)
 		}
 	}
@@ -444,7 +447,7 @@ func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID str
 		}
 		err := mod.indexStore.UpdateRunCompletion(
 			ctx, workflowID, runID, status, *completedAt, elapsedSeconds,
-			&wfResult.Choice, &wfResult.Description, &wfResult.TotalErrors,
+			&wfResult.Choice, &wfResult.Description, &wfResult.TotalErrors, modelPtr(wfResult.Model),
 		)
 		if err != nil {
 			return fmt.Errorf("failed to update completion: %w", err)
@@ -536,4 +539,11 @@ func mapTemporalStatus(s enums.WorkflowExecutionStatus) (status, choice string) 
 	default:
 		return "", ""
 	}
+}
+
+func modelPtr(model string) *string {
+	if model == "" {
+		return nil
+	}
+	return &model
 }

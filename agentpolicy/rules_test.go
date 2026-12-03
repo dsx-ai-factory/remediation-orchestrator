@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package agentpolicy
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+
+	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/storage/inmem"
+	"github.com/open-policy-agent/opa/v1/tester"
+)
+
+// TestRegoRuleTests runs the policy's own unit tests (cdc/cdc_test.rego) in
+// process, against the embedded rules and the example data document, so they
+// run wherever the Go tests run and need no opa binary. It is what `opa test`
+// does on this directory.
+func TestRegoRuleTests(t *testing.T) {
+	modules := map[string]*ast.Module{}
+	for _, name := range []string{"cdc/cdc.rego", "cdc/cdc_test.rego"} {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		module, err := ast.ParseModule(name, string(src))
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		modules[name] = module
+	}
+	raw, err := os.ReadFile("data.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err = json.Unmarshal(raw, &data); err != nil {
+		t.Fatalf("parse data.json: %v", err)
+	}
+	ctx := context.Background()
+	store := inmem.NewFromObject(data)
+	txn, err := store.NewTransaction(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Abort(ctx, txn)
+	results, err := tester.NewRunner().SetStore(store).SetModules(modules).RunTests(ctx, txn)
+	if err != nil {
+		t.Fatalf("run the rule tests: %v", err)
+	}
+	passed := 0
+	for result := range results {
+		switch {
+		case result.Error != nil:
+			t.Errorf("%s: %v", result.Name, result.Error)
+		case result.Fail:
+			t.Errorf("%s failed", result.Name)
+		case !result.Skip:
+			passed++
+		}
+	}
+	// A parse or load mistake must not read as a pass with nothing run.
+	if passed < 50 {
+		t.Errorf("only %d rule tests passed; the tree has more than fifty", passed)
+	}
+}
