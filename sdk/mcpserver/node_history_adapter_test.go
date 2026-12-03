@@ -20,7 +20,7 @@ import (
 // mockHistoryQueryProvider implements historyQueryProvider for tests.
 type mockHistoryQueryProvider struct {
 	QueryFunc       func(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error)
-	SerialEventFunc func(ctx context.Context, serial, clusterID string, before time.Time) (*history.NodeHistory, error)
+	SerialEventFunc func(ctx context.Context, serial string, before time.Time) (*history.NodeHistory, error)
 }
 
 func (m *mockHistoryQueryProvider) Query(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
@@ -30,9 +30,9 @@ func (m *mockHistoryQueryProvider) Query(ctx context.Context, filter history.Que
 	return 0, nil, nil
 }
 
-func (m *mockHistoryQueryProvider) LatestSerialEvent(ctx context.Context, serial, clusterID string, before time.Time) (*history.NodeHistory, error) {
+func (m *mockHistoryQueryProvider) LatestSerialEvent(ctx context.Context, serial string, before time.Time) (*history.NodeHistory, error) {
 	if m.SerialEventFunc != nil {
-		return m.SerialEventFunc(ctx, serial, clusterID, before)
+		return m.SerialEventFunc(ctx, serial, before)
 	}
 	return nil, nil
 }
@@ -183,7 +183,7 @@ func TestNodeHistoryAdapter_GetNodeHistory_SerialResolved(t *testing.T) {
 	}
 	replacement := &history.NodeHistory{Hostname: "resolved-host", EventType: history.EXITED_BREAKFIX, Tags: map[string]string{"serial_number": "different-serial"}}
 	hist := &mockHistoryQueryProvider{
-		SerialEventFunc: func(_ context.Context, serial, _ string, _ time.Time) (*history.NodeHistory, error) {
+		SerialEventFunc: func(_ context.Context, serial string, _ time.Time) (*history.NodeHistory, error) {
 			if serial == "SN123" {
 				return hostnameRecords[0], nil
 			}
@@ -417,12 +417,12 @@ func TestNodeHistoryAdapter_GetNodeHistory_SerialIsLiteral(t *testing.T) {
 	asOf := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
 	resolved := false
 	hist := &mockHistoryQueryProvider{
-		SerialEventFunc: func(_ context.Context, got, clusterID string, before time.Time) (*history.NodeHistory, error) {
+		SerialEventFunc: func(_ context.Context, got string, before time.Time) (*history.NodeHistory, error) {
 			resolved = true
-			if got != serial || !before.Equal(asOf) || clusterID != "c1" {
-				t.Errorf("serial lookup = %q in %q before %s, want %q in c1 before %s", got, clusterID, before, serial, asOf)
+			if got != serial || !before.Equal(asOf) {
+				t.Errorf("serial lookup = %q before %s, want %q before %s", got, before, serial, asOf)
 			}
-			return &history.NodeHistory{Hostname: "host-a", ClusterID: "c1"}, nil
+			return &history.NodeHistory{Hostname: "host-a", ClusterID: "c1", Tags: map[string]string{"serial_number": serial}}, nil
 		},
 	}
 	rec := &mockRecidivistCheckerForNodeHistory{
@@ -442,5 +442,53 @@ func TestNodeHistoryAdapter_GetNodeHistory_SerialIsLiteral(t *testing.T) {
 	}
 	if !resolved || got.HostName != "host-a" || got.SerialNumber != serial {
 		t.Errorf("result host/serial = %q/%q (resolved %v), want host-a/%q", got.HostName, got.SerialNumber, resolved, serial)
+	}
+}
+
+func TestResolveSerialWithLegacyFilter(t *testing.T) {
+	const serial = "SN-1"
+	before := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
+	anchor := &history.NodeHistory{Hostname: "host", ClusterID: "c1", Tags: map[string]string{"serial_number": serial}}
+	inferred := &history.NodeHistory{Hostname: "host", ClusterID: "c1", EventType: history.EXITED_BREAKFIX}
+	unlabeled := &history.NodeHistory{Hostname: "host", EventType: history.EXITED_BREAKFIX}
+	readErr := errors.New("history unavailable")
+	for _, tc := range []struct {
+		name        string
+		event       *history.NodeHistory
+		filter      string
+		checkAnchor bool
+		anchorFound bool
+		readErr     error
+		want        *history.NodeHistory
+	}{
+		{name: "no filter", event: unlabeled, want: unlabeled},
+		{name: "exact labeled event", event: anchor, filter: "c1", want: anchor},
+		{name: "conflicting label", event: anchor, filter: "other"},
+		{name: "inferred event with anchor", event: inferred, filter: "c1", checkAnchor: true, anchorFound: true, want: inferred},
+		{name: "inferred event without anchor", event: inferred, filter: "c1", checkAnchor: true},
+		{name: "unlabeled event with anchor", event: unlabeled, filter: "c1", checkAnchor: true, anchorFound: true, want: unlabeled},
+		{name: "unlabeled event without anchor", event: unlabeled, filter: "other", checkAnchor: true},
+		{name: "anchor lookup failed", event: unlabeled, filter: "c1", checkAnchor: true, readErr: readErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checked := false
+			adapter := &nodeHistoryAdapterImpl{historyMod: &mockHistoryQueryProvider{
+				SerialEventFunc: func(context.Context, string, time.Time) (*history.NodeHistory, error) { return tc.event, nil },
+				QueryFunc: func(_ context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
+					checked = true
+					if filter.ClusterID != tc.filter || filter.ExactTags["serial_number"] != serial || !filter.ToTime.Equal(before) {
+						t.Fatalf("unexpected serial filter: %+v", filter)
+					}
+					if tc.anchorFound {
+						return 1, []*history.NodeHistory{anchor}, nil
+					}
+					return 0, nil, tc.readErr
+				},
+			}}
+			got, err := adapter.resolveSerial(t.Context(), &NodeHistoryParams{Identifier: serial, ClusterID: tc.filter}, before)
+			if got != tc.want || !errors.Is(err, tc.readErr) || checked != tc.checkAnchor {
+				t.Errorf("got event %v, error %v, checked anchor %v; want %v, %v, %v", got, err, checked, tc.want, tc.readErr, tc.checkAnchor)
+			}
+		})
 	}
 }

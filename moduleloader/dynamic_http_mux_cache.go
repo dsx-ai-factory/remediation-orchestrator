@@ -99,9 +99,9 @@ func (c *dynamicMuxCache) resolver() router.TenantMuxResolver {
 			return
 		}
 		checkVersion := func() int {
-			active, _, err := c.snapshot(ctx, tenantID)
-			if err != nil {
-				c.logger.Error("failed to recheck tenant HTTP mux", "error", err)
+			active, _, snapshotErr := c.snapshot(ctx, tenantID)
+			if snapshotErr != nil {
+				c.logger.Error("failed to recheck tenant HTTP mux", "error", snapshotErr)
 				return http.StatusInternalServerError
 			}
 			if active != version {
@@ -156,7 +156,7 @@ type dynamicMuxCache struct {
 	infra   ModuleInfra
 	opts    []DynamicDefinitionOption
 	skips   *skipReporter
-	tenants sync.Map // selected tenant key -> *tenantMuxSlot
+	tenants sync.Map // selected tenant key -> current *muxVersion
 }
 
 func newDynamicMuxCache(logger *slog.Logger, getter DynamicConfigGetter, infra ModuleInfra, opts ...DynamicDefinitionOption) *dynamicMuxCache {
@@ -168,14 +168,6 @@ func newDynamicMuxCache(logger *slog.Logger, getter DynamicConfigGetter, infra M
 		opts:   opts,
 		skips:  parsedOpts.skipReporterOrDefault(logger),
 	}
-}
-
-// Each observed change starts a fresh version with its own session table.
-// Only the config read is serialized per tenant; module constructors can
-// re-enter the builder without holding any cache lock.
-type tenantMuxSlot struct {
-	mu      sync.Mutex
-	current *muxVersion
 }
 
 // muxVersion is one activation of a config: reactivating an earlier config
@@ -191,33 +183,32 @@ func (v *muxVersion) matches(snapshot *tenant.ConfigSnapshot) bool {
 	return !snapshot.IsZero() && v.ref == snapshot.ConfigRef && v.activation == snapshot.ActivationGeneration
 }
 
+// Observe the cache before reading the database. If another request replaces
+// that version during the read, retry before using or publishing the result.
 func (c *dynamicMuxCache) snapshot(ctx context.Context, tenantID string) (*muxVersion, *tenant.ConfigSnapshot, error) {
 	key := selectedTenantKey(ctx, tenantID)
-	slot, found := c.tenants.Load(key)
-	if !found {
-		// Do not retain keys for unknown tenants or failed lookups. If a
-		// concurrent caller installed a slot first, reread under its lock.
+	for {
+		before, found := c.tenants.Load(key)
 		snapshot, err := c.getter.GetDynamicConfigSnapshot(ctx, key)
 		if err != nil {
 			return nil, nil, err
 		}
+		if found && before.(*muxVersion).matches(snapshot) {
+			if current, _ := c.tenants.Load(key); current == before {
+				return before.(*muxVersion), snapshot, nil
+			}
+			continue
+		}
+
 		version := &muxVersion{ref: snapshot.ConfigRef, activation: snapshot.ActivationGeneration}
-		slot, found = c.tenants.LoadOrStore(key, &tenantMuxSlot{current: version})
-		if !found {
+		if found {
+			if c.tenants.CompareAndSwap(key, before, version) {
+				return version, snapshot, nil
+			}
+		} else if _, loaded := c.tenants.LoadOrStore(key, version); !loaded {
 			return version, snapshot, nil
 		}
 	}
-	state := slot.(*tenantMuxSlot)
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	snapshot, err := c.getter.GetDynamicConfigSnapshot(ctx, key)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !state.current.matches(snapshot) {
-		state.current = &muxVersion{ref: snapshot.ConfigRef, activation: snapshot.ActivationGeneration}
-	}
-	return state.current, snapshot, nil
 }
 
 func (c *dynamicMuxCache) build(ctx context.Context, tenantID string, version *muxVersion, snapshot *tenant.ConfigSnapshot) (*dynamicMuxCacheEntry, error) {

@@ -546,12 +546,17 @@ func TestHistory_QuerySerialOwnershipEndsAtHostnameReuse(t *testing.T) {
 	at := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	var rows []*NodeHistory
 	for _, r := range []struct{ event, serial string }{
-		{SEEN, "previous"}, {ENTERED_BREAKFIX, "original"}, {SEEN, "original"},
-		{DIAGNOSED, " \t"}, {EXITED_BREAKFIX, ""}, {SEEN, ""},
+		{SEEN, "previous"},
+		{ENTERED_BREAKFIX, "original"},
+		{SEEN, "original"},
+		{DIAGNOSED, " \t"},
+		{EXITED_BREAKFIX, ""},
+		{SEEN, ""},
 		{DIAGNOSED, "intermediate"},
-		{SEEN, "replacement"}, {DIAGNOSED, ""},
+		{SEEN, "replacement"},
+		{DIAGNOSED, ""},
 	} {
-		event := &NodeHistory{Hostname: "reused-host", ClusterID: "cluster", EventType: r.event, OccurredAt: at}
+		event := &NodeHistory{Hostname: "reused-host", EventType: r.event, OccurredAt: at}
 		if r.serial != "" {
 			event.Tags = map[string]string{"serial_number": r.serial}
 		}
@@ -560,12 +565,8 @@ func TestHistory_QuerySerialOwnershipEndsAtHostnameReuse(t *testing.T) {
 	if err := mod.BatchInsert(t.Context(), rows[:3]); err != nil {
 		t.Fatal(err)
 	}
-	// Neither a different cluster nor another tenant can end ownership.
-	foreign := &NodeHistory{Hostname: "reused-host", ClusterID: "other", EventType: SEEN, OccurredAt: at, Tags: map[string]string{"serial_number": "foreign"}}
-	if err := mod.BatchInsert(t.Context(), []*NodeHistory{foreign}); err != nil {
-		t.Fatal(err)
-	}
-	foreign.ClusterID = "cluster"
+	// Another tenant's serial cannot end ownership.
+	foreign := &NodeHistory{Hostname: "reused-host", EventType: SEEN, OccurredAt: at, Tags: map[string]string{"serial_number": "foreign"}}
 	if err := mod.BatchInsert(tenantScopedContext(t.Context(), uuid.New()), []*NodeHistory{foreign}); err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +575,7 @@ func TestHistory_QuerySerialOwnershipEndsAtHostnameReuse(t *testing.T) {
 	}
 	latest := func(serial string, before time.Time) *NodeHistory {
 		t.Helper()
-		event, err := mod.LatestSerialEvent(t.Context(), serial, "cluster", before)
+		event, err := mod.LatestSerialEvent(t.Context(), serial, before)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -589,8 +590,8 @@ func TestHistory_QuerySerialOwnershipEndsAtHostnameReuse(t *testing.T) {
 	}
 	// The cutoff applies to the serial's record and to its later transitions.
 	late := []*NodeHistory{
-		{Hostname: "late-host", ClusterID: "cluster", EventType: ENTERED_BREAKFIX, OccurredAt: at, Tags: map[string]string{"serial_number": "late"}},
-		{Hostname: "late-host", ClusterID: "cluster", EventType: EXITED_BREAKFIX, OccurredAt: after},
+		{Hostname: "late-host", EventType: ENTERED_BREAKFIX, OccurredAt: at, Tags: map[string]string{"serial_number": "late"}},
+		{Hostname: "late-host", EventType: EXITED_BREAKFIX, OccurredAt: after},
 	}
 	if err := mod.BatchInsert(t.Context(), late); err != nil {
 		t.Fatal(err)
@@ -609,19 +610,24 @@ func TestHistory_QuerySerialOwnershipEndsAtHostnameReuse(t *testing.T) {
 			{ENTERED_BREAKFIX, "serial_number", "aliased"}, {DIAGNOSED, "serial", "other"}, {EXITED_BREAKFIX, "", ""},
 		}},
 		{"swap-host", "old", EXITED_BREAKFIX, []struct{ event, key, serial string }{
-			{ENTERED_BREAKFIX, "serial_number", "old"}, {ENTERED_BREAKFIX, "serial_number", "new"},
-			{EXITED_BREAKFIX, "serial_number", "old"}, {DIAGNOSED, "", ""},
+			{ENTERED_BREAKFIX, "serial_number", "old"},
+			{ENTERED_BREAKFIX, "serial_number", "new"},
+			{EXITED_BREAKFIX, "serial_number", "old"},
+			{DIAGNOSED, "", ""},
 		}},
 		{"reconfirm-host", "new", EXITED_BREAKFIX, []struct{ event, key, serial string }{
-			{ENTERED_BREAKFIX, "serial_number", "old"}, {ENTERED_BREAKFIX, "serial_number", "new"},
-			{EXITED_BREAKFIX, "serial_number", "old"}, {DIAGNOSED, "serial_number", "new"}, {EXITED_BREAKFIX, "", ""},
+			{ENTERED_BREAKFIX, "serial_number", "old"},
+			{ENTERED_BREAKFIX, "serial_number", "new"},
+			{EXITED_BREAKFIX, "serial_number", "old"},
+			{DIAGNOSED, "serial_number", "new"},
+			{EXITED_BREAKFIX, "", ""},
 		}},
 		{"seen-host", "seen", ENTERED_BREAKFIX, []struct{ event, key, serial string }{
 			{SEEN, "serial_number", "seen"}, {SEEN, "serial", "other"}, {ENTERED_BREAKFIX, "serial", "seen"},
 		}},
 	} {
 		for i, r := range tc.rows {
-			event := &NodeHistory{Hostname: tc.host, ClusterID: "cluster", EventType: r.event, OccurredAt: at.Add(time.Duration(i) * time.Second)}
+			event := &NodeHistory{Hostname: tc.host, EventType: r.event, OccurredAt: at.Add(time.Duration(i) * time.Second)}
 			if r.key != "" {
 				event.Tags = map[string]string{r.key: r.serial}
 			}

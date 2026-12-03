@@ -186,38 +186,49 @@ func TestDynamicTenantRoutingAnswersColdSessionWithoutBuilding(t *testing.T) {
 	}
 }
 
-// initializeResult is an initialize response, or the resolver's error.
-type initializeResult struct {
+type routingResult struct {
 	rec *httptest.ResponseRecorder
 	err error
 }
 
-func startInitialize(t *testing.T, resolve router.TenantMuxResolver, config tenant.ConfigSnapshot) <-chan initializeResult {
+func startInitialize(t *testing.T, resolve router.TenantMuxResolver, config tenant.ConfigSnapshot) <-chan routingResult {
 	t.Helper()
-	r := routingTestRequest(config, routingTestInitialize, "")
+	return startRoutingRequest(t, resolve, routingTestRequest(config, routingTestInitialize, ""))
+}
+
+func startRoutingRequest(t *testing.T, resolve router.TenantMuxResolver, r *http.Request) <-chan routingResult {
+	t.Helper()
 	ctx, cancel := context.WithCancel(r.Context())
-	t.Cleanup(cancel)
 	r = r.WithContext(ctx)
-	done := make(chan initializeResult, 1)
+	done := make(chan routingResult, 1)
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("routing request did not shut down")
+		}
+	})
 	go func() {
+		defer close(done)
 		mux, err := resolve(r)
 		if err != nil || mux == nil {
-			done <- initializeResult{err: fmt.Errorf("resolve() = %v, %v; want a mux", mux, err)}
+			done <- routingResult{err: fmt.Errorf("resolve() = %v, %v; want a mux", mux, err)}
 			return
 		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, r)
-		done <- initializeResult{rec: rec}
+		done <- routingResult{rec: rec}
 	}()
 	return done
 }
 
 // startHeldInitialize waits for the build probe or reports an early response.
-func startHeldInitialize(t *testing.T, resolve router.TenantMuxResolver, config tenant.ConfigSnapshot, probe *routingTestProbe) (<-chan initializeResult, func()) {
+func startHeldInitialize(t *testing.T, resolve router.TenantMuxResolver, config tenant.ConfigSnapshot, probe *routingTestProbe) (<-chan routingResult, func()) {
 	t.Helper()
 	release := sync.OnceFunc(func() { close(probe.release) })
-	t.Cleanup(release)
 	done := startInitialize(t, resolve, config)
+	t.Cleanup(release)
 	select {
 	case <-probe.entered:
 		return done, release
@@ -230,7 +241,7 @@ func startHeldInitialize(t *testing.T, resolve router.TenantMuxResolver, config 
 	}
 }
 
-func awaitInitialize(t *testing.T, done <-chan initializeResult) *httptest.ResponseRecorder {
+func awaitRoutingResult(t *testing.T, done <-chan routingResult) *httptest.ResponseRecorder {
 	t.Helper()
 	select {
 	case res := <-done:
@@ -239,7 +250,7 @@ func awaitInitialize(t *testing.T, done <-chan initializeResult) *httptest.Respo
 		}
 		return res.rec
 	case <-time.After(5 * time.Second):
-		t.Fatal("initialize did not finish")
+		t.Fatal("routing request did not finish")
 		return nil
 	}
 }
@@ -262,17 +273,18 @@ func TestDynamicTenantRoutingKeepsNewerConfigOverStaleBuild(t *testing.T) {
 	resolve, _ := NewDynamicTenantRouting(slogt.New(t), getter, NoopModuleInfra(), WithAdditionalModuleSpec(probe.spec()))
 
 	stale, release := startHeldInitialize(t, resolve, first, probe)
+	defer release()
 
 	second := getter.set(2, "second")
 	newer := startInitialize(t, resolve, second)
-	newerResponse := awaitInitialize(t, newer)
+	newerResponse := awaitRoutingResult(t, newer)
 	session := newerResponse.Header().Get(mcpSessionHeader)
 	if newerResponse.Code != http.StatusOK || session == "" {
 		t.Fatalf("newer initialize = %d with session %q before release", newerResponse.Code, session)
 	}
 
 	release()
-	wantRefusedInitialize(t, awaitInitialize(t, stale))
+	wantRefusedInitialize(t, awaitRoutingResult(t, stale))
 	if rec := serveRouted(t, resolve, routingTestRequest(second, routingTestInitialized, session)); rec.Code != http.StatusAccepted {
 		t.Fatalf("newer session after stale build = %d %q, want 202", rec.Code, rec.Body.String())
 	}
@@ -295,7 +307,73 @@ func TestDynamicTenantRoutingRefusesInitializeWhenConfigChangesDuringBuild(t *te
 	getter.set(2, "second")
 	getter.set(1, "first")
 	release()
-	wantRefusedInitialize(t, awaitInitialize(t, stale))
+	wantRefusedInitialize(t, awaitRoutingResult(t, stale))
+}
+
+type heldSnapshotGetter struct {
+	*routingTestGetter
+	holdNext atomic.Bool
+	read     chan struct{}
+	release  chan struct{}
+}
+
+func (g *heldSnapshotGetter) GetDynamicConfigSnapshot(ctx context.Context, tenantID string) (*tenant.ConfigSnapshot, error) {
+	snapshot, err := g.routingTestGetter.GetDynamicConfigSnapshot(ctx, tenantID)
+	if g.holdNext.Swap(false) {
+		close(g.read)
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return snapshot, err
+}
+
+func TestDynamicTenantRoutingHeldConfigReadDoesNotServeRetiredSession(t *testing.T) {
+	t.Parallel()
+	getter := &heldSnapshotGetter{
+		routingTestGetter: &routingTestGetter{},
+		read:              make(chan struct{}),
+		release:           make(chan struct{}),
+	}
+	first := getter.set(1, "first")
+	probe := &routingTestProbe{}
+	resolve, _ := NewDynamicTenantRouting(slogt.New(t), getter, NoopModuleInfra(), WithAdditionalModuleSpec(probe.spec()))
+	retired := initializeSession(t, resolve, first)
+
+	release := sync.OnceFunc(func() { close(getter.release) })
+	defer release()
+	getter.holdNext.Store(true)
+	stale := startRoutingRequest(t, resolve, routingTestRequest(first, routingTestInitialized, retired))
+	select {
+	case <-getter.read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("follow-up did not read the old config")
+	case res := <-stale:
+		t.Fatalf("follow-up returned before the config read was held: %+v", res)
+	}
+
+	second := getter.set(2, "second")
+	newer := awaitRoutingResult(t, startInitialize(t, resolve, second))
+	session := newer.Header().Get(mcpSessionHeader)
+	if newer.Code != http.StatusOK || session == "" {
+		t.Fatalf("initialize while an older read is held = %d with session %q: %s", newer.Code, session, newer.Body.String())
+	}
+
+	release()
+	if rec := awaitRoutingResult(t, stale); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("follow-up that read the replaced config = %d %q, want 503", rec.Code, rec.Body.String())
+	}
+	if rec := serveRouted(t, resolve, routingTestRequest(second, routingTestInitialized, session)); rec.Code != http.StatusAccepted {
+		t.Fatalf("newer session after the stale read = %d %q, want 202", rec.Code, rec.Body.String())
+	}
+	if rec := serveRouted(t, resolve, routingTestRequest(second, routingTestInitialized, retired)); rec.Code != http.StatusNotFound {
+		t.Fatalf("retired session after the stale read = %d %q, want 404", rec.Code, rec.Body.String())
+	}
+	if got := probe.builds.Load(); got != 2 {
+		t.Fatalf("builds = %d, want 2", got)
+	}
 }
 
 func TestDynamicTenantRoutingRefusesRetiredHandlerAtSessionAdmission(t *testing.T) {
