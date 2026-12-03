@@ -725,11 +725,10 @@ func (mod *Module) LastEvent(ctx context.Context, clusterID string, hostname str
 
 const latestSerialEventQuery = `
 WITH exact_match AS (
-    SELECT id, occurred_at, hostname, cluster_id
+    SELECT id, occurred_at, hostname
     FROM node_history
     WHERE tenant_uuid = @tenant_uuid AND occurred_at < @before
       AND tags->>'serial_number' = @serial
-      AND (@cluster_id = '' OR cluster_id = @cluster_id)
     ORDER BY occurred_at DESC, id DESC
     LIMIT 1
 ),
@@ -740,7 +739,7 @@ host_events AS (
         FROM (VALUES (h.tags->>'serial_number'), (h.tags->>'serial')) AS tag(value)
         WHERE value ~ '[^[:space:]]'
     ) AS tags_match
-    FROM node_history h JOIN exact_match USING (hostname, cluster_id)
+    FROM node_history h JOIN exact_match USING (hostname)
     WHERE h.tenant_uuid = @tenant_uuid AND h.occurred_at < @before
 ),
 serial_runs AS (
@@ -767,14 +766,13 @@ ORDER BY e.occurred_at DESC, e.id DESC
 LIMIT 1`
 
 // LatestSerialEvent returns the last exact serial_number match before the cutoff,
-// or nil if none exists. A later breakfix event on the same host and cluster takes
+// or nil if none exists. A later breakfix event on the same host takes
 // precedence only if both the breakfix's first tags and the host's latest tags
 // identify this serial. This keeps hostname reuse from transferring ownership.
-func (mod *Module) LatestSerialEvent(ctx context.Context, serial, clusterID string, before time.Time) (*NodeHistory, error) {
+func (mod *Module) LatestSerialEvent(ctx context.Context, serial string, before time.Time) (*NodeHistory, error) {
 	rows, err := mod.pool.Query(ctx, latestSerialEventQuery, pgx.NamedArgs{
 		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
 		"serial":      serial,
-		"cluster_id":  clusterID,
 		"before":      before.UTC(),
 	})
 	if err != nil {

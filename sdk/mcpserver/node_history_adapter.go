@@ -26,7 +26,7 @@ type nodeHistoryAdapter interface {
 // historyQueryProvider is the tenant-scoped history reader used by the adapter.
 type historyQueryProvider interface {
 	Query(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error)
-	LatestSerialEvent(ctx context.Context, serial, clusterID string, before time.Time) (*history.NodeHistory, error)
+	LatestSerialEvent(ctx context.Context, serial string, before time.Time) (*history.NodeHistory, error)
 }
 
 // recidivismSummarizer judges recurrence for a history summary without
@@ -68,7 +68,6 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 	includeDiagnostics := params.IncludeDiagnostics != nil && *params.IncludeDiagnostics
 	includeFailureDetails := params.IncludeFailureDetails != nil && *params.IncludeFailureDetails
 
-	// When cluster_id is omitted, leave empty so the history module does not filter by cluster (search all clusters).
 	clusterID := params.ClusterID
 	idType := params.IdentifierType
 	if idType == "" || idType == IdentifierTypeAuto {
@@ -98,7 +97,7 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 	var lastEvent *history.NodeHistory
 	if idType == IdentifierTypeSerial {
 		var err error
-		lastEvent, err = a.historyMod.LatestSerialEvent(ctx, params.Identifier, clusterID, endTime)
+		lastEvent, err = a.resolveSerial(ctx, params, endTime)
 		if err != nil {
 			return NodeHistoryResult{}, fmt.Errorf("resolve serial to hostname: %w", err)
 		}
@@ -306,4 +305,31 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		FailureDetails:  failureDetails,
 		HostnameHistory: hostnameHistory,
 	}, nil
+}
+
+// resolveSerial applies the MCP tool's optional legacy filter to the tenant's serial lookup.
+func (a *nodeHistoryAdapterImpl) resolveSerial(ctx context.Context, params *NodeHistoryParams, before time.Time) (*history.NodeHistory, error) {
+	event, err := a.historyMod.LatestSerialEvent(ctx, params.Identifier, before)
+	if err != nil || event == nil || params.ClusterID == "" {
+		return event, err
+	}
+	if event.ClusterID != "" && event.ClusterID != params.ClusterID {
+		return nil, nil
+	}
+	if event.ClusterID == params.ClusterID && event.Tags["serial_number"] == params.Identifier {
+		return event, nil
+	}
+
+	// An inferred breakfix event can lack the labels on the original serial
+	// record. Check the legacy filter against an exact match before the cutoff.
+	_, matches, err := a.historyMod.Query(ctx, history.QueryConditions{
+		ExactTags: map[string]string{"serial_number": params.Identifier},
+		ClusterID: params.ClusterID,
+		ToTime:    before,
+		Limit:     1,
+	})
+	if err != nil || len(matches) == 0 {
+		return nil, err
+	}
+	return event, nil
 }
