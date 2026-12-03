@@ -4,11 +4,11 @@
 package scriptindexer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"strings"
 	"time"
 
@@ -25,9 +25,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
-
-// controlCharacterPattern matches Unicode escape sequences for control characters (\u0000 through \u001f)
-var controlCharacterPattern = regexp.MustCompile(`\\u00[01][0-9a-fA-F]`)
 
 func workflowRunToIndexerRun(run *store.WorkflowRun) *indexer.IndexerRun {
 	return &indexer.IndexerRun{
@@ -216,8 +213,7 @@ func (s *ScriptStore) BulkInsertNewEvents(ctx context.Context, workflowRunID int
 			return convertErr
 		}
 
-		// Sanitize JSON data to prevent PostgreSQL Unicode escape sequence errors
-		dbEvent.EventData = sanitizeJSONBytes(dbEvent.EventData)
+		dbEvent.EventData = stripJSONNULs(dbEvent.EventData)
 
 		row := []any{
 			dbEvent.WorkflowRunID, dbEvent.SequenceID, dbEvent.EventType,
@@ -899,14 +895,27 @@ func (s *ScriptStore) GetWorkflowRuns(ctx context.Context, opts WorkflowRunsOpti
 	}, nil
 }
 
-// sanitizeJSONBytes replaces Unicode escape sequences for control characters that cause PostgreSQL errors
-func sanitizeJSONBytes(data []byte) []byte {
-	// Most event payloads need no replacement; avoid a regex allocation for them.
-	if !controlCharacterPattern.Match(data) {
+// stripJSONNULs removes NUL characters (\u0000) from the strings in valid JSON,
+// since PostgreSQL jsonb rejects them.
+func stripJSONNULs(data []byte) []byte {
+	const nul = `\u0000`
+	if !bytes.Contains(data, []byte(nul)) {
 		return data
 	}
-	// Replace all control character escape sequences (\u0000 through \u001f) with [CTRL]
-	return controlCharacterPattern.ReplaceAll(data, []byte(`[CTRL]`))
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		switch {
+		case data[i] != '\\':
+			out = append(out, data[i])
+		case bytes.HasPrefix(data[i:], []byte(nul)):
+			i += len(nul) - 1
+		default:
+			// Copy the whole escape so an escaped backslash can't start another one.
+			out = append(out, data[i], data[i+1])
+			i++
+		}
+	}
+	return out
 }
 
 // ModuleFunctionStats represents success rate statistics for a module function

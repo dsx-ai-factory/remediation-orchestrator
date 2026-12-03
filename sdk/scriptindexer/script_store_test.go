@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -287,7 +288,9 @@ func TestStore_UpdateRun_DefaultsToDefaultTenant(t *testing.T) {
 	}
 }
 
-func TestUnicodeEscapeSequenceError(t *testing.T) {
+// PostgreSQL jsonb rejects NUL, so stored event results drop NULs and keep all
+// other text as written, including JSON-encoded command output.
+func TestBulkInsertNewEvents_StripsOnlyNULs(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.NewMaestroTestDB(t)
 	mainStore, _, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
@@ -297,65 +300,70 @@ func TestUnicodeEscapeSequenceError(t *testing.T) {
 	indexerStore := NewScriptStore(mainStore, pool)
 
 	run := &store.WorkflowRun{
-		WorkflowID:        "unicode-test-workflow",
-		RunID:             "unicode-test-run",
-		ScriptName:        "unicode-test.star",
-		ScriptSHA256:      "abcdef123456",
+		WorkflowID:        "nul-workflow",
+		RunID:             "nul-run",
+		ScriptName:        "nul.star",
 		ExecutionMetadata: json.RawMessage(`{}`),
 		StartedAt:         time.Now(),
-		Status:            "COMPLETED",
+		Status:            "RUNNING",
 		IndexedByVersion:  indexer.IndexerVersion,
-		IndexingRetries:   0,
 	}
-
-	err = insertTestWorkflowRun(ctx, indexerStore, run)
-	if err != nil {
+	if err = insertTestWorkflowRun(ctx, indexerStore, run); err != nil {
 		t.Fatalf("Failed to create workflow run: %v", err)
 	}
 
-	argsWithNulBytes := []any{
-		"normal_arg",
-		"arg_with_nul_byte\u0000here",
-		map[string]any{
-			"nested":      "value\u0000with\u0000nuls",
-			"more_nested": []string{"item1", "item2\u0000nul", "item3"},
+	tests := []struct {
+		name   string
+		result any
+		want   any
+	}{
+		{
+			name:   "NULs in strings and map keys",
+			result: map[string]any{"key\x00": []any{"a\x00b"}},
+			want:   map[string]any{"key": []any{"ab"}},
+		},
+		{
+			name:   "backslash before a NUL",
+			result: "\\\x00",
+			want:   `\`,
+		},
+		{
+			name:   "JSON text with escaped NUL",
+			result: `{"field":"a\u0000b"}`,
+			want:   `{"field":"a\u0000b"}`,
+		},
+		{
+			name:   "ESC",
+			result: "\x1b[0m ok",
+			want:   "\x1b[0m ok",
 		},
 	}
-
-	kwargsWithNulBytes := map[string]any{
-		"normal_key":    "normal_value",
-		"problematic":   "string\u0000with\u0000nul\u0000bytes",
-		"another\u0000": "key_with_nul",
+	events := make([]scriptworkflow.Event, len(tests))
+	for i, tt := range tests {
+		events[i] = scriptworkflow.NewFunctionReturnEvent("ssh.bash", []any{tt.result})
+		events[i].SetSequenceID(i + 1)
 	}
 
-	events := []scriptworkflow.Event{
-		scriptworkflow.NewFunctionCallEvent("test_function", argsWithNulBytes, kwargsWithNulBytes, "test.star:10"),
-		scriptworkflow.NewFunctionReturnEvent("test_function", []any{"return\u0000value"}),
-		scriptworkflow.NewFunctionErrorEvent("error_function", "error\u0000message\u0000here"),
-		scriptworkflow.NewActivityStartEvent("test_activity", []any{"activity\u0000arg"}),
-		scriptworkflow.NewActivityCompleteEvent("test_activity", map[string]any{"result": "success\u0000value"}),
-		scriptworkflow.NewActivityFailEvent("fail_activity", "activity\u0000failed"),
+	if err = indexerStore.BulkInsertNewEvents(ctx, run.ID, analysisLogForEvents(t, events)); err != nil {
+		t.Fatalf("BulkInsertNewEvents: %v", err)
 	}
 
-	for i, event := range events {
-		event.SetSequenceID(i + 1)
-	}
-
-	err = indexerStore.BulkInsertNewEvents(ctx, run.ID, analysisLogForEvents(t, events))
+	stored, err := indexerStore.GetWorkflowEvents(ctx, run.WorkflowID, run.RunID)
 	if err != nil {
-		if strings.Contains(err.Error(), "Unicode escape sequence") ||
-			strings.Contains(err.Error(), "SQLSTATE 22P05") {
-			return
+		t.Fatalf("GetWorkflowEvents: %v", err)
+	}
+	if len(stored) != len(tests) {
+		t.Fatalf("stored %d events, want %d", len(stored), len(tests))
+	}
+	for i, tt := range tests {
+		event, decodeErr := scriptworkflow.UnmarshalEventJSON(stored[i].EventData)
+		if decodeErr != nil {
+			t.Fatalf("%s: decode stored event: %v", tt.name, decodeErr)
 		}
-		t.Fatalf("Expected Unicode escape sequence error, got: %v", err)
-	}
-
-	maxSeq, err := indexerStore.GetMaxSequenceID(ctx, run.ID)
-	if err != nil {
-		t.Fatalf("Failed to get max sequence ID: %v", err)
-	}
-	if maxSeq != len(events) {
-		t.Errorf("Expected max sequence ID to be %d, got %d", len(events), maxSeq)
+		got := event.(*scriptworkflow.FunctionReturnEvent).Details.Result[0]
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: stored result = %#v, want %#v", tt.name, got, tt.want)
+		}
 	}
 }
 
