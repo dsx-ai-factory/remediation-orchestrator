@@ -285,7 +285,7 @@ USES = 'def run():\n    return 10\n'
 
 def test_arguments():
     # None leaves an argument unset; each config merges over the ones before.
-    env = test.environment(mock_db=True, mcs=None, scripts={"uses.star": USES}, config=["[modules.http]\ntimeout = \"bad\"\n", "[modules.http]\ntimeout = \"10s\"\n"])
+    env = test.environment(mock_db=True, rocs=None, scripts={"uses.star": USES}, config=["[modules.http]\ntimeout = \"bad\"\n", "[modules.http]\ntimeout = \"10s\"\n"])
     assert.fails(lambda: test.environment(mock_db=True, scripts={"uses.star": USES}, config=["[modules.http]\n", "[modules.http]\ntimeout = \"bad\"\n"]), "invalid timeout")
     assert.fails(lambda: test.environment(mock_db=True, scripts={"uses.star": USES}, config=[1]), "config list items must be strings")
     assert.eq(env.call("uses.star", "run").value, 10)

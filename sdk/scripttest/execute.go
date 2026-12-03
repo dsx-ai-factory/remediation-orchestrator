@@ -107,7 +107,7 @@ func Execute(ctx context.Context, test Case, opts Execution) (resultErr error) {
 			"grpc_fake":     starlark.NewBuiltin("test.grpc_fake", state.grpcFake),
 			"http_fake":     starlark.NewBuiltin("test.http_fake", state.httpFake),
 			"jira":          starlark.NewBuiltin("test.jira", state.jira),
-			"mcs":           starlark.NewBuiltin("test.mcs", state.mcs),
+			"rocs":          starlark.NewBuiltin("test.rocs", state.rocs),
 			"rsa_key":       starlark.NewBuiltin("test.rsa_key", state.rsaKey),
 			"s3":            starlark.NewBuiltin("test.s3", state.s3),
 			"teleport_fake": starlark.NewBuiltin("test.teleport_fake", state.teleportFake),

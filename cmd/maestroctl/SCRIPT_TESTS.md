@@ -194,7 +194,7 @@ env.on_activity("http/get", flaky)
 
 ## Simulated Slurm clusters
 
-`test.mcs(cluster=...)` builds a simulated cluster from the MCS cluster TOML
+`test.rocs(cluster=...)` builds a simulated cluster from the ROCS cluster TOML
 (`[[node]]`, `[[reservation]]`, `[[fault]]`). A value ending in `.toml` is a
 path next to the test file; any other value is TOML text. `[[fault]]` scenario
 paths also resolve next to the test file.
@@ -203,13 +203,13 @@ paths also resolve next to the test file.
 load("maestro_test", "test", "assert")
 
 def test_drain():
-    cluster = test.mcs(cluster="cluster.toml")
-    env = test.environment(manifest="deployments/example/tenants/team/maestro.yaml", mcs=cluster)
+    cluster = test.rocs(cluster="cluster.toml")
+    env = test.environment(manifest="deployments/example/tenants/team/maestro.yaml", rocs=cluster)
     env.call("repair.star", "drain", args={"node_id": "node1"})
     assert.eq(cluster.node("node1").state, ["IDLE", "DRAIN"])
 ```
 
-Passing the cluster as `mcs=` runs the environment's real `ssh`, `command` and
+Passing the cluster as `rocs=` runs the environment's real `ssh`, `command` and
 `slurm` modules against it over a loopback SSH server. The environment needs
 PostgreSQL, so `mock_db=True` is rejected. Each node gets a node registry row
 named by its `serial`, or by its `id` when it has none, with `id` as the
@@ -226,7 +226,7 @@ these keys, which override the same keys in `config`:
 - `[modules.slurm]`: `sync_enabled`, `cluster_id`, `sync_interval` (1s),
   `polling_interval_override`, `scontrol_node_tag`, `breakfix_batch_size`
 
-`test.mcs(cluster=..., sync_interval="1h")` sets a longer `sync_interval`, so a
+`test.rocs(cluster=..., sync_interval="1h")` sets a longer `sync_interval`, so a
 change a script makes with `wait_for_sync=False` stays stale until a sync the
 test or a script starts.
 
@@ -234,7 +234,7 @@ A cluster serves one environment. Its methods:
 
 - `cluster.scontrol(command)` applies an scontrol command, for example
   `"update nodename=node1 state=RESUME"`, then waits for a Slurm sync.
-- `cluster.inject(node, scenario)` starts an MCS scenario (a file or directory
+- `cluster.inject(node, scenario)` starts an ROCS scenario (a file or directory
   next to the test file, or TOML text) on a node, then waits for a Slurm sync.
   `[[sample]]` paths resolve next to the scenario file, or next to the test
   file for TOML text.
@@ -242,12 +242,12 @@ A cluster serves one environment. Its methods:
   base state first), `reason`, `reservations` and `partitions`.
 - `cluster.on_command(node, substring, responses)` answers matching commands
   from a list of dicts with `stdout`, `stderr`, `exit_code` and `disconnect`.
-  Responses bypass MCS state changes, serve in order and repeat the last.
+  Responses bypass ROCS state changes, serve in order and repeat the last.
   Static routes match the complete SSH input before execution, including grouped
   scripts. `{"disconnect": True}` drops the session; SSH retries consume the
   next response, and repeated disconnects fail the workflow call.
 - `cluster.on_render(node, substring, handler, nodes=None)` calls `handler(call)`
-  after MCS applies the command's state changes. Return `None` to try the next
+  after ROCS applies the command's state changes. Return `None` to try the next
   matching render route, or a dict with `stdout`, `stderr` and `exit_code` (defaults:
   `""`, `""`, `0`);
   `disconnect` is unsupported. Custom responses override samples too.
@@ -269,7 +269,7 @@ A cluster serves one environment. Its methods:
   or serials. Invalid entries fail registration. `nodes=[]` leaves `call.nodes`
   empty; `call.node` is always available. Select only the nodes the handler needs
   to avoid copying the whole cluster. These values reflect state after the
-  command, and editing them does not change MCS.
+  command, and editing them does not change ROCS.
 
   Each executed primitive independently matches render routes, longest substring
   first, then lexicographically for equal lengths. The first response wins; if
@@ -286,7 +286,7 @@ A cluster serves one environment. Its methods:
   shell redirection such as `>/dev/null` and error-handler syntax. A standalone
   command retains its original text for matching.
 
-  For `mcs-scontrol`, `node` is the bridge's first node by ID, not necessarily
+  For `rocs-scontrol`, `node` is the bridge's first node by ID, not necessarily
   the updated node. Use explicit command targets and `nodes` for cross-node
   reports; `action` describes the applied action.
 
@@ -296,7 +296,7 @@ A cluster serves one environment. Its methods:
 
   Callbacks run serially while the test thread waits. They can inspect snapshots
   and call `s3.put`, but creating/closing environments, starting workflows,
-  waiting for results, or synchronizing schedules/MCS state fails immediately
+  waiting for results, or synchronizing schedules/ROCS state fails immediately
   to prevent deadlock. Prepare those resources outside the renderer.
 
   This cross-node renderer captures only the compute pair:
@@ -321,8 +321,8 @@ A cluster serves one environment. Its methods:
 The initial whole-input choice across both route types uses the longest
 substring, then lexicographically first; an exact tie favors `on_command`.
 If a render route wins, execution uses the per-primitive renderer chain above.
-Unregistered commands keep normal MCS
-rendering. Use `"mcs-scontrol"` for the `slurm` module's `scontrol update`;
+Unregistered commands keep normal ROCS
+rendering. Use `"rocs-scontrol"` for the `slurm` module's `scontrol update`;
 Slurm sync's `scontrol show` cannot be overridden. `cluster.command` bypasses
 both route types.
 
@@ -368,7 +368,7 @@ when `bmc_network` is empty. Any other target is rejected. The harness serves
 the jump host on loopback and replaces `[modules.ssh]` as it does for
 simulated Slurm clusters, so the `ssh` module dials the harness whatever the
 tunnel host, and the test sets any `[modules.redfish]` `tunnel_host` and its
-`secrets`. With `mcs=`
+`secrets`. With `rocs=`
 too, both share one SSH server.
 
 ```python
