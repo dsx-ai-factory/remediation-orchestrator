@@ -88,9 +88,9 @@ func TestMaestroFunctionalTests(t *testing.T) {
 		"onCancelHandling":            testOnCancelHandling(t),
 		"onCancelDuringFailureRetry":  testOnCancelDuringFailureRetry(t),
 		"onCancelBeforeFailureRetry":  testOnCancelBeforeFailureRetry(t),
-		"cancelSkipsOnFailure":        testCancelSkipsOnFailure("wait"),
-		"cancelStopsOnFailure":        testCancelSkipsOnFailure("fail_now"),
-		"cancelAsPlainFailure":        testCancelSkipsOnFailure("swallow"),
+		"cancelSkipsOnFailure":        testCancelWithoutOnCancel("wait"),
+		"cancelStopsOnFailure":        testCancelWithoutOnCancel("fail_now"),
+		"cancelAsPlainFailure":        testCancelWithoutOnCancel("swallow"),
 	}
 
 	for testName, testArgs := range allTestArgs {
@@ -1057,7 +1057,7 @@ def ignore(error=None, errors=None):
     return
 
 def retry(error=None, errors=None):
-    '''Wait on the first attempt, and return on any retry.
+    '''Turn the cancellation into a plain failure on the first attempt, and return on any retry.
 
     Args:
         error: string, most recent error.
@@ -1065,16 +1065,17 @@ def retry(error=None, errors=None):
     '''
     if len(errors) > 1:
         return
-    sleep("1h")
+    result = sleep("1h", maestro = {"use_result": True})
+    fail("sleep returned %s" % result)
 
 register_workflow(wait, on_failure = ignore)
 register_workflow(fail_now, on_failure = retry)
 register_workflow(swallow, on_failure = ignore)
 `
 
-// testCancelSkipsOnFailure cancels functionName once its first timer starts. Without
+// testCancelWithoutOnCancel cancels functionName once its first timer starts. Without
 // on_cancel the run must close canceled, never through a completed on_failure.
-func testCancelSkipsOnFailure(functionName string) testArgs {
+func testCancelWithoutOnCancel(functionName string) testArgs {
 	return testArgs{
 		scriptName:   "cancel_skips_failure_test.star",
 		scriptBody:   cancelSkipsFailureScript,
