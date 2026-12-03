@@ -47,7 +47,10 @@ func (m *tenantNameModule) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scrip
 	}
 }
 
-func tenantNameModuleSpec() moduleloader.ModuleSpecConstructor {
+// TenantNameModuleSpec builds the `tenantname` test module, whose `who()` returns
+// the `name` in the tenant's module config. A test uses it to tell which tenant's
+// config built a module instance.
+func TenantNameModuleSpec() moduleloader.ModuleSpecConstructor {
 	return moduleloader.NewModuleSpec("tenantname", func(cfg *tenantNameConfig, _ *moduleloader.ParsedTOMLConfig, _ moduleloader.ModuleInfra, _ *modules.Loader, _ worker.Worker) (scriptrt.Module, error) {
 		return &tenantNameModule{name: cfg.Name}, nil
 	})

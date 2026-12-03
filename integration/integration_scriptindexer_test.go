@@ -168,7 +168,7 @@ func TestScriptIndexerUsesTenantRuntime(t *testing.T) {
 
 	env := NewTestEnvironment(t,
 		WithDynamicModuleLoading(),
-		WithAdditionalDynamicModuleSpec(tenantNameModuleSpec()),
+		WithAdditionalDynamicModuleSpec(TenantNameModuleSpec()),
 	)
 	ctx := context.Background()
 	tenantUUID := uuid.New()
