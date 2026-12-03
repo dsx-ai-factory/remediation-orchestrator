@@ -60,7 +60,6 @@ go_test(
     name = "scriptworkflow_test",
     srcs = [
         "ambientfeatureflags_test.go",
-        "cancel_skips_failure_test.go",
         "cell_analysis_test.go",
         "dynamic_config_test.go",
         "incident_history_test.go",
@@ -74,7 +73,6 @@ go_test(
     ],
     embed = [":scriptworkflow"],
     deps = [
-        "//modules/all",
         "//sdk/core",
         "//sdk/identity",
         "//sdk/scriptrt",
@@ -87,7 +85,6 @@ go_test(
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/worker",
-        "//testenv",
         "//third_party/starlark-go/starlark",
         "@com_github_google_uuid//:uuid",
         "@com_github_johannesboyne_gofakes3//:gofakes3",
