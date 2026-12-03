@@ -640,8 +640,15 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				}
 			}
 
+			// Without on_cancel, on_failure would run on the canceled context, where every
+			// workflow call fails. Old workflows replay with DefaultVersion and keep retrying.
+			cancelSkipsFailure := func() bool {
+				return fn.OnCancelFn == nil && errors.Is(ctx.Err(), workflow.ErrCanceled) &&
+					workflow.GetVersion(ctx, "script-workflow-cancel-skips-failure-without-on-cancel", workflow.DefaultVersion, 1) != workflow.DefaultVersion
+			}
+
 			// Handle error by executing on_failure if available
-			if fn.OnErrorFn != nil {
+			if fn.OnErrorFn != nil && !cancelSkipsFailure() {
 				workflow.GetMetricsHandler(ctx).Counter(scriptrt.MetricOnFailureHandlerInvokedTotal).Inc(1)
 				errorHistory := []string{err.Error()}
 
@@ -702,6 +709,10 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 							return errors.Join(err, onCancelErr)
 						}
 						return nil
+					}
+					if cancelSkipsFailure() {
+						return fmt.Errorf("on_failure handler canceled after %d attempts: %w, original error: %w",
+							retryCount+1, onErrorErr, err)
 					}
 
 					lastOnFailureErr = onErrorErr
