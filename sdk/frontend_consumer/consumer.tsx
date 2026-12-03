@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
+import { TagsInput } from '@nvidia/remediation-orchestrator-frontend/components/TagsInput'
+import { ChartLegend } from '@nvidia/remediation-orchestrator-frontend/components/charts/ChartLegend'
+import ThemeSwitcher from '@nvidia/remediation-orchestrator-frontend/components/ThemeSwitcher'
+import { TimeRangePicker } from '@nvidia/remediation-orchestrator-frontend/components/TimeRangePicker'
+import type { TimeRangeValue } from '@nvidia/remediation-orchestrator-frontend/components/TimeRangePicker'
+import { formatBound } from '@nvidia/remediation-orchestrator-frontend/chart-utils'
+import {
+    useAbortableFetch,
+    useUrlSyncedState,
+} from '@nvidia/remediation-orchestrator-frontend/hooks'
+import '@nvidia/remediation-orchestrator-frontend/styles.css'
+
+export { ChartLegend, TagsInput, ThemeSwitcher, formatBound }
+
+function Consumer() {
+    const [tags, setTags] = useState<string[]>([])
+    const [range, setRange] = useState<TimeRangeValue>({
+        type: 'relative',
+        range: '1d',
+    })
+    const [request, setRequest] = useState('')
+    const [value, setValue] = useUrlSyncedState(
+        function read() {
+            return 'initial'
+        },
+        function write(next) {
+            document.documentElement.dataset['consumerValue'] = next
+        }
+    )
+    const { run } = useAbortableFetch()
+    return (
+        <>
+            <ThemeSwitcher />
+            <ChartLegend
+                datasets={[{ label: 'Requests' }]}
+                hidden={new Set()}
+                onChange={function change() {
+                    setValue('changed')
+                }}
+            />
+            <TagsInput
+                tags={tags}
+                setTags={setTags}
+                suggestionsEndpoint="/suggestions"
+                fetcher={async function suggestions(input) {
+                    setRequest(
+                        typeof input === 'string'
+                            ? input
+                            : input instanceof URL
+                              ? input.href
+                              : input.url
+                    )
+                    return {
+                        ok: true,
+                        json: async function json() {
+                            return { tags: ['database'] }
+                        },
+                    } as Response
+                }}
+            />
+            <TimeRangePicker value={range} onChange={setRange} />
+            <output id="range">
+                {range.type === 'relative' ? range.range : range.from}
+            </output>
+            <output id="request">{request}</output>
+            <button
+                id="fetch-hook"
+                onClick={function fetchHook() {
+                    run(
+                        async function fetchValue() {
+                            return 'loaded'
+                        },
+                        {
+                            onData: setValue,
+                            onError: function fail(error) {
+                                throw new Error(error)
+                            },
+                        }
+                    )
+                }}
+            >
+                {value}
+            </button>
+        </>
+    )
+}
+
+export function mountFixture(container: HTMLElement) {
+    const root = createRoot(container)
+    flushSync(function render() {
+        root.render(<Consumer />)
+    })
+    return root
+}

@@ -314,9 +314,7 @@ export class PieChart<T = unknown> extends BaseChart<
         })
         this.chartContainer.appendChild(this.tooltipTrigger)
 
-        this.tooltipElement = document.createElement(
-            'nve-tooltip'
-        ) as NveTooltipElement
+        this.tooltipElement = document.createElement('nve-tooltip')
         this.tooltipElement.id = tooltipId
         this.tooltipElement.setAttribute('position', 'right')
         this.tooltipElement.popover = 'manual'

@@ -122,7 +122,10 @@ const tooltipPanelStyle: React.CSSProperties = {
 }
 
 // Tags Input Component - reusable across modules
-type TagsInputProps = {
+export type TagsInputProps = {
+    /** Supply an application client when requests need routing or authentication. */
+    fetcher?: typeof fetch
+    onDuplicateTag?: () => void
     tags: string[]
     setTags: (tags: string[]) => void
     focusInput?: boolean // set true to focus the text input when the component is mounted
@@ -147,10 +150,15 @@ export const TagsInput = ({
     tags,
     setTags,
     focusInput = false,
-    suggestionsEndpoint = '/screen-test/tags',
+    suggestionsEndpoint = '',
+    // eslint-disable-next-line no-restricted-properties -- Standalone controls accept the application's client explicitly.
+    fetcher = globalThis.fetch,
+    onDuplicateTag,
     showCard = true,
     showLabel = false,
-    helpText = 'Add tags to organize and filter. Start typing to see suggestions.',
+    helpText = suggestionsEndpoint
+        ? 'Add tags to organize and filter. Start typing to see suggestions.'
+        : 'Add tags to organize and filter.',
     onTagsChange,
     required = false,
     error = false,
@@ -241,7 +249,7 @@ export const TagsInput = ({
             }
 
             try {
-                const response = await window.maestro.fetch(
+                const response = await fetcher(
                     `${suggestionsEndpoint}?search=${encodeURIComponent(prefix)}&limit=10`,
                     { signal }
                 )
@@ -261,7 +269,7 @@ export const TagsInput = ({
             }
             return []
         },
-        [tags, suggestionsEndpoint]
+        [tags, suggestionsEndpoint, fetcher]
     )
 
     const addTag = useCallback(
@@ -272,16 +280,13 @@ export const TagsInput = ({
             if (validateTag(trimmedTag) !== null) return
             if (tags.includes(trimmedTag)) {
                 setNewTag('')
-                window.maestro?.displayNotification({
-                    title: 'Tag is already added',
-                    type: 'warning',
-                })
+                onDuplicateTag?.()
                 return
             }
             setTags([...tags, trimmedTag])
             setNewTag('')
         },
-        [atLimit, tags, setTags, validateTag]
+        [atLimit, tags, setTags, validateTag, onDuplicateTag]
     )
 
     const removeTag = (idx: number) => {
