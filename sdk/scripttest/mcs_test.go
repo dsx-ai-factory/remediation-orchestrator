@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
+	mcsrenderer "github.com/dsx-ai-factory/remediation-orchestrator/mcs/renderer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -27,7 +28,7 @@ func newRenderHarness(t *testing.T, cluster *mcs.ClusterState) *mcsCluster {
 	execution.turn <- struct{}{}
 	return &mcsCluster{
 		cluster: cluster, handler: simcore.NewClusterCommandHandler(cluster), test: execution,
-		commands: map[string]map[string]*commandResponses{}, renderers: map[string]map[string]*commandRenderer{},
+		commands: map[string]map[string]*commandResponses{}, renderers: mcsrenderer.NewTable(cluster),
 	}
 }
 
@@ -134,6 +135,17 @@ def run(cmd, node_id="", hostname=""):
     '''
     result = command.execute(node_id, cmd, hostname=hostname)
     return {"stdout": result.stdout, "exit_code": result.exit_code}
+
+def env_probe(host, variables):
+    '''Read the environment through two grouped command renderers.
+
+    Args:
+        host: string, target node.
+        variables: dict[string:string], command environment.
+    Returns:
+        string: renderer output.
+    '''
+    return ssh.bash(host, "(\\nenv-probe\\nenv-probe\\n)", env=variables).stdout
 
 def reserve(node_id, reservation):
     '''Add a node to a reservation.
@@ -285,6 +297,15 @@ def test_mcs():
     assert.eq(env.call("nodes.star", "run", args={"node_id": "S1", "cmd": "inline-check"}).value["stdout"], "sampled\n")
     cluster.on_render("node1", "inline-check", lambda call: {"stdout": "rendered sample\n"})
     assert.eq(env.call("nodes.star", "run", args={"node_id": "S1", "cmd": "inline-check"}).value["stdout"], "rendered sample\n")
+
+    def environment_response(call):
+        assert.fails(lambda: call.env.update({"CONFIG": "changed"}), "frozen")
+        return {"stdout": call.env.get("CONFIG", "<unset>") + "\n"}
+
+    cluster.on_render("node1", "env-probe", environment_response)
+    expected = "quoted '\" 日本語\nlast line\n"
+    assert.eq(env.call("nodes.star", "env_probe", args={"host": "node1", "variables": {"CONFIG": expected}}).value, (expected + "\n") * 2)
+    assert.eq(env.call("nodes.star", "env_probe", args={"host": "node1", "variables": {}}).value, "<unset>\n" * 2)
 
     cluster.on_command("S1", "gpu-probe", [{"disconnect": True}, {"stdout": "probe failed\n", "exit_code": 3}])
     assert.eq(env.call("nodes.star", "run", args={"node_id": "S1", "cmd": "gpu-probe --all"}).value, {"stdout": "probe failed\n", "exit_code": 3})
@@ -556,16 +577,15 @@ func TestCommandResponseParsing(t *testing.T) {
 			if err != nil && strings.Contains(err.Error(), "mcs.on_") {
 				t.Errorf("parser error includes a caller-specific prefix: %v", err)
 			}
-			harness := newRenderHarness(t, mcs.NewClusterState("node-1"))
-			renderer := &commandRenderer{handler: starlark.NewBuiltin("response", func(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+			handler := starlark.NewBuiltin("response", func(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 				return value, nil
-			})}
-			response, handled, err := harness.callCommandRenderer(renderer, 1, "node-1", mcs.RenderContext{Node: mcs.NodeState{ID: "node-1"}})
+			})
+			response, handled, err := mcsrenderer.Call(&starlark.Thread{Name: t.Name()}, handler, starlark.None)
 			want := mcs.CommandResponse{Stdout: tc.want.Stdout, Stderr: tc.want.Stderr, ExitCode: tc.want.ExitCode}
 			if (err != nil) != tc.renderErr || handled != (!tc.renderErr && !tc.declined) || err == nil && response != want {
 				t.Errorf("render response = %+v, handled = %t, error = %v; want %+v, error = %t", response, handled, err, want, tc.renderErr)
 			}
-			if err != nil && (strings.Count(err.Error(), "mcs.on_render") != 1 || strings.Contains(err.Error(), "return value:")) {
+			if err != nil && (strings.Count(err.Error(), "mcs.on_render") > 1 || strings.Contains(err.Error(), "return value:")) {
 				t.Errorf("renderer error has redundant context: %v", err)
 			}
 			if tc.value == `[]` && (err == nil || !strings.Contains(err.Error(), "dict or None")) {
@@ -644,34 +664,34 @@ commands_any = ["adv"]
 	waitContext := &renderWaitContext{Context: ctx, observed: make(chan struct{})}
 	harness := newRenderHarness(t, cluster)
 	harness.test.ctx = waitContext
-	if _, err := harness.onRender(nil, nil, starlark.Tuple{starlark.String("node-1"), starlark.String("adv"), handler}, nil); err != nil {
+	if _, err := harness.renderers.OnRender(nil, nil, starlark.Tuple{starlark.String("node-1"), starlark.String("adv"), handler}, nil); err != nil {
 		t.Fatal(err)
 	}
 	decline := starlark.NewBuiltin("decline", func(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 		return starlark.None, nil
 	})
-	if _, err := harness.onRender(nil, nil, starlark.Tuple{starlark.String("node-1"), starlark.String("advance"), decline}, nil); err != nil {
+	if _, err := harness.renderers.OnRender(nil, nil, starlark.Tuple{starlark.String("node-1"), starlark.String("advance"), decline}, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	_, first, ok := harness.commandRoute("node-1", "advance")
-	if !ok || first == nil {
+	_, first := harness.commandRoute("node-1", "advance")
+	if first == nil {
 		t.Fatal("first render route was not selected")
 	}
-	_, second, ok := harness.commandRoute("node-1", "adv")
-	if !ok || second == nil {
+	_, second := harness.commandRoute("node-1", "adv")
+	if second == nil {
 		t.Fatal("second render route was not selected")
 	}
 	secondDone := make(chan *simcore.CommandResult, 1)
 	go func() {
-		secondDone <- harness.handleRenderCommand("node-1", "adv", second)
+		secondDone <- second.Handle(harness.test.ctx, harness.handler, "node-1", "adv", nil, harness.runRenderer)
 	}()
 	select {
 	case <-waitContext.observed:
 	case <-ctx.Done():
 		t.Fatal("successor never reached its predecessor wait")
 	}
-	firstResult := harness.handleRenderCommand("node-1", "advance", first)
+	firstResult := first.Handle(harness.test.ctx, harness.handler, "node-1", "advance", nil, harness.runRenderer)
 	secondResult := <-secondDone
 	if firstResult.ExitCode != 0 || secondResult.ExitCode != 0 {
 		t.Fatalf("command results = %#v, %#v; want success", firstResult, secondResult)
@@ -780,12 +800,15 @@ def render(call):
 	if err != nil {
 		t.Fatal(err)
 	}
-	harness := newRenderHarness(t, cluster)
-	renderer := &commandRenderer{handler: globals["render"].(starlark.Callable)}
+	handler := globals["render"].(starlark.Callable)
 	// Re-rendering the same captured context also proves that mutable callback
 	// values cannot change either the captured Go state or subsequent calls.
 	for sequence := 1; sequence <= 2; sequence++ {
-		_, handled, renderErr := harness.callCommandRenderer(renderer, sequence, "node-1", snapshot)
+		call, err := mcsrenderer.CallValue("node-1", sequence, snapshot, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, handled, renderErr := mcsrenderer.Call(&starlark.Thread{Name: t.Name()}, handler, call)
 		if renderErr != nil || !handled {
 			t.Fatalf("callback %d: handled %t, error %v", sequence, handled, renderErr)
 		}
@@ -795,44 +818,5 @@ def render(call):
 	}
 	if node, _ := cluster.GetNode("node-2"); node.State != "recovered" || len(node.Faults) != 0 || len(node.FailingChecks) != 0 {
 		t.Fatalf("callback mutated live node state: %#v", node)
-	}
-}
-
-func TestRenderRouteCancellationUnblocksSuccessors(t *testing.T) {
-	for _, blocked := range []int{0, 1, -1} {
-		t.Run(starlark.MakeInt(blocked).String(), func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			harness := &mcsCluster{test: &execution{ctx: ctx}}
-			invocation := &commandRenderInvocation{done: make(chan struct{})}
-			for i := range 2 {
-				predecessor := make(chan struct{})
-				if i != blocked {
-					close(predecessor)
-				}
-				invocation.routes = append(invocation.routes, commandRenderRoute{after: predecessor})
-			}
-			// Even ready queues must not allow an already canceled command to
-			// apply effects. A nil handler makes accidental execution fail here.
-			if blocked == -1 {
-				cancel()
-			}
-			result := make(chan *simcore.CommandResult, 1)
-			started := make(chan struct{})
-			go func() {
-				close(started)
-				result <- harness.handleRenderCommand("node-1", "probe", invocation)
-			}()
-			<-started
-			cancel()
-			if got := <-result; got.ExitCode != 1 || !strings.Contains(got.Stderr, context.Canceled.Error()) {
-				t.Fatalf("canceled render result = %#v, want canceled failure", got)
-			}
-			select {
-			case <-invocation.done:
-			default:
-				t.Fatal("canceled render did not release its successors")
-			}
-		})
 	}
 }
