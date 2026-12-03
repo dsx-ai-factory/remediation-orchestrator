@@ -143,6 +143,19 @@ type ModuleSpec struct {
 	Configured bool
 }
 
+// ConfiguredNames returns the configured module names in stable order without
+// constructing modules. Dependents can retain named providers for replay.
+func (l *Loader) ConfiguredNames() []string {
+	var names []string
+	for name, spec := range l.specByName {
+		if spec.Configured {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // Has reports whether a spec is registered under name. Callers resolving a
 // dependency whose name comes from config use it to read an unknown name as
 // absent, while a name written in code stays a hard lookup error.
