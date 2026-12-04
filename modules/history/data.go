@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -41,7 +40,7 @@ const distinctTagKeysLookback = 30 * 24 * time.Hour
 
 // Insert inserts a single node history record.
 func (mod *Module) Insert(ctx context.Context, rec *NodeHistory) (err error) {
-	return mod.insert(ctx, mod.pool, rec)
+	return mod.insert(ctx, mod.pool, rec, nil)
 }
 
 // BatchInsert inserts a list of node history record in a transaction.
@@ -55,7 +54,7 @@ func (mod *Module) BatchInsert(ctx context.Context, records []*NodeHistory) (err
 	}
 	defer tx.Rollback(ctx)
 	for _, rec := range records {
-		err = mod.insert(ctx, tx, rec)
+		err = mod.insert(ctx, tx, rec, nil)
 		if err != nil {
 			return fmt.Errorf("failed to insert history for node %s: %w", rec.Hostname, err)
 		}
@@ -205,25 +204,9 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 		return fmt.Errorf("begin ticket resolution: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	query := func(filter QueryConditions, lock bool) ([]*NodeHistory, error) {
-		if validateErr := filter.Validate(); validateErr != nil {
-			return nil, validateErr
-		}
-		selectClause, whereClause, orderByClause, limitClause, args := filter.prepareSQL(tenantUUID)
-		statement := selectClause + " FROM node_history " + whereClause + orderByClause + limitClause
-		if lock {
-			statement += " FOR UPDATE"
-		}
-		rows, queryErr := tx.Query(ctx, statement, args)
-		if queryErr != nil {
-			return nil, queryErr
-		}
-		return pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
-	}
 	// Lock the opening assignment so overlapping activity attempts cannot append
 	// competing resolutions after reading the same unresolved state.
-	records, err := query(QueryConditions{ID: id}, true)
+	records, err := mod.query(ctx, tx, QueryConditions{ID: id}, true)
 	if err != nil {
 		return err
 	}
@@ -240,7 +223,7 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	if recordToClose.Tags["resolved"] == "true" {
 		return nil // Already closed
 	}
-	records, err = query(QueryConditions{
+	records, err = mod.query(ctx, tx, QueryConditions{
 		BreakfixID: recordToClose.BreakfixID,
 		EventTypes: []string{recordToClose.EventType, EXITED_BREAKFIX},
 		SortBy:     "occurred_at",
@@ -259,7 +242,6 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 			return nil
 		}
 	}
-	lateAssignment := false
 	for _, rec := range records {
 		if rec.EventType == EXITED_BREAKFIX {
 			openedAfterExit := recordToClose.OccurredAt.After(rec.OccurredAt) ||
@@ -267,7 +249,6 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 			if occurredAt.After(rec.OccurredAt) && !openedAfterExit {
 				return fmt.Errorf("ticket can't be closed after %v because that is when the breakfix was closed", rec.OccurredAt)
 			}
-			lateAssignment = lateAssignment || openedAfterExit
 		} else if rec.Tags["ticket"] == recordToClose.Tags["ticket"] {
 			if occurredAt.Before(rec.OccurredAt) {
 				return fmt.Errorf("ticket can't be closed before %v because that is when it was opened", rec.OccurredAt)
@@ -277,17 +258,17 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	closeTicketEvent := *recordToClose
 	closeTicketEvent.ID = 0
 	closeTicketEvent.CreatedAt = time.Time{}
-	closeTicketEvent.Tags = maps.Clone(recordToClose.Tags)
 	closeTicketEvent.Tags["status"] = "CLOSED"
 	closeTicketEvent.Tags["resolved"] = "true"
 	closeTicketEvent.Tags["reason"] = reason
 	closeTicketEvent.OccurredAt = occurredAt
-	if lateAssignment {
-		// Resolving a late review does not reopen or re-date its finished episode.
-		closeTicketEvent.Tags["resolution_after_exit"] = "true"
-	}
 
-	if err := mod.insert(ctx, tx, &closeTicketEvent); err != nil {
+	// Only ticket closure pins the episode; ordinary inserts still derive it.
+	var breakfixID *int
+	if recordToClose.BreakfixID > 0 {
+		breakfixID = &recordToClose.BreakfixID
+	}
+	if err := mod.insert(ctx, tx, &closeTicketEvent, breakfixID); err != nil {
 		return fmt.Errorf("append ticket resolution: %w", err)
 	}
 	return tx.Commit(ctx)
@@ -365,7 +346,7 @@ func (mod *Module) CloseBreakfix(ctx context.Context, breakfixID int, occurredAt
 	return err
 }
 
-func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHistory) (err error) {
+func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHistory, breakfixID *int) (err error) {
 	tags := rec.Tags
 	if tags == nil {
 		tags = map[string]string{}
@@ -407,19 +388,13 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 			)`,
 			rec.Hostname, rec.WorkflowID, rec.RunID, rec.EventType, tags, createdAt, occurredAt, rec.ClusterID, tenantUUID)
 	default:
-		var resolutionBreakfixID *int
-		if rec.IsAssignmentEvent() && rec.Tags["resolved"] == "true" && rec.BreakfixID > 0 {
-			// A newer episode may have started while this ticket was under review.
-			// Its resolution must remain associated with the opening assignment.
-			resolutionBreakfixID = &rec.BreakfixID
-		}
 		_, err = pg.Exec(ctx,
 			`INSERT INTO node_history (hostname, workflow_id, run_id, event_type, tags, created_at, occurred_at, breakfix_id, cluster_id, tenant_uuid)
 			VALUES (@hostname, @workflow_id, @run_id, @event_type, @tags,
 				COALESCE(@created_at, now()),
 				COALESCE(@occurred_at, now()),
 				COALESCE(
-					@resolution_breakfix_id,
+					@breakfix_id,
 					(SELECT breakfix_id FROM node_history
 					 WHERE hostname=@hostname AND tenant_uuid=@tenant_uuid AND event_type=@entered_breakfix
 					   AND occurred_at<=COALESCE(@occurred_at, now())
@@ -432,20 +407,41 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 				@tenant_uuid
 			)`,
 			pgx.NamedArgs{
-				"resolution_breakfix_id": resolutionBreakfixID,
-				"hostname":               rec.Hostname,
-				"workflow_id":            rec.WorkflowID,
-				"run_id":                 rec.RunID,
-				"event_type":             rec.EventType,
-				"tags":                   tags,
-				"created_at":             createdAt,
-				"occurred_at":            occurredAt,
-				"cluster_id":             rec.ClusterID,
-				"tenant_uuid":            tenantUUID,
-				"entered_breakfix":       ENTERED_BREAKFIX,
+				"breakfix_id":      breakfixID,
+				"hostname":         rec.Hostname,
+				"workflow_id":      rec.WorkflowID,
+				"run_id":           rec.RunID,
+				"event_type":       rec.EventType,
+				"tags":             tags,
+				"created_at":       createdAt,
+				"occurred_at":      occurredAt,
+				"cluster_id":       rec.ClusterID,
+				"tenant_uuid":      tenantUUID,
+				"entered_breakfix": ENTERED_BREAKFIX,
 			})
 	}
 	return err
+}
+
+func (mod *Module) query(ctx context.Context, pg postgresOperator, filter QueryConditions, lock bool) ([]*NodeHistory, error) {
+	if err := filter.Validate(); err != nil {
+		return nil, err
+	}
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	selectClause, whereClause, orderByClause, limitClause, args := filter.prepareSQL(tenantUUID)
+	statement := selectClause + " FROM node_history " + whereClause + orderByClause + limitClause
+	if lock {
+		statement += " FOR UPDATE"
+	}
+	rows, err := pg.Query(ctx, statement, args)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute query: %w", err)
+	}
+	records, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
+	if err != nil {
+		return nil, fmt.Errorf("failed to collect query results: %w", err)
+	}
+	return records, nil
 }
 
 // Query returns all node history records that match a set of query conditions.
@@ -456,7 +452,7 @@ func (mod *Module) Query(ctx context.Context, filter QueryConditions) (totalCoun
 	if err := filter.Validate(); err != nil {
 		return 0, nil, err
 	}
-	selectClause, whereClause, orderByClause, limitClause, queryArgs := filter.prepareSQL(tenantUUID)
+	_, whereClause, _, _, queryArgs := filter.prepareSQL(tenantUUID)
 
 	// Execute the count and actual queries in parallel
 	var wg sync.WaitGroup
@@ -464,15 +460,10 @@ func (mod *Module) Query(ctx context.Context, filter QueryConditions) (totalCoun
 	errs := make(chan error, 2)
 	go func() {
 		defer wg.Done()
-		query := selectClause + ` FROM node_history ` + whereClause + orderByClause + limitClause
-		rows, queryErr := mod.pool.Query(ctx, query, queryArgs)
+		var queryErr error
+		records, queryErr = mod.query(ctx, mod.pool, filter, false)
 		if queryErr != nil {
-			errs <- fmt.Errorf("failed to execute query: %w", queryErr)
-			return
-		}
-		records, queryErr = pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
-		if queryErr != nil {
-			errs <- fmt.Errorf("failed to collect query results: %w", queryErr)
+			errs <- queryErr
 		}
 	}()
 	go func() {

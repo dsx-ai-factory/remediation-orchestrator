@@ -57,10 +57,9 @@ func testCloseTicketChronology(t *testing.T, mod *Module) {
 		close        int
 		assignmentID int
 		wantError    bool
-		wantLate     bool
 	}{
-		{name: "late review", assignment: 2, exit: 1, close: 3, assignmentID: 2, wantLate: true},
-		{name: "late review at same timestamp", assignment: 1, exit: 1, close: 3, assignmentID: 2, wantLate: true},
+		{name: "late review", assignment: 2, exit: 1, close: 3, assignmentID: 2},
+		{name: "late review at same timestamp", assignment: 1, exit: 1, close: 3, assignmentID: 2},
 		{name: "late review cannot be backdated", assignment: 2, exit: 1, close: 1, assignmentID: 2, wantError: true},
 		{name: "ordinary review cannot close after exit", assignment: 1, exit: 2, close: 3, assignmentID: 1, wantError: true},
 		{name: "ordinary review before exit at same timestamp", assignment: 1, exit: 1, close: 3, assignmentID: 1, wantError: true},
@@ -101,7 +100,7 @@ func testCloseTicketChronology(t *testing.T, mod *Module) {
 			if closed.BreakfixID != opening.BreakfixID || closed.WorkflowID != opening.WorkflowID || closed.RunID != opening.RunID ||
 				closed.EventType != opening.EventType || !closed.OccurredAt.Equal(at(tc.close)) || !closed.CreatedAt.After(at(tc.close)) ||
 				closed.Tags["status"] != "CLOSED" || closed.Tags["resolved"] != "true" || closed.Tags["reason"] != "Review resolved" ||
-				closed.Tags["machine_id"] != "machine-a" || (closed.Tags["resolution_after_exit"] == "true") != tc.wantLate {
+				closed.Tags["machine_id"] != "machine-a" {
 				t.Fatalf("invalid resolution receipt: %+v", closed)
 			}
 			if err := mod.CloseTicket(ctx, opening.ID, at(tc.close+1), "Retry after uncertain response"); err != nil {
@@ -119,38 +118,50 @@ func testCloseTicketChronology(t *testing.T, mod *Module) {
 
 func testCloseTicketPreservesParentAndCurrentOwner(t *testing.T, mod *Module) {
 	t.Helper()
-	ctx := t.Context()
-	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	insertTicketResolutionEvent(t, mod, ctx, ENTERED_BREAKFIX, base, "")
-	insertTicketResolutionEvent(t, mod, ctx, EXITED_BREAKFIX, base.Add(time.Minute), "")
-	insertTicketResolutionEvent(t, mod, ctx, ASSIGNED_TO_ENGINEER, base.Add(2*time.Minute), "OPS-101")
-	opening := ticketResolutionEvents(t, mod, ctx)[2]
-	insertTicketResolutionEvent(t, mod, ctx, ENTERED_BREAKFIX, base.Add(3*time.Minute), "")
-	insertTicketResolutionEvent(t, mod, ctx, ASSIGNED_TO_PROVIDER, base.Add(4*time.Minute), "OPS-202")
-	before := ticketResolutionEvents(t, mod, ctx)
-	currentOwner := before[4]
-	if currentOwner.BreakfixID == opening.BreakfixID {
-		t.Fatal("fixture did not create independent episodes")
-	}
-	if closeErr := mod.CloseTicket(ctx, opening.ID, base.Add(5*time.Minute), "Old review resolved"); closeErr != nil {
-		t.Fatal(closeErr)
-	}
-	after := ticketResolutionEvents(t, mod, ctx)
-	if len(after) != len(before)+1 || !reflect.DeepEqual(before, after[:len(before)]) {
-		t.Fatal("existing history was changed")
-	}
-	if resolved := after[len(after)-1]; resolved.BreakfixID != opening.BreakfixID {
-		t.Fatalf("old review was attached to the current episode: %+v", resolved)
-	}
-	if owner := CurrentOwnershipEvent(after); owner == nil || owner.ID != currentOwner.ID {
-		t.Fatalf("current owner changed: %+v", owner)
-	}
-	current, err := mod.CurrentBreakfixEvents(ctx, "node-001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(current) != 2 || current[1].ID != currentOwner.ID {
-		t.Fatalf("resolution leaked into the new episode: %+v", current)
+	for _, tc := range []struct {
+		name          string
+		oldTicket     string
+		currentTicket string
+	}{
+		{name: "different tickets", oldTicket: "OPS-101", currentTicket: "OPS-202"},
+		{name: "reused ticket", oldTicket: "OPS-101", currentTicket: "OPS-101"},
+		{name: "reused placeholder", oldTicket: "n/a", currentTicket: "n/a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := tenantScopedContext(t.Context(), uuid.New())
+			base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+			insertTicketResolutionEvent(t, mod, ctx, ENTERED_BREAKFIX, base, "")
+			insertTicketResolutionEvent(t, mod, ctx, EXITED_BREAKFIX, base.Add(time.Minute), "")
+			insertTicketResolutionEvent(t, mod, ctx, ASSIGNED_TO_ENGINEER, base.Add(2*time.Minute), tc.oldTicket)
+			opening := ticketResolutionEvents(t, mod, ctx)[2]
+			insertTicketResolutionEvent(t, mod, ctx, ENTERED_BREAKFIX, base.Add(3*time.Minute), "")
+			insertTicketResolutionEvent(t, mod, ctx, ASSIGNED_TO_PROVIDER, base.Add(4*time.Minute), tc.currentTicket)
+			before := ticketResolutionEvents(t, mod, ctx)
+			currentOwner := before[4]
+			if currentOwner.BreakfixID == opening.BreakfixID {
+				t.Fatal("fixture did not create independent episodes")
+			}
+			if closeErr := mod.CloseTicket(ctx, opening.ID, base.Add(5*time.Minute), "Old review resolved"); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			after := ticketResolutionEvents(t, mod, ctx)
+			if len(after) != len(before)+1 || !reflect.DeepEqual(before, after[:len(before)]) {
+				t.Fatal("existing history was changed")
+			}
+			if resolved := after[len(after)-1]; resolved.BreakfixID != opening.BreakfixID {
+				t.Fatalf("old review was attached to the current episode: %+v", resolved)
+			}
+			if owner := CurrentOwnershipEvent(after); owner == nil || owner.ID != currentOwner.ID {
+				t.Fatalf("current owner changed: %+v", owner)
+			}
+			current, err := mod.CurrentBreakfixEvents(ctx, "node-001")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(current) != 2 || current[1].ID != currentOwner.ID {
+				t.Fatalf("resolution leaked into the new episode: %+v", current)
+			}
+		})
 	}
 }
 

@@ -21,7 +21,11 @@ func CurrentOwnershipEvent(events []*NodeHistory) *NodeHistory {
 		}
 		return cmp.Compare(b.ID, a.ID)
 	})
-	resolvedTickets := map[string]bool{}
+	type ticketKey struct {
+		breakfixID int
+		ticket     string
+	}
+	resolvedTickets := map[ticketKey]bool{}
 	for i, event := range events {
 		if i == 0 && event.EventType == QUARANTINE {
 			return event
@@ -34,12 +38,12 @@ func CurrentOwnershipEvent(events []*NodeHistory) *NodeHistory {
 		if !event.IsAssignmentEvent() {
 			continue
 		}
-		ticket := event.Tags["ticket"]
+		key := ticketKey{breakfixID: event.BreakfixID, ticket: event.Tags["ticket"]}
 		resolved := event.Tags["resolved"]
 		// Legacy records use status alone; an explicit resolved tag takes precedence.
 		if strings.EqualFold(resolved, "true") || (resolved == "" && strings.EqualFold(event.Tags["status"], "CLOSED")) {
-			resolvedTickets[ticket] = true
-		} else if !resolvedTickets[ticket] {
+			resolvedTickets[key] = true
+		} else if !resolvedTickets[key] {
 			return event
 		}
 	}
