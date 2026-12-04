@@ -346,15 +346,15 @@ func TestDefinitionErrors(t *testing.T) {
 		},
 		{
 			"a multi-instance component with no identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "GPU_VBIOS", "version": "96.00.89.00.01"}]}`,
-			[]string{"condition_then@/firmware/0", "required@/firmware/0/component_identifier"},
+			[]string{"required@/firmware/0/component_identifier"},
 		},
 		{
 			"a blank component identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "GPU_VBIOS", "version": "1", "component_identifier": {"target_id": "", "target_id_type": "PCI_BUS_ID"}}]}`,
-			[]string{"string_gte@/firmware/0/component_identifier/target_id", "pattern@/firmware/0/component_identifier/target_id", "number_all_of@/firmware/0/component_identifier"},
+			[]string{"min_length@/firmware/0/component_identifier/target_id", "pattern@/firmware/0/component_identifier/target_id"},
 		},
 		{
 			"a whitespace-only component identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "GPU_VBIOS", "version": "1", "component_identifier": {"target_id": " ", "target_id_type": "PCI_BUS_ID"}}]}`,
-			[]string{"pattern@/firmware/0/component_identifier/target_id", "number_all_of@/firmware/0/component_identifier"},
+			[]string{"pattern@/firmware/0/component_identifier/target_id"},
 		},
 		{
 			"drive firmware per NVMe controller", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [
@@ -364,7 +364,7 @@ func TestDefinitionErrors(t *testing.T) {
 		},
 		{
 			"an NVMe drive with no identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "NVME", "version": "G77YG106"}]}`,
-			[]string{"condition_then@/firmware/0", "required@/firmware/0/component_identifier"},
+			[]string{"required@/firmware/0/component_identifier"},
 		},
 		{
 			"an unknown firmware component", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "bios", "version": "1"}]}`,
@@ -376,7 +376,7 @@ func TestDefinitionErrors(t *testing.T) {
 		},
 		{
 			"an empty firmware list", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": []}`,
-			[]string{"array_min_items@/firmware"},
+			[]string{"min_items@/firmware"},
 		},
 	}
 	for _, tc := range tests {
