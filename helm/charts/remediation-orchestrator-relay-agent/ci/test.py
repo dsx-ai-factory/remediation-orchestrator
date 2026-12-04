@@ -84,6 +84,28 @@ def test_agent_image_and_existing_flag_environment_contract():
     check.eq([p["port"] for p in service["spec"]["ports"]], [8443, 9443, 9090])
 
 
+def test_optional_ssh_tunnel_flags():
+    prefix = "--ssh-tunnel-"
+    check.eq([arg for arg in container(helm())["args"] if arg.startswith(prefix)], [])
+    values = {"sshTunnel": {"allowedCIDRs": "192.0.2.0/24,198.51.100.0/24"}}
+    check.eq(
+        [arg for arg in container(helm(values))["args"] if arg.startswith(prefix)],
+        [
+            prefix + "allowed-cidrs=192.0.2.0/24,198.51.100.0/24",
+            prefix + "allowed-ports=22",
+            prefix + "max-concurrent=64",
+        ],
+    )
+    values["sshTunnel"] = {"allowedCIDRs": "2001:db8::/32", "allowedPorts": "22,2222", "maxConcurrent": 3}
+    check.eq(
+        [arg for arg in container(helm(values))["args"] if arg.startswith(prefix)],
+        [prefix + "allowed-cidrs=2001:db8::/32", prefix + "allowed-ports=22,2222", prefix + "max-concurrent=3"],
+    )
+    check.eq(helm(values, defaults=True), [])
+    values["sshTunnel"]["allowedCIDRs"] = ""
+    check.eq([arg for arg in container(helm(values))["args"] if arg.startswith(prefix)], [])
+
+
 def test_explicit_image_tag_or_digest():
     check.eq(container(helm({"image": {"tag": 123}}))["image"], "agent:123")
     digest = "sha256:" + "a" * 64

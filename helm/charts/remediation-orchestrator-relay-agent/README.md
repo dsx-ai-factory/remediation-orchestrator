@@ -88,6 +88,15 @@ annotations support Stakater Reloader if installed. TLS passthrough leaves clien
 certificate verification in the Agent. No public exposure or ingress source
 allowlist is supplied by default; installers own private reachability and policy.
 
+## Optional SSH tunnels
+
+Set `sshTunnel.allowedCIDRs` to a comma-separated destination CIDR allowlist to
+enable the Agent's SSH tunnel. `sshTunnel.allowedPorts` defaults to `"22"` and
+`sshTunnel.maxConcurrent` to `64`. Empty CIDRs emit no SSH tunnel flags and keep
+the capability disabled. The Agent validates the CIDR and port allowlists and
+requires a positive concurrency limit. Enabling this capability lets authenticated
+relay clients open TCP connections from the Agent; constrain the destinations.
+
 ## Certificate identities and namespaces
 
 Before enabling certificate issuance:
