@@ -83,7 +83,9 @@ type violation struct {
 func collectViolations(e *jsonschema.ValidationError, violations []violation, doSort bool) []violation {
 	sort := func() {
 		if doSort {
-			slices.SortStableFunc(violations, func(a, b violation) int { return comparePaths(a.location, b.location) })
+			slices.SortStableFunc(violations, func(a, b violation) int {
+				return cmp.Or(comparePaths(a.location, b.location), strings.Compare(a.message, b.message))
+			})
 		}
 	}
 	switch e.ErrorKind.(type) {
@@ -96,6 +98,9 @@ func collectViolations(e *jsonschema.ValidationError, violations []violation, do
 			sort()
 			return violations
 		}
+	case *kind.AdditionalProperties:
+		// The library lists these in map order, and LocalizedString prints them.
+		slices.Sort(e.ErrorKind.(*kind.AdditionalProperties).Properties)
 	}
 	violations = append(violations, violation{
 		location: locationLabel(e.InstanceLocation),
@@ -106,8 +111,9 @@ func collectViolations(e *jsonschema.ValidationError, violations []violation, do
 }
 
 // comparePaths orders JSON pointer paths naturally so array indices compare
-// numerically: /results/2 sorts before /results/10, not after it. Non-numeric
-// segments and unmatched tails compare lexicographically.
+// numerically: /results/2 sorts before /results/10, not after it. Numeric segments
+// sort before non-numeric ones so the order stays transitive. Non-numeric segments
+// and unmatched tails compare lexicographically.
 func comparePaths(a, b string) int {
 	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
 	for i := 1; i < len(as) && i < len(bs); i++ {
@@ -121,8 +127,13 @@ func comparePaths(a, b string) int {
 func compareSegments(a, b string) int {
 	an, aerr := strconv.ParseUint(a, 10, 64)
 	bn, berr := strconv.ParseUint(b, 10, 64)
-	if aerr == nil && berr == nil {
-		return cmp.Compare(an, bn)
+	switch {
+	case aerr == nil && berr == nil:
+		return cmp.Or(cmp.Compare(an, bn), strings.Compare(a, b))
+	case aerr == nil:
+		return -1
+	case berr == nil:
+		return 1
 	}
 	return strings.Compare(a, b)
 }
@@ -217,12 +228,19 @@ func loadSchema(absSchemaPath string) (*jsonschema.Schema, error) {
 		}
 		definitionSchema, _ := definition.(map[string]any)
 		if rawID, ok := definitionSchema["$id"].(string); ok && rawID != "" {
-			id := rawID
-			if u, err := url.Parse(rawID); err == nil {
-				u.Fragment = ""
-				id = u.String()
+			base, err := url.Parse(retrievalURL)
+			if err != nil {
+				return nil, fmt.Errorf("parse retrieval URL for definition %s: %w", e.Name(), err)
 			}
-			if id != retrievalURL {
+			ref, err := url.Parse(rawID)
+			if err != nil {
+				return nil, fmt.Errorf("parse $id %s of definition %s: %w", rawID, e.Name(), err)
+			}
+			// A relative $id resolves against the retrieval URL, as the library does
+			// when it compiles the definition.
+			resolved := base.ResolveReference(ref)
+			resolved.Fragment = ""
+			if id := resolved.String(); id != retrievalURL {
 				if err := compiler.AddResource(id, definition); err != nil {
 					return nil, fmt.Errorf("add definition %s ($id %s): %w", e.Name(), rawID, err)
 				}
