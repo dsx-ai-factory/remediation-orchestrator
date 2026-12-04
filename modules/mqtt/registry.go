@@ -45,6 +45,12 @@ type topicRegistry struct {
 	mu                           sync.RWMutex
 	subs                         map[string][]subscription
 	activeTopics                 map[string]bool
+	attempts                     map[string]*subscriptionAttempt
+	rejectedTopics               map[string]bool
+	generation                   uint64
+	pendingMessages              []pahomqtt.Message
+	drainingMessages             bool
+	subscriptionWait             time.Duration
 	machineStateSubs             map[string]machineStateSubscription
 	client                       pahomqtt.Client
 	tc                           client.Client
@@ -70,6 +76,9 @@ func newTopicRegistry(mqttClient pahomqtt.Client, tc client.Client, sc signalsto
 	return &topicRegistry{
 		subs:                         make(map[string][]subscription),
 		activeTopics:                 make(map[string]bool),
+		attempts:                     make(map[string]*subscriptionAttempt),
+		rejectedTopics:               make(map[string]bool),
+		subscriptionWait:             subscribeTimeout,
 		machineStateSubs:             make(map[string]machineStateSubscription),
 		client:                       mqttClient,
 		tc:                           tc,
@@ -151,23 +160,30 @@ func (r *topicRegistry) register(topic, workflowID, runID, signalName string) er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	exists := false
+	for _, sub := range r.subs[topic] {
+		if sub.signalName == signalName {
+			exists = true
+			break
+		}
+	}
+	if !exists {
+		r.subs[topic] = append(r.subs[topic], subscription{workflowID: workflowID, runID: runID, signalName: signalName})
+	}
 	if r.client != nil && !r.activeTopics[topic] {
 		if err := r.subscribeLocked(topic); err != nil {
+			if !exists {
+				r.subs[topic] = slices.DeleteFunc(r.subs[topic], func(sub subscription) bool { return sub.signalName == signalName })
+				if len(r.subs[topic]) == 0 {
+					delete(r.subs, topic)
+				}
+				if r.topicSubscriptionCountLocked(topic) == 0 {
+					r.invalidateAttemptLocked(topic)
+				}
+			}
 			return err
 		}
 	}
-
-	for _, s := range r.subs[topic] {
-		if s.signalName == signalName {
-			return nil
-		}
-	}
-
-	r.subs[topic] = append(r.subs[topic], subscription{
-		workflowID: workflowID,
-		runID:      runID,
-		signalName: signalName,
-	})
 	return nil
 }
 
@@ -218,7 +234,7 @@ func (r *topicRegistry) deregisterWorkflow(workflowID, runID string) {
 func (r *topicRegistry) resubscribeAll() {
 	r.mu.Lock()
 	// Stored intent must not authorize local delivery until the broker accepts it.
-	clear(r.activeTopics)
+	r.resetSubscriptionsLocked()
 	r.mu.Unlock()
 	r.subscribePending()
 }
@@ -250,7 +266,7 @@ func (r *topicRegistry) setClient(c pahomqtt.Client) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.client != c {
-		clear(r.activeTopics)
+		r.resetSubscriptionsLocked()
 	}
 	r.client = c
 }
@@ -287,42 +303,8 @@ func (r *topicRegistry) topicsLocked() []string {
 	return topics
 }
 
-func (r *topicRegistry) subscribeLocked(topic string) error {
-	// A single default publish handler avoids duplicate delivery when MQTT wildcard subscriptions overlap.
-	token := r.client.Subscribe(topic, 1, nil)
-	if err := checkSubscription(topic, token); err != nil {
-		r.logger.Warn("MQTT subscribe failed", "topic", topic, "error", err)
-		return err
-	}
-	r.activeTopics[topic] = true
-	r.logger.Info("subscribed to MQTT topic", "topic", topic)
-	return nil
-}
-
-func checkSubscription(topic string, token pahomqtt.Token) error {
-	if !token.WaitTimeout(subscribeTimeout) {
-		return fmt.Errorf("mqtt subscribe to %q: timed out after %s", topic, subscribeTimeout)
-	}
-	if err := token.Error(); err != nil {
-		return fmt.Errorf("mqtt subscribe to %q: %w", topic, err)
-	}
-	// Paho completes rejected SUBACKs without setting Token.Error().
-	result, ok := token.(interface{ Result() map[string]byte })
-	if !ok {
-		return fmt.Errorf("mqtt subscribe to %q: SUBACK result unavailable", topic)
-	}
-	code, ok := result.Result()[topic]
-	if !ok {
-		return fmt.Errorf("mqtt subscribe to %q: missing SUBACK result", topic)
-	}
-	if code > 2 {
-		return fmt.Errorf("mqtt subscribe to %q: broker rejected subscription (SUBACK 0x%02x)", topic, code)
-	}
-	return nil
-}
-
 func (r *topicRegistry) unsubscribeLocked(topic string) {
-	delete(r.activeTopics, topic)
+	r.invalidateAttemptLocked(topic)
 	if r.client == nil {
 		return
 	}
@@ -355,10 +337,20 @@ func mqttTopicMatch(pattern, topic string) bool {
 }
 
 func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) {
+	r.deliverMessage(msg, false)
+}
+
+func (r *topicRegistry) deliverMessage(msg pahomqtt.Message, fromBuffer bool) {
 	topic := msg.Topic()
 	payload := string(msg.Payload())
 
-	r.mu.RLock()
+	r.mu.Lock()
+	// Persistent sessions can publish before SUBACK. Keep the message unacknowledged until validation settles.
+	if (!fromBuffer && r.drainingMessages) || r.messagePendingLocked(msg.Topic()) {
+		r.pendingMessages = append(r.pendingMessages, msg)
+		r.mu.Unlock()
+		return
+	}
 	var subs []subscription
 	for pattern, psubs := range r.subs {
 		if r.activeTopics[pattern] && mqttTopicMatch(pattern, topic) {
@@ -371,7 +363,7 @@ func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) 
 			machineStateSubs = append(machineStateSubs, sub)
 		}
 	}
-	r.mu.RUnlock()
+	r.mu.Unlock()
 
 	for _, s := range subs {
 		ctx, cancel := context.WithTimeout(context.Background(), signalWorkflowTimeout)

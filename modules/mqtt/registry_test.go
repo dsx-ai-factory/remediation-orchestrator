@@ -1183,7 +1183,7 @@ func TestRegistrySUBACKResults(t *testing.T) {
 			}
 		})
 	}
-	if err := checkSubscription("#", &mockToken{}); err == nil {
+	if err := subscriptionResult("#", &mockToken{}); err == nil {
 		t.Fatal("token without SUBACK results was accepted")
 	}
 }
@@ -1216,19 +1216,30 @@ func TestRegistryRejectedWildcardDoesNotReceiveAllowedMessages(t *testing.T) {
 					t.Fatal("broker rejection returned no error")
 				}
 			} else {
+				var buffered *mockMessage
 				if lifecycle == "restore" {
 					// A stored wildcard must not receive even before its first SUBACK.
-					r.messageHandler(nil, &mockMessage{topic: allowed, payload: []byte("before SUBACK")})
+					buffered = &mockMessage{topic: allowed, payload: []byte("before SUBACK"), ackDone: make(chan struct{})}
+					r.messageHandler(nil, buffered)
 					if len(delivered) != 0 {
 						t.Fatalf("unacknowledged subscriptions received messages: %v", delivered)
 					}
 					r.setClient(mqttClient)
 				}
 				r.resubscribeAll()
+				if buffered != nil {
+					awaitSubscription(t, buffered.ackDone)
+				}
 			}
-			mqttClient.simulateMessage(allowed, "marker")
-			if !slices.Equal(delivered, []string{"allowed"}) {
-				t.Fatalf("delivered = %v, want only allowed", delivered)
+			// Buffered delivery can finish on the subscription-completion goroutine.
+			marker := mqttClient.simulateMessage(allowed, "marker")
+			awaitSubscription(t, marker.ackDone)
+			wantAllowed := []string{"allowed"}
+			if lifecycle == "restore" {
+				wantAllowed = append(wantAllowed, "allowed")
+			}
+			if !slices.Equal(delivered, wantAllowed) {
+				t.Fatalf("delivered = %v, want %v", delivered, wantAllowed)
 			}
 			// Retrying the same signal must not bypass a previously rejected SUBACK.
 			if err := r.register("#", "wildcard", "run", "wildcard-signal"); err == nil {
@@ -1237,7 +1248,8 @@ func TestRegistryRejectedWildcardDoesNotReceiveAllowedMessages(t *testing.T) {
 			mqttClient.subscribeResults = nil
 			r.resubscribeAll()
 			delivered = nil
-			mqttClient.simulateMessage(allowed, "after permission restored")
+			recovered := mqttClient.simulateMessage(allowed, "after permission restored")
+			awaitSubscription(t, recovered.ackDone)
 			slices.Sort(delivered)
 			want := []string{"allowed", "wildcard"}
 			if lifecycle == "register" {
