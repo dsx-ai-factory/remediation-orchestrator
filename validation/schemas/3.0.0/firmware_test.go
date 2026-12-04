@@ -74,3 +74,49 @@ func TestCheckFirmwareUnique(t *testing.T) {
 		})
 	}
 }
+
+func TestMetadataValidateIdentifierValues(t *testing.T) {
+	for _, path := range []string{"target", "parent", "firmware"} {
+		for _, value := range []struct {
+			name string
+			id   string
+		}{
+			{name: "empty"},
+			{name: "whitespace", id: " \t\n"},
+			{name: "valid", id: "node-a"},
+		} {
+			t.Run(path+"/"+value.name, func(t *testing.T) {
+				id := v3.TargetIdentifier{TargetID: value.id, TargetIDType: v3.TargetIDTypeHostname}
+				target := v3.TargetMetadata{Target: v3.Target{
+					TargetType:        v3.TargetTypeNode,
+					TargetIdentifiers: []v3.TargetIdentifier{{TargetID: "node-a", TargetIDType: v3.TargetIDTypeHostname}},
+				}}
+				wantErr := "target_id requires a nonblank value"
+				switch path {
+				case "target":
+					target.Target.TargetIdentifiers[0] = id
+				case "parent":
+					target.Target.ParentTargetIdentifier = &id
+					wantErr = "parent_target_identifier: " + wantErr
+				case "firmware":
+					target.Firmware = []v3.FirmwareEntry{{Component: v3.FirmwareComponentBIOS, Version: "1", ComponentIdentifier: &id}}
+					wantErr = "component_identifier requires a nonblank target_id"
+				}
+				metadata := &v3.Metadata{Snapshots: []v3.MetadataSnapshot{{
+					CollectedAt: "2026-09-04T07:00:00Z",
+					Targets:     []v3.TargetMetadata{target},
+				}}}
+				err := metadata.Validate()
+				if value.name == "valid" {
+					if err != nil {
+						t.Fatalf("Validate() = %v, want nil", err)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), wantErr) {
+					t.Fatalf("Validate() = %v, want an error containing %q", err, wantErr)
+				}
+			})
+		}
+	}
+}

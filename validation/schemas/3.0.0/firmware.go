@@ -97,6 +97,9 @@ func (t TargetMetadata) validate() error {
 }
 
 func (id TargetIdentifier) validateNamespace() error {
+	if strings.TrimSpace(id.TargetID) == "" {
+		return fmt.Errorf("target_id requires a nonblank value")
+	}
 	switch id.TargetIDType {
 	case TargetIDTypeHostname, TargetIDTypeSerialNumber, TargetIDTypeAssetTag, TargetIDTypeRegistryID, TargetIDTypeUUID, TargetIDTypeFWClass, TargetIDTypeMACAddress, TargetIDTypeIPAddress, TargetIDTypePCIBusID, TargetIDTypeInstanceID, TargetIDTypeName, TargetIDTypeOther:
 		return nil
