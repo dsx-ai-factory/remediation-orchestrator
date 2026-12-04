@@ -793,6 +793,10 @@ type listNodesWithPaginationArgs struct {
 	// Exact filters (from GetNodes functionality)
 	ExactDatacenterNodeIDsFilter []string
 	ExactHostnamesFilter         []string
+	// SystemIdentifierFilter restricts results to nodes carrying one of the
+	// given system node IDs under the named system. A zero value applies no
+	// identifier filtering.
+	SystemIdentifierFilter SystemIdentifierFilter
 	// ExactTags is a slice of tags to filter by. If empty, no tag filtering is applied.
 	// Nodes must have ALL specified tags to match (AND logic).
 	ExactTags []string
@@ -861,6 +865,29 @@ func nodeListFilterClause(ctx context.Context, args listNodesWithPaginationArgs)
 			AND system_node_id ~* @partial_system_node_id
 		)`)
 		namedArgs["partial_system_node_id"] = args.PartialSystemNodeIDFilter
+	}
+
+	if !args.SystemIdentifierFilter.Empty() {
+		// Identifier rows are versioned and never deleted, so only the latest
+		// version may match; an identifier the node once carried must not.
+		whereConditions = append(whereConditions, `EXISTS (
+			SELECT 1
+			FROM datacenter_node_identifiers i
+			WHERE i.tenant_uuid = @tenant_uuid
+			AND i.datacenter_node_id = n.datacenter_node_id
+			AND i.system_name = @identifier_system_name
+			AND i.system_node_id = ANY(@exact_system_node_ids)
+			AND NOT EXISTS (
+				SELECT 1
+				FROM datacenter_node_identifiers newer
+				WHERE newer.tenant_uuid = i.tenant_uuid
+				AND newer.datacenter_node_id = i.datacenter_node_id
+				AND newer.system_name = i.system_name
+				AND newer.version > i.version
+			)
+		)`)
+		namedArgs["identifier_system_name"] = args.SystemIdentifierFilter.SystemName
+		namedArgs["exact_system_node_ids"] = args.SystemIdentifierFilter.ExactSystemNodeIDs
 	}
 
 	// Add exact filters if provided
@@ -933,8 +960,17 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 		FROM datacenter_nodes n
 		%s`, whereClause)
 
+	// The count and the page must come from one snapshot. Callers compare
+	// Total with the rows returned, and a sync that commits between two
+	// separate statements would make that comparison wrong.
+	tx, err := nrs.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("failed to start read transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	var totalCount int
-	err = nrs.pool.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
+	err = tx.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get total count: %w", err)
 	}
@@ -998,7 +1034,7 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 		) n
 		%s`, whereClause, orderClause, orderClause)
 
-	rows, err := nrs.pool.Query(ctx, query, namedArgs)
+	rows, err := tx.Query(ctx, query, namedArgs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query nodes: %w", err)
 	}
