@@ -18,6 +18,7 @@ go_library(
         "provider.go",
         "s3_provider.go",
         "tenant_scoped_provider.go",
+        "upload_in_activity.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore",
     visibility = ["//visibility:public"],
@@ -66,6 +67,7 @@ go_test(
         "s3_provider_test.go",
         "tenant_scoped_provider_test.go",
         "upload_file_test.go",
+        "upload_in_activity_test.go",
     ],
     embed = [":objectstore"],
     deps = [

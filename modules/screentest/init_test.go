@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 // TestParseConfig_RoundTrip proves the onboarding form payload (JSON keyed by
@@ -175,7 +178,7 @@ func TestConfigDescriptor_DefaultsMatchRuntime(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile", "shared_result_store_publisher.format"} {
+	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile", "shared_result_store_publisher.format", "shared_result_store_publisher.type", "shared_result_store_publisher.objectstore_module", "shared_result_store_publisher.key_prefix"} {
 		field, ok := fields[path]
 		if !ok || field.Type != "text" || field.Required {
 			t.Errorf("field %q = %+v, want optional text field for opt-in publishing", path, field)
@@ -356,5 +359,32 @@ func TestParseConfig_PreservesUnexposedFields(t *testing.T) {
 	}
 	if !cfg.CategorySelectionEnabled {
 		t.Error("CategorySelectionEnabled = false, want true (dropped by a missing json tag)")
+	}
+}
+
+func TestPublisherLoadsNamedObjectstoresForRecordedConfigurations(t *testing.T) {
+	makeStore := func(name string) modules.ModuleSpec {
+		return modules.ModuleSpec{Name: name, Configured: true, Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+			store, err := objectstore.NewModule(name, &objectstore.ModuleConfig{BucketName: "results", BaseEndpoint: "https://objects.example.com", AccessKeyID: "test-key", SecretAccessKey: "test-secret"}, workertest.NewRecordingWorker())
+			return modules.ModuleFeatures{Name: name, Module: store}, err
+		}}
+	}
+	loader := modules.NewLoader(makeStore("objectstore_old"), makeStore("objectstore_current"), modules.ModuleSpec{Name: "unrelated", Configured: true, Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+		t.Fatal("loaded unrelated module")
+		return modules.ModuleFeatures{}, nil
+	}})
+	options, err := loadPublisherObjectstores(loader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"objectstore_old", "objectstore_current"} {
+		cfg := sharedresultstore.Config{Type: "objectstore", ObjectstoreModule: name}
+		if _, err := sharedresultstore.New(&cfg, nil, workertest.NewRecordingWorker(), options...); err != nil {
+			t.Fatalf("named destination %s unavailable: %v", name, err)
+		}
+	}
+	cfg := sharedresultstore.Config{Type: "objectstore", ObjectstoreModule: "objectstore_missing"}
+	if _, err := sharedresultstore.New(&cfg, nil, workertest.NewRecordingWorker(), options...); err == nil {
+		t.Fatal("missing module silently fell back")
 	}
 }
