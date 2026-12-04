@@ -1209,9 +1209,22 @@ more lines
 	return stdout
 }
 
-// TestToArgsDeliversValuesLiterally runs ToArgs through bash the way the ssh
-// module does, joining the words with spaces into one `bash -s` script, and
-// checks each value arrives as its own bytes with nothing run on the host.
+// deliverToHost runs args through bash the way the ssh module does, joining
+// them with spaces into one `bash -s` script, and returns the words that
+// arrive.
+func deliverToHost(t *testing.T, args []string) []string {
+	t.Helper()
+	host := exec.Command("bash", "-s")
+	host.Stdin = strings.NewReader(`printf '%s\0' ` + strings.Join(args, " "))
+	out, err := host.Output()
+	if err != nil {
+		t.Fatalf("host shell failed: %v", err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+}
+
+// TestToArgsDeliversValuesLiterally checks each ToArgs value arrives through
+// the host shell as its own bytes, with nothing run on the host.
 func TestToArgsDeliversValuesLiterally(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -1226,11 +1239,9 @@ func TestToArgsDeliversValuesLiterally(t *testing.T) {
 		{name: "newline", value: "two\nlines"},
 		{name: "spaces", value: "two  words"},
 	}
-	// Subtest names hold spaces, which t.TempDir copies into its path.
-	dir := t.TempDir()
-	for i, tt := range tests {
+	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			marker := filepath.Join(dir, fmt.Sprint(i))
+			marker := filepath.Join(t.TempDir(), "marker")
 			value := strings.ReplaceAll(tt.value, "MARKER", marker)
 			options := WfrunOptions{
 				Image:          "registry.example.test/tool:" + value,
@@ -1239,13 +1250,7 @@ func TestToArgsDeliversValuesLiterally(t *testing.T) {
 				OutputPath:     "/out/" + value,
 				AdditionalArgs: []string{value},
 			}
-			host := exec.Command("bash", "-s")
-			host.Stdin = strings.NewReader(`printf '%s\0' ` + strings.Join(options.ToArgs(), " "))
-			out, err := host.Output()
-			if err != nil {
-				t.Errorf("host shell failed: %v", err)
-			}
-			got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+			got := deliverToHost(t, options.ToArgs())
 			want := []string{
 				"-image=registry.example.test/tool:" + value,
 				"-command=run " + value,

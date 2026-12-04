@@ -33,10 +33,8 @@ const noExtendedResults = "<no file>"
 // exitCode, after the harness wrote extended ("{}" when empty, no file for
 // noExtendedResults), and returns the contents of the results.json it writes.
 //
-// It runs the production ToArgs escaper, then re-parses its output as a
-// double-quoted shell word, which is what consumes the backslashes. A change to
-// ToArgs' escaping fails this test. The re-parse only stands in for delivery,
-// so nothing here pins the ssh path itself.
+// The command reaches bash the way production delivers it: through ToArgs and
+// the host shell as wfrun's -command, then run as the container does.
 func mnstResultsJSONFor(t *testing.T, wrapper, exitCode, extended string) string {
 	t.Helper()
 
@@ -61,25 +59,11 @@ func mnstResultsJSONFor(t *testing.T, wrapper, exitCode, extended string) string
 		t.Fatal("results path substitution did not fire; the constant's path changed")
 	}
 
-	opts := WfrunOptions{Command: "(exit " + exitCode + ")" + snippet}
-	var commandArg string
-	for _, a := range opts.ToArgs() {
-		if strings.HasPrefix(a, "-command=") {
-			commandArg = strings.TrimPrefix(a, "-command=")
-		}
-	}
-	if commandArg == "" {
-		t.Fatal("ToArgs produced no -command= argument")
-	}
-
-	delivered, err := exec.Command("bash", "-c", "printf %s "+commandArg).Output()
-	if err != nil {
-		t.Fatalf("unquoting the -command argument failed: %v", err)
-	}
+	delivered := deliveredCommand(t, &WfrunOptions{Command: "(exit " + exitCode + ")" + snippet})
 
 	// Production runs bash at both layers — `bash -s` on the host, `bash -c` in
 	// the container — so use bash, not sh, here.
-	out, rerr := exec.Command("bash", "-c", string(delivered)).CombinedOutput()
+	out, rerr := exec.Command("bash", "-c", delivered).CombinedOutput()
 	// The exit status is part of the contract: a caller that only reads
 	// results.json cannot tell a failed run from a failed snippet.
 	if got := exitStatus(t, rerr); got != exitCode {
@@ -195,12 +179,25 @@ func TestMNSTResultsFromExtendedReportsExitCode(t *testing.T) {
 	}
 }
 
+// deliveredCommand returns the -command value wfrun receives for options after
+// the host shell.
+func deliveredCommand(t *testing.T, options *WfrunOptions) string {
+	t.Helper()
+	for _, word := range deliverToHost(t, options.ToArgs()) {
+		if value, ok := strings.CutPrefix(word, "-command="); ok {
+			return value
+		}
+	}
+	t.Fatal("the host shell delivered no -command= word")
+	return ""
+}
+
 // mnstHarnessArgv builds an MNST run's wfrun options, delivers them the way
-// production does, and returns the argv the harness binary receives. The host
-// step is the ssh module's: ToArgs words joined by spaces into a `bash -s`
-// script. The container step is wfrun's `bash -c <command>`. Stub harness
-// binaries on PATH record their argv. Paths under /logs are moved into the
-// test's directory for the run and mapped back in the result.
+// production does, and returns the argv the harness binary receives. The
+// container step is wfrun's `bash -c <command>`. Stub harness binaries on PATH
+// record their argv and exit 0, so the whole command must exit 0 and write a
+// PASS results.json. Paths under /logs are moved into the test's directory for
+// the run and mapped back in the result.
 func mnstHarnessArgv(t *testing.T, run func(workflow.Context, *Module) error) []string {
 	t.Helper()
 
@@ -243,28 +240,21 @@ func mnstHarnessArgv(t *testing.T, run func(workflow.Context, *Module) error) []
 	}
 
 	options.Command = strings.ReplaceAll(options.Command, "/logs/", dir+"/")
-	host := exec.Command("bash", "-s")
-	host.Stdin = strings.NewReader(`printf '%s\0' ` + strings.Join(options.ToArgs(), " "))
-	words, err := host.Output()
-	if err != nil {
-		t.Fatalf("host shell failed: %v", err)
-	}
-	var containerCommand string
-	for _, word := range strings.Split(strings.TrimSuffix(string(words), "\x00"), "\x00") {
-		if value, ok := strings.CutPrefix(word, "-command="); ok {
-			containerCommand = value
-		}
-	}
-	if containerCommand == "" {
-		t.Fatal("the host shell delivered no -command= word")
-	}
-
-	container := exec.Command("bash", "-c", containerCommand)
+	container := exec.Command("bash", "-c", deliveredCommand(t, options))
 	container.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
-	out, _ := container.CombinedOutput()
+	if out, err := container.CombinedOutput(); err != nil {
+		t.Fatalf("container shell failed: %v (output: %s)", err, out)
+	}
+	results, err := os.ReadFile(filepath.Join(dir, "results.json"))
+	if err != nil {
+		t.Fatalf("the command wrote no results file: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(results)), `{"result":"PASS","category":"SCREEN_TEST","message":""}`; got != want {
+		t.Errorf("results.json = %s, want %s", got, want)
+	}
 	raw, err := os.ReadFile(argvFile)
 	if err != nil {
-		t.Fatalf("no harness ran: %v (output: %s)", err, out)
+		t.Fatalf("no harness ran: %v", err)
 	}
 	argv := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 	for i := range argv {
@@ -274,8 +264,9 @@ func mnstHarnessArgv(t *testing.T, run func(workflow.Context, *Module) error) []
 }
 
 // TestMNSTHarnessArgv pins the argv each MNST harness receives. The srun
-// prefix is compared by its whitespace-separated words, which is how the
-// harnesses split it.
+// prefix is compared word by word, so the template's line layout does not
+// matter. The harnesses split it again with shlex, which also drops the
+// quotes, and this test does not reproduce that split.
 func TestMNSTHarnessArgv(t *testing.T) {
 	hosts := []*noderegistry.DatacenterNode{{DatacenterNodeID: "b", Hostname: "b"}, {DatacenterNodeID: "a", Hostname: "a"}}
 	clusterConfig := &ClusterConfig{ClusterID: "cluster"}
