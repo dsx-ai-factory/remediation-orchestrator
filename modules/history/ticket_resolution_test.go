@@ -122,10 +122,12 @@ func testCloseTicketPreservesParentAndCurrentOwner(t *testing.T, mod *Module) {
 		name          string
 		oldTicket     string
 		currentTicket string
+		currentEvent  string
 	}{
-		{name: "different tickets", oldTicket: "OPS-101", currentTicket: "OPS-202"},
-		{name: "reused ticket", oldTicket: "OPS-101", currentTicket: "OPS-101"},
-		{name: "reused placeholder", oldTicket: "n/a", currentTicket: "n/a"},
+		{name: "different tickets", oldTicket: "OPS-101", currentTicket: "OPS-202", currentEvent: ASSIGNED_TO_PROVIDER},
+		{name: "reused ticket", oldTicket: "OPS-101", currentTicket: "OPS-101", currentEvent: ASSIGNED_TO_PROVIDER},
+		{name: "reused placeholder", oldTicket: "n/a", currentTicket: "n/a", currentEvent: ASSIGNED_TO_PROVIDER},
+		{name: "quarantined episode", oldTicket: "OPS-101", currentEvent: QUARANTINE},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := tenantScopedContext(t.Context(), uuid.New())
@@ -135,7 +137,7 @@ func testCloseTicketPreservesParentAndCurrentOwner(t *testing.T, mod *Module) {
 			insertTicketResolutionEvent(t, mod, ctx, ASSIGNED_TO_ENGINEER, base.Add(2*time.Minute), tc.oldTicket)
 			opening := ticketResolutionEvents(t, mod, ctx)[2]
 			insertTicketResolutionEvent(t, mod, ctx, ENTERED_BREAKFIX, base.Add(3*time.Minute), "")
-			insertTicketResolutionEvent(t, mod, ctx, ASSIGNED_TO_PROVIDER, base.Add(4*time.Minute), tc.currentTicket)
+			insertTicketResolutionEvent(t, mod, ctx, tc.currentEvent, base.Add(4*time.Minute), tc.currentTicket)
 			before := ticketResolutionEvents(t, mod, ctx)
 			currentOwner := before[4]
 			if currentOwner.BreakfixID == opening.BreakfixID {

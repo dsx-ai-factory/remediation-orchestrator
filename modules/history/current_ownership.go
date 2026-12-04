@@ -10,7 +10,7 @@ import (
 )
 
 // CurrentOwnershipEvent returns the newest unresolved assignment, or quarantine
-// when it is the newest event, ordered by occurrence time and ID descending.
+// when it is the newest event in its episode, ordered by occurrence time and ID descending.
 // It does not reorder the input. A nil result means there is no current assignment
 // or quarantine.
 func CurrentOwnershipEvent(events []*NodeHistory) *NodeHistory {
@@ -26,8 +26,12 @@ func CurrentOwnershipEvent(events []*NodeHistory) *NodeHistory {
 		ticket     string
 	}
 	resolvedTickets := map[ticketKey]bool{}
-	for i, event := range events {
-		if i == 0 && event.EventType == QUARANTINE {
+	seenEpisodes := map[int]bool{}
+	for _, event := range events {
+		// A late receipt from an older episode must not displace a newer quarantine.
+		newestInEpisode := !seenEpisodes[event.BreakfixID]
+		seenEpisodes[event.BreakfixID] = true
+		if newestInEpisode && event.EventType == QUARANTINE {
 			return event
 		}
 		// Node detail history can span several breakfix cycles. An old assignment
