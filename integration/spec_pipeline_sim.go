@@ -813,32 +813,105 @@ type specSimLaunchGate struct {
 	sim *specSimCluster
 }
 
+// LaunchScreenTest stays for histories recorded before the engine's batch launch
+//
 //workflowcheck:ignore reads shared sim state in place of a real launch gate; tests never replay
 func (g specSimLaunchGate) LaunchScreenTest(ctx workflow.Context, args touchless.ScreenTestLaunchArgs) (bool, string, []string, error) {
-	if _, err := simRecorded(ctx, func() (bool, error) { return true, g.sim.requireSingleReservationCohort(args.Hostnames) }); err != nil {
-		return false, "", nil, err
-	}
 	// Deferred arguments must use the real gate so the accepted nodes still
 	// drive contract construction and validation.
-	if validator, ok := args.Test.Handle().(*screentest.Validator); ok && args.LaunchArgsFor == nil && g.sim.fakeLaunchOver > 0 && len(args.Hostnames) > g.sim.fakeLaunchOver {
-		// a faked launch skips the real gate, so its tag cap is checked here
-		if len(args.Tags) > screentest.MaxTagsPerRun {
-			return false, "", nil, fmt.Errorf("launch composes %d run tags; at most %d fit a run", len(args.Tags), screentest.MaxTagsPerRun)
-		}
-		workflowName := validator.WorkflowName()
-		if _, err := simRecorded(ctx, func() (bool, error) {
-			g.sim.fakeMu.Lock()
-			defer g.sim.fakeMu.Unlock()
-			nodes := slices.Clone(args.Hostnames)
-			slices.Sort(nodes)
-			g.sim.fakeLaunches = append(g.sim.fakeLaunches, specSimFakeLaunch{Workflow: workflowName, Nodes: nodes, Tags: slices.Clone(args.Tags)})
-			return true, nil
-		}); err != nil {
-			return false, "", nil, err
-		}
-		return true, "fake-" + workflowName, args.Hostnames, nil
+	var workflowName string
+	if validator, ok := args.Test.Handle().(*screentest.Validator); ok && args.LaunchArgsFor == nil {
+		workflowName = validator.WorkflowName()
+	}
+	fakeID, err := simRecorded(ctx, func() (string, error) {
+		return g.sim.gateLaunch(args.Hostnames, args.Tags, workflowName)
+	})
+	if err != nil {
+		return false, "", nil, err
+	}
+	if fakeID != "" {
+		return true, fakeID, args.Hostnames, nil
 	}
 	return g.TouchlessSeam.LaunchScreenTest(ctx, args)
+}
+
+// LaunchScreenTests gates each request as the serial launch does and sends the
+// requests it neither refuses nor fakes to the real module in one call,
+// answering every request in request order
+//
+//workflowcheck:ignore reads shared sim state in place of a real launch gate; tests never replay
+func (g specSimLaunchGate) LaunchScreenTests(ctx workflow.Context, call pipeline.LaunchScreenTestsCall) []pipeline.LaunchScreenTestResult {
+	results := make([]pipeline.LaunchScreenTestResult, len(call.Requests))
+	gated, err := simRecorded(ctx, func() ([]pipeline.LaunchScreenTestResult, error) {
+		out := make([]pipeline.LaunchScreenTestResult, len(call.Requests))
+		for i, req := range call.Requests {
+			// a dispatch request builds its contract from the real gate's accepted nodes
+			workflowName := req.WorkflowName
+			if req.Dispatch != nil {
+				workflowName = ""
+			}
+			fakeID, err := g.sim.gateLaunch(req.Hostnames, req.Tags, workflowName)
+			switch {
+			case err != nil:
+				out[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestErrored, Error: err.Error()}
+			case fakeID != "":
+				out[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestLaunched, WorkflowID: fakeID}
+			}
+		}
+		return out, nil
+	})
+	if err != nil {
+		for i := range results {
+			results[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestUnknown, Error: err.Error()}
+		}
+		return results
+	}
+	passed := call
+	passed.Requests = nil
+	var sent []int
+	for i, result := range gated {
+		if result.Kind != "" {
+			results[i] = result
+			continue
+		}
+		passed.Requests = append(passed.Requests, call.Requests[i])
+		sent = append(sent, i)
+	}
+	if len(sent) == 0 {
+		return results
+	}
+	answered := g.TouchlessSeam.LaunchScreenTests(ctx, passed)
+	for k, i := range sent {
+		if len(answered) != len(sent) {
+			results[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestUnknown, Error: fmt.Sprintf("launch call answered %d results for %d requests", len(answered), len(sent))}
+			continue
+		}
+		results[i] = answered[k]
+	}
+	return results
+}
+
+// gateLaunch refuses a cohort that spans reservations and, for a launch over
+// fakeLaunchOver, records it in place of starting it and returns its fake
+// workflow ID. An empty workflowName marks a launch that must reach the real
+// gate
+func (s *specSimCluster) gateLaunch(hostnames, tags []string, workflowName string) (string, error) {
+	if err := s.requireSingleReservationCohort(hostnames); err != nil {
+		return "", err
+	}
+	if workflowName == "" || s.fakeLaunchOver <= 0 || len(hostnames) <= s.fakeLaunchOver {
+		return "", nil
+	}
+	// a faked launch skips the real gate, so its tag cap is checked here
+	if len(tags) > screentest.MaxTagsPerRun {
+		return "", fmt.Errorf("launch composes %d run tags; at most %d fit a run", len(tags), screentest.MaxTagsPerRun)
+	}
+	s.fakeMu.Lock()
+	defer s.fakeMu.Unlock()
+	nodes := slices.Clone(hostnames)
+	slices.Sort(nodes)
+	s.fakeLaunches = append(s.fakeLaunches, specSimFakeLaunch{Workflow: workflowName, Nodes: nodes, Tags: slices.Clone(tags)})
+	return "fake-" + workflowName, nil
 }
 
 func (s *specSimCluster) requireSingleReservationCohort(hostnames []string) error {
