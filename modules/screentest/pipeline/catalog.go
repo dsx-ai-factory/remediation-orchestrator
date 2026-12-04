@@ -59,8 +59,13 @@ func TouchlessPipelineSpecScope() PipelineScope {
 	}
 }
 
-// RegisteredPipelines returns the catalog of pipeline scopes recognized by
-// screentest pipeline-scoped update APIs
+// RegisteredPipelines returns the static catalog of pipeline scopes recognized
+// by screentest pipeline-scoped update APIs
+//
+// The catalog lists only the pipelines built into this release, so it misses
+// any pipeline a tenant registered on its own. To discover a tenant's
+// pipelines, prefer ListPipelineRegistrations. Workflow code keeps using this
+// list so that replay of existing histories stays deterministic
 func RegisteredPipelines() []RegisteredPipeline {
 	return []RegisteredPipeline{
 		{
@@ -76,10 +81,13 @@ func RegisteredPipelines() []RegisteredPipeline {
 	}
 }
 
-// IsRegisteredPipelineScope reports whether scope is in the screentest pipeline catalog
+// IsRegisteredPipelineScope reports whether scope is in the static screentest
+// pipeline catalog
 //
-// TODO: callers outside replay should ask the pipeline registry; the catalog
-// turns away a pipeline that registered but is not cataloged
+// It returns false for a scope that registered in the tenant's pipeline
+// registry but is not cataloged, so prefer the registry to check whether a
+// pipeline is registered. Workflow code keeps calling it so that replay of
+// existing histories stays deterministic
 func IsRegisteredPipelineScope(scope PipelineScope) bool {
 	for _, registered := range RegisteredPipelines() {
 		if registered.Scope == scope {
