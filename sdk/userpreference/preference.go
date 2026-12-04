@@ -20,7 +20,10 @@ import (
 )
 
 // Each kind owns its payload validation; storage and HTTP routing stay shared.
-var kinds = map[string]func(json.RawMessage) error{"table": validateTable}
+var kinds = map[string]func(string, json.RawMessage) error{
+	"table":      validateTable,
+	"navigation": validateNavigation,
+}
 
 // MaxRevision keeps revisions exactly representable by browser JavaScript.
 const MaxRevision int64 = 1<<53 - 1
@@ -43,13 +46,14 @@ func ValidateKind(kind string) error {
 	return nil
 }
 
-// Validate keeps API writes and stored reads under the same kind-specific
-// contract, so malformed payloads cannot reach renderers.
-func Validate(kind string, data json.RawMessage) error {
+// Validate keeps API writes and stored reads under the same payload contract.
+// Keys can select distinct documents within a kind, such as navigation layout
+// and pinned pages, so one setting cannot overwrite another payload type.
+func Validate(kind, key string, data json.RawMessage) error {
 	if err := ValidateKind(kind); err != nil {
 		return err
 	}
-	return kinds[kind](data)
+	return kinds[kind](key, data)
 }
 
 // ValidateKey keeps stored keys addressable through the HTTP API without
@@ -105,7 +109,7 @@ func (s *Store) Load(ctx context.Context, userID, kind, key string) (Document, b
 	if err != nil {
 		return Document{}, false, fmt.Errorf("load user preferences: %w", err)
 	}
-	if err := Validate(kind, document.Value); err != nil {
+	if err := Validate(kind, key, document.Value); err != nil {
 		return Document{}, false, fmt.Errorf("invalid stored user preferences: %w", err)
 	}
 	return document, true, nil
@@ -117,7 +121,7 @@ func (s *Store) Save(ctx context.Context, userID, kind, key string, document Doc
 	if err := ValidateKey(key); err != nil {
 		return fmt.Errorf("invalid preference key: %w", err)
 	}
-	if err := Validate(kind, document.Value); err != nil {
+	if err := Validate(kind, key, document.Value); err != nil {
 		return err
 	}
 	if document.Revision <= 0 || document.Revision > MaxRevision {
@@ -178,7 +182,11 @@ func EnabledForRequest(r *http.Request) bool {
 // UserIDFromRequest keeps API writes and rendered reads under the same identity;
 // anonymous local requests share the development user.
 func UserIDFromRequest(r *http.Request) string {
-	if userID := token.UserIDFromContext(r.Context()); userID != "" {
+	return userIDFromContext(r.Context())
+}
+
+func userIDFromContext(ctx context.Context) string {
+	if userID := token.UserIDFromContext(ctx); userID != "" {
 		return userID
 	}
 	return store.DefaultUser

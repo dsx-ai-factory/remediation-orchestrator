@@ -115,7 +115,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid user preferences JSON", http.StatusBadRequest)
 		return
 	}
-	if err := Validate(kind, preferences); err != nil {
+	if err := Validate(kind, key, preferences); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

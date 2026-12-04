@@ -81,7 +81,7 @@ func validateColumnID(id string) error {
 	return nil
 }
 
-func validateTable(data json.RawMessage) error {
+func validateTable(_ string, data json.RawMessage) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var preferences TablePreferences

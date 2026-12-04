@@ -77,6 +77,10 @@
                 --env-primary-color: {{envColor}};
             }
 
+            .environment-indicator {
+                background-color: var(--env-primary-color);
+            }
+
             ::selection {
                 background-color: var(--env-selection-bg, var(--env-primary-color));
                 color: var(--env-selection-text, white);
@@ -149,6 +153,140 @@
             .page-description-actions:empty {
                 display: none;
             }
+            .navigation-page {
+                height: calc(100dvh - 0.5rem);
+                --gap: 0;
+            }
+            #maestro-top-nav,
+            .login-header {
+                --padding: var(--nve-ref-space-xs) var(--nve-ref-space-md);
+                --margin-inline: 0;
+            }
+            #top-nav-more {
+                --padding: 0 var(--nve-ref-space-xxs);
+            }
+            #top-nav-more[hidden] {
+                display: none;
+            }
+            #top-nav-more-dropdown {
+                --width: 18rem;
+            }
+            .top-nav-divider {
+                display: none;
+            }
+            [data-menu-position="top"] .top-nav-divider {
+                display: block;
+            }
+            #user-menu {
+                --nve-ref-space-sm: var(--nve-ref-space-xxs);
+            }
+            #user-menu .user-menu-email {
+                text-transform: none;
+            }
+            #user-menu nve-select {
+                --min-width: 180px;
+            }
+            #nav-profile > nve-button {
+                min-width: 0;
+                --padding: var(--nve-ref-space-xs);
+                --width: 100%;
+                width: 100%;
+            }
+            #maestro-side-nav[data-collapsed] #nav-profile > nve-button {
+                --padding: 0;
+            }
+            [data-menu-position="top"] #nav-profile > nve-button {
+                --width: auto;
+                width: auto;
+            }
+            #maestro-side-nav {
+                position: relative;
+                width: var(--side-nav-width, 16rem);
+                flex-shrink: 0;
+                overflow: visible;
+                --width: 100%;
+                --max-width: 100%;
+                --padding: 0;
+                --background: var(--nve-sys-layer-shell-background);
+                --border: 1px solid var(--nve-ref-border-color-muted);
+            }
+            #maestro-side-nav[data-collapsed] {
+                width: 4rem;
+            }
+            #maestro-side-nav nve-page-panel-header {
+                min-width: 0;
+                width: 100%;
+                --padding: 0;
+                --border-bottom: 0;
+            }
+            #side-nav-resize {
+                --target-size: 6px;
+            }
+            #maestro-side-nav nve-page-panel-footer {
+                --padding: var(--nve-ref-space-xs);
+            }
+            #maestro-side-nav[data-collapsed] nve-page-panel-footer {
+                --border-top: 0;
+            }
+            #maestro-side-nav nav[data-initializing] nve-accordion {
+                --transition: none;
+            }
+            #maestro-side-nav nve-accordion-content {
+                --padding: 0;
+            }
+            #maestro-side-nav[hidden],
+            #maestro-top-nav[hidden] {
+                display: none;
+            }
+            #maestro-side-nav::part(_header) {
+                min-width: 0;
+            }
+            #maestro-side-nav[data-collapsed]::part(_header) {
+                border-bottom: 0;
+            }
+            #maestro-side-nav nve-page-panel-content {
+                --padding: var(--nve-ref-space-xs);
+            }
+            #maestro-side-nav .side-nav-group {
+                --header-padding: var(--nve-ref-space-xxs) var(--nve-ref-space-xs);
+            }
+            #maestro-side-nav .side-nav-group::part(icon-button) {
+                --height: var(--nve-ref-size-500);
+                --width: var(--nve-ref-size-500);
+                --color: var(--nve-sys-text-muted-color);
+            }
+            #maestro-side-nav .side-nav-link {
+                min-width: 0;
+                flex: 1;
+                --width: 100%;
+                --padding: 0 var(--nve-ref-space-xs);
+                --text-align: left;
+                --font-weight: var(--nve-ref-font-weight-regular);
+                --color: var(--nve-sys-text-muted-color);
+            }
+            #maestro-side-nav .side-nav-link[current="page"] {
+                --background: var(--nve-sys-layer-shell-accent-background);
+                --color: var(--nve-sys-text-emphasis-color);
+            }
+            #maestro-side-nav .side-nav-pin {
+                flex: none;
+                --background-image: none;
+                opacity: 0;
+            }
+            #maestro-side-nav .side-nav-item:hover > .side-nav-pin,
+            #maestro-side-nav .side-nav-item:focus-within > .side-nav-pin {
+                opacity: 1;
+            }
+            #maestro-side-nav .side-nav-children {
+                border-color: var(--nve-ref-border-color-muted);
+            }
+            nve-menu-item.top-nav-item {
+                --border-background: var(--env-primary-color);
+            }
+            #maestro-side-nav nve-menu {
+                --width: 100%;
+                --padding: 0;
+            }
         </style>
     </head>
 
@@ -161,169 +299,357 @@
     >
         <div
             title="{{datacenter}}"
-            style="background-color: var(--env-primary-color); min-height: 0.5rem; max-height: 0.5rem; width: 100%"
+            class="environment-indicator h-2 min-h-2 w-full shrink-0"
         ></div>
-        <nve-page style="--gap: 0">
+        <nve-page
+            class="navigation-page group/navigation"
+            data-menu-position="side"
+        >
+            {{if hideNav .}}
             <nve-page-header
                 slot="header"
-                style="--padding: var(--nve-ref-space-xs) var(--nve-ref-space-md)"
+                class="login-header"
             >
-                <div
-                    slot="prefix"
-                    nve-layout="row gap:md align:vertical-center"
-                >
-                    <div class="kui-logo-root kui-logo--kind-standard"
-                        ><!-- eslint-disable-next-line html/no-restricted-tags -- NVIDIA logo -->
-                        <svg viewBox="0 0 164 30">
-                            <defs>
-                                <path d="M157.725 29.99H.01V.048h157.715z"></path>
-                            </defs>
-                            <g
-                                fill="none"
-                                fill-rule="evenodd"
-                            >
-                                <path
-                                    d="M160.352 24.069v-.449h.288c.157 0 .371.012.371.204 0 .208-.11.245-.296.245h-.363m0 .315h.192l.447.784h.49l-.494-.816c.255-.019.465-.14.465-.484 0-.427-.295-.565-.793-.565h-.721v1.865h.414v-.784m2.098-.146c0-1.095-.851-1.73-1.8-1.73-.955 0-1.805.635-1.805 1.73s.85 1.733 1.805 1.733c.948 0 1.8-.638 1.8-1.733m-.52 0c0 .798-.587 1.334-1.28 1.334v-.006c-.713.006-1.289-.53-1.289-1.328 0-.797.577-1.331 1.289-1.331.694 0 1.28.534 1.28 1.331"
-                                    class="kui-logo-path"
-                                ></path>
-                                <path
-                                    d="M96.374 5.707l.002 19.66h5.552V5.707h-5.554zm-43.677-.026v19.686H58.3V10.086l4.37.014c1.437 0 2.43.345 3.123 1.084.879.936 1.237 2.444 1.237 5.205v8.978h5.427V14.49c0-7.763-4.948-8.81-9.789-8.81h-9.97zm52.617.027v19.659h9.006c4.798 0 6.364-.798 8.057-2.587 1.198-1.256 1.971-4.014 1.971-7.027 0-2.763-.655-5.228-1.797-6.763-2.057-2.745-5.02-3.282-9.445-3.282h-7.792zm5.508 4.28h2.387c3.463 0 5.703 1.556 5.703 5.591 0 4.037-2.24 5.592-5.703 5.592h-2.387V9.989zm-22.453-4.28l-4.634 15.58-4.44-15.579-5.993-.001 6.34 19.659h8.003l6.391-19.659H88.37zm38.563 19.659h5.553V5.709l-5.555-.001.002 19.659zm15.564-19.652l-7.753 19.645h5.475l1.227-3.472h9.175l1.161 3.472h5.944l-7.812-19.646-7.417.001zM146.1 9.3l3.364 9.204h-6.833l3.47-9.204z"
-                                    class="kui-logo-path"
-                                ></path>
-                                <path
-                                    d="M16.889 8.985V6.28c.262-.02.528-.033.798-.042 7.4-.232 12.255 6.359 12.255 6.359s-5.244 7.282-10.866 7.282a6.82 6.82 0 01-2.187-.35v-8.204c2.88.348 3.46 1.62 5.192 4.508l3.852-3.248s-2.812-3.688-7.552-3.688c-.515 0-1.008.036-1.492.088zm0-8.938V4.09c.265-.021.531-.038.798-.048 10.29-.346 16.995 8.44 16.995 8.44s-7.7 9.364-15.723 9.364c-.735 0-1.424-.068-2.07-.183v2.498c.553.07 1.126.112 1.724.112 7.465 0 12.864-3.812 18.092-8.325.867.694 4.416 2.383 5.145 3.123-4.971 4.16-16.555 7.515-23.123 7.515a18.89 18.89 0 01-1.838-.096V30h28.375V.047H16.89zm0 19.482v2.133c-6.905-1.23-8.822-8.408-8.822-8.408s3.316-3.674 8.822-4.269v2.34l-.011-.001c-2.89-.347-5.147 2.353-5.147 2.353s1.265 4.544 5.158 5.852zM4.625 12.943s4.092-6.04 12.264-6.663V4.088C7.838 4.815 0 12.48 0 12.48s4.439 12.833 16.889 14.008V24.16C7.753 23.011 4.625 12.943 4.625 12.943z"
-                                    fill="#76B900"
-                                ></path>
-                            </g>
-                        </svg>
-                    </div>
-                    <nve-divider orientation="vertical"></nve-divider>
-                    <a
-                        href="/"
-                        nve-layout="row gap:xs align:vertical-center"
-                    >
-                        <span
-                            nve-text="body sm emphasis semibold"
-                            style="display: block; max-width: 7rem; white-space: normal"
-                            >Remediation Orchestrator</span
-                        ></a
-                    >
-                    {{if not (hideNav .)}} {{if hasEnvironments}}
-                    <nve-divider orientation="vertical"></nve-divider>
-                    <environment-switcher environments="{{environmentsJSON}}"></environment-switcher>
-                    {{end}} {{if enableOnboardingUI}}
-                    <nve-divider orientation="vertical"></nve-divider>
-                    <tenant-switcher
-                        tenants="{{tenantOptionsJSON}}"
-                        current-tenant-uuid="{{tenantUUID}}"
-                        current-label="{{tenantDisplayName}}"
-                    ></tenant-switcher>
-                    {{end}} {{end}}
-                </div>
-
-                {{if not (hideNav .)}} {{range navigation}} {{$item := navigationItem .}} {{ if .Formatter }} {{call .Formatter $item}} {{else if .Children}}
-                <nve-button
-                    popovertarget="nav-dropdown-{{.ID}}"
-                    slot="suffix"
-                    container="flat"
-                    >{{if .Icon}}<nve-icon
-                        name="{{.Icon}}"
-                        size="sm"
-                    ></nve-icon>
-                    {{end}}{{.Label}}
-                    <nve-icon
-                        name="caret"
-                        direction="down"
-                        size="sm"
-                    ></nve-icon
-                ></nve-button>
-                <nve-dropdown id="nav-dropdown-{{.ID}}">
-                    <nve-menu>
-                        {{range .Children}} {{$item := navigationItem .}} {{ if .Formatter }} {{ call .Formatter $item }} {{ else }}
-                        <nve-menu-item><a href="{{$item.Path}}">{{.Label}}</a></nve-menu-item>
-                        {{ end }} {{end}}
-                    </nve-menu>
-                </nve-dropdown>
-                {{else if .Path}}
-                <nve-button
-                    slot="suffix"
-                    container="flat"
-                    ><a href="{{$item.Path}}"
-                        >{{if .Icon}}<nve-icon
-                            name="{{.Icon}}"
-                            size="sm"
-                        ></nve-icon>
-                        {{end}}{{.Label}}</a
-                    ></nve-button
-                >
-                {{end}} {{end}} {{end}} {{if not (hideNav .)}}
-                <nve-button
-                    slot="suffix"
-                    container="flat"
-                    popovertarget="user-menu"
-                    role="button"
-                    aria-label="Profile"
-                >
-                    <timezone-indicator></timezone-indicator>
-                    <nve-avatar size="sm"
-                        >{{if currentUserInitials}}{{currentUserInitials}}{{else}}<nve-icon
-                            name="person"
-                            size="sm"
-                        ></nve-icon
-                        >{{end}}</nve-avatar
-                    >
-                </nve-button>
-                <nve-dropdown
-                    id="user-menu"
-                    style="--nve-ref-space-sm: var(--nve-ref-space-xxs)"
-                >
-                    {{if currentUserEmail}}
-                    <div nve-layout="column gap:xxs pad:xs">
-                        {{if currentUserName}}<div nve-text="label sm emphasis">{{currentUserName}}</div>{{end}}
-                        <div
-                            nve-text="label sm muted"
-                            style="text-transform: none"
-                        >
-                            {{currentUserEmail}}
-                        </div>
-                    </div>
-                    <nve-divider></nve-divider>
-                    {{end}}
-                    <div nve-layout="column gap:xs pad:xs align:horizontal-stretch">
-                        <div nve-layout="column gap:xxs align:horizontal-stretch">
-                            <span nve-text="label sm">Timezone</span>
-                            <timezone-selector></timezone-selector>
-                        </div>
-                        <div nve-layout="column gap:xxs align:horizontal-stretch">
-                            <span nve-text="label sm">Theme</span>
-                            <nve-select
-                                data-testid="theme-selector-control"
-                                style="--min-width: 180px"
-                            >
-                                <select
-                                    id="theme-selector"
-                                    aria-label="Theme"
-                                    onchange="setTheme(this.value)"
-                                >
-                                    <option value="auto">Auto (System)</option>
-                                    <option value="light">Light</option>
-                                    <option value="dark">Dark</option>
-                                    <option value="high-contrast"> High Contrast (beta) </option>
-                                </select>
-                            </nve-select>
-                        </div>
-                    </div>
-                    <nve-divider></nve-divider>
-                    <nve-menu>
-                        <nve-menu-item><a href="/auth/profile">Profile</a></nve-menu-item>
-                        {{if logoutEnabled}}
-                        <nve-divider></nve-divider>
-                        <nve-menu-item><a href="/auth/logout">Log Out</a></nve-menu-item>
-                        {{end}}
-                    </nve-menu>
-                </nve-dropdown>
-                {{end}}
+                {{template "navigationLogo" .}}
             </nve-page-header>
+            {{else}}
+            <nve-page-header
+                id="maestro-top-nav"
+                role="navigation"
+                aria-label="Top modules"
+                hidden
+            >
+                <div class="flex w-full min-w-0 items-center gap-2">
+                    <div class="flex min-w-0 max-w-[60%] shrink-0 items-center gap-4">
+                        <div
+                            id="top-nav-brand"
+                            class="contents"
+                        ></div>
+                        <div
+                            id="top-nav-context"
+                            class="min-w-0 flex-1"
+                        ></div>
+                    </div>
+                    <div
+                        id="top-nav-links"
+                        class="flex min-w-0 flex-1 items-center justify-end gap-1"
+                    >
+                        {{range navigation}} {{$item := navigationItem .}}
+                        <div
+                            data-top-nav-entry
+                            class="shrink-0 [&[hidden]]:hidden [&>nve-button]:[--padding:0_var(--nve-ref-space-xxs)]"
+                        >
+                            {{if .Formatter}} {{call .Formatter $item}} {{else if .Children}}
+                            <nve-button
+                                container="flat"
+                                role="button"
+                                popovertarget="top-nav-dropdown-{{.ID}}"
+                            >
+                                {{if eq .ID `slurm`}}<nve-icon
+                                    name="{{.Icon}}"
+                                    size="sm"
+                                ></nve-icon
+                                >{{end}}{{.Label}}
+                                <nve-icon
+                                    name="caret"
+                                    direction="down"
+                                    size="sm"
+                                ></nve-icon>
+                            </nve-button>
+                            <nve-dropdown id="top-nav-dropdown-{{.ID}}">
+                                <nve-menu>{{range .Children}}{{template "topNavMenuItem" .}}{{end}}</nve-menu>
+                            </nve-dropdown>
+                            {{else if .Path}}
+                            <nve-button
+                                container="flat"
+                                class="top-nav-item"
+                                data-nav-path="{{.Path}}"
+                            >
+                                <a href="{{$item.Path}}">{{.Label}}</a>
+                            </nve-button>
+                            {{end}}
+                        </div>
+                        {{end}}
+                        <nve-button
+                            id="top-nav-more"
+                            container="flat"
+                            role="button"
+                            popovertarget="top-nav-more-dropdown"
+                            class="shrink-0"
+                            hidden
+                        >
+                            More
+                            <nve-icon
+                                name="caret"
+                                direction="down"
+                                size="sm"
+                            ></nve-icon>
+                        </nve-button>
+                    </div>
+                    <div
+                        id="top-nav-profile"
+                        class="shrink-0"
+                    ></div>
+                </div>
+                <nve-dropdown
+                    id="top-nav-more-dropdown"
+                    alignment="end"
+                >
+                    <div class="max-h-[min(32rem,calc(100dvh-5rem))] overflow-y-auto">
+                        {{range navigation}}
+                        <div
+                            data-top-nav-more-entry
+                            class="hidden"
+                        >
+                            {{if .Children}}
+                            <!-- eslint-disable-next-line @nvidia-elements/lint/no-unknown-tags -- Elements 2.11 provides menu-group; lint metadata has not caught up. -->
+                            <nve-menu-group behavior-expand>
+                                {{.Label}}
+                                <!-- eslint-disable-next-line @nvidia-elements/lint/no-unexpected-slot-value -- menu is the documented slot in Elements 2.11 menu-group. -->
+                                <nve-menu slot="menu">{{range .Children}}{{template "topNavMenuItem" .}}{{end}}</nve-menu>
+                            </nve-menu-group>
+                            {{else}}
+                            <nve-menu>{{template "topNavMenuItem" .}}</nve-menu>
+                            {{end}}
+                        </div>
+                        {{end}}
+                    </div>
+                </nve-dropdown>
+            </nve-page-header>
+            {{$pinPreferences := navigationPreferences}} {{$layoutPreferences := navigationLayoutPreferences}}
+            <nve-page-panel
+                id="maestro-side-nav"
+                class="group/sidebar"
+                role="complementary"
+                aria-label="Side navigation"
+                slot="left-aside"
+                size="sm"
+                data-user-id="{{currentUserEmailHash}}"
+                data-preference-layout="{{printf `%s` $layoutPreferences.Value}}"
+                data-layout-revision="{{$layoutPreferences.Revision}}"
+                data-tenant-uuid="{{tenantUUID}}"
+                {{if
+                $pinPreferences}}
+                data-preference-pins="{{printf `%s` $pinPreferences.Value}}"
+                data-preference-revision="{{$pinPreferences.Revision}}"
+                {{end}}
+            >
+                <nve-page-panel-header>
+                    <div class="absolute inset-y-0 right-0 z-10 flex w-3 justify-end overflow-hidden">
+                        <nve-resize-handle
+                            id="side-nav-resize"
+                            data-testid="side-nav-resize"
+                            orientation="vertical"
+                            aria-label="Sidebar width"
+                            min="64"
+                            max="480"
+                            step="16"
+                            value="256"
+                        ></nve-resize-handle>
+                    </div>
+                    <div
+                        class="w-full px-3 pt-2 pb-2 group-data-[collapsed]/sidebar:px-1 group-data-[collapsed]/sidebar:pt-0"
+                        title="{{datacenter}}"
+                    >
+                        <!-- Account for the SVG viewBox padding so the visible artwork remains 38px tall. -->
+                        <a
+                            href="/"
+                            aria-label="Home"
+                            class="-ml-1 hidden w-[calc(38px*259.9805/154.827)] group-data-[collapsed]/sidebar:block"
+                        >
+                            <img
+                                src="{{verticalLogoLightDataURL}}"
+                                alt="NVIDIA"
+                                class="block h-auto w-full [.nv-dark_&]:hidden"
+                            />
+                            <img
+                                src="{{verticalLogoDataURL}}"
+                                alt="NVIDIA"
+                                class="hidden h-auto w-full [.nv-dark_&]:block"
+                            />
+                        </a>
+                        <div class="flex items-start justify-between gap-2 group-data-[collapsed]/sidebar:justify-center">
+                            <div
+                                id="nav-brand"
+                                class="flex min-w-0 flex-col gap-1 group-data-[collapsed]/sidebar:hidden group-data-[menu-position=top]/navigation:flex-row group-data-[menu-position=top]/navigation:items-center group-data-[menu-position=top]/navigation:gap-[var(--nve-ref-space-md)]"
+                            >
+                                {{template "navigationLogo" .}}
+                                <nve-divider
+                                    orientation="vertical"
+                                    class="top-nav-divider"
+                                ></nve-divider>
+                                <a
+                                    href="/"
+                                    nve-layout="row gap:xs align:vertical-center"
+                                    class="min-w-0 text-left"
+                                >
+                                    <span
+                                        nve-text="body sm emphasis semibold"
+                                        class="group-data-[menu-position=top]/navigation:block group-data-[menu-position=top]/navigation:max-w-28 group-data-[menu-position=top]/navigation:whitespace-normal!"
+                                        >Remediation Orchestrator</span
+                                    >
+                                </a>
+                            </div>
+                        </div>
+                        <div
+                            id="nav-context"
+                            class="mt-3 flex min-w-0 flex-col gap-1 group-data-[collapsed]/sidebar:hidden group-data-[menu-position=top]/navigation:mt-0 group-data-[menu-position=top]/navigation:flex-row group-data-[menu-position=top]/navigation:items-center group-data-[menu-position=top]/navigation:gap-[var(--nve-ref-space-md)]"
+                        >
+                            {{if hasEnvironments}}
+                            <nve-divider
+                                orientation="vertical"
+                                class="top-nav-divider"
+                            ></nve-divider>
+                            <environment-switcher environments="{{environmentsJSON}}"></environment-switcher>
+                            {{end}} {{if enableOnboardingUI}}
+                            <nve-divider
+                                orientation="vertical"
+                                class="top-nav-divider"
+                            ></nve-divider>
+                            <tenant-switcher
+                                class="block min-w-0 max-w-full flex-1 group-data-[menu-position=top]/navigation:max-w-[min(28rem,40vw)]"
+                                tenants="{{tenantOptionsJSON}}"
+                                current-tenant-uuid="{{tenantUUID}}"
+                                current-label="{{tenantDisplayName}}"
+                            ></tenant-switcher>
+                            {{end}}
+                        </div>
+                    </div>
+                </nve-page-panel-header>
+                <nve-page-panel-content class="group-data-[collapsed]/sidebar:hidden">
+                    <nav
+                        aria-label="Modules"
+                        data-initializing
+                        class="flex flex-col gap-2 [&_nve-accordion::part(icon-button-icon)]:[--height:12px] [&_nve-accordion::part(icon-button-icon)]:[--width:12px]"
+                    >
+                        <section
+                            id="pinned-pages"
+                            class="side-nav-section"
+                            aria-labelledby="pinned-pages-heading"
+                        >
+                            <h2
+                                id="pinned-pages-heading"
+                                class="flex items-center gap-2 px-2 py-1"
+                                nve-text="body sm muted"
+                                ><nve-icon
+                                    name="pin"
+                                    size="sm"
+                                ></nve-icon
+                                >Pinned</h2
+                            >
+                            <div
+                                id="pinned-pages-list"
+                                class="side-nav-children ml-3 border-l pl-2"
+                            ></div>
+                        </section>
+                        {{range navigation}}{{template "sideNavItem" .}}{{end}}
+                    </nav>
+                </nve-page-panel-content>
+                <nve-page-panel-footer>
+                    <div
+                        id="nav-profile"
+                        class="w-full min-w-0"
+                    >
+                        <nve-button
+                            container="flat"
+                            size="sm"
+                            popovertarget="user-menu"
+                            role="button"
+                            aria-label="Profile and settings"
+                        >
+                            <nve-avatar size="sm"
+                                >{{if currentUserInitials}}{{currentUserInitials}}{{else}}<nve-icon
+                                    name="person"
+                                    size="sm"
+                                ></nve-icon
+                                >{{end}}</nve-avatar
+                            >
+                            <span
+                                class="min-w-0 flex-1 text-left group-data-[collapsed]/sidebar:hidden group-data-[menu-position=top]/navigation:order-first group-data-[menu-position=top]/navigation:flex-none"
+                                ><timezone-indicator></timezone-indicator
+                            ></span>
+                            <nve-icon
+                                name="gear"
+                                size="sm"
+                                class="group-data-[collapsed]/sidebar:hidden group-data-[menu-position=top]/navigation:hidden"
+                            ></nve-icon>
+                        </nve-button>
+                    </div>
+                </nve-page-panel-footer>
+            </nve-page-panel>
+            <nve-dropdown
+                id="user-menu"
+                position="top"
+                alignment="start"
+            >
+                {{if currentUserEmail}}
+                <div nve-layout="column gap:xxs pad:xs">
+                    {{if currentUserName}}<div nve-text="label sm emphasis">{{currentUserName}}</div>{{end}}
+                    <div
+                        nve-text="label sm muted"
+                        class="user-menu-email"
+                    >
+                        {{currentUserEmail}}
+                    </div>
+                </div>
+                <nve-divider></nve-divider>
+                {{end}}
+                <div nve-layout="column gap:xs pad:xs align:horizontal-stretch">
+                    <div nve-layout="column gap:xxs align:horizontal-stretch">
+                        <span nve-text="label sm">Timezone</span>
+                        <timezone-selector></timezone-selector>
+                    </div>
+                    <div nve-layout="column gap:xxs align:horizontal-stretch">
+                        <span nve-text="label sm">Theme</span>
+                        <nve-select data-testid="theme-selector-control">
+                            <select
+                                id="theme-selector"
+                                aria-label="Theme"
+                                onchange="setTheme(this.value)"
+                            >
+                                <option value="auto">Auto (System)</option>
+                                <option value="light">Light</option>
+                                <option value="dark">Dark</option>
+                                <option value="high-contrast"> High Contrast (beta) </option>
+                            </select>
+                        </nve-select>
+                    </div>
+                    <div nve-layout="column gap:xxs align:horizontal-stretch">
+                        <span nve-text="label sm">Menu position</span>
+                        <nve-select data-testid="menu-position-control">
+                            <select
+                                id="menu-position"
+                                aria-label="Menu position"
+                            >
+                                <option value="top">Top</option>
+                                <option
+                                    value="side"
+                                    selected
+                                    >Side</option
+                                >
+                            </select>
+                        </nve-select>
+                    </div>
+                </div>
+                <nve-divider></nve-divider>
+                <nve-menu>
+                    <nve-menu-item><a href="/auth/profile">Profile</a></nve-menu-item>
+                </nve-menu>
+                <nve-divider></nve-divider>
+                <div
+                    id="build-info"
+                    nve-layout="column pad:xs"
+                >
+                    {{template "buildInfo" .}}
+                </div>
+                {{if logoutEnabled}}
+                <nve-divider></nve-divider>
+                <nve-menu>
+                    <nve-menu-item><a href="/auth/logout">Log Out</a></nve-menu-item>
+                </nve-menu>
+                {{end}}
+            </nve-dropdown>
+            {{end}}
             <div
                 id="maintenance-banner"
                 data-testid="maintenance-banner"
@@ -608,4 +934,143 @@
         </script>
     </body>
 </html>
-{{ end }} {{define "pageMetadata"}}{{end}}
+{{ end }} {{ define "sideNavItem" }} {{$item := navigationItem .}} {{if .Formatter}} {{if .Path}}<div
+    class="side-nav-item group flex min-w-0 items-center"
+    data-nav-path="{{.Path}}"
+    data-nav-label="{{.Label}}"
+    data-nav-icon="{{.Icon}}"
+>
+    <div class="min-w-0 flex-1">{{call .Formatter $item}}</div>
+    <nve-icon-button
+        class="side-nav-pin"
+        role="button"
+        icon-name="pin"
+        size="sm"
+        container="flat"
+        type="button"
+        aria-label="Pin {{.Label}}"
+    ></nve-icon-button> </div
+>{{else}}<nve-menu>{{call .Formatter $item}}</nve-menu>{{end}} {{else if .Children}}
+<section
+    class="side-nav-section"
+    aria-labelledby="nav-group-{{.ID}}"
+>
+    <nve-accordion
+        class="side-nav-group"
+        container="flat"
+        behavior-expand
+    >
+        <nve-accordion-header role="presentation">
+            <h2
+                id="nav-group-{{.ID}}"
+                slot="prefix"
+                class="m-0 flex items-center gap-2"
+                nve-text="body sm muted"
+            >
+                {{if .Icon}}<nve-icon
+                    name="{{.Icon}}"
+                    size="sm"
+                ></nve-icon
+                >{{end}}{{.Label}}
+            </h2>
+        </nve-accordion-header>
+        <nve-accordion-content>
+            <div class="side-nav-children ml-3 border-l pl-2"> {{range .Children}}{{template "sideNavItem" .}}{{end}} </div>
+        </nve-accordion-content>
+    </nve-accordion>
+</section>
+{{else if .Path}}
+<div
+    class="side-nav-item group flex min-w-0 items-center"
+    data-nav-path="{{.Path}}"
+    data-nav-label="{{.Label}}"
+    data-nav-icon="{{.Icon}}"
+>
+    <nve-button
+        class="side-nav-link"
+        container="flat"
+        size="sm"
+    >
+        <a
+            href="{{$item.Path}}"
+            class="flex min-w-0 flex-1 items-center gap-2"
+        >
+            {{if .Icon}}<nve-icon
+                name="{{.Icon}}"
+                size="sm"
+            ></nve-icon
+            >{{end}}
+            <span>{{.Label}}</span>
+        </a>
+    </nve-button>
+    <nve-icon-button
+        class="side-nav-pin"
+        role="button"
+        icon-name="pin"
+        size="sm"
+        container="flat"
+        type="button"
+        aria-label="Pin {{.Label}}"
+    ></nve-icon-button>
+</div>
+{{end}} {{end}} {{define "pageMetadata"}}{{end}} {{define "topNavMenuItem"}} {{$item := navigationItem .}} {{if .Formatter}} {{call .Formatter $item}} {{else if
+.Children}}
+<nve-menu-item readonly>{{.Label}}</nve-menu-item>
+{{range .Children}}{{template "topNavMenuItem" .}}{{end}} {{else if .Path}}
+<nve-menu-item
+    class="top-nav-item"
+    data-nav-path="{{.Path}}"
+    ><a href="{{$item.Path}}">{{.Label}}</a></nve-menu-item
+>
+{{end}} {{end}} {{define "navigationLogo"}}
+<div class="kui-logo-root kui-logo--kind-standard"
+    ><!-- eslint-disable-next-line html/no-restricted-tags -- NVIDIA logo -->
+    <svg viewBox="0 0 164 30">
+        <defs>
+            <path d="M157.725 29.99H.01V.048h157.715z"></path>
+        </defs>
+        <g
+            fill="none"
+            fill-rule="evenodd"
+        >
+            <path
+                d="M160.352 24.069v-.449h.288c.157 0 .371.012.371.204 0 .208-.11.245-.296.245h-.363m0 .315h.192l.447.784h.49l-.494-.816c.255-.019.465-.14.465-.484 0-.427-.295-.565-.793-.565h-.721v1.865h.414v-.784m2.098-.146c0-1.095-.851-1.73-1.8-1.73-.955 0-1.805.635-1.805 1.73s.85 1.733 1.805 1.733c.948 0 1.8-.638 1.8-1.733m-.52 0c0 .798-.587 1.334-1.28 1.334v-.006c-.713.006-1.289-.53-1.289-1.328 0-.797.577-1.331 1.289-1.331.694 0 1.28.534 1.28 1.331"
+                class="kui-logo-path"
+            ></path>
+            <path
+                d="M96.374 5.707l.002 19.66h5.552V5.707h-5.554zm-43.677-.026v19.686H58.3V10.086l4.37.014c1.437 0 2.43.345 3.123 1.084.879.936 1.237 2.444 1.237 5.205v8.978h5.427V14.49c0-7.763-4.948-8.81-9.789-8.81h-9.97zm52.617.027v19.659h9.006c4.798 0 6.364-.798 8.057-2.587 1.198-1.256 1.971-4.014 1.971-7.027 0-2.763-.655-5.228-1.797-6.763-2.057-2.745-5.02-3.282-9.445-3.282h-7.792zm5.508 4.28h2.387c3.463 0 5.703 1.556 5.703 5.591 0 4.037-2.24 5.592-5.703 5.592h-2.387V9.989zm-22.453-4.28l-4.634 15.58-4.44-15.579-5.993-.001 6.34 19.659h8.003l6.391-19.659H88.37zm38.563 19.659h5.553V5.709l-5.555-.001.002 19.659zm15.564-19.652l-7.753 19.645h5.475l1.227-3.472h9.175l1.161 3.472h5.944l-7.812-19.646-7.417.001zM146.1 9.3l3.364 9.204h-6.833l3.47-9.204z"
+                class="kui-logo-path"
+            ></path>
+            <path
+                d="M16.889 8.985V6.28c.262-.02.528-.033.798-.042 7.4-.232 12.255 6.359 12.255 6.359s-5.244 7.282-10.866 7.282a6.82 6.82 0 01-2.187-.35v-8.204c2.88.348 3.46 1.62 5.192 4.508l3.852-3.248s-2.812-3.688-7.552-3.688c-.515 0-1.008.036-1.492.088zm0-8.938V4.09c.265-.021.531-.038.798-.048 10.29-.346 16.995 8.44 16.995 8.44s-7.7 9.364-15.723 9.364c-.735 0-1.424-.068-2.07-.183v2.498c.553.07 1.126.112 1.724.112 7.465 0 12.864-3.812 18.092-8.325.867.694 4.416 2.383 5.145 3.123-4.971 4.16-16.555 7.515-23.123 7.515a18.89 18.89 0 01-1.838-.096V30h28.375V.047H16.89zm0 19.482v2.133c-6.905-1.23-8.822-8.408-8.822-8.408s3.316-3.674 8.822-4.269v2.34l-.011-.001c-2.89-.347-5.147 2.353-5.147 2.353s1.265 4.544 5.158 5.852zM4.625 12.943s4.092-6.04 12.264-6.663V4.088C7.838 4.815 0 12.48 0 12.48s4.439 12.833 16.889 14.008V24.16C7.753 23.011 4.625 12.943 4.625 12.943z"
+                fill="#76B900"
+            ></path>
+        </g>
+    </svg>
+</div>
+{{end}} {{define "buildInfo"}}
+<div
+    nve-layout="column gap:sm"
+    nve-text="body sm"
+>
+    <div nve-text="label sm">Build info</div>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+        <dt nve-text="muted">Version</dt>
+        <dd>{{Version}}</dd>
+        <dt nve-text="muted">Commit</dt>
+        <dd
+            ><a
+                href="https://{{Module}}/{{if not (hasPrefix `github.com/` Module)}}-/{{end}}tree/{{Revision}}"
+                nve-text="code sm link"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{Revision | trunc 12}}</a
+            ></dd
+        >
+        <dt nve-text="muted">Committed</dt>
+        <dd>{{renderTime CommitedTime}}</dd>
+        <dt nve-text="muted">Built</dt>
+        <dd>{{renderTime BuiltTime}}</dd>
+    </dl>
+</div>
+{{end}}

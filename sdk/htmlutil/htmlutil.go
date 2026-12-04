@@ -28,6 +28,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/theme"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/version"
 
 	"github.com/Masterminds/sprig/v3"
@@ -60,6 +61,16 @@ var logoSVGTemplate string
 
 //go:embed templates/nvidia-favicon.ico
 var faviconICO []byte
+
+//go:embed templates/nvidia-logo-vertical.svg
+var verticalLogoSVG []byte
+
+var verticalLogoDataURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(verticalLogoSVG))
+
+//go:embed templates/nvidia-logo-vertical-light.svg
+var verticalLogoLightSVG []byte
+
+var verticalLogoLightDataURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(verticalLogoLightSVG))
 
 // PageData is implemented by all template data passed to RenderTemplate* functions.
 // The compiler enforces that every page provides a title.
@@ -227,6 +238,14 @@ func Funcs(ctx context.Context) template.FuncMap {
 			return string(theme.ColorSchemeDark)
 		}
 		return string(themeCtx.ColorScheme)
+	}
+
+	funcs["navigationLayoutPreferences"] = func() (userpreference.Document, error) {
+		return userpreference.NavigationLayoutForContext(ctx)
+	}
+
+	funcs["navigationPreferences"] = func() (*userpreference.Document, error) {
+		return userpreference.NavigationForContext(ctx)
 	}
 
 	// tenantUUID returns the UUID of the primary selected tenant (stable across renames).
@@ -423,6 +442,14 @@ func Funcs(ctx context.Context) template.FuncMap {
 
 	funcs["logo"] = func() template.HTML {
 		return template.HTML(logoSVGTemplate)
+	}
+
+	funcs["verticalLogoDataURL"] = func() template.URL {
+		return verticalLogoDataURL
+	}
+
+	funcs["verticalLogoLightDataURL"] = func() template.URL {
+		return verticalLogoLightDataURL
 	}
 
 	funcs["logoDataURL"] = func() template.URL {

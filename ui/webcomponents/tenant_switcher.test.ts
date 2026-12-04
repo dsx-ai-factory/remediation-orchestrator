@@ -31,15 +31,17 @@ function renderTenantSwitcher(): HTMLElement {
 }
 
 describe('tenant-switcher sizing', () => {
-    test('caps the trigger and truncates an overflowing current label', () => {
+    test('fits the trigger to its navigation container and truncates the current label', () => {
         const switcher = renderTenantSwitcher()
         const button = switcher.querySelector<HTMLElement>('nve-button')!
         const label = button.querySelector<HTMLElement>('span[title]')!
 
-        expect(button.style.maxWidth).toBe('min(28rem, 40vw)')
+        expect(button.classList.contains('max-w-full')).toBe(true)
+        expect(button.classList.contains('min-w-0')).toBe(true)
         expect(label.title).toBe(tenant.Label)
         expect(label.getAttribute('nve-text')).toBe('truncate')
-        expect(label.style.minWidth).toBe('0')
+        expect(label.classList.contains('min-w-0')).toBe(true)
+        expect(label.classList.contains('truncate')).toBe(true)
     })
 
     test('wraps dropdown labels within a responsive character width', () => {

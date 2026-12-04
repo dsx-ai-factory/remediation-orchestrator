@@ -10,23 +10,29 @@ import {
 } from '@/utils/assertions'
 
 test.describe('Screen Test Navigation', () => {
-    test('nav dropdown renders all submenu items with Launch New styled as emphasis button', async ({
+    test('sidebar renders Screen Tests links with Launch New styled as emphasis button', async ({
         page,
     }) => {
         await page.goto('/screen-test')
 
-        const navButton = page.locator(
-            'nve-button[popovertarget="nav-dropdown-screentest"]'
-        )
-        await expect(navButton).toBeVisible()
-        await navButton.click()
+        const screenTests = page
+            .getByRole('navigation', { name: 'Modules' })
+            .getByRole('region', { name: 'Screen Tests', exact: true })
+        await expect.soft(screenTests).toHaveCount(1)
+        await expect
+            .soft(
+                screenTests.getByRole('heading', {
+                    name: 'Screen Tests',
+                    exact: true,
+                })
+            )
+            .toBeVisible()
 
-        const dropdown = page.locator('nve-dropdown#nav-dropdown-screentest')
-        await expect(dropdown).not.toHaveCSS('opacity', '0')
+        await screenTests
+            .getByRole('heading', { name: 'Screen Tests', exact: true })
+            .click()
 
-        const menu = dropdown.locator('nve-menu')
-
-        await test.step('standard menu items render as plain links', async () => {
+        await test.step('standard navigation items render as links', async () => {
             for (const { label, path } of [
                 {
                     label: 'Cluster Status',
@@ -39,7 +45,7 @@ test.describe('Screen Test Navigation', () => {
                     path: '/screen-test/metrics/explore',
                 },
             ]) {
-                const link = menu.getByRole('link', {
+                const link = screenTests.getByRole('link', {
                     name: label,
                     exact: true,
                 })
@@ -51,29 +57,27 @@ test.describe('Screen Test Navigation', () => {
         })
 
         await test.step('Status By Topology is hidden when topology is not enabled', async () => {
-            const topologyItem = menu.getByRole('link', {
+            const topologyItem = screenTests.getByRole('link', {
                 name: 'Status By Topology',
                 exact: true,
             })
-            await expect(topologyItem).toHaveCount(0)
+            await expect.soft(topologyItem).toHaveCount(0)
         })
 
         await test.step('Launch New renders with emphasis button via Formatter', async () => {
-            const launchLink = menu.getByRole('link', {
+            const launchLink = screenTests.getByRole('link', {
                 name: 'Launch New',
                 exact: true,
             })
             await expect(launchLink).toBeVisible()
-            await expect(launchLink).toHaveAttribute(
-                'href',
-                '/screen-test/new?tenant=default'
-            )
+            await expect
+                .soft(launchLink)
+                .toHaveAttribute('href', '/screen-test/new?tenant=default')
 
-            // Inside the link, this component provides styling, not a button role.
-            const emphasisButton = launchLink.locator(
+            const emphasisButton = screenTests.locator(
                 'nve-button[interaction="emphasis"]'
             )
-            await expect(emphasisButton).toBeVisible()
+            await expect.soft(emphasisButton).toBeVisible()
 
             await launchLink.click()
             await expect(page).toHaveURL(/\/screen-test\/new\?tenant=default$/)
