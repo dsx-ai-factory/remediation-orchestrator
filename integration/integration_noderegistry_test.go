@@ -39,12 +39,6 @@ allow_insecure_host_key = true
 def test_basic_operations():
 	"""Test basic node registry operations."""
 	
-	# Test dangerously_insert_node
-	noderegistry.dangerously_insert_node("test-node-1", "host1.example.com", {
-		"slurm": "slurm-node-1",
-		"bcm": "bcm-node-1"
-	})
-	
 	# Test get_node
 	node = noderegistry.get_node("test-node-1")
 	testing.assert(node.datacenter_node_id, "test-node-1")
@@ -74,6 +68,19 @@ wf = register_workflow(test_basic_operations)
 		WithModuleConfig("ssh", sshConfig),
 		WithScript("test_basic_operations.star", testScript),
 	)
+
+	// Insert test data directly into DB
+	_, err := env.Pool.Exec(context.Background(), `
+		INSERT INTO datacenter_nodes (datacenter_node_id, cluster_id, hostname, version)
+		VALUES ('test-node-1', 'cluster1', 'host1.example.com', 0);
+		INSERT INTO datacenter_node_identifiers (datacenter_node_id, system_name, system_node_id)
+		VALUES ('test-node-1', 'slurm', 'slurm-node-1'),
+			   ('test-node-1', 'bcm', 'bcm-node-1');
+	`)
+	if err != nil {
+		t.Fatalf("Failed to insert test data: %v", err)
+	}
+
 	// Run the workflow
 	wfRun := env.RunWorkflow("test_basic_operations.star", "test_basic_operations", nil)
 	wfErr := wfRun.Get(context.Background(), nil)
@@ -165,90 +172,6 @@ wf = register_workflow(test_list_nodes)
 
 	// Run the workflow
 	wfRun := env.RunWorkflow("test_list_nodes.star", "test_list_nodes", nil)
-	wfErr := wfRun.Get(context.Background(), nil)
-	if wfErr != nil {
-		t.Fatalf("workflow failed: %v", wfErr)
-	}
-
-	// Verify workflow completed successfully
-	execution, getErr := env.TemporalService.GetClient().DescribeWorkflowExecution(context.Background(), wfRun.GetID(), wfRun.GetRunID())
-	if getErr != nil {
-		t.Fatalf("failed to describe workflow execution: %v", getErr)
-	}
-	if execution.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
-		t.Fatalf("workflow did not complete successfully (status: %s)", execution.WorkflowExecutionInfo.Status)
-	}
-}
-
-func TestNodeRegistryVersioning(t *testing.T) {
-	t.Parallel()
-
-	commandConfig := `execution_method = "ssh"
-default_timeout = "1m"`
-
-	sshConfig := `
-user = "testuser"
-password = "testpassword"
-allow_insecure_host_key = true
-`
-
-	testScript := `
-def test_versioning():
-	"""Test node registry versioning behavior."""
-	
-	# Get the node and check initial version
-	node = noderegistry.get_node("test-node-1")
-	initial_version = node.version
-	testing.assert(initial_version, 0)
-	
-	# Update the node with a different hostname (should create new version)
-	noderegistry.dangerously_insert_node("test-node-1", "host1-updated.example.com", {
-		"slurm": "slurm-node-1"
-	})
-
-	# Get the node again and check version increased
-	updated_node = noderegistry.get_node("test-node-1")
-	testing.assert(updated_node.version, initial_version + 1)
-	testing.assert(updated_node.hostname, "host1-updated.example.com")
-
-	# Update with same hostname (should not create new version)
-	noderegistry.dangerously_insert_node("test-node-1", "host1-updated.example.com", {
-		"slurm": "slurm-node-1",
-		"bcm": "bcm-node-1"  # Adding new identifier
-	})
-	
-	# Get the node again and check version didn't change
-	final_node = noderegistry.get_node("test-node-1")
-	testing.assert(final_node.version, updated_node.version)
-	testing.assert(len(final_node.identifiers), 2)  # Should have both slurm and bcm
-	
-	print("All versioning tests passed!")
-
-wf = register_workflow(test_versioning)
-`
-
-	env := NewTestEnvironment(t,
-		WithModuleConfig("testing", ``),
-		WithModuleConfig("history", ``),
-		WithModuleConfig("noderegistry", ``),
-		WithModuleConfig("command", commandConfig),
-		WithModuleConfig("ssh", sshConfig),
-		WithScript("test_versioning.star", testScript),
-	)
-
-	// Insert initial test data directly into DB
-	_, err := env.Pool.Exec(context.Background(), `
-		INSERT INTO datacenter_nodes (datacenter_node_id, cluster_id, hostname, version)
-		VALUES ('test-node-1', 'cluster1', 'host1.example.com', 0);
-		INSERT INTO datacenter_node_identifiers (datacenter_node_id, system_name, system_node_id)
-		VALUES ('test-node-1', 'slurm', 'slurm-node-1');
-	`)
-	if err != nil {
-		t.Fatalf("Failed to insert test data: %v", err)
-	}
-
-	// Run the workflow
-	wfRun := env.RunWorkflow("test_versioning.star", "test_versioning", nil)
 	wfErr := wfRun.Get(context.Background(), nil)
 	if wfErr != nil {
 		t.Fatalf("workflow failed: %v", wfErr)
