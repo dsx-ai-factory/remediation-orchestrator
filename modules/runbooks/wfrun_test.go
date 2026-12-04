@@ -613,8 +613,8 @@ func TestWfrunExecUnaffectedByUploadRemoval(t *testing.T) {
 				NodeID:  "synthetic-node",
 				Command: "/opt/bin/wfrun",
 				Args: []string{
-					"exec", "-platform=local", "-image=registry.example.test/tool:v1",
-					"-timeout=30s", "-command=diagnose", "-retry-attempts=3", "-retry-backoff=30s",
+					"exec", "-platform='local'", "-image='registry.example.test/tool:v1'",
+					"-timeout=30s", "-command='diagnose'", "-retry-attempts=3", "-retry-backoff=30s",
 				},
 				Timeout: 30 * time.Second,
 			}
@@ -1207,63 +1207,6 @@ some garbage
 more lines
 	more stuff`, resultOutputPrefix, buf.String())
 	return stdout
-}
-
-func TestShouldQuote(t *testing.T) {
-	cases := []struct {
-		name     string
-		input    string
-		expected bool
-	}{
-		{name: "bareword", input: "foo", expected: false},
-		{
-			name:     "spaces",
-			input:    "foo bar",
-			expected: true,
-		},
-		{
-			name:     "tabs",
-			input:    "foo\tbar",
-			expected: true,
-		},
-		{
-			name:     "newlines",
-			input:    "foo\nbar",
-			expected: true,
-		},
-		{
-			name:     "double quotes",
-			input:    `foo "bar"`,
-			expected: true,
-		},
-		{
-			name:     "single quotes",
-			input:    `foo 'bar'`,
-			expected: true,
-		},
-		{
-			name:     "string with quotes and spaces",
-			input:    `foo "bar" baz`,
-			expected: true,
-		},
-		{
-			name:     "slashes but not spaces",
-			input:    `/foo/bar`,
-			expected: false,
-		},
-		{
-			name:     "plain url",
-			input:    "https://example.com/foo/bar",
-			expected: false,
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := shouldQuote(c.input); got != c.expected {
-				t.Errorf("shouldQuote(%q) = %v, want %v", c.input, got, c.expected)
-			}
-		})
-	}
 }
 
 // TestToArgsDeliversValuesLiterally runs ToArgs through bash the way the ssh
