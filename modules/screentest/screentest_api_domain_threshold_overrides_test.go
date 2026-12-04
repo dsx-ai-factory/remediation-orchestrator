@@ -231,12 +231,13 @@ func TestDomainThresholdOverrideRequiresRegisteredPipeline(t *testing.T) {
 		{name: "none registered", query: ""},
 		{name: "none registered naming one", query: "?pipeline=" + liveResultsView},
 	}
+	// one database for the table, one tenant per case
+	pool := dbtest.NewMaestroTestDB(t)
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			pool := dbtest.NewMaestroTestDB(t)
-			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
+			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.New()}})
 			if tt.seed {
 				seedTouchlessPipelines(t, ctx, pool)
 			}

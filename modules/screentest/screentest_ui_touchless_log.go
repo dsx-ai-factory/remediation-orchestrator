@@ -184,7 +184,7 @@ func (m *Module) handleTouchlessPipelineLog(w http.ResponseWriter, r *http.Reque
 	// transitions, so a manual view would show an empty log under a selector
 	// naming a pipeline, which reads as that pipeline having none
 	if view := r.URL.Query().Get(screenTestResultsViewParam); view != "" {
-		http.Error(w, fmt.Sprintf("%s: the touchless log shows one pipeline's transitions and has no %s=%s view; choose a pipeline", errUnknownResultsView, screenTestResultsViewParam, view), http.StatusBadRequest)
+		http.Error(w, fmt.Sprintf("the touchless log shows one pipeline's transitions and has no %s=%s view; set pipeline to a registered pipeline name instead", screenTestResultsViewParam, view), http.StatusBadRequest)
 		return
 	}
 	// resolved here to refuse an unknown pipeline before the page renders and

@@ -6,6 +6,7 @@ package screentest
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -103,18 +104,42 @@ func TestResolveScreenTestResultsViewPipelineNamedNone(t *testing.T) {
 	}
 }
 
+// a refused view names the values the request sent and how to fix them,
+// never the resolver's own error text
+func TestScreenTestResultsViewFromRequestRefusesWithFixedMessage(t *testing.T) {
+	t.Parallel()
+	for query, want := range map[string]string{
+		"?pipeline=nightly&view=others": `pipeline="nightly" view="others"`,
+		"?view=bogus":                   `pipeline="" view="bogus"`,
+	} {
+		rec := httptest.NewRecorder()
+		if _, ok := (&Module{}).screenTestResultsViewFromRequest(rec, httptest.NewRequest(http.MethodGet, "/screen-test/domains-summary"+query, nil)); ok {
+			t.Fatalf("%s resolved, want it refused", query)
+		}
+		body := rec.Body.String()
+		if rec.Code != http.StatusBadRequest || !strings.Contains(body, want) || strings.Contains(body, errUnknownResultsView.Error()) {
+			t.Errorf("%s: %d %q, want 400 naming %s without the resolver error", query, rec.Code, body, want)
+		}
+	}
+}
+
 // a tenant no tick has registered a pipeline for still renders its pages, in
 // the manual view with no phase columns
 func TestResolveScreenTestResultsViewWithoutPipelines(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
-	view, err := (&Module{pool: pool}).resolveScreenTestResultsView(ctx, "", "")
+	module := &Module{pool: pool}
+	view, err := module.resolveScreenTestResultsView(ctx, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.Name != "" || view.selected != nil || len(view.phaseColumns) != 0 {
-		t.Errorf("view = %+v, want the manual view without phase columns", view)
+	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Name != "" || view.selected != nil || len(columns) != 0 {
+		t.Errorf("view = %+v with columns %+v, want the manual view without phase columns", view, columns)
 	}
 }
 
@@ -1016,7 +1041,12 @@ func TestDomainSummaryPhaseColumnsUnionsSpecPhases(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
 	seedTouchlessPipelines(t, ctx, pool)
-	view, err := (&Module{pool: pool}).resolveScreenTestResultsView(ctx, "", "others")
+	module := &Module{pool: pool}
+	view, err := module.resolveScreenTestResultsView(ctx, "", "others")
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns, err := module.domainSummaryPhaseColumns(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1029,8 +1059,8 @@ func TestDomainSummaryPhaseColumnsUnionsSpecPhases(t *testing.T) {
 		{Phase: pipeline.PhaseFastCrossDomain, HiddenByDefault: true},
 		{Phase: pipeline.PhaseWLST, HiddenByDefault: false},
 	}
-	if !slices.Equal(view.phaseColumns, want) {
-		t.Errorf("columns = %+v, want %+v", view.phaseColumns, want)
+	if !slices.Equal(columns, want) {
+		t.Errorf("columns = %+v, want %+v", columns, want)
 	}
 }
 
@@ -1063,9 +1093,13 @@ func TestDomainsSummaryShowsRegisteredPipeline(t *testing.T) {
 	if view.Name != name {
 		t.Fatalf("default view = %q, want the only registered pipeline %q", view.Name, name)
 	}
+	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantColumns := []domainSummaryPhaseColumn{{Phase: pipeline.PhaseFastInRack}, {Phase: pipeline.PhaseWLST}}
-	if !slices.Equal(view.phaseColumns, wantColumns) {
-		t.Errorf("columns = %+v, want %+v", view.phaseColumns, wantColumns)
+	if !slices.Equal(columns, wantColumns) {
+		t.Errorf("columns = %+v, want %+v", columns, wantColumns)
 	}
 	selector := newScreenTestResultsViewSelector(httptest.NewRequest("GET", "/screen-test/domains-summary", nil), view)
 	if len(selector.Choices) != 2 || selector.Choices[0] != (screenTestResultsViewChoice{

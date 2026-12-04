@@ -51,15 +51,16 @@ type domainDetailPhaseCell struct {
 	runs     []domainHostRun
 }
 
-func (m *Module) newDomainNodesTable(domain string, hostnames []string, resultsView screenTestResultsView) (*htmlutil.Table, error) {
+func (m *Module) newDomainNodesTable(domain string, hostnames []string, resultsView screenTestResultsView, phaseColumns []domainSummaryPhaseColumn) (*htmlutil.Table, error) {
 	return m.newTopologyNodesTable(topologyNodesTableOptions{
-		ID:          "screentest-domain-detail-table",
-		Title:       domain,
-		BasePath:    "/screen-test/domain/" + url.PathEscape(domain),
-		ScopeType:   "domain",
-		ScopeName:   domain,
-		Hostnames:   hostnames,
-		ResultsView: resultsView,
+		ID:           "screentest-domain-detail-table",
+		Title:        domain,
+		BasePath:     "/screen-test/domain/" + url.PathEscape(domain),
+		ScopeType:    "domain",
+		ScopeName:    domain,
+		Hostnames:    hostnames,
+		ResultsView:  resultsView,
+		PhaseColumns: phaseColumns,
 	})
 }
 
@@ -72,6 +73,9 @@ type topologyNodesTableOptions struct {
 	ScopeName   string
 	Hostnames   []string
 	ResultsView screenTestResultsView
+	// PhaseColumns are domainSummaryPhaseColumns for ResultsView, read once by
+	// the page handler for both the header and the rows
+	PhaseColumns []domainSummaryPhaseColumn
 }
 
 func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*htmlutil.Table, error) {
@@ -104,8 +108,7 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 		// would nest the popup trigger inside that column's Href anchor.
 		columns = append(columns, htmlutil.Column{ID: "prod_ready", Header: pipelineStatusHeader, Width: "160px"})
 	}
-	summaryPhaseColumns := options.ResultsView.phaseColumns
-	for _, col := range summaryPhaseColumns {
+	for _, col := range options.PhaseColumns {
 		id := strings.ToLower(string(col.Phase))
 		columns = append(columns, htmlutil.Column{ID: id, Header: string(col.Phase), Width: "160px", HiddenByDefault: col.HiddenByDefault})
 		fieldFormatters[id] = formatDomainDetailPhaseCell
@@ -122,11 +125,11 @@ func (m *Module) newTopologyNodesTable(options topologyNodesTableOptions) (*html
 		ExtraQueryParams:  []string{tenant.QueryParam, "tab"},
 		ExtraFilterParams: []string{screenTestPipelineQueryParam, screenTestResultsViewParam, showPreResetRunsParam},
 	}, htmlutil.FuncDataProvider(func(ctx context.Context, req htmlutil.TableRequest) (htmlutil.TableData, error) {
-		return m.getTopologyNodeDetailData(ctx, options.ScopeType, options.ScopeName, options.Hostnames, options.ResultsView, req)
+		return m.getTopologyNodeDetailData(ctx, options.ScopeType, options.ScopeName, options.Hostnames, options.ResultsView, options.PhaseColumns, req)
 	}))
 }
 
-func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scopeName string, scopeHostnames []string, resultsView screenTestResultsView, req htmlutil.TableRequest) (htmlutil.TableData, error) {
+func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scopeName string, scopeHostnames []string, resultsView screenTestResultsView, phaseColumns []domainSummaryPhaseColumn, req htmlutil.TableRequest) (htmlutil.TableData, error) {
 	hostnames := slices.Clone(scopeHostnames)
 	// Filter before resolving so the registry and history queries shrink with
 	// the filter instead of always paying for the whole topology scope.
@@ -225,7 +228,6 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 	slices.SortFunc(hostnames, func(a, b string) int {
 		return cmp.Compare(a, b) * dir
 	})
-	summaryPhaseColumns := resultsView.phaseColumns
 	rows := make([]any, 0, len(hostnames))
 	for _, hostname := range hostnames {
 		prodReady := domainDetailProdReady{Hostname: hostname}
@@ -242,8 +244,8 @@ func (m *Module) getTopologyNodeDetailData(ctx context.Context, scopeType, scope
 			prodReady.PipelineName = resultsView.selected.Name
 			row["prod_ready"] = prodReady
 		}
-		for _, col := range summaryPhaseColumns {
-			runs, _ := phaseValueForColumn(col.Phase, summaryPhaseColumns, func(p pipeline.PhaseType) ([]domainHostRun, bool) {
+		for _, col := range phaseColumns {
+			runs, _ := phaseValueForColumn(col.Phase, phaseColumns, func(p pipeline.PhaseType) ([]domainHostRun, bool) {
 				runs := runsByHostPhase[hostPhaseKey{hostname: hostname, phase: p}]
 				return runs, len(runs) > 0
 			})

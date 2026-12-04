@@ -186,8 +186,19 @@ func newTouchlessTestDB(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// resolvedTestView resolves name against module's registry, phase columns
-// included; an empty name is the manual view
+// sendPipelineNotification reads args' pipeline name and sends under it.
+// Production callers take the two steps apart so the read happens before the
+// dedup transaction opens
+func (m *Module) sendPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs) error {
+	pipelineName, err := m.notificationPipelineName(ctx, args)
+	if err != nil {
+		return err
+	}
+	return m.sendNamedPipelineNotification(ctx, args, pipelineName)
+}
+
+// resolvedTestView resolves name against module's registry; an empty name is
+// the manual view
 func resolvedTestView(t *testing.T, ctx context.Context, module *Module, name string) screenTestResultsView {
 	t.Helper()
 	viewValue := ""

@@ -12,7 +12,6 @@
         <span>Touchless Log</span>
     </nve-breadcrumb>
 
-    {{if .ResultsView.Choices}}
     <section
         data-testid="screen-test-results-view"
         nve-layout="row gap:md align:vertical-center align:space-between align:wrap"
@@ -21,8 +20,8 @@
             <h2 nve-text="heading sm medium">Pipeline</h2>
             <p nve-text="body sm muted">{{.ResultsView.Description}}</p>
         </div>
-        {{.ResultsView.Render}}
+        {{if .ResultsView.Choices}}{{.ResultsView.Render}}{{end}}
     </section>
-    {{end}} {{.Table}}
+    {{.Table}}
 </section>
 {{end}}

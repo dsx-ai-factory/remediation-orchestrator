@@ -362,3 +362,56 @@ func TestTouchlessLogPageOffersRegisteredPipelines(t *testing.T) {
 		}
 	}
 }
+
+// a tenant no tick has registered a pipeline for has no transitions to show,
+// which is an empty log rather than a failed request, on both the flat and the
+// grouped table
+func TestTouchlessLogWithoutPipelinesIsEmpty(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+	provider := &touchlessLogProvider{module: &Module{logger: slogt.New(t), pool: pool}}
+	req := htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}}
+
+	data, err := provider.GetData(ctx, req)
+	if err != nil {
+		t.Fatalf("GetData: %v", err)
+	}
+	if data.TotalItems != 0 || len(data.Rows) != 0 {
+		t.Errorf("GetData = %d total, %d rows, want an empty log", data.TotalItems, len(data.Rows))
+	}
+
+	req.GroupBy = "phase"
+	grouped, err := provider.GetGroupedData(ctx, req)
+	if err != nil {
+		t.Fatalf("GetGroupedData: %v", err)
+	}
+	if len(grouped.GroupSummaries) != 0 || len(grouped.Rows) != 0 {
+		t.Errorf("GetGroupedData = %d groups, %d rows, want an empty log", len(grouped.GroupSummaries), len(grouped.Rows))
+	}
+}
+
+// the page explains why a tenant without pipelines has an empty log even
+// though there is no pipeline to offer in the selector
+func TestTouchlessLogPageWithoutPipelinesExplainsEmptyLog(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+	module := &Module{logger: slogt.New(t), pool: pool}
+
+	rec := httptest.NewRecorder()
+	module.handleTouchlessPipelineLog(rec, httptest.NewRequest(http.MethodGet, touchlessLogBasePath, nil).WithContext(ctx))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "No pipeline is registered for this tenant") {
+		t.Error("page is missing the no-pipelines explanation")
+	}
+	// the selector would carry view=others, which this page refuses
+	for _, unwanted := range []string{`aria-label="ScreenTest results view"`, "view=others", `value="others"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("page contains %q, want no selector without a pipeline", unwanted)
+		}
+	}
+}

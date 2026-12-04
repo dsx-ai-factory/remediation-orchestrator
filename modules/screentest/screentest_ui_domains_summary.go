@@ -32,9 +32,10 @@ type domainSummaryPhaseColumn struct {
 	HiddenByDefault bool
 }
 
-// domainSummaryPhaseColumns returns the ordered phase columns the domain
-// summary and domain detail pages render for view: a pipeline's columns are
-// its spec's phases. The manual view shows every registered pipeline's
+// domainSummaryPhaseColumns returns the ordered phase columns the domains
+// summary, domain detail and rack detail pages render for view. Only those
+// pages read it, since it loads every registered spec the view shows. A
+// pipeline's columns are its spec's phases. The manual view shows every registered pipeline's
 // phases: the first pipeline's in its own order, never hidden by default,
 // then each other pipeline's merged in -- each one is inserted immediately
 // after the nearest phase from its own spec that has already been placed, so
@@ -558,7 +559,12 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 			},
 		)
 	}
-	phaseColumns := resultsView.phaseColumns
+	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
+	if err != nil {
+		m.logger.ErrorContext(r.Context(), "failed to read phase columns for domains summary", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "failed to read registered pipeline phases")
+		return
+	}
 	for _, col := range phaseColumns {
 		id := strings.ToLower(string(col.Phase))
 		columns = append(columns, htmlutil.Column{ID: id, Header: string(col.Phase), Sortable: true, Width: "100px", HiddenByDefault: col.HiddenByDefault})
@@ -733,7 +739,10 @@ func (m *Module) getDomainsSummaryData(ctx context.Context, req htmlutil.TableRe
 	// The exact-match select is applied per domain as rows are built so
 	// pagination counts only what survives it.
 	domainRows := make([]domainRow, 0, len(hostnamesByDomain))
-	summaryPhaseColumns := resultsView.phaseColumns
+	summaryPhaseColumns, err := m.domainSummaryPhaseColumns(ctx, resultsView)
+	if err != nil {
+		return htmlutil.TableData{}, err
+	}
 	for domainName, hostnames := range hostnamesByDomain {
 		inCluster := "yes"
 		if departedDomains[domainName] {

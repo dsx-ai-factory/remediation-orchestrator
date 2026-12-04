@@ -43,8 +43,7 @@ type screenTestResultsView struct {
 	selected *pipeline.PipelineRegistration
 	// registered is every pipeline of the tenant: the selector offers them
 	// and the manual view leaves out their runs
-	registered   []pipeline.PipelineRegistration
-	phaseColumns []domainSummaryPhaseColumn
+	registered []pipeline.PipelineRegistration
 }
 
 type screenTestResultsViewChoice struct {
@@ -109,10 +108,6 @@ func (m *Module) resolveScreenTestResultsView(ctx context.Context, pipelineName,
 		}
 		view.selected = &registered[i]
 	}
-	view.phaseColumns, err = m.domainSummaryPhaseColumns(ctx, view)
-	if err != nil {
-		return screenTestResultsView{}, err
-	}
 	return view, nil
 }
 
@@ -120,9 +115,10 @@ func (m *Module) resolveScreenTestResultsView(ctx context.Context, pipelineName,
 // request itself when it cannot
 func (m *Module) screenTestResultsViewFromRequest(w http.ResponseWriter, r *http.Request) (screenTestResultsView, bool) {
 	query := r.URL.Query()
-	view, err := m.resolveScreenTestResultsView(r.Context(), query.Get(screenTestPipelineQueryParam), query.Get(screenTestResultsViewParam))
+	pipelineName, viewValue := query.Get(screenTestPipelineQueryParam), query.Get(screenTestResultsViewParam)
+	view, err := m.resolveScreenTestResultsView(r.Context(), pipelineName, viewValue)
 	if errors.Is(err, errUnknownResultsView) {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, unknownResultsViewMessage(pipelineName, viewValue), http.StatusBadRequest)
 		return screenTestResultsView{}, false
 	}
 	if err != nil {
@@ -131,6 +127,14 @@ func (m *Module) screenTestResultsViewFromRequest(w http.ResponseWriter, r *http
 		return screenTestResultsView{}, false
 	}
 	return view, true
+}
+
+// unknownResultsViewMessage answers a request no results view matches. It
+// names the values the request sent so the caller sees which one to change,
+// and leaves out the resolver's error, which is written for logs
+func unknownResultsViewMessage(pipelineName, viewValue string) string {
+	return fmt.Sprintf("no ScreenTest results view matches pipeline=%q view=%q: set pipeline to a registered pipeline name, or view=%s for runs outside any pipeline, not both",
+		pipelineName, viewValue, screenTestResultsViewOthers)
 }
 
 func (m *Module) screenTestResultsViewFromTableRequest(ctx context.Context, req htmlutil.TableRequest) (screenTestResultsView, error) {

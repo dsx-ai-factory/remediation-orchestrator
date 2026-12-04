@@ -225,14 +225,6 @@ func shouldSendCompletionNotification(runTags, excludedTags []string) bool {
 	})
 }
 
-func (m *Module) sendPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs) error {
-	pipelineName, err := m.notificationPipelineName(ctx, args)
-	if err != nil {
-		return err
-	}
-	return m.sendNamedPipelineNotification(ctx, args, pipelineName)
-}
-
 // sendNamedPipelineNotification sends args under a pipeline name already
 // read. The name is read before the dedup transaction opens: the transaction
 // holds a pool connection through the send, so a read on the pool inside it

@@ -66,9 +66,9 @@ export function Page({ graph, overviewStats }: PageProps) {
             />
             <PipelineCanvas
                 graph={graph}
-                nodeHrefFromHostname={(hostname) =>
-                    touchlessLogHrefForHostname(graph.pipeline, hostname)
-                }
+                nodeHrefFromHostname={(hostname) => {
+                    return touchlessLogHrefForHostname(graph.pipeline, hostname)
+                }}
             />
         </>
     )

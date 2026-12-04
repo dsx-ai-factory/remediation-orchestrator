@@ -49,7 +49,7 @@ func (m *Module) thresholdOverrideScopeFromRequest(w http.ResponseWriter, r *htt
 	if name := query.Get(screenTestPipelineQueryParam); name != "" {
 		view, err := m.resolveScreenTestResultsView(ctx, name, query.Get(screenTestResultsViewParam))
 		if err != nil && !errors.Is(err, errUnknownResultsView) {
-			slog.ErrorContext(ctx, "failed to resolve pipeline for threshold override", "error", err)
+			m.logger.ErrorContext(ctx, "failed to resolve pipeline for threshold override", "error", err)
 			http.Error(w, "failed to read registered pipelines", http.StatusInternalServerError)
 			return pipeline.PipelineScope{}, false
 		}
