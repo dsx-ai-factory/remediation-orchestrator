@@ -381,10 +381,11 @@ func TestPhaseRunnerDisabledPublishingStillValidatesWithoutStorage(t *testing.T)
 
 func TestPhaseRunnerDispatchPreflightFailureDoesNotStartValidator(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		change    func(*PhaseRunInput, *phaseUploadTestState)
-		want      string
-		wantCalls int
+		name         string
+		change       func(*PhaseRunInput, *phaseUploadTestState)
+		want         string
+		wantCalls    int
+		registration string
 	}{
 		{name: "missing payload", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {
 			input.Options.LaunchArgs = nil
@@ -395,6 +396,9 @@ func TestPhaseRunnerDispatchPreflightFailureDoesNotStartValidator(t *testing.T) 
 		{name: "different actual nodes", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {
 			input.Groups[0].Nodes = []string{"node-2"}
 		}, want: "do not match locked nodes", wantCalls: 1},
+		{name: "different declared framework", registration: `, contract="dispatch", expected_framework="sample-framework"`, change: func(_ *PhaseRunInput, state *phaseUploadTestState) {
+			state.contract = strings.Replace(state.contract, `"message_id":`, `"framework":{"name":"other-framework"},"message_id":`, 1)
+		}, want: "must match the validator framework", wantCalls: 1},
 		{name: "node lock override", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {
 			input.Options.NodeLockMode = NodeLockBestEffort
 		}, want: "requires all_or_nothing node locking"},
@@ -405,6 +409,17 @@ func TestPhaseRunnerDispatchPreflightFailureDoesNotStartValidator(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			m, state := configurePhaseUploadTestModule(t, env, ValidatorResult{Result: true})
+			if test.registration != "" {
+				entrypoint, err := loadValidatorContractEntrypoint(t, test.registration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ops := m.wfOps.(WorkflowOps)
+				ops.GetEntrypointFn = func(workflow.Context, scriptrt.EntrypointType, string, string) (*scriptrt.Entrypoint, error) {
+					return entrypoint, nil
+				}
+				m.wfOps = ops
+			}
 			poster := &publicationTestPoster{}
 			configurePublicationTestModule(t, env, m, poster)
 			input := phaseUploadTestInput(t)

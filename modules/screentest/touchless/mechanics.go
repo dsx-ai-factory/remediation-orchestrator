@@ -158,12 +158,13 @@ type NodeRegistryCapability interface {
 
 // LaunchRequest is one test dispatch — the atomic unit the platform starts
 type LaunchRequest struct {
-	Nodes            []NodeRef
-	TestScriptName   string
-	TestWorkflowName string
-	SuiteName        string
-	Invocations      []specInvocation
-	Phase            pipeline.PhaseType
+	Nodes             []NodeRef
+	TestScriptName    string
+	TestWorkflowName  string
+	SuiteName         string
+	Invocations       []specInvocation
+	DispatchFramework string
+	Phase             pipeline.PhaseType
 	// RunTags are the plan-stated tags plus whatever the tick composed above;
 	// the wrapper adds only the pipeline's identity tag
 	RunTags []string
@@ -864,14 +865,15 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 				}
 			}
 			outcome, err := e.deps.ScreenTest.Launch(ctx, scope, LaunchRequest{
-				Nodes:            action.Nodes,
-				TestScriptName:   action.TestScriptName,
-				TestWorkflowName: action.TestWorkflowName,
-				SuiteName:        action.SuiteName,
-				Invocations:      action.Invocations,
-				Phase:            action.Phase,
-				RunTags:          action.RunTags,
-				MinLaunchable:    action.MinLaunchable,
+				Nodes:             action.Nodes,
+				TestScriptName:    action.TestScriptName,
+				TestWorkflowName:  action.TestWorkflowName,
+				SuiteName:         action.SuiteName,
+				Invocations:       action.Invocations,
+				DispatchFramework: action.DispatchFramework,
+				Phase:             action.Phase,
+				RunTags:           action.RunTags,
+				MinLaunchable:     action.MinLaunchable,
 			})
 			if err == nil && outcome == nil {
 				// world mutations are never performed on trust: a wrapper

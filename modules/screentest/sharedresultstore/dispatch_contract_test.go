@@ -77,6 +77,22 @@ func TestBuildDispatchContractProducesStableMessage(t *testing.T) {
 	if got != want {
 		t.Errorf("contract = %s", got)
 	}
+
+	input.FrameworkName = "sample-framework"
+	named, err := BuildDispatchContract(input)
+	if err != nil {
+		t.Fatalf("build contract with framework: %v", err)
+	}
+	if err := schema.Validate([]byte(named), v3.SchemaVersion300); err != nil {
+		t.Fatalf("dispatch with framework does not match schema: %v", err)
+	}
+	var message v3.TestInvocationMessage
+	if err := json.Unmarshal([]byte(named), &message); err != nil {
+		t.Fatalf("decode dispatch with framework: %v", err)
+	}
+	if message.Framework == nil || *message.Framework != (v3.Framework{Name: "sample-framework"}) {
+		t.Errorf("dispatch framework = %+v, want the configured framework name without a version", message.Framework)
+	}
 }
 
 func TestBuildDispatchContractGivesRepeatedTestsDistinctInvocationIDs(t *testing.T) {

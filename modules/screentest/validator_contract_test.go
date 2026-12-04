@@ -51,11 +51,15 @@ func TestValidatorContractRegistration(t *testing.T) {
 		name      string
 		args      string
 		contract  ValidatorContract
+		framework string
 		wantError string
 	}{
 		{name: "omitted"},
 		{name: "empty", args: `, contract=""`},
 		{name: "dispatch literal", args: `, contract="dispatch"`, contract: ContractDispatch},
+		{name: "dispatch with framework", args: `, contract="dispatch", expected_framework="sample-framework"`, contract: ContractDispatch, framework: "sample-framework"},
+		{name: "framework requires contract", args: `, expected_framework="sample-framework"`, wantError: "expected_framework requires the dispatch contract"},
+		{name: "framework with surrounding whitespace", args: `, contract="dispatch", expected_framework=" sample-framework "`, wantError: "expected_framework must have no surrounding whitespace"},
 		{name: "explicit all-or-nothing", args: `, contract="dispatch", node_lock_mode=screentest.NODE_LOCK_MODE_ALL_OR_NOTHING`, contract: ContractDispatch},
 		{name: "unknown", args: `, contract="other"`, wantError: "unknown validator contract"},
 		{name: "dispatch best effort", args: `, contract="dispatch", node_lock_mode=screentest.NODE_LOCK_MODE_BEST_EFFORT`, wantError: "requires all_or_nothing"},
@@ -80,6 +84,13 @@ func TestValidatorContractRegistration(t *testing.T) {
 			validator := newValidator("validator.star", "validate", *options, nil)
 			if got := validator.Contract(); got != test.contract {
 				t.Fatalf("resolved contract = %q, want %q", got, test.contract)
+			}
+			framework, err := scriptrt.GetOptionalEntrypointOpt[string](entrypoint, screenTestExpectedFrameworkOptionsKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *framework != test.framework {
+				t.Fatalf("registered framework = %q, want %q", *framework, test.framework)
 			}
 		})
 	}
