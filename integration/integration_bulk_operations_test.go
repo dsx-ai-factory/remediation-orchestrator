@@ -5,9 +5,11 @@ package integration
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptserver"
@@ -46,8 +48,51 @@ register_workflow(simple_workflow)
 		workflowRuns = append(workflowRuns, workflowRun)
 	}
 
-	// Wait for workflows to start and be ready to receive signals
-	time.Sleep(1 * time.Second)
+	for _, original := range workflowRuns {
+		ticker := time.NewTicker(50 * time.Millisecond)
+		deadline := time.NewTimer(10 * time.Second)
+		waiting := true
+		for waiting {
+			history := env.TemporalService.GetClient().GetWorkflowHistory(ctx, original.GetID(), original.GetRunID(), false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+			for history.HasNext() {
+				event, err := history.Next()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if event.GetEventType() == enums.EVENT_TYPE_TIMER_STARTED {
+					waiting = false
+					break
+				}
+			}
+			if !waiting {
+				break
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline.C:
+				t.Fatal("original version did not reach its sleep")
+			case <-t.Context().Done():
+				t.Fatal(t.Context().Err())
+			}
+		}
+		ticker.Stop()
+		deadline.Stop()
+	}
+
+	// A restart must resolve the newly uploaded version, not replay the old body.
+	if err := env.AddScript("simple_workflow.star", `
+def simple_workflow():
+    """Run the replacement version.
+
+    Returns:
+        string: replacement marker
+    """
+    sleep("1s")
+    return "replacement-version"
+register_workflow(simple_workflow)
+`); err != nil {
+		t.Fatal(err)
+	}
 
 	// Prepare workflow identifiers for bulk restart
 	workflowIdentifiers := make([]scriptserver.WorkflowIdentifier, 0, len(workflowRuns))
@@ -110,6 +155,20 @@ register_workflow(simple_workflow)
 		t.Errorf("Expected no errors, got %d errors: %v", len(result.Errors), result.Errors)
 	}
 
+	for _, original := range workflowRuns {
+		restarted := env.TemporalService.GetClient().GetWorkflow(ctx, original.GetID(), "")
+		if restartErr := restarted.Get(ctx, nil); restartErr != nil {
+			t.Fatalf("restarted execution: %v", restartErr)
+		}
+		if restarted.GetRunID() == original.GetRunID() {
+			t.Fatal("restart retained the original run ID")
+		}
+		var value string
+		if queryErr := env.QueryWorkflow(restarted.GetID(), restarted.GetRunID(), "simple_workflow", &value); queryErr != nil || value != "replacement-version" {
+			t.Fatalf("restart result=%q, %v", value, queryErr)
+		}
+	}
+
 	// Query the workflow for progress (even though it's completed)
 	queryResult, err := env.TemporalService.GetClient().QueryWorkflow(
 		ctx,
@@ -152,6 +211,14 @@ def restartable_workflow():
 	return "success"
 
 register_workflow(restartable_workflow)
+def completed():
+    """Return immediately.
+
+    Returns:
+        bool: completion marker
+    """
+    return True
+register_workflow(completed)
 		`),
 	)
 
@@ -166,8 +233,14 @@ register_workflow(restartable_workflow)
 	// Wait for workflow to start and be ready to receive signals
 	time.Sleep(1 * time.Second)
 
+	completed := env.RunWorkflow("restartable_workflow.star", "completed", nil)
+	if err := completed.Get(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+
 	// Mix of valid and invalid workflow identifiers
 	workflowIdentifiers := []scriptserver.WorkflowIdentifier{
+		{WorkflowID: completed.GetID(), RunID: completed.GetRunID()},
 		{
 			WorkflowID: validWorkflowRun.GetID(),
 			RunID:      validWorkflowRun.GetRunID(),
@@ -208,20 +281,29 @@ register_workflow(restartable_workflow)
 	}
 
 	// Verify mixed results
-	if result.TotalCount != 3 {
-		t.Errorf("Expected total count 3, got %d", result.TotalCount)
+	if result.TotalCount != 4 {
+		t.Errorf("Expected total count 4, got %d", result.TotalCount)
 	}
 
 	if result.SuccessCount != 1 {
 		t.Errorf("Expected 1 success, got %d", result.SuccessCount)
 	}
 
-	if result.FailedCount != 2 {
-		t.Errorf("Expected 2 failures, got %d", result.FailedCount)
+	if result.FailedCount != 3 {
+		t.Errorf("Expected 3 failures, got %d", result.FailedCount)
 	}
 
-	if len(result.Errors) != 2 {
-		t.Errorf("Expected 2 errors, got %d", len(result.Errors))
+	if len(result.Errors) != 3 {
+		t.Errorf("Expected 3 errors, got %d", len(result.Errors))
+	}
+	foundCompleted := false
+	for _, failure := range result.Errors {
+		if failure.WorkflowID == completed.GetID() && strings.Contains(failure.Error, "already completed") {
+			foundCompleted = true
+		}
+	}
+	if !foundCompleted {
+		t.Fatalf("completed restart diagnostic absent: %+v", result.Errors)
 	}
 
 	if !result.Completed {

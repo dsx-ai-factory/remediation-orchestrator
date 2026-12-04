@@ -23,6 +23,8 @@ def main_workflow():
     fail("Main workflow failed")
 
 def retry_handler(error=None, errors=None):
+    if cycletracker.get() == 0:
+        cycletracker.fail_if(0)
     cycletracker.increment()
     count = cycletracker.get()
     if count >= 3:
@@ -95,6 +97,8 @@ def reset_handler(error=None, errors=None):
     count = cycletracker.get()
     if count == 2:
         cycletracker.reset()
+        if cycletracker.get() != 0:
+            fail("reset must set the count to zero")
         cycletracker.increment()
         return {
             "reset_successful": True,

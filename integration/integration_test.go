@@ -246,10 +246,14 @@ def test_to_title2():
 def test_to_lower():
 	res = stringutils.to_lower("TEST me Please!", lang="English")
 	testing.assert("test me please!", res)
+	testing.assert("i", stringutils.to_lower("I", lang="xx-invalid"))
+	testing.assert("i", stringutils.to_lower("I", lang="french"))
+	testing.assert("ı", stringutils.to_lower("I", lang="tr"))
 
 def test_url_encode():
 	res = stringutils.url_encode("Hello World!")
 	testing.assert("Hello%20World%21", res)
+	testing.assert("node%20a%2Fb%3Fc", stringutils.url_encode("node a/b?c"))
 
 def test_regex_match():
 	res = stringutils.regex_match("\\[[A-Z_]+\\]", "[A] In DCA Triage; some drain reason")
@@ -339,7 +343,27 @@ def returnFunc4():
 register_workflow(coolStuff, query=returnFunc)
 register_workflow(coolStuff2, query=returnFunc2)
 register_workflow(coolStuff3, query=returnFunc3)
-register_workflow(coolStuff4, query=returnFunc4)`))
+register_workflow(coolStuff4, query=returnFunc4)
+
+def typed_args(name, count, ratio, enabled, items, meta):
+    """Round-trip typed arguments and derived values.
+
+    Args:
+        name: string, name
+        count: int, count
+        ratio: float, ratio
+        enabled: bool, enabled
+        items: list[any], items
+        meta: any, metadata
+
+    Returns:
+        dict: values, runtime types and arithmetic
+    """
+    return {"values": [name, count, ratio, enabled, items, meta],
+            "types": [type(name), type(count), type(ratio), type(enabled), type(items), type(meta)],
+            "next": count + 1, "half": ratio / 2, "pair": (name, count)}
+
+register_workflow(typed_args)`))
 
 	workflows := []struct {
 		name          string
@@ -350,10 +374,22 @@ register_workflow(coolStuff4, query=returnFunc4)`))
 		{"coolStuff2", "returnFunc2", "Test return value"},
 		{"coolStuff3", "returnFunc3", map[string]any{"boolKey": true, "floatKey": 1.12, "intKey": float64(1234), "stringKey": "value1"}},
 		{"coolStuff4", "returnFunc4", []any{"buffalo", "bear"}},
+		{"typed_args", "typed_args", map[string]any{
+			"values": []any{"node", float64(41), 0.5, true, []any{"one", float64(2)}, map[string]any{"nested": true}},
+			"types":  []any{"string", "int", "float", "bool", "list", "dict"},
+			"next":   float64(42), "half": 0.25, "pair": []any{"node", float64(41)},
+		}},
 	}
 
 	for _, wf := range workflows {
-		workflowRun := env.RunWorkflow("test.star", wf.name, nil)
+		var args map[string]any
+		if wf.name == "typed_args" {
+			args = map[string]any{
+				"name": "node", "count": 41, "ratio": 0.5, "enabled": true,
+				"items": []any{"one", 2}, "meta": map[string]any{"nested": true},
+			}
+		}
+		workflowRun := env.RunWorkflow("test.star", wf.name, args)
 		if err := workflowRun.Get(context.TODO(), nil); err != nil {
 			t.Fatalf("Failed to get workflow run for %s: %v", wf.name, err)
 		}
@@ -1487,6 +1523,7 @@ func TestScriptWorkflowGlobals(t *testing.T) {
 	t.Parallel()
 
 	env := NewTestEnvironment(t,
+		WithModuleConfig("testing", ""),
 		WithMockDB(), // optimize to not run postgres if we don't need it for the test
 	)
 
@@ -1500,6 +1537,12 @@ def validate_globals(node_id, reason):
         string: the value of the global variable
     """
     print("Validating globals")
+    for key, value in {"text": "value", "integer": 7, "list": [1, "two"], "dict": {"key": "value"}}.items():
+        stored = globals.set(key, value)
+        read = globals.get(key)
+        testing.assert(value, stored)
+        testing.assert(value, read)
+        testing.assert(type(value), type(read))
     globals.set(node_id, reason)
     return globals.get(node_id)
 

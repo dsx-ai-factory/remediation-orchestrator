@@ -499,39 +499,6 @@ func (n *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				return node, nil
 			},
 		),
-		"dangerously_insert_node": scriptrt.MakeStarFn(
-			`DANGER: Manually insert a node into the node registry, bypassing normal registration flows.
-			Only use this if you ABSOLUTELY know what you are doing, as incorrect usage can lead to data inconsistency.
-			This should only be used in exceptional circumstances like when a node is offline after a cold swap, and we need the new serial to continue a workflow.`,
-			[]scriptrt.Param{
-				{Name: "datacenter_node_id", Doc: "The datacenter node ID of the node."},
-				{Name: "cluster_id", Doc: "Deprecated and ignored; the deployment cluster ID is resolved internally.", Deprecated: true},
-				{Name: "hostname", Doc: "The hostname of the node."},
-				{Name: "identifiers", Doc: "A map of system name to system node ID."},
-			},
-			[]scriptrt.Return{},
-			func(ctx workflow.Context, datacenterNodeID, hostname string, identifiers map[string]string) error {
-				systemIdentifiers := make(map[string]*SystemNodeIdentifier)
-				for _, systemName := range workflow.DeterministicKeys(identifiers) {
-					systemIdentifiers[systemName] = &SystemNodeIdentifier{
-						DatacenterNodeID: datacenterNodeID,
-						SystemName:       systemName,
-						SystemNodeID:     identifiers[systemName],
-					}
-				}
-				return n.SetNodeIdentifiers(ctx, SetNodeIdentifiersModuleArgs{
-					Nodes: []*DatacenterNode{
-						{
-							DatacenterNodeID: datacenterNodeID,
-							ClusterID:        n.clusterID,
-							Hostname:         hostname,
-							Identifiers:      systemIdentifiers,
-						},
-					},
-					SyncSource: SyncSourceDangerousInsert,
-				})
-			},
-		),
 		"get_nodes_with_duplicate_cluster_hostname": scriptrt.MakeStarFn(
 			"Get all nodes that have multiple datacenter node IDs for the same cluster ID and hostname.",
 			[]scriptrt.Param{},

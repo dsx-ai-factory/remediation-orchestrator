@@ -49,6 +49,7 @@ func TestMaestroChildWorkflows(t *testing.T) {
 	})
 	t.Run("explicit parent-close policies", testParentClosePolicies)
 	t.Run("unsupported parent-close policies default to ABANDON", testUnsupportedParentClosePolicies)
+	t.Run("child handle returns before child completes", testChildHandleReturnsBeforeCompletion)
 }
 
 func testRunWorkflowGetSuccess(t *testing.T) {
@@ -85,6 +86,8 @@ def parent_workflow():
     fail("unexpected status: " + result.status + " err: " + result.err)
 
   testing.assert(result.err, "")
+  testing.assert(handle.workflow_id, result.workflow_id)
+  testing.assert(handle.run_id, result.run_id)
 
   # data is the raw return value — access directly as a dict
   testing.assert(result.data["node"], "gpu-01")
@@ -882,6 +885,65 @@ func waitForChildTimerStarted(ctx context.Context, tc tclient.Client, childID st
 				return fmt.Errorf("child %s never registered in Temporal within 10 seconds", childID)
 			}
 			return fmt.Errorf("child %s did not start timer within 10 seconds", childID)
+		}
+	}
+}
+
+func testChildHandleReturnsBeforeCompletion(t *testing.T) {
+	env := NewTestEnvironment(t, WithMockDB(), WithScript("early_child.star", `
+def child():
+    """Remain active until explicitly released."""
+    sleep("10m")
+register_workflow(child)
+def parent():
+    """Return a child handle without waiting for its completion.
+
+    Returns:
+        dict: child workflow ID and launch duration
+    """
+    started = time.now()
+    handle = childworkflow.run_workflow("early_child.star", "child", {})
+    return {"workflow_id": handle.workflow_id, "elapsed": (time.now() - started).seconds}
+register_workflow(parent)
+`))
+	run := env.RunWorkflow("early_child.star", "parent", nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := run.Get(ctx, nil); err != nil {
+		t.Fatalf("parent waited for child: %v", err)
+	}
+	var result struct {
+		WorkflowID string  `json:"workflow_id"`
+		Elapsed    float64 `json:"elapsed"`
+	}
+	if err := env.QueryWorkflow(run.GetID(), run.GetRunID(), "parent", &result); err != nil || result.WorkflowID == "" {
+		t.Fatalf("missing child handle: %+v %v", result, err)
+	}
+	if result.Elapsed >= 8 {
+		t.Fatalf("child launch took %v seconds", result.Elapsed)
+	}
+	childID := result.WorkflowID
+	tc := env.TemporalService.GetClient()
+	t.Cleanup(func() {
+		if err := tc.TerminateWorkflow(context.Background(), childID, "", "child handle assertion complete"); err != nil {
+			t.Error(err)
+		}
+	})
+	// Workflow history registration can lag the parent's return.
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		description, err := tc.DescribeWorkflowExecution(ctx, childID, "")
+		if err == nil {
+			if description.GetWorkflowExecutionInfo().GetStatus() != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
+				t.Fatalf("child already terminal: %v", description.GetWorkflowExecutionInfo())
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("child never appeared: %v", err)
+		case <-ticker.C:
 		}
 	}
 }

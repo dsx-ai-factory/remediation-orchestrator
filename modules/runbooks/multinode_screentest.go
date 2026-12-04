@@ -23,8 +23,8 @@ import (
 const defaultPlaceholder string = "default_placeholder"
 
 // Single quotes suppress expansion, so the exit code is spliced out of them and
-// back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
-// message records the variable name.
+// back in — '"$_mnst_ec"'. Written inside, the message records the variable
+// name.
 //
 // A failed exit code alone cannot tell a test that missed its limits from an
 // srun that never got the nodes, so Slurm's allocation error is carried over
@@ -32,12 +32,12 @@ const defaultPlaceholder string = "default_placeholder"
 // backslash of the JSON-escaped newline and admits no quote, so the excerpt
 // needs no escaping to sit inside the message string. grep's own status is kept
 // so a report that could not be read is named rather than read as "no error".
-const mnstResultsFromExtended = `; _mnst_ec=\$?; _mnst_alloc=\$(grep -o 'Unable to allocate resources: [A-Za-z0-9 ,.()/_-]*' /logs/extended_results.json | head -n 1; exit \${PIPESTATUS[0]}); _mnst_grep=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_grep -eq 0 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"': '"\$_mnst_alloc"'"}' > /logs/results.json; elif [ \$_mnst_grep -eq 1 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"' (extended results unreadable, grep exit '"\$_mnst_grep"')"}' > /logs/results.json; fi; exit \$_mnst_ec`
+const mnstResultsFromExtended = `; _mnst_ec=$?; _mnst_alloc=$(grep -o 'Unable to allocate resources: [A-Za-z0-9 ,.()/_-]*' /logs/extended_results.json | head -n 1; exit ${PIPESTATUS[0]}); _mnst_grep=$?; if [ $_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ $_mnst_grep -eq 0 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"': '"$_mnst_alloc"'"}' > /logs/results.json; elif [ $_mnst_grep -eq 1 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"'"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"' (extended results unreadable, grep exit '"$_mnst_grep"')"}' > /logs/results.json; fi; exit $_mnst_ec`
 
 // Exit code 3 is multiperf's HOST_KEY_REJECTED_EXIT_CODE. Its message is a
 // fixed phrase so a workflow can match it and treat the run as one that never
 // tested the nodes: a rejected key says nothing about node health.
-const mnstIperfResultsFromExtended = `; _mnst_ec=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_ec -eq 3 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST SSH host key not trusted (exit code 3)"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; fi; exit \$_mnst_ec`
+const mnstIperfResultsFromExtended = `; _mnst_ec=$?; if [ $_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ $_mnst_ec -eq 3 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST SSH host key not trusted (exit code 3)"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"'"}' > /logs/results.json; fi; exit $_mnst_ec`
 
 type MNSTConfig struct {
 	Iperf    MNSTIperfConfig    `toml:"iperf"`
@@ -453,20 +453,20 @@ func MNSTNVLinkTestImpl(
 
 	const commandTempate = `multinccl \
 	--env-var='SLURM_CONF={{.SlurmConf}}' \
-	--command-prefix='/cm/local/apps/slurm/current/bin/srun \
-	--job-name=mnst_nccl-tests_nvl \
-	--disable-status \
-	--input=none \
-	--immediate=600 \
-	--exclusive \
-	--gres=gpu:4 \
-	--time="{{.SlurmTimeout}}" \
-	--account="{{.SlurmAccount}}" \
-	--reservation="{{.SlurmReservation}}" \
-	--nodelist="{{.NodeList}}" \
-	--container-image="{{.PytorchImage}}" \
-	--no-container-mount-home \
-	--no-container-remap-root \
+	--command-prefix='/cm/local/apps/slurm/current/bin/srun
+	--job-name=mnst_nccl-tests_nvl
+	--disable-status
+	--input=none
+	--immediate=600
+	--exclusive
+	--gres=gpu:4
+	--time="{{.SlurmTimeout}}"
+	--account="{{.SlurmAccount}}"
+	--reservation="{{.SlurmReservation}}"
+	--nodelist="{{.NodeList}}"
+	--container-image="{{.PytorchImage}}"
+	--no-container-mount-home
+	--no-container-remap-root
 	--container-entrypoint-log' \
 	--nodes='{{.NodeList}}' \
 	--nccl-tests='{{.NcclTests}}' \
@@ -635,20 +635,20 @@ func MNSTMegatronTestImpl(
 
 	const commandTempate = `multimegatron \
 	--env-var='SLURM_CONF={{.SlurmConf}}' \
-	--command-prefix='/cm/local/apps/slurm/current/bin/srun \
-	--job-name=mnst_megatron \
-	--disable-status \
-	--input=none \
-	--immediate=120 \
-	--exclusive \
-	--gres=gpu:4 \
-	--time="{{.SlurmTimeout}}" \
-	--account="{{.SlurmAccount}}" \
-	--reservation="{{.SlurmReservation}}" \
-	--nodelist="{{.NodeList}}" \
-	--container-image="{{.PytorchImage}}" \
-	--no-container-mount-home \
-	--no-container-remap-root \
+	--command-prefix='/cm/local/apps/slurm/current/bin/srun
+	--job-name=mnst_megatron
+	--disable-status
+	--input=none
+	--immediate=120
+	--exclusive
+	--gres=gpu:4
+	--time="{{.SlurmTimeout}}"
+	--account="{{.SlurmAccount}}"
+	--reservation="{{.SlurmReservation}}"
+	--nodelist="{{.NodeList}}"
+	--container-image="{{.PytorchImage}}"
+	--no-container-mount-home
+	--no-container-remap-root
 	--container-entrypoint-log' \
 	--nodes='{{.NodeList}}' \
 	--test-args='{{.MegatronArgs}}' \

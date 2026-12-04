@@ -939,6 +939,8 @@ type Module struct {
 	// pipeline store activities
 	getOrCreatePipelineRunFn                    temporalutil.ExecuteActivityFunc[pipeline.GetOrCreatePipelineRunActivityArgs, pipeline.GetOrCreatePipelineRunResult]
 	registerPipelineFn                          temporalutil.ExecuteActivityFunc[pipeline.RegisterPipelineArgs, pipeline.RegisterPipelineResult]
+	listPipelinesFn                             temporalutil.ExecuteActivityFunc[pipeline.ListPipelinesArgs, pipeline.ListPipelinesResult]
+	getPipelineFn                               temporalutil.ExecuteActivityFunc[pipeline.GetPipelineArgs, pipeline.GetPipelineResult]
 	appendPipelineEligibleNodesFilterFn         temporalutil.ExecuteActivityFunc[pipeline.AppendPipelineEligibleNodesFilterArgs, pipeline.AppendPipelineEligibleNodesFilterResult]
 	setPipelineEligibleNodesFilterFn            temporalutil.ExecuteActivityFunc[pipeline.SetPipelineEligibleNodesFilterArgs, pipeline.SetPipelineEligibleNodesFilterResult]
 	getPipelineEligibleNodesFilterFn            temporalutil.ExecuteActivityFunc[pipeline.GetPipelineEligibleNodesFilterArgs, pipeline.GetPipelineEligibleNodesFilterResult]
@@ -1246,6 +1248,57 @@ func domainThresholdOverrideResults(overrides []pipeline.PipelineDomainThreshold
 	return results
 }
 
+type registeredPipeline struct {
+	registration pipeline.PipelineRegistration
+}
+
+func (r *registeredPipeline) Attrs() scriptrt.StarDict {
+	var registration pipeline.PipelineRegistration
+	if r != nil {
+		registration = r.registration
+	}
+	return scriptrt.StarDict{
+		"name":            scriptrt.MakeStarValue("the pipeline's registered name, the tag its runs carry", registration.Name),
+		"script_name":     scriptrt.MakeStarValue("the script that runs the pipeline", registration.Scope.ScriptName),
+		"entrypoint_name": scriptrt.MakeStarValue("the script entrypoint that runs the pipeline", registration.Scope.EntrypointName),
+	}
+}
+
+type registeredPipelineDetail struct {
+	*pipeline.GetPipelineResult
+}
+
+func (r *registeredPipelineDetail) Attrs() scriptrt.StarDict {
+	var result pipeline.GetPipelineResult
+	if r != nil && r.GetPipelineResult != nil {
+		result = *r.GetPipelineResult
+	}
+	// make, not a nil slice, so a pipeline with no recorded spec reads as an
+	// empty list instead of None
+	phases := make([]*registeredPipelinePhase, 0, len(result.Phases))
+	for _, phase := range result.Phases {
+		phases = append(phases, &registeredPipelinePhase{phase: phase})
+	}
+	attrs := (&registeredPipeline{registration: result.Pipeline}).Attrs()
+	attrs["phases"] = scriptrt.MakeStarValue("the pipeline's phases in spec order, read from the active script's spec, else the newest recorded one; empty when no spec is recorded", phases)
+	return attrs
+}
+
+type registeredPipelinePhase struct {
+	phase pipeline.SpecPhase
+}
+
+func (r *registeredPipelinePhase) Attrs() scriptrt.StarDict {
+	var phase pipeline.SpecPhase
+	if r != nil {
+		phase = r.phase
+	}
+	return scriptrt.StarDict{
+		"name":        scriptrt.MakeStarValue("the phase name", string(phase.Name)),
+		"scope_level": scriptrt.MakeStarValue("the level an override on this phase is filed at: rack for a rack-grouped phase, else domain", string(phase.ScopeLevel)),
+	}
+}
+
 // e2e touchless has its own phase normalizer because this Starlark wrapper exposes the
 // touchless phase vocabulary; future registered pipelines may accept a different
 // set of phase names before calling the generic pipeline store API
@@ -1480,15 +1533,22 @@ func NewModule(
 		ha.checkpointScreentestRun, temporalutil.DefaultFastTimeout)
 	hm.sendCompletionNotificationV2Fn = temporalutil.RegisterActivity(w, "screentest", "send_completion_notification_v2",
 		ha.sendCompletionNotificationV2, temporalutil.DefaultFastTimeout)
+	// any failure of a notification send activity is retried a few times with
+	// backoff so a transient blip does not lose a notice; the attempts are
+	// capped because unbounded retries would hold the calling tick for the
+	// whole timeout during an outage
+	notificationRetryPolicy := temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+		InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 4 * time.Second, MaximumAttempts: 3,
+	})
 	hm.sendPipelineNotificationFn = temporalutil.RegisterActivity(w, "screentest", "send_pipeline_notification",
-		ha.sendPipelineNotification, temporalutil.DefaultFastTimeout)
+		ha.sendPipelineNotification, temporalutil.DefaultFastTimeout, notificationRetryPolicy)
 	hm.listRaisedPipelineNotificationsFn = temporalutil.RegisterActivity(w, "screentest", "list_raised_pipeline_notifications",
 		ha.listRaisedPipelineNotifications, temporalutil.DefaultFastTimeout)
 	hm.sendPipelineNotificationsFn = temporalutil.RegisterActivity(w, "screentest", "send_pipeline_notifications",
 		ha.sendPipelineNotifications, temporalutil.Timeout{
 			StartToClose:    5 * time.Minute,
 			ScheduleToClose: 5 * time.Minute,
-		})
+		}, notificationRetryPolicy)
 	hm.dispatchRunAnalysisFn = temporalutil.RegisterActivity(w, "screentest", "dispatch_run_analysis",
 		ha.dispatchRunAnalysis, temporalutil.DefaultFastTimeout)
 	hm.checkpointPhaseRunInsertFn = temporalutil.RegisterActivity(w, "screentest", "checkpoint_phase_run_start",
@@ -1644,6 +1704,10 @@ func NewModule(
 		pipelineActivities.GetOrCreatePipelineRun, temporalutil.DefaultFastTimeout)
 	hm.registerPipelineFn = temporalutil.RegisterActivity(w, "screentest", "register_pipeline",
 		pipelineActivities.RegisterPipeline, temporalutil.DefaultFastTimeout)
+	hm.listPipelinesFn = temporalutil.RegisterActivity(w, "screentest", "list_pipelines",
+		pipelineActivities.ListPipelines, temporalutil.DefaultFastTimeout)
+	hm.getPipelineFn = temporalutil.RegisterActivity(w, "screentest", "get_pipeline",
+		pipelineActivities.GetPipeline, temporalutil.DefaultFastTimeout)
 	hm.appendPipelineEligibleNodesFilterFn = temporalutil.RegisterActivity(w, "screentest", "append_pipeline_eligible_nodes_filter",
 		ha.appendPipelineEligibleNodesFilter, temporalutil.DefaultFastTimeout)
 	hm.setPipelineEligibleNodesFilterFn = temporalutil.RegisterActivity(w, "screentest", "set_pipeline_eligible_nodes_filter",
@@ -2805,6 +2869,42 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				return &markDomainThresholdOverridesUsedResult{MarkPipelineDomainThresholdOverridesUsedResult: res}, nil
 			},
 		),
+		"list_pipelines": scriptrt.MakeStarFn(
+			"List the tenant's registered pipelines by name, so a pipeline can be found without searching script files. "+
+				"Example: [p.name for p in screentest.list_pipelines()]",
+			[]scriptrt.Param{},
+			[]scriptrt.Return{
+				{Name: "pipelines", Doc: "Registered pipelines ordered by name, each with name, script_name and entrypoint_name."},
+			},
+			func(ctx workflow.Context) ([]*registeredPipeline, error) {
+				res, err := m.listPipelinesFn(ctx, pipeline.ListPipelinesArgs{}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("failed to list pipelines: %w", err)
+				}
+				pipelines := make([]*registeredPipeline, 0, len(res.Pipelines))
+				for _, registration := range res.Pipelines {
+					pipelines = append(pipelines, &registeredPipeline{registration: registration})
+				}
+				return pipelines, nil
+			},
+		),
+		"get_pipeline": scriptrt.MakeStarFn(
+			"Read one registered pipeline and its phases, so a pipeline's phases can be looked up without searching script files. "+
+				"Example: [(p.name, p.scope_level) for p in screentest.get_pipeline(\"burn_in\").phases]",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "Registered pipeline name, as screentest.list_pipelines() returns it. An unknown name is an error naming the registered pipelines."},
+			},
+			[]scriptrt.Return{
+				{Name: "pipeline", Doc: "The pipeline's name, script_name and entrypoint_name, plus phases: each phase's name and scope_level in spec order."},
+			},
+			func(ctx workflow.Context, name string) (*registeredPipelineDetail, error) {
+				res, err := m.getPipelineFn(ctx, pipeline.GetPipelineArgs{Name: name}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("failed to get pipeline: %w", err)
+				}
+				return &registeredPipelineDetail{GetPipelineResult: res}, nil
+			},
+		),
 		// node screen test health data replication methods
 		"mark_node_state": scriptrt.MakeStarFn(
 			"Records a node health state change in screentest_node_health_history.",
@@ -3449,6 +3549,9 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Pipeline domain-threshold override active-read result", &getActiveDomainThresholdOverridesResult{}),
 		scriptrt.MakeStarType("Pipeline domain-threshold override mark-used result", &markDomainThresholdOverridesUsedResult{}),
 		scriptrt.MakeStarType("Pipeline reset result", &pipelineResetResult{}),
+		scriptrt.MakeStarType("A registered pipeline", &registeredPipeline{}),
+		scriptrt.MakeStarType("A registered pipeline with its phases", &registeredPipelineDetail{}),
+		scriptrt.MakeStarType("A registered pipeline's phase", &registeredPipelinePhase{}),
 	}
 	return types
 }

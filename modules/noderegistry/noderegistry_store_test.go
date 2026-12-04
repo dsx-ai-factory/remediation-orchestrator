@@ -932,6 +932,35 @@ func TestVersionConflictResolution(t *testing.T) {
 	node, err = store.getNodeByID(ctx, getNodeByIDArgs{DatacenterNodeID: "new-node"})
 	require.NoError(t, err)
 	require.Equal(t, 0, node.DatacenterNode.Version) // Version unchanged for identical node
+
+	// Case 5: Node exists with same values and one more identifier
+	addedIdentifierNode := &DatacenterNode{
+		DatacenterNodeID: "new-node", // Same as newNode
+		Hostname:         "host3",    // Same as newNode
+		ClusterID:        "cluster3", // Same as newNode
+		Identifiers: map[string]*SystemNodeIdentifier{
+			"slurm": {
+				DatacenterNodeID: "new-node",
+				SystemName:       "slurm",
+				SystemNodeID:     "slurm-3",
+			},
+			"bcm": {
+				DatacenterNodeID: "new-node",
+				SystemName:       "bcm",
+				SystemNodeID:     "bcm-3",
+			},
+		},
+	}
+
+	_, err = store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: []*DatacenterNode{addedIdentifierNode}})
+	require.NoError(t, err)
+
+	// Verify version after added identifier
+	node, err = store.getNodeByID(ctx, getNodeByIDArgs{DatacenterNodeID: "new-node"})
+	require.NoError(t, err)
+	require.Equal(t, 0, node.DatacenterNode.Version) // Version unchanged when only an identifier is added
+	require.Len(t, node.DatacenterNode.Identifiers, 2)
+	require.Equal(t, "bcm-3", node.DatacenterNode.Identifiers["bcm"].SystemNodeID)
 }
 
 func TestSetNodeTags(t *testing.T) {

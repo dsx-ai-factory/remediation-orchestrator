@@ -1,0 +1,20 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/software.json",
+    "title": "Software",
+    "type": "object",
+    "not": { "required": ["collected_at"] },
+    "properties": {
+        "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+        },
+        "version": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+        }
+    },
+    "required": ["name", "version"]
+}
