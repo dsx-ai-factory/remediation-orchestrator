@@ -618,7 +618,7 @@ func TestListRackTasks_RequestAndResponse(t *testing.T) {
 		fmt.Fprint(w, `[{
 			"id":"task-1","status":"Running","ruleId":"rule-1",
 			"report":{"version":1,"stages":[{"number":1,"status":"running","steps":[{
-				"componentType":"Compute","status":"running","totalComponents":8,"completedComponents":3
+				"componentType":"Compute","status":"running","totalComponents":8,"succeededComponents":3
 			}]}]}
 		}]`)
 	})
@@ -634,7 +634,7 @@ func TestListRackTasks_RequestAndResponse(t *testing.T) {
 		t.Fatalf("tasks = %#v", tasks)
 	}
 	if tasks[0].Report == nil || len(tasks[0].Report.Stages) != 1 ||
-		len(tasks[0].Report.Stages[0].Steps) != 1 || tasks[0].Report.Stages[0].Steps[0].CompletedComponents != 3 {
+		len(tasks[0].Report.Stages[0].Steps) != 1 || tasks[0].Report.Stages[0].Steps[0].SucceededComponents != 3 {
 		t.Fatalf("task report = %#v", tasks[0].Report)
 	}
 }
@@ -1160,7 +1160,7 @@ func TestGetTaskBindingRoutesByDataHall(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test org/nico/task/task-2" || r.URL.Query().Get("siteId") != "site-2" {
 			t.Errorf("request = %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
 		}
-		fmt.Fprint(w, `{"id":"task-2","status":"Running","ruleId":"rule-2","report":{"version":1,"stages":[{"number":2,"status":"running","steps":[{"componentType":"Compute","status":"completed","totalComponents":8,"completedComponents":8,"startedAt":"start","finishedAt":"finish"}]}]}}`)
+		fmt.Fprint(w, `{"id":"task-2","status":"Running","ruleId":"rule-2","report":{"version":1,"stages":[{"number":2,"status":"running","steps":[{"componentType":"Compute","status":"completed","totalComponents":8,"succeededComponents":8,"startedAt":"start","finishedAt":"finish"}]}]}}`)
 	})
 	a := &activities{halls: []dataHallEntry{
 		{cluster: "hall-1", siteID: "site-1", client: wrong},
@@ -1180,7 +1180,7 @@ func TestGetTaskBindingRoutesByDataHall(t *testing.T) {
 		t.Fatalf("get_task result = %#v", result)
 	}
 	if task.Report == nil || task.Report.Version != 1 || len(task.Report.Stages) != 1 ||
-		len(task.Report.Stages[0].Steps) != 1 || task.Report.Stages[0].Steps[0].CompletedComponents != 8 {
+		len(task.Report.Stages[0].Steps) != 1 || task.Report.Stages[0].Steps[0].SucceededComponents != 8 {
 		t.Fatalf("get_task report = %#v", task.Report)
 	}
 	if got := toAnyMap(task.Attrs())["report"]; got == nil {
@@ -1969,7 +1969,7 @@ func TestRackAttrs_Keys(t *testing.T) {
 		"Task":                 {"id", "status", "report", "terminal", "succeeded"},
 		"TaskReport":           {"version", "stages", "error"},
 		"TaskReportStage":      {"number", "status", "steps", "started_at", "finished_at", "error"},
-		"TaskReportStep":       {"component_type", "status", "total_components", "completed_components", "failed_components"},
+		"TaskReportStep":       {"component_type", "status", "total_components", "succeeded_components", "failed_components"},
 	}
 	actual := map[string]map[string]interface{}{
 		"Rack":                 toAnyMap((&Rack{}).Attrs()),
