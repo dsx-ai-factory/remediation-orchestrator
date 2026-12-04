@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_bazel_lib//lib:jq.bzl", "jq")
 load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
 load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@aspect_rules_js//npm:defs.bzl", "npm_package")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
 load("@npm//:vite/package_json.bzl", vite_bin = "bin")
 load("@rules_go//go:def.bzl", "go_library")
@@ -41,6 +43,8 @@ filegroup(
             "themes/**/*.js",
         ],
         exclude = [
+            "frontend-register.ts",
+            "frontend-types.d.ts",
             "*.test.ts",
             "**/*.test.ts",
         ],
@@ -135,6 +139,67 @@ js_library(
 js_library(
     name = "components_css",
     srcs = glob(["components/**/*.css"]),
+    visibility = ["//visibility:public"],
+)
+
+# Package metadata is generated without changing dependency-freeze inputs.
+jq(
+    name = "package_manifest",
+    srcs = ["package.json"],
+    out = "package_manifest/package.json",
+    filter = """
+        . + {
+            name: "@nvidia/remediation-orchestrator-frontend",
+            version: "0.0.0",
+            private: true,
+            exports: {
+                "./components/*": "./sdk/staticfiles/components/*.tsx",
+                "./charts": "./sdk/staticfiles/components/charts/index.ts",
+                "./chart-utils": "./sdk/staticfiles/components/charts/chart-utils.ts",
+                "./chart-types": "./sdk/staticfiles/components/charts/chart-types.ts",
+                "./hooks": "./sdk/staticfiles/components/hooks.ts",
+                "./register": "./sdk/staticfiles/frontend-register.ts",
+                "./styles.css": "./sdk/staticfiles/frontend.css",
+                "./types": "./sdk/staticfiles/frontend-types.d.ts"
+            }
+        }
+    """,
+)
+
+# Only reusable components, their types, and their runtime dependencies belong
+# in this package. Application entries and build tooling stay with the app.
+npm_package(
+    name = "package",
+    srcs = [
+        "frontend.css",
+        "frontend-register.ts",
+        "frontend-types.d.ts",
+        "webcomponents-jsx.d.ts",
+        ":package_manifest",
+        "//:LICENSE",
+        "//ui/webcomponents:frontend_components",
+    ] + glob(
+        [
+            "components/**/*.ts",
+            "components/**/*.tsx",
+            "components/**/*.css",
+        ],
+        exclude = ["**/*.test.ts"],
+    ),
+    data = [
+        "//:node_modules/@nvidia-elements/core",
+        "//:node_modules/@nvidia-elements/styles",
+        "//:node_modules/@nvidia-elements/themes",
+        "//:node_modules/@nvidia/foundations-tailwind-plugin",
+        "//:node_modules/@sgratzl/chartjs-chart-boxplot",
+        "//:node_modules/chartjs-chart-error-bars",
+        "//:node_modules/react-chartjs-2",
+        "//:node_modules/tailwindcss",
+    ],
+    include_srcs_packages = ["**"],
+    package = "@nvidia/remediation-orchestrator-frontend",
+    replace_prefixes = {"sdk/staticfiles/package_manifest/": ""},
+    root_paths = [],
     visibility = ["//visibility:public"],
 )
 

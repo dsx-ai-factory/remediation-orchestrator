@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { maestroTagsInputProps } from './maestro_tags'
 import type * as React from 'react'
 import {
     StrictMode,
@@ -674,6 +675,7 @@ function MetricExplorerApp() {
                             helpText="Accepts Slurm node ranges (e.g. node[01-18]) or a regex pattern"
                         />
                         <TagsInput
+                            {...maestroTagsInputProps}
                             tags={filters.tags}
                             setTags={(tags) =>
                                 setFilters((f) => ({ ...f, tags }))

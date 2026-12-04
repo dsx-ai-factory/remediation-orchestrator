@@ -78,3 +78,104 @@ UI tests (Playwright) always run against the **production build**, not the dev s
 ```sh
 bazel test //ui-test/tests:ui-test
 ```
+
+## Reusing frontend components
+
+`//sdk/staticfiles:package` builds the source package
+`@nvidia/remediation-orchestrator-frontend` from the consuming workspace's pinned
+Remediation Orchestrator revision. No npm publication is needed. The package
+contains reusable components, their styles and types, and the custom time picker.
+Application entry points, analytics, editor themes, and Vite build tooling stay
+outside this package.
+
+Link it from the consuming Bazel package:
+
+```starlark
+load("@aspect_rules_js//npm:defs.bzl", "npm_link_package")
+
+npm_link_package(
+    name = "node_modules/@nvidia/remediation-orchestrator-frontend",
+    root_package = "path/to/application",
+    src = "@nv_maestro//sdk/staticfiles:package",
+)
+```
+
+Replace `@nv_maestro` with the dependency's module name. Include the link in the
+consumer's Vite and TypeScript inputs. The package supplies internal component
+dependencies. The consumer supplies its build tools and its own `react`,
+`react-dom`, and `chart.js` instances. These shared dependencies must be available
+at the consumer's root when using the deduplication configuration below.
+
+Vite skips dependency tsconfigs, so explicitly select the automatic JSX transform:
+
+```ts
+import { defineConfig, type PluginOption } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
+
+export default defineConfig({
+    esbuild: { jsx: 'automatic' },
+    plugins: [tailwindcss() as PluginOption],
+    resolve: { dedupe: ['react', 'react-dom', 'chart.js'] },
+})
+```
+
+Use named package exports:
+
+```tsx
+import '@nvidia/remediation-orchestrator-frontend/register'
+import '@nvidia/remediation-orchestrator-frontend/styles.css'
+import { TagsInput } from '@nvidia/remediation-orchestrator-frontend/components/TagsInput'
+import ThemeSwitcher from '@nvidia/remediation-orchestrator-frontend/components/ThemeSwitcher'
+import { ChartLegend } from '@nvidia/remediation-orchestrator-frontend/components/charts/ChartLegend'
+import { BarChart, ScatterChart } from '@nvidia/remediation-orchestrator-frontend/charts'
+import { formatBound } from '@nvidia/remediation-orchestrator-frontend/chart-utils'
+import type { LegendDataset } from '@nvidia/remediation-orchestrator-frontend/chart-types'
+import { useAbortableFetch, useUrlSyncedState } from '@nvidia/remediation-orchestrator-frontend/hooks'
+```
+
+`components/*` exposes JSX controls, including individual chart components.
+`charts` is the React chart barrel; `chart-utils` and `chart-types` provide its
+helpers and types. These exports refer to `components/charts`, independently of
+the application's older non-React `charts/` implementation. `hooks` exposes the
+shared fetch and URL-state hooks.
+
+These components run in a browser with a DOM. Import `register` once before
+mounting controls to register the required NVIDIA Elements and `time-range-picker`
+custom elements. It does not initialize Maestro globals or load its application
+bundle. Each chart registers its required Chart.js scales and elements, including
+the date adapter for time axes. `ThemeSwitcher` publishes `theme-changed` so chart
+colors update when the theme changes.
+
+Include `@nvidia/remediation-orchestrator-frontend/types` in TypeScript's
+`compilerOptions.types` for the custom-element JSX declarations. Declaration
+imports do not perform runtime registration.
+
+`TagsInput` enables suggestions only when both `suggestionsEndpoint` and `fetcher`
+are supplied. TypeScript requires them as a pair; JavaScript callers missing
+either get no suggestion requests. Supply the application client with its
+authentication and tenant routing. Client identity changes do not refresh
+suggestions; each request uses the latest committed client. When authentication
+or tenant context changes, remount the control (for example, with a React `key`)
+to clear its input and suggestions. `onDuplicateTag` is an optional notification
+callback; without it, duplicate input is cleared silently. The main application's
+adapter retains its existing tenant-aware client, suggestions endpoint, and
+duplicate notifications.
+
+`styles.css` includes the shared design-system styles and scans only component
+sources for Tailwind utilities. Add explicit Tailwind `@source` directives for
+your application's templates. The package does not include application-wide
+styles or the third-party editor themes and their assets.
+
+`//sdk/frontend_consumer` is an isolated consumer example. Its bundle test checks
+component CSS, generated Tailwind utilities, and package contents; the typecheck
+covers the chart barrel and hooks. The runtime test mounts compiled components
+and checks theme and suggestion interactions without Maestro globals. Separate
+chart entries and Jest files verify registration without another chart sharing
+the registry. A dependency test checks bare imports against the package store,
+without relying on Vite's fallback to root dependencies. A manual
+Chromium test also renders categorical and time-axis charts and exercises custom
+component registration:
+
+```sh
+bazel test //sdk/frontend_consumer:browser_test --test_env=CHROME_BIN=/path/to/chromium
+```
