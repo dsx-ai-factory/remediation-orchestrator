@@ -491,3 +491,37 @@ func assertHTTPActivityTimeouts(t *testing.T, env *TestEnvironment, workflowID, 
 	}
 	t.Fatalf("did not find scheduled %s activity", activityName)
 }
+
+// HTTP files are lazy sources: archive materialization must preserve their bytes
+// and metadata rather than merely constructing a filename successfully.
+func TestHTTPFileMaterializationMatchesResponse(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/resource" {
+			http.NotFound(w, r)
+			return
+		}
+		if _, err := w.Write([]byte("download-payload")); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	script := fmt.Sprintf(`
+def materialize():
+    source = http.file(%q)
+    testing.assert("resource", source.name)
+    creator = archive.new(name="download.tar.gz")
+    creator.add(source,path="download.txt")
+    member = archive.open(creator.to_file()).extract_file("download.txt")
+    body = http.get(%q).body
+    testing.assert(True, member.size > 0)
+    testing.assert(len(body), member.size)
+    testing.assert("download-payload", body)
+register_workflow(materialize)
+`, server.URL+"/resource", server.URL+"/resource")
+	env := NewTestEnvironment(t, WithModuleConfig("http", `timeout="5s"`), WithModuleConfig("archive", ""), WithModuleConfig("testing", ""), WithScript("http_file.star", script))
+	wf := env.RunWorkflow("http_file.star", "materialize", nil)
+	if err := wf.Get(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+}

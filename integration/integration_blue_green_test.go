@@ -4,7 +4,11 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -808,6 +812,58 @@ register_workflow(workflow_main)
 	v1ID := versions[0].ID
 	v2ID := versions[len(versions)-1].ID // latest
 
+	t.Run("invalid traffic inputs preserve designations", func(t *testing.T) {
+		for _, tc := range []struct {
+			id, designation, percentage, diagnostic string
+			status                                  int
+		}{
+			{v2ID.String(), "blue", "100", "invalid designation", 400},
+			{v2ID.String(), "stable", "abc", "invalid percentage", 400},
+			{"not-a-uuid", "stable", "100", "invalid script ID", 400},
+			{uuid.NewString(), "stable", "100", "script not found", 404},
+		} {
+			values := url.Values{"designation": {tc.designation}, "percentage": {tc.percentage}}
+			req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodPost, env.ServerURL+"/api/v1/script/version/"+tc.id+"/update-percentage", strings.NewReader(values.Encode()))
+			if requestErr != nil {
+				t.Fatal(requestErr)
+			}
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			resp, requestErr := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			if requestErr != nil {
+				t.Fatal(requestErr)
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if resp.StatusCode != tc.status || !strings.Contains(string(body), tc.diagnostic) {
+				t.Fatalf("invalid traffic input: HTTP %d %s", resp.StatusCode, body)
+			}
+		}
+		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, env.ServerURL+"/api/v1/scripts/"+scriptName+"/versions", nil)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		resp, requestErr := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		defer resp.Body.Close()
+		var versions []struct{ Designation string }
+		if decodeErr := json.NewDecoder(resp.Body).Decode(&versions); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if resp.StatusCode != 200 || len(versions) != 2 {
+			t.Fatalf("versions response: HTTP %d %+v", resp.StatusCode, versions)
+		}
+		for _, version := range versions {
+			if version.Designation != "" {
+				t.Fatalf("refused traffic update changed designation: %+v", version)
+			}
+		}
+	})
+
 	// set-stable: latest at 100% should succeed
 	err = env.SetStableDesignation(v2ID, 100)
 	if err != nil {
@@ -887,4 +943,68 @@ func executeAndWaitForResult(t *testing.T, env *TestEnvironment, req core.Workfl
 	}
 
 	return result, nil
+}
+
+// A fresh deployment has no prior routing debt. Test its first 50/50 window
+// independently of the existing 80/20-to-rollback transition scenario.
+func TestBlueGreenDeployment_FreshHalfSplit(t *testing.T) {
+	t.Parallel()
+	env := NewTestEnvironment(t)
+	const name = "fresh_half_split.star"
+	source := func(version string) string {
+		return fmt.Sprintf(`
+def main():
+    """Return the selected version.
+
+    Returns:
+        dict: version marker
+    """
+    return {"version": %q}
+register_workflow(main)
+`, version)
+	}
+	for _, version := range []string{"v1", "v2"} {
+		if err := env.AddScript(name, source(version)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	versions, err := env.Store.GetAllScripts(t.Context(), name)
+	if err != nil || len(versions) != 2 {
+		t.Fatalf("versions=%+v, %v", versions, err)
+	}
+	if err = env.UpdateVersionPercentage(versions[0].ID, "stable", 100); err != nil {
+		t.Fatal(err)
+	}
+	if err = env.UpdateVersionPercentage(versions[1].ID, "latest", 50); err != nil {
+		t.Fatal(err)
+	}
+	stable, latest, err := env.Store.GetStableAndLatestVersions(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stable.Config.TrafficPercentage != 50 || latest.Config.TrafficPercentage != 50 {
+		t.Fatalf("50/50 routing: stable=%+v latest=%+v", stable.Config, latest.Config)
+	}
+	halves := map[string]int{}
+	for i := 0; i < 20; i++ {
+		result, runErr := executeAndWaitForResult(t, env, core.WorkflowExecutionRequest{TaskQueue: env.TemporalWorker.TaskQueue(), ScriptName: name, WorkflowName: "main", WorkflowID: fmt.Sprintf("fresh-half-%d", i), Args: map[string]any{}})
+		if runErr != nil {
+			t.Fatal(runErr)
+		}
+		values, ok := result.(map[string]any)
+		if !ok {
+			t.Fatalf("50/50 result type %T", result)
+		}
+		version, ok := values["version"].(string)
+		if !ok || (version != "v1" && version != "v2") {
+			t.Fatalf("50/50 result: %+v", values)
+		}
+		if i == 0 && version != "v2" {
+			t.Fatalf("first fresh request must use latest: %s", version)
+		}
+		halves[version]++
+	}
+	if halves["v1"] < 9 || halves["v1"] > 11 || halves["v1"]+halves["v2"] != 20 {
+		t.Fatalf("50/50 distribution: %+v", halves)
+	}
 }

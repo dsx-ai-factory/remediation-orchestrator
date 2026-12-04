@@ -987,7 +987,7 @@ def test_semaphore_bounded():
         patterns.wait("collect", f)
 
     if max_concurrent[0] > 2:
-        fail("expected max 2 concurrent, got %d" % max_concurrent[0])
+        fail("semaphore allowed %d concurrent workers, expected <= 2" % max_concurrent[0])
 
 def test_pool_with_spawn():
     """Pool over items using spawn, verify results yield."""
@@ -1004,13 +1004,45 @@ def test_pool_with_concurrency():
     """Pool with concurrency limit."""
     items = [1, 2, 3, 4, 5, 6]
     results = []
-    for result in patterns.pool("bounded", items, lambda x: patterns.spawn(lambda p, v=x: v * 10), concurrency = 2):
+    active = [0]
+    peak = [0]
+    def work(value):
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        sleep("10ms")
+        active[0] -= 1
+        return value * 10
+    for result in patterns.pool("bounded", items, lambda x: patterns.spawn(lambda p, v=x: work(v)), concurrency = 2):
         results.append(result)
+    if peak[0] != 2:
+        fail("expected exactly two overlapping pool items, got %d" % peak[0])
 
     if len(results) != 6:
         fail("expected 6 results, got %d" % len(results))
     if sorted(results) != [10, 20, 30, 40, 50, 60]:
         fail("expected [10..60], got %s" % sorted(results))
+
+def test_pool_unbounded_overlap():
+    """Default and zero limits must start all six workers before any can finish."""
+    for explicit_zero in [False, True]:
+        started = []
+        def work(value):
+            started.append(value)
+            # A bounded/serial implementation cannot satisfy this barrier.
+            for attempt in range(1000):
+                if len(started) == 6:
+                    break
+                sleep("1ms")
+            if len(started) != 6:
+                fail("pool serialized work before the all-worker barrier")
+            return value
+        if explicit_zero:
+            pool = patterns.pool("zero limit", range(6), lambda value: patterns.spawn(lambda p, v=value: work(v)), concurrency=0)
+        else:
+            pool = patterns.pool("default limit", range(6), lambda value: patterns.spawn(lambda p, v=value: work(v)))
+        results = list(pool)
+        if sorted(results) != list(range(6)) or len(started) != 6:
+            fail("unbounded workers did not all overlap: %s / %s" % (started, results))
 
 def test_pool_passthrough():
     """fn returns non-event-source values, verify pass-through."""
@@ -1141,6 +1173,7 @@ register_workflow(test_semaphore_basic)
 register_workflow(test_semaphore_bounded)
 register_workflow(test_pool_with_spawn)
 register_workflow(test_pool_with_concurrency)
+register_workflow(test_pool_unbounded_overlap)
 register_workflow(test_pool_passthrough)
 register_workflow(test_pool_empty)
 register_workflow(test_pool_break_early)
@@ -1168,6 +1201,7 @@ register_workflow(test_pool_single_use)
 		{name: "test_semaphore_bounded", timeout: 15 * time.Second},
 		{name: "test_pool_with_spawn", timeout: 10 * time.Second},
 		{name: "test_pool_with_concurrency", timeout: 15 * time.Second},
+		{name: "test_pool_unbounded_overlap", timeout: 10 * time.Second},
 		{name: "test_pool_passthrough", timeout: 10 * time.Second},
 		{name: "test_pool_empty", timeout: 10 * time.Second},
 		{name: "test_pool_break_early", timeout: 3 * time.Second},

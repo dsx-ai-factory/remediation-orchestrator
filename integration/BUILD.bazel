@@ -697,6 +697,7 @@ go_test(
     deps = [
         "//sdk/temporaltest",
         "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
     ],
 )
 
@@ -936,6 +937,7 @@ go_test(
     ],
     deps = [
         "//sdk/scriptserver",
+        "@io_temporal_go_api//enums/v1:enums",
         "@io_temporal_go_sdk//client",
     ],
 )
@@ -2576,5 +2578,37 @@ test_suite(
         ":stable_integration_bucket_10_01_test",
         ":stable_integration_bucket_11_01_test",
         ":stable_integration_bucket_12_01_test",
+    ],
+)
+
+go_test(
+    name = "integration_kv_test",
+    srcs = ["integration_kv_test.go"],
+    embed = [":integration"],
+)
+
+go_test(
+    name = "integration_messaging_test",
+    srcs = ["integration_messaging_test.go"],
+    embed = [":integration"],
+)
+
+go_test(
+    name = "integration_script_contracts_test",
+    srcs = ["integration_script_contracts_test.go"],
+    embed = [":integration"],
+    deps = [
+        "//sdk/tenant",
+        "@com_github_google_uuid//:uuid",
+    ],
+)
+
+go_test(
+    name = "integration_signal_lifecycle_test",
+    srcs = ["integration_signal_lifecycle_test.go"],
+    embed = [":integration"],
+    deps = [
+        "//sdk/signalstore",
+        "@com_github_google_uuid//:uuid",
     ],
 )
