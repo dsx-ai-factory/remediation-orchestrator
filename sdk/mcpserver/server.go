@@ -4,6 +4,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -134,13 +135,57 @@ func (s *McpServer) RegisterRoutes(m *authz.AuthorizedMux) {
 	if s == nil {
 		return
 	}
-	m.HandleScoped("/api/v1/mcp", rbac.ScopeMCPRead, s.handler)
-	m.HandleScoped("/api/v1/mcp/", rbac.ScopeMCPRead, s.handler)
+	RegisterHandler(m, s.handler)
+}
+
+// Handler returns the server's MCP handler, for a caller that registers it
+// with RegisterHandler. A nil receiver returns nil.
+func (s *McpServer) Handler() http.Handler {
+	if s == nil {
+		return nil
+	}
+	return s.handler
+}
+
+// RegisterHandler registers h at /api/v1/mcp and /api/v1/mcp/ with the scope
+// the MCP routes require.
+func RegisterHandler(m *authz.AuthorizedMux, h http.Handler) {
+	m.HandleScoped("/api/v1/mcp", rbac.ScopeMCPRead, h)
+	m.HandleScoped("/api/v1/mcp/", rbac.ScopeMCPRead, h)
+}
+
+type admissionKey struct{}
+
+type sessionAdmission struct {
+	check  func() int
+	status int
+}
+
+type admissionWriter struct {
+	http.ResponseWriter
+	*sessionAdmission
+}
+
+func (a *admissionWriter) WriteHeader(code int) {
+	if a.status != 0 {
+		// The SDK reports a nil server as 400; preserve the admission failure.
+		code = a.status
+	}
+	a.ResponseWriter.WriteHeader(code)
+}
+
+func (a *admissionWriter) Flush() { _ = http.NewResponseController(a.ResponseWriter).Flush() }
+
+// ServeSessionRequest checks admission when the SDK selects a server for a
+// new session. check returns zero to admit or an HTTP status to refuse it.
+func ServeSessionRequest(w http.ResponseWriter, r *http.Request, handler http.Handler, check func() int) {
+	a := &sessionAdmission{check: check}
+	handler.ServeHTTP(&admissionWriter{w, a}, r.WithContext(context.WithValue(r.Context(), admissionKey{}, a)))
 }
 
 // newStreamableHTTPHandler returns an http.Handler that serves the MCP server over Streamable HTTP (SSE/JSON-RPC).
 // Each MCP tool lives in its own file (e.g. recidivist_check_tool.go) and is registered here.
-// When adapters are non-nil, tools use real backends; otherwise recidivist and node_history tools return ErrRecidivistBackendNotConfigured / ErrNodeHistoryBackendNotConfigured.
+// The recidivist tools are registered only with a recidivism checker and the node_history tools only with a node history adapter; tools without a backend are not registered.
 func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    serverName,
@@ -160,7 +205,16 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 		mcp.AddTool(server, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
 	}
 
-	return newSessionGuard(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+	return newSessionGuard(mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		// This callback admits a new SDK session. A later retirement invalidates
+		// an admitted session just like any other in-flight conversation.
+		if a, _ := r.Context().Value(admissionKey{}).(*sessionAdmission); a != nil {
+			a.status = a.check()
+			a.check = nil // The SDK retains the request context for the session.
+			if a.status != 0 {
+				return nil
+			}
+		}
 		return server
 	}, &mcp.StreamableHTTPOptions{
 		// Shared with the guard's binding expiry so a binding never lapses

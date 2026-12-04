@@ -5,12 +5,17 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 )
+
+// errEmptyNodeHistoryIdentifier rejects a blank identifier before any history read.
+var errEmptyNodeHistoryIdentifier = errors.New("identifier is required")
 
 // nodeHistoryAdapter is the interface for the node history adapter (e.g. history module). Unexported like recidivismBackend.
 // When set on the MCP server, node_history and node_history_batch use it; otherwise they return ErrNodeHistoryBackendNotConfigured.
@@ -18,16 +23,22 @@ type nodeHistoryAdapter interface {
 	GetNodeHistory(ctx context.Context, params *NodeHistoryParams) (NodeHistoryResult, error)
 }
 
-// historyQueryProvider abstracts history query/last-event for the adapter (implemented by *history.Module and mocks in tests).
+// historyQueryProvider is the tenant-scoped history reader used by the adapter.
 type historyQueryProvider interface {
 	Query(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error)
-	LastEvent(ctx context.Context, clusterID, hostname string, excludeEventTypes []string, includeEventTypes []string, tags map[string]string) (*history.NodeHistory, error)
+	LatestSerialEvent(ctx context.Context, serial, clusterID string, before time.Time) (*history.NodeHistory, error)
 }
 
-// nodeHistoryAdapterImpl implements nodeHistoryAdapter using the history module and optional recidivism module (reuses recidivismBackend).
+// recidivismSummarizer judges recurrence for a history summary without
+// counting a detection (implemented by *recidivism.Module and mocks in tests).
+type recidivismSummarizer interface {
+	RecidivistSummary(ctx context.Context, input recidivism.CheckRecidivistInput) (*recidivism.RecidivistStatus, error)
+}
+
+// nodeHistoryAdapterImpl implements nodeHistoryAdapter using the history module and optional recidivism module.
 type nodeHistoryAdapterImpl struct {
 	historyMod    historyQueryProvider
-	recidivismMod recidivismBackend
+	recidivismMod recidivismSummarizer
 }
 
 // NewNodeHistoryAdapter returns a nodeHistoryAdapter that uses the given history module.
@@ -36,7 +47,7 @@ func NewNodeHistoryAdapter(historyMod *history.Module, recidivismMod *recidivism
 	if historyMod == nil {
 		return nil
 	}
-	var backend recidivismBackend
+	var backend recidivismSummarizer
 	if recidivismMod != nil {
 		backend = recidivismMod
 	}
@@ -45,6 +56,9 @@ func NewNodeHistoryAdapter(historyMod *history.Module, recidivismMod *recidivism
 
 // GetNodeHistory implements nodeHistoryAdapter by querying the history module and building NodeHistoryResult.
 func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *NodeHistoryParams) (NodeHistoryResult, error) {
+	if strings.TrimSpace(params.Identifier) == "" {
+		return NodeHistoryResult{}, errEmptyNodeHistoryIdentifier
+	}
 	lookback := defaultLookbackDays
 	if params.LookbackDays != nil && *params.LookbackDays > 0 {
 		lookback = *params.LookbackDays
@@ -61,24 +75,6 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		idType = IdentifierTypeHostname
 	}
 
-	// Resolve hostname (and optional serial) from identifier
-	hostName := params.Identifier
-	serialNumber := ""
-	if idType == IdentifierTypeSerial {
-		resolvedHost, err := a.resolveHostnameBySerial(ctx, params.Identifier, clusterID)
-		if err != nil {
-			return NodeHistoryResult{}, fmt.Errorf("resolve serial to hostname: %w", err)
-		}
-		if resolvedHost == "" {
-			if clusterID != "" {
-				return NodeHistoryResult{}, fmt.Errorf("no history found for serial %q in cluster %q", params.Identifier, clusterID)
-			}
-			return NodeHistoryResult{}, fmt.Errorf("no history found for serial %q", params.Identifier)
-		}
-		hostName = resolvedHost
-		serialNumber = params.Identifier
-	}
-
 	// Time window: as_of_time or now, then lookback
 	endTime := time.Now().UTC()
 	if params.AsOfTime != "" {
@@ -86,7 +82,36 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 			endTime = t.UTC()
 		}
 	}
+	// PostgreSQL stores microseconds. Round an exclusive upper bound up
+	// so a row just before a fractional cutoff stays inside the window.
+	if rem := endTime.Nanosecond() % int(time.Microsecond); rem != 0 {
+		endTime = endTime.Add(time.Microsecond - time.Duration(rem))
+	}
+	if endTime.IsZero() {
+		return NodeHistoryResult{}, errors.New("as_of_time cannot be the zero timestamp")
+	}
 	startTime := endTime.AddDate(0, 0, -lookback)
+
+	// Resolve hostname (and optional serial) from identifier
+	hostName := params.Identifier
+	serialNumber := ""
+	var lastEvent *history.NodeHistory
+	if idType == IdentifierTypeSerial {
+		var err error
+		lastEvent, err = a.historyMod.LatestSerialEvent(ctx, params.Identifier, clusterID, endTime)
+		if err != nil {
+			return NodeHistoryResult{}, fmt.Errorf("resolve serial to hostname: %w", err)
+		}
+		if lastEvent == nil || lastEvent.Hostname == "" {
+			if clusterID != "" {
+				return NodeHistoryResult{}, fmt.Errorf("no history found for serial %q in cluster %q", params.Identifier, clusterID)
+			}
+			return NodeHistoryResult{}, fmt.Errorf("no history found for serial %q", params.Identifier)
+		}
+		hostName = lastEvent.Hostname
+		serialNumber = params.Identifier
+	}
+
 	// TODO:  Add pagination support for large results.
 	filter := history.QueryConditions{
 		Hostname:  hostName,
@@ -103,10 +128,20 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		return NodeHistoryResult{}, fmt.Errorf("query node history: %w", err)
 	}
 
-	// Current state from last event (any type) in the window
+	// A hostname window may be empty or capped before its newest event.
 	currentState := "UNKNOWN"
-	lastEvent, err := a.historyMod.LastEvent(ctx, clusterID, hostName, []string{}, []string{}, nil)
-	if err == nil && lastEvent != nil {
+	if clusterID != "" && lastEvent == nil {
+		if n := len(records); n > 0 && n < filter.Limit {
+			lastEvent = records[n-1]
+		} else if _, latest, err := a.historyMod.Query(ctx, history.QueryConditions{
+			Hostname: hostName, ClusterID: clusterID, ToTime: endTime, SortBy: "occurred_at", SortOrder: "DESC", Limit: 1,
+		}); err != nil {
+			return NodeHistoryResult{}, fmt.Errorf("query node state: %w", err)
+		} else if len(latest) > 0 {
+			lastEvent = latest[0]
+		}
+	}
+	if clusterID != "" && lastEvent != nil {
 		currentState = lastEvent.EventType
 		switch currentState {
 		case history.EXITED_BREAKFIX:
@@ -147,21 +182,27 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		timeInBreakfixHours += endTime.Sub(lastEntered.OccurredAt).Hours()
 	}
 
+	// Recurrence over the history window, ending at as_of_time when given,
+	// under the tenant's configured thresholds; a failed check fails the
+	// summary rather than reading false.
 	isRecidivist := false
 	if a.recidivismMod != nil && clusterID != "" {
 		input := recidivism.CheckRecidivistInput{
-			ClusterID:  clusterID,
-			Hostname:   hostName,
-			TimeWindow: fmt.Sprintf("%dd", lookback),
+			ClusterID:               clusterID,
+			Hostname:                hostName,
+			TimeWindow:              endTime.Sub(startTime).String(),
+			SameClassCountThreshold: -1,
+			Now:                     endTime,
 		}
 		if serialNumber != "" {
 			input.StableIDField = "serial_number"
 			input.DatacenterNodeID = serialNumber
 		}
-		status, err := a.recidivismMod.CheckRecidivistSync(ctx, input)
-		if err == nil && status != nil {
-			isRecidivist = status.IsRecidivist
+		status, err := a.recidivismMod.RecidivistSummary(ctx, input)
+		if err != nil {
+			return NodeHistoryResult{}, fmt.Errorf("recidivism summary: %w", err)
 		}
+		isRecidivist = status.IsRecidivist
 	}
 
 	// Recent tickets from records with ticket tag
@@ -265,25 +306,4 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		FailureDetails:  failureDetails,
 		HostnameHistory: hostnameHistory,
 	}, nil
-}
-
-// resolveHostnameBySerial finds a hostname that has history with the given serial_number tag in the cluster.
-func (a *nodeHistoryAdapterImpl) resolveHostnameBySerial(ctx context.Context, serial, clusterID string) (string, error) {
-	filter := history.QueryConditions{
-		Tags:      map[string]string{"serial_number": serial},
-		Limit:     1,
-		SortBy:    "occurred_at",
-		SortOrder: "DESC",
-	}
-	if clusterID != "" {
-		filter.ClusterID = clusterID
-	}
-	_, records, err := a.historyMod.Query(ctx, filter)
-	if err != nil {
-		return "", err
-	}
-	if len(records) == 0 {
-		return "", nil
-	}
-	return records[0].Hostname, nil
 }

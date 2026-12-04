@@ -478,6 +478,173 @@ func TestHistory_QueryResolvesTenantScope(t *testing.T) {
 	}
 }
 
+// ExactTags matches a value literally and case-sensitively, so _, %, a
+// backslash and letter case select only the identical value, while Tags keeps
+// its case-insensitive ILIKE patterns.
+func TestHistory_QueryExactTags(t *testing.T) {
+	ctx := t.Context()
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatalf("couldn't instantiate module: %v", err)
+	}
+	baseTime := time.Date(2024, 4, 1, 12, 0, 0, 0, time.UTC)
+	serials := map[string]string{
+		"host-a": "SN_1%",
+		"host-b": "SNX1-tail",
+		"host-c": "sn_1%",
+		"host-d": `A\B`,
+		"host-e": "AB",
+	}
+	var records []*NodeHistory
+	for host, serial := range serials {
+		records = append(records, &NodeHistory{Hostname: host, EventType: DIAGNOSED, OccurredAt: baseTime, Tags: map[string]string{"serial_number": serial}})
+	}
+	if err := mod.BatchInsert(ctx, records); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	hosts := func(filter QueryConditions) string {
+		t.Helper()
+		filter.SortBy, filter.SortOrder = "hostname", "asc"
+		_, got, err := mod.Query(ctx, filter)
+		if err != nil {
+			t.Fatalf("Query(%+v): %v", filter, err)
+		}
+		names := make([]string, len(got))
+		for i, r := range got {
+			names[i] = r.Hostname
+		}
+		return fmt.Sprint(names)
+	}
+	for _, tc := range []struct {
+		filter QueryConditions
+		want   string
+	}{
+		{QueryConditions{ExactTags: map[string]string{"serial_number": "SN_1%"}}, "[host-a]"},
+		{QueryConditions{ExactTags: map[string]string{"serial_number": "sn_1%"}}, "[host-c]"},
+		{QueryConditions{ExactTags: map[string]string{"serial_number": `A\B`}}, "[host-d]"},
+		{QueryConditions{ExactTags: map[string]string{"serial_number": "SN"}}, "[]"},
+		{QueryConditions{Tags: map[string]string{"serial_number": "SN_1%"}}, "[host-a host-b host-c]"},
+		{QueryConditions{Tags: map[string]string{"serial_number": `A\B`}}, "[host-e]"},
+	} {
+		if got := hosts(tc.filter); got != tc.want {
+			t.Errorf("tags %v exact %v = %s, want %s", tc.filter.Tags, tc.filter.ExactTags, got, tc.want)
+		}
+	}
+	if _, _, err := mod.Query(ctx, QueryConditions{ExactTags: map[string]string{"bad-key": "x"}}); err == nil {
+		t.Error("Query with an invalid ExactTags key succeeded, want an error")
+	}
+}
+
+func TestHistory_QuerySerialOwnershipEndsAtHostnameReuse(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use one timestamp: insertion IDs must break ties both at the tagged
+	// anchor and at the ownership change. SEEN does not open a new breakfix,
+	// and a previous owner's serial does not end the next owner's breakfix.
+	at := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+	var rows []*NodeHistory
+	for _, r := range []struct{ event, serial string }{
+		{SEEN, "previous"},
+		{ENTERED_BREAKFIX, "original"},
+		{SEEN, "original"},
+		{DIAGNOSED, " \t"},
+		{EXITED_BREAKFIX, ""},
+		{SEEN, ""},
+		{DIAGNOSED, "intermediate"},
+		{SEEN, "replacement"},
+		{DIAGNOSED, ""},
+	} {
+		event := &NodeHistory{Hostname: "reused-host", ClusterID: "cluster", EventType: r.event, OccurredAt: at}
+		if r.serial != "" {
+			event.Tags = map[string]string{"serial_number": r.serial}
+		}
+		rows = append(rows, event)
+	}
+	if err := mod.BatchInsert(t.Context(), rows[:3]); err != nil {
+		t.Fatal(err)
+	}
+	// Neither a different cluster nor another tenant can end ownership.
+	foreign := &NodeHistory{Hostname: "reused-host", ClusterID: "other", EventType: SEEN, OccurredAt: at, Tags: map[string]string{"serial_number": "foreign"}}
+	if err := mod.BatchInsert(t.Context(), []*NodeHistory{foreign}); err != nil {
+		t.Fatal(err)
+	}
+	foreign.ClusterID = "cluster"
+	if err := mod.BatchInsert(tenantScopedContext(t.Context(), uuid.New()), []*NodeHistory{foreign}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mod.BatchInsert(t.Context(), rows[3:]); err != nil {
+		t.Fatal(err)
+	}
+	latest := func(serial string, before time.Time) *NodeHistory {
+		t.Helper()
+		event, err := mod.LatestSerialEvent(t.Context(), serial, "cluster", before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return event
+	}
+	after := at.Add(time.Microsecond)
+	if got := latest("original", after); got == nil || got.EventType != EXITED_BREAKFIX {
+		t.Fatalf("original serial's state = %+v, want its untagged exit before the hostname was reused", got)
+	}
+	if got := latest("replacement", after); got == nil || got.EventType != SEEN {
+		t.Fatalf("replacement serial's state = %+v, want its own SEEN, not the original breakfix", got)
+	}
+	// The cutoff applies to the serial's record and to its later transitions.
+	late := []*NodeHistory{
+		{Hostname: "late-host", ClusterID: "cluster", EventType: ENTERED_BREAKFIX, OccurredAt: at, Tags: map[string]string{"serial_number": "late"}},
+		{Hostname: "late-host", ClusterID: "cluster", EventType: EXITED_BREAKFIX, OccurredAt: after},
+	}
+	if err := mod.BatchInsert(t.Context(), late); err != nil {
+		t.Fatal(err)
+	}
+	if got, early := latest("late", after), latest("late", at); got == nil || got.EventType != ENTERED_BREAKFIX || early != nil {
+		t.Fatalf("late serial's state = %+v, at its entry %+v; want only the entry before the cutoff", got, early)
+	}
+	// A conflicting serial alias, or a late close of the original attached to
+	// the replacement's breakfix, does not carry later transitions to a serial;
+	// the replacement reconfirmed keeps its own, and serial alone identifies.
+	for _, tc := range []struct {
+		host, serial, want string
+		rows               []struct{ event, key, serial string }
+	}{
+		{"alias-host", "aliased", ENTERED_BREAKFIX, []struct{ event, key, serial string }{
+			{ENTERED_BREAKFIX, "serial_number", "aliased"}, {DIAGNOSED, "serial", "other"}, {EXITED_BREAKFIX, "", ""},
+		}},
+		{"swap-host", "old", EXITED_BREAKFIX, []struct{ event, key, serial string }{
+			{ENTERED_BREAKFIX, "serial_number", "old"},
+			{ENTERED_BREAKFIX, "serial_number", "new"},
+			{EXITED_BREAKFIX, "serial_number", "old"},
+			{DIAGNOSED, "", ""},
+		}},
+		{"reconfirm-host", "new", EXITED_BREAKFIX, []struct{ event, key, serial string }{
+			{ENTERED_BREAKFIX, "serial_number", "old"},
+			{ENTERED_BREAKFIX, "serial_number", "new"},
+			{EXITED_BREAKFIX, "serial_number", "old"},
+			{DIAGNOSED, "serial_number", "new"},
+			{EXITED_BREAKFIX, "", ""},
+		}},
+		{"seen-host", "seen", ENTERED_BREAKFIX, []struct{ event, key, serial string }{
+			{SEEN, "serial_number", "seen"}, {SEEN, "serial", "other"}, {ENTERED_BREAKFIX, "serial", "seen"},
+		}},
+	} {
+		for i, r := range tc.rows {
+			event := &NodeHistory{Hostname: tc.host, ClusterID: "cluster", EventType: r.event, OccurredAt: at.Add(time.Duration(i) * time.Second)}
+			if r.key != "" {
+				event.Tags = map[string]string{r.key: r.serial}
+			}
+			if err := mod.BatchInsert(t.Context(), []*NodeHistory{event}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := latest(tc.serial, at.Add(time.Hour)); got == nil || got.EventType != tc.want {
+			t.Fatalf("%s state = %+v, want %s", tc.host, got, tc.want)
+		}
+	}
+}
+
 func TestHistory_BrokenNodesResolvesTenantScope(t *testing.T) {
 	mod, err := NewModuleForTest(t)
 	if err != nil {
