@@ -377,7 +377,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
 		t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
 	}
-	wantTests := []pipeline.ResetTest{
+	wantTests := []pipeline.Validator{
 		{ScriptName: "st", WorkflowName: "snst"},
 		{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "burn"},
 	}

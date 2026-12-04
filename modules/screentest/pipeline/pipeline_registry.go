@@ -239,3 +239,31 @@ func specPhaseLevel(scope PipelineScope, phases []SpecPhase, phase PhaseType) (S
 	return "", fmt.Errorf("phase %q is not in pipeline %s/%s's spec; its phases: %s",
 		phase, scope.ScriptName, scope.EntrypointName, strings.Join(known, ", "))
 }
+
+// PipelineSpec pairs a pipeline definition with its script and entrypoint.
+type PipelineSpec struct {
+	ScriptName     string
+	EntrypointName string
+	Spec           map[string]any
+}
+
+// ActivePipelineSpecs reads every matching definition of the tenant's active script version,
+// newest by creation time first.
+func ActivePipelineSpecs(ctx context.Context, db pgConn, name string) ([]PipelineSpec, error) {
+	tenant, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(ctx, `
+		SELECT p.script_name, p.entrypoint_name, s.spec
+		FROM screentest_pipelines p
+		JOIN tenant_visible_scripts v ON v.tenant_uuid = p.tenant_uuid AND v.name = p.script_name
+		JOIN screentest_pipeline_specs s ON s.tenant_uuid = p.tenant_uuid AND s.script_id = v.id
+			AND s.script_name = p.script_name AND s.entrypoint_name = p.entrypoint_name
+		WHERE p.tenant_uuid = @tenant_uuid AND p.name = @name AND s.spec->>'name' = p.name
+		ORDER BY s.created_at DESC, s.spec_digest`, pgx.NamedArgs{"tenant_uuid": tenant, "name": name})
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[PipelineSpec])
+}

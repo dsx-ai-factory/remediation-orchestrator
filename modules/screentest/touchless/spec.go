@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
@@ -41,6 +42,58 @@ var (
 // the spec's platform block; identity is not resolved here, so a spec loads
 // without a registered identity
 func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, error) {
+	spec, err := parsePipelineShape(raw)
+	if err != nil {
+		return nil, err
+	}
+	// bindings parse last: coverage validates against the role set every
+	// earlier step derived
+	if spec.bindings, err = parseBindings(raw, spec, platform); err != nil {
+		return nil, err
+	}
+	return spec, nil
+}
+
+// PhaseSuites lists the workflows a phase runs in suite declaration order.
+type PhaseSuites struct {
+	Phase  pipeline.PhaseType
+	Suites []SuiteWorkflow
+}
+
+// SuiteWorkflow identifies the workflow and the suite scope used to read its evidence.
+type SuiteWorkflow struct {
+	Name              string
+	ScriptName        string
+	WorkflowName      string
+	EvidencePhaseName string
+}
+
+// PipelinePhaseChain follows the passing edges from entry to terminal without
+// requiring the platform bindings used to execute the pipeline.
+func PipelinePhaseChain(raw map[string]any) ([]PhaseSuites, error) {
+	spec, err := parsePipelineShape(raw)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := spec.entryPhase()
+	if err != nil {
+		return nil, err
+	}
+	phases := make([]PhaseSuites, 0, len(spec.Phases))
+	for phase, err := range spec.passChainFrom(entry.Name) {
+		if err != nil {
+			return nil, err
+		}
+		part := PhaseSuites{Phase: phase.Name}
+		for _, suite := range phase.Suites {
+			part.Suites = append(part.Suites, SuiteWorkflow{Name: suite.SuiteName, ScriptName: suite.ScriptName, WorkflowName: suite.WorkflowName, EvidencePhaseName: suite.evidencePhaseName()})
+		}
+		phases = append(phases, part)
+	}
+	return phases, nil
+}
+
+func parsePipelineShape(raw map[string]any) (*pipelineSpec, error) {
 	if err := rejectUnknownKeys(raw, rootSpecKeys, "pipeline spec"); err != nil {
 		return nil, err
 	}
@@ -104,11 +157,6 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	// the walk root is spec structure, so its uniqueness is a load question:
 	// several independent chains would make every node's owed phase ambiguous
 	if _, err = spec.entryPhase(); err != nil {
-		return nil, err
-	}
-	// bindings parse last: coverage validates against the role set every
-	// earlier step derived
-	if spec.bindings, err = parseBindings(raw, spec, platform); err != nil {
 		return nil, err
 	}
 	return spec, nil
@@ -203,7 +251,8 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 		suiteName string
 		dispatch  bool
 	}
-	validatorUses := map[string]validatorUse{}
+	type validatorKey struct{ script, workflow string }
+	validatorUses := map[validatorKey]validatorUse{}
 	for i, phase := range phases {
 		for _, suiteName := range phaseSuiteNames[i] {
 			s, declared := suitesByName[suiteName]
@@ -217,9 +266,9 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 			}
 			consumed[suiteName] = phase.Name
 			dispatch := len(s.Invocations) > 0
-			validator := s.validatorName()
+			validator := validatorKey{s.ScriptName, testnames.NormalizeTestWorkflowName(s.WorkflowName)}
 			if use, taken := validatorUses[validator]; taken && (!use.dispatch || !dispatch) {
-				return fmt.Errorf("suites %q and %q both run validator %s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator)
+				return fmt.Errorf("suites %q and %q both run validator %s/%s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator.script, validator.workflow)
 			}
 			validatorUses[validator] = validatorUse{suiteName: suiteName, dispatch: dispatch}
 		}

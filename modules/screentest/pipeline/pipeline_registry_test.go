@@ -438,3 +438,31 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 		}
 	}
 }
+
+func TestActivePipelineSpecs(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (uuid,id,status) VALUES ($1,$2,'active')`, tenant, "registry-"+tenant); err != nil {
+		t.Fatal(err)
+	}
+	f := registryFixture{pool: pool, tenant: tenant, ctx: tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)}
+	scope := PipelineScope{ScriptName: "versioned.star", EntrypointName: "main"}
+	register := func(id uuid.UUID, knob string) {
+		t.Helper()
+		if err := RegisterPipeline(f.ctx, pool, tick(t, id, scope, "versioned", knob)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register(f.script(t, scope.ScriptName), "old")
+	active := f.script(t, scope.ScriptName)
+	if specs, err := ActivePipelineSpecs(f.ctx, pool, "versioned"); err != nil || len(specs) != 0 {
+		t.Fatalf("unregistered active version: got %v, %v; want no specs", specs, err)
+	}
+	register(active, "first")
+	register(active, "second")
+	register(active, "first")
+	got, err := ActivePipelineSpecs(f.ctx, pool, "versioned")
+	if err != nil || len(got) != 2 || got[0].Spec["knob"] != "second" || got[1].Spec["knob"] != "first" {
+		t.Fatalf("active specs = %+v, want second then first: %v", got, err)
+	}
+}

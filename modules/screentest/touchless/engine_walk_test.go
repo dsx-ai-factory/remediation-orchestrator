@@ -9,7 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // vocabulary tripwire, scan side: the occupant split meets every role class
@@ -228,5 +233,88 @@ func TestOwedPhaseCreditedSettlement(t *testing.T) {
 				t.Errorf("owed = %s/%s, want %s/%s", owed.Phase.Name, owed.Snapshot.Disposition, tt.wantPhase, tt.wantDisposition)
 			}
 		})
+	}
+}
+
+// The tick re-derives owed work from effective evidence. Drive the same compact
+// status read over real pre-reset passes so a stale downstream pass would
+// visibly carry the host past the requested phase.
+func TestNextTickAfterResetFromPhase(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.String())
+	scope := liveScope(t).Scope()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	raw := engineThreePhaseDict()
+	resetAt := at.Add(time.Second)
+	seedPass := func(workflow string, orchestrationID int, occurredAt time.Time) {
+		t.Helper()
+		runID := uuid.NewString()
+		_, err := pool.Exec(ctx, `INSERT INTO screentest_runs
+			(tenant_uuid,workflow_id,run_id,script_name,entrypoint_name,node_selection,max_parallel_tests,requested_by,created_at,updated_at)
+			VALUES ($1,$2,$2,'st',$3,'{}',1,'tester',$4,$4)`, tenant, runID, workflow, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx, `INSERT INTO screentest_history
+			(tenant_uuid,occurred_at,orchestration_id,phase_number,group_id,datacenter_node_id,entity_type,test_kind,event_type,workflow_id,run_id)
+			SELECT $1,$2,$3,1,'g',node,'group',$4,'PASSED',$5,$5 FROM unnest(ARRAY['d1','peer']) AS node`, tenant, occurredAt, orchestrationID, workflow, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedPass("screen_test_snst", 1, at)
+	seedPass("screen_test_mnst", 2, at)
+	seedPass("screen_test_wlst", 3, at)
+
+	statusesFor := func(workflow string) map[string]*history.NodeScreenTestStatus {
+		t.Helper()
+		statuses, err := history.GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, "st", workflow, []string{"d1", "peer"}, nil, 0, true, scope.ScriptName, scope.EntrypointName, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return statuses
+	}
+	owed := func() owedWork {
+		t.Helper()
+		cluster := newFakeCluster()
+		cluster.nodeIDs["h1"] = "d1"
+		for _, name := range []string{"snst", "mnst", "wlst"} {
+			if status := statusesFor("screen_test_" + name)["d1"]; status != nil {
+				cluster.withTestStatus("st/"+name, "d1", nodeTestStatus{LatestEvent: status.EventType, NumberOfRuns: status.NumberOfRuns})
+			}
+		}
+		module := New(cluster.deps())
+		spec, err := module.resolveSpec(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return walkedOne(t, module, mustTick(t, module, spec), NodeRef{Hostname: "h1", DatacenterNodeID: "d1"})
+	}
+	if !owed().Graduated {
+		t.Fatal("expected host with all passes to have graduated")
+	}
+	phases := []pipeline.PhaseValidators{
+		{Phase: "MNST", Validators: []pipeline.Validator{{ScriptName: "st", WorkflowName: "mnst"}}},
+		{Phase: "WLST", Validators: []pipeline.Validator{{ScriptName: "st", WorkflowName: "wlst"}}},
+	}
+	err := pipeline.ResetDomainFromPhase(ctx, pool, pipeline.ResetDomainFromPhaseArgs{ResetTargets: pipeline.PipelinePhases{Scope: scope, Phases: phases}, DomainName: "d", CreatedBy: "operator", ResetAt: resetAt, DatacenterNodeIDs: []string{"d1"}, DatacenterNodeHostnames: map[string]string{"d1": "h1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := owed(); got.Graduated || got.Phase.Name != "MNST" || got.Snapshot.Disposition != dispositionFirstLaunch {
+		t.Fatalf("after reset: graduated=%v, owed=%s, disposition=%v", got.Graduated, got.Phase.Name, got.Snapshot.Disposition)
+	}
+
+	seedPass("screen_test_mnst", 4, resetAt)
+	statuses := statusesFor("screen_test_mnst")
+	if got := statuses["d1"]; got == nil || got.NumberOfRuns != 1 || !got.OccurredAt.Equal(resetAt) {
+		t.Errorf("selected host MNST status = %+v, want only the pass at the cutoff", got)
+	}
+	if got := statuses["peer"]; got == nil || got.NumberOfRuns != 2 {
+		t.Errorf("unselected host MNST status = %+v, want both passes", got)
+	}
+	if got := statusesFor("screen_test_snst")["d1"]; got == nil || got.NumberOfRuns != 1 {
+		t.Errorf("selected host SNST status = %+v, want the pre-reset pass", got)
 	}
 }

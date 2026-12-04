@@ -688,8 +688,7 @@ func TestEveryListedSpecKeyIsRead(t *testing.T) {
 // level down
 func TestParsePipelineSpecRefusesSharedWorkflowAcrossPhases(t *testing.T) {
 	raw := rootDict()
-	raw["suites"].(map[string]any)["beta"] = map[string]any{"script_name": "st", "workflow_name": "snst"}
-	raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"beta"}
+	raw["suites"].(map[string]any)["mnst"].(map[string]any)["workflow_name"] = "screen_test_snst"
 	_, err := parseTestSpec(raw)
 	if err == nil || !strings.Contains(err.Error(), "needs its validator to itself") {
 		t.Errorf("err = %v, want the cross-phase shared workflow refused", err)
@@ -1041,5 +1040,15 @@ func TestParseSuiteInvocationCriterionThresholdValues(t *testing.T) {
 				t.Errorf("criteria = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestPipelinePhaseChain(t *testing.T) {
+	raw := rootDict()
+	phases := raw["phases"].([]any)
+	phases[0], phases[1] = phases[1], phases[0]
+	got, err := PipelinePhaseChain(raw)
+	if err != nil || len(got) != 2 || got[0].Phase != "SNST" || got[1].Phase != "MNST" || len(got[0].Suites) == 0 {
+		t.Fatalf("phase chain = %+v, err = %v", got, err)
 	}
 }
