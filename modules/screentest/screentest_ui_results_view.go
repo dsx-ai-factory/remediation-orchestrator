@@ -111,6 +111,76 @@ func (m *Module) resolveScreenTestResultsView(ctx context.Context, pipelineName,
 	return view, nil
 }
 
+// viewPhases is a view's phase columns and the phase each recorded run lands in
+type viewPhases struct {
+	columns []domainSummaryPhaseColumn
+	// runPhases is the spec phase each run the selected pipeline's suites
+	// record lands in. It is nil only in the manual view, which has no spec
+	runPhases map[pipeline.SpecRun]pipeline.PhaseType
+}
+
+// selectedSpecPhases reads the selected pipeline's registered spec: its phases
+// as columns in spec order, and the spec phase each run its suites record
+// lands in. The resolver leaves the spec unread, so only the pages that place
+// runs or offer the spec's phases pay for it. The manual view has no spec and
+// reads nothing
+func (m *Module) selectedSpecPhases(ctx context.Context, view screenTestResultsView) (viewPhases, error) {
+	if view.selected == nil {
+		return viewPhases{}, nil
+	}
+	phases, err := m.registeredSpecPhases(ctx, view.selected.Scope)
+	if err != nil {
+		return viewPhases{}, err
+	}
+	return specViewPhases(phases), nil
+}
+
+// specViewPhases is a pipeline view's columns, its spec's phases in order,
+// and the spec phase each run its suites record lands in
+func specViewPhases(phases []pipeline.SpecPhase) viewPhases {
+	result := viewPhases{
+		columns:   make([]domainSummaryPhaseColumn, len(phases)),
+		runPhases: make(map[pipeline.SpecRun]pipeline.PhaseType),
+	}
+	for i, phase := range phases {
+		result.columns[i] = newPhaseColumn(phase.Name)
+		for _, run := range phase.Runs {
+			result.runPhases[run] = phase.Name
+		}
+	}
+	return result
+}
+
+// domainSummaryPhases returns the phases the domains summary, domain detail
+// and rack detail pages render and place runs by: the selected pipeline's
+// spec, or in the manual view every phase name its runs recorded. Only those
+// pages call it, so pages that show no phase columns read neither
+func (m *Module) domainSummaryPhases(ctx context.Context, view screenTestResultsView) (viewPhases, error) {
+	if view.selected != nil {
+		return m.selectedSpecPhases(ctx, view)
+	}
+	columns, err := m.manualPhaseColumns(ctx, view)
+	if err != nil {
+		return viewPhases{}, err
+	}
+	return viewPhases{columns: columns}, nil
+}
+
+// phaseForRun is the phase column a recorded run lands in. A pipeline view
+// files a run only under the spec phase whose suite records it, as the engine
+// counts only its current suites' runs; a run the spec does not name lands in
+// no column. The manual view has no spec, so a run lands under the phase name
+// it recorded, and a run that recorded none lands in no column
+func (p viewPhases) phaseForRun(testKind, phaseName string) pipeline.PhaseType {
+	if p.runPhases == nil {
+		return pipeline.PhaseType(phaseName)
+	}
+	if phase, ok := p.runPhases[pipeline.SpecRun{TestKind: testKind, PhaseName: phaseName}]; ok {
+		return phase
+	}
+	return p.runPhases[pipeline.SpecRun{TestKind: testKind}]
+}
+
 // screenTestResultsViewFromRequest resolves the request's view, answering the
 // request itself when it cannot
 func (m *Module) screenTestResultsViewFromRequest(w http.ResponseWriter, r *http.Request) (screenTestResultsView, bool) {

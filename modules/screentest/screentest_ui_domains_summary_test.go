@@ -123,6 +123,32 @@ func TestScreenTestResultsViewFromRequestRefusesWithFixedMessage(t *testing.T) {
 	}
 }
 
+// pages with the selector that render no phase columns, such as the touchless
+// log, resolve the manual view without paying for its scan of recorded phase
+// names. Without the history table the scan cannot run, so resolving must
+// still succeed while asking for the columns fails
+func TestResolveManualViewLeavesPhaseNamesUnread(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
+	if _, err := pool.Exec(ctx, "DROP TABLE screentest_history CASCADE"); err != nil {
+		t.Fatalf("drop history: %v", err)
+	}
+	module := &Module{pool: pool}
+	for _, viewValue := range []string{screenTestResultsViewOthers, ""} {
+		view, err := module.resolveScreenTestResultsView(ctx, "", viewValue)
+		if err != nil {
+			t.Fatalf("resolve view %q: %v", viewValue, err)
+		}
+		if view.selected != nil {
+			t.Fatalf("view %q resolved %+v, want the manual view", viewValue, view)
+		}
+		if _, err := module.domainSummaryPhases(ctx, view); err == nil {
+			t.Errorf("domainSummaryPhases(view %q) succeeded without the history table, want the phase-name scan to run there", viewValue)
+		}
+	}
+}
+
 // a tenant no tick has registered a pipeline for still renders its pages, in
 // the manual view with no phase columns
 func TestResolveScreenTestResultsViewWithoutPipelines(t *testing.T) {
@@ -134,17 +160,18 @@ func TestResolveScreenTestResultsViewWithoutPipelines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	phases, err := module.domainSummaryPhases(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
+	columns := phases.columns
 	if view.Name != "" || view.selected != nil || len(columns) != 0 {
 		t.Errorf("view = %+v with columns %+v, want the manual view without phase columns", view, columns)
 	}
 }
 
 func TestScreenTestResultsViewSelector(t *testing.T) {
-	req := httptest.NewRequest("GET", "/screen-test/domain/domain-a?tenant=default&pipeline="+specResultsView+"&show_pre_reset_runs=true&page=2&sort=snst&dir=desc&filter_node=node-a", nil)
+	req := httptest.NewRequest("GET", "/screen-test/domain/domain-a?tenant=default&pipeline="+specResultsView+"&show_pre_reset_runs=true&page=2&sort=phase:SNST&dir=desc&filter_node=node-a", nil)
 	selector := newScreenTestResultsViewSelector(req, testResultsView(specResultsView))
 	if want := "/screen-test/domain/domain-a?filter_node=node-a&tenant=default"; selector.URL != want {
 		t.Errorf("selector URL = %q, want %q", selector.URL, want)
@@ -307,49 +334,56 @@ func TestManualViewExcludesRegisteredPipelineRuns(t *testing.T) {
 	}
 }
 
-func TestPhaseForEvent(t *testing.T) {
-	tests := []struct {
-		name      string
-		testKind  string
+// the manual view's columns are the phase names its runs record, as recorded
+// and in first-recorded order; a pipeline's runs and runs without a phase
+// name add none
+func TestManualViewColumnsAreRecordedPhaseNames(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
+	const name = "rack_burn_in"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.PipelineScope{ScriptName: "burn_in.star", EntrypointName: "main"}, name, nil)
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, fixture := range []struct {
 		phaseName string
-		want      pipeline.PhaseType
+		ago       time.Duration
+		tags      []string
 	}{
-		{"dedicated snst", "screen_test_snst_phase", "", pipeline.PhaseSNST},
-		{"dedicated mnst", "screen_test_mnst_phase", "", pipeline.PhaseMNST},
-		{"dedicated fast in-domain", "screen_test_fast_in_domain_phase", "", pipeline.PhaseFastInDomain},
-		{"dedicated mrst", "screen_test_multi_rack_screen_test", "", pipeline.PhaseMRST},
-		{"dedicated fast cross-domain", "screen_test_fast_cross_domain_phase", "", pipeline.PhaseFastCrossDomain},
-		{"dedicated wlst", "screen_test_wlst_phase", "", pipeline.PhaseWLST},
-		{"screen.star snst", "screen_test_screen_snst_phase", "", pipeline.PhaseSNST},
-		{"screen.star fast in-domain", "screen_test_screen_fast_in_domain_phase", "", pipeline.PhaseFastInDomain},
-		{"screen.star fast cross-domain", "screen_test_screen_fast_cross_domain_phase", "", pipeline.PhaseFastCrossDomain},
-		{"screen.star wlst", "screen_test_screen_wlst_phase", "", pipeline.PhaseWLST},
-		{"example workload A", "screen_test_workload_screen_test_example_a_only", "", pipeline.PhaseWLST},
-		{"example workload B", "screen_test_workload_screen_test_example_b_only", "", pipeline.PhaseWLST},
-		{"bare snst", "SNST", "", pipeline.PhaseSNST},
-		{"bare mnst", "MNST", "", pipeline.PhaseMNST},
-		{"bare mrst", "MRST", "", pipeline.PhaseMRST},
-		{"bare wlst", "WLST", "", pipeline.PhaseWLST},
-		{"dedicated kind takes precedence", "screen_test_snst_phase", "WLST", pipeline.PhaseSNST},
-		{"sequence snst", "screen_test_screentest_sequence", "SNST", pipeline.PhaseSNST},
-		{"sequence mnst", "screen_test_screentest_sequence", "MNST", pipeline.PhaseMNST},
-		{"sequence wlst", "screen_test_screentest_sequence", "WLST", pipeline.PhaseWLST},
-		{"sequence fast in-domain", "screen_test_screentest_sequence", "FAST_IN_DOMAIN", pipeline.PhaseFastInDomain},
-		{"sequence fast cross-domain", "screen_test_screentest_sequence", "FAST_CROSS_DOMAIN", pipeline.PhaseFastCrossDomain},
-		{"sequence bookkeeping collection", "screen_test_screentest_sequence", "Collection", pipeline.PhaseNone},
-		{"sequence bookkeeping housekeeping", "screen_test_screentest_sequence", "Housekeeping", pipeline.PhaseNone},
-		{"sequence without phase", "screen_test_screentest_sequence", "", pipeline.PhaseNone},
-		{"unknown kind unknown phase", "screen_test_debug_mrst_nccl_multinode", "Single Group", pipeline.PhaseNone},
-		{"unrelated kind", "unrelated_kind", "", pipeline.PhaseNone},
-		{"empty event", "", "", pipeline.PhaseNone},
+		{"snst_phase", 3 * time.Hour, nil},
+		{"SNST", 2 * time.Hour, nil},
+		{"snst_phase", time.Hour, nil},
+		{"Single Group", 90 * time.Minute, []string{"ad-hoc"}},
+		{"", 4 * time.Hour, nil},
+		{"burn_in_only", 5 * time.Hour, []string{name}},
+	} {
+		orchestrationID := int64(i + 1)
+		insertTaggedTestOrchestration(t, pool, ctx, orchestrationID, now, fixture.tags...)
+		if err := history.Insert(ctx, pool, &history.ScreenTestHistory{
+			OccurredAt: now.Add(-fixture.ago), OrchestrationID: orchestrationID,
+			DatacenterNodeID: ptr("dcn-n1"), PhaseNumber: ptr(1), PhaseName: ptr(fixture.phaseName),
+			TestKind: "screen_test_screentest_sequence", EventType: history.EventTypePassed,
+			WorkflowID: fmt.Sprintf("wf-%d", i), RunID: fmt.Sprintf("run-%d", i),
+		}); err != nil {
+			t.Fatalf("insert history: %v", err)
+		}
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := phaseForEvent(tt.testKind, tt.phaseName); got != tt.want {
-				t.Errorf("phaseForEvent(%q, %q) = %q, want %q", tt.testKind, tt.phaseName, got, tt.want)
-			}
-		})
+	module := &Module{pool: pool}
+	view, err := module.resolveScreenTestResultsView(ctx, "", screenTestResultsViewOthers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phases, err := module.domainSummaryPhases(ctx, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns := phases.columns
+	want := []domainSummaryPhaseColumn{
+		{ID: "phase:snst_phase", Phase: "snst_phase"},
+		{ID: "phase:SNST", Phase: "SNST"},
+		{ID: "phase:Single Group", Phase: "Single Group"},
+	}
+	if !slices.Equal(columns, want) {
+		t.Errorf("columns = %+v, want %+v", columns, want)
 	}
 }
 
@@ -514,14 +548,14 @@ func TestGetDomainsSummaryData(t *testing.T) {
 	insert(t, "n2", "screen_test_snst_phase", "", history.EventTypePassed, now.Add(-4*time.Hour), 2)
 	insert(t, "n1", "screen_test_multi_rack_screen_test", "", history.EventTypeFailed, now.Add(-2*time.Hour), 3)
 	insert(t, "n2", "screen_test_multi_rack_screen_test", "", history.EventTypePassed, now.Add(-2*time.Hour), 4)
-	// dom2: n3 has an older v2 MNST failure superseded by a newer v3 MNST pass;
+	// dom2: n3 has an older MNST failure superseded by a newer MNST pass;
 	// n4 has no MNST evidence -> MNST rolls up to "part 1/2".
 	insert(t, "n3", "screen_test_snst_phase", "", history.EventTypePassed, now.Add(-3*time.Hour), 5)
 	insert(t, "n4", "screen_test_snst_phase", "", history.EventTypePassed, now.Add(-3*time.Hour), 6)
 	insert(t, "n3", "screen_test_mnst_phase", "", history.EventTypeFailed, now.Add(-2*time.Hour), 7)
-	insert(t, "n3", "screen_test_screentest_sequence", "MNST", history.EventTypePassed, now.Add(-1*time.Hour), 8)
-	// Sequence bookkeeping is activity but not phase evidence.
-	insert(t, "n4", "screen_test_screentest_sequence", "WLST", history.EventTypePassed, now.Add(-1*time.Hour), 9)
+	insert(t, "n3", "screen_test_mnst_phase", "", history.EventTypePassed, now.Add(-1*time.Hour), 8)
+	insert(t, "n4", "screen_test_wlst_phase", "", history.EventTypePassed, now.Add(-1*time.Hour), 9)
+	// A run of a test kind the spec does not run is activity but not phase evidence.
 	insert(t, "n4", "screen_test_screentest_sequence", "Housekeeping", history.EventTypeFailed, now.Add(-30*time.Minute), 10)
 	// dom3 left the topology; history for either host keeps the whole domain
 	// visible, including the other host's much older failure.
@@ -700,12 +734,12 @@ func TestGetDomainsSummaryData(t *testing.T) {
 		t.Fatalf("getDomainsSummaryData failed: %v", err)
 	}
 	wantRows := []map[string]any{
-		{"domain": "dom1", "in_cluster": "yes", "healthy": "-", "snst": "pass", "mnst": "-", "mrst": "fail 1", "wlst": "-", "last_activity": now.Add(-2 * time.Hour), "notifications": "Domain actions: 1; Rack actions: 1; MNST override (min 1); MRST override (min 1)"},
-		{"domain": "dom2", "in_cluster": "yes", "healthy": "-", "snst": "pass", "mnst": "part 1/2", "mrst": "-", "wlst": "part 1/2", "last_activity": now.Add(-30 * time.Minute), "notifications": "-"},
+		{"domain": "dom1", "in_cluster": "yes", "healthy": "-", "phase:SNST": "pass", "phase:MNST": "-", "phase:MRST": "fail 1", "phase:WLST": "-", "last_activity": now.Add(-2 * time.Hour), "notifications": "Domain actions: 1; Rack actions: 1; MNST override (min 1); MRST override (min 1)"},
+		{"domain": "dom2", "in_cluster": "yes", "healthy": "-", "phase:SNST": "pass", "phase:MNST": "part 1/2", "phase:MRST": "-", "phase:WLST": "part 1/2", "last_activity": now.Add(-30 * time.Minute), "notifications": "-"},
 		// dom3 and dom4 have no topology block; dom4's history is months old
 		// and it still gets a row.
-		{"domain": "dom3", "in_cluster": "no", "healthy": "-", "snst": "-", "mnst": "-", "mrst": "-", "wlst": "fail 1", "last_activity": now.Add(-24 * time.Hour), "notifications": "-"},
-		{"domain": "dom4", "in_cluster": "no", "healthy": "-", "snst": "-", "mnst": "-", "mrst": "-", "wlst": "pass", "last_activity": now.Add(-oldDepartedHistoryAge), "notifications": "-"},
+		{"domain": "dom3", "in_cluster": "no", "healthy": "-", "phase:SNST": "-", "phase:MNST": "-", "phase:MRST": "-", "phase:WLST": "fail 1", "last_activity": now.Add(-24 * time.Hour), "notifications": "-"},
+		{"domain": "dom4", "in_cluster": "no", "healthy": "-", "phase:SNST": "-", "phase:MNST": "-", "phase:MRST": "-", "phase:WLST": "pass", "last_activity": now.Add(-oldDepartedHistoryAge), "notifications": "-"},
 	}
 	if data.TotalItems != len(wantRows) || len(data.Rows) != len(wantRows) {
 		t.Fatalf("got total %d and %d rows, want %d", data.TotalItems, len(data.Rows), len(wantRows))
@@ -744,9 +778,9 @@ func TestGetDomainsSummaryData(t *testing.T) {
 		}{
 			// dom3 failed WLST, dom2 is partway through it, dom1 never ran it,
 			// dom4 passed it.
-			{"wlst", []string{"dom3", "dom2", "dom1", "dom4"}},
+			{"phase:WLST", []string{"dom3", "dom2", "dom1", "dom4"}},
 			// Only dom1 has an MRST result; the other three tie and fall back to name.
-			{"mrst", []string{"dom1", "dom2", "dom3", "dom4"}},
+			{"phase:MRST", []string{"dom1", "dom2", "dom3", "dom4"}},
 		}
 		for _, tt := range tests {
 			t.Run(tt.column, func(t *testing.T) {
@@ -913,7 +947,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			t.Fatalf("got %d rows after reset, want dom1", len(resetData.Rows))
 		}
 		row := resetData.Rows[0].(map[string]any)
-		for phase, want := range map[string]string{"snst": "-", "mrst": "-"} {
+		for phase, want := range map[string]string{"phase:SNST": "-", "phase:MRST": "-"} {
 			cell, ok := row[phase].(fmt.Stringer)
 			if !ok || cell.String() != want {
 				t.Errorf("%s after reset = %v, want %s", phase, row[phase], want)
@@ -931,7 +965,7 @@ func TestGetDomainsSummaryData(t *testing.T) {
 			t.Fatalf("getDomainsSummaryData with pre-reset runs failed: %v", err)
 		}
 		preResetRow := preResetData.Rows[0].(map[string]any)
-		for phase, want := range map[string]string{"snst": "pass", "mrst": "fail 1"} {
+		for phase, want := range map[string]string{"phase:SNST": "pass", "phase:MRST": "fail 1"} {
 			cell, ok := preResetRow[phase].(fmt.Stringer)
 			if !ok || cell.String() != want {
 				t.Errorf("%s with pre-reset runs = %v, want %s", phase, preResetRow[phase], want)
@@ -1031,39 +1065,6 @@ func TestDomainPagesUseHierarchyMembership(t *testing.T) {
 	}
 }
 
-// the manual view unions every registered pipeline's spec phases and hides
-// the ones only a later pipeline runs. Each such phase is anchored after its
-// predecessor in its own spec's order -- so FAST_IN_DOMAIN/FAST_CROSS_DOMAIN
-// land between MRST and WLST -- rather than appended after every phase of the
-// first pipeline, so the columns reflect actual test sequence
-func TestDomainSummaryPhaseColumnsUnionsSpecPhases(t *testing.T) {
-	t.Parallel()
-	pool := dbtest.NewMaestroTestDB(t)
-	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
-	seedTouchlessPipelines(t, ctx, pool)
-	module := &Module{pool: pool}
-	view, err := module.resolveScreenTestResultsView(ctx, "", "others")
-	if err != nil {
-		t.Fatal(err)
-	}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []domainSummaryPhaseColumn{
-		{Phase: pipeline.PhaseSNST, HiddenByDefault: false},
-		{Phase: pipeline.PhaseFastInRack, HiddenByDefault: true},
-		{Phase: pipeline.PhaseMNST, HiddenByDefault: false},
-		{Phase: pipeline.PhaseMRST, HiddenByDefault: false},
-		{Phase: pipeline.PhaseFastInDomain, HiddenByDefault: true},
-		{Phase: pipeline.PhaseFastCrossDomain, HiddenByDefault: true},
-		{Phase: pipeline.PhaseWLST, HiddenByDefault: false},
-	}
-	if !slices.Equal(columns, want) {
-		t.Errorf("columns = %+v, want %+v", columns, want)
-	}
-}
-
 // a pipeline no catalog names reaches Domains Summary from its registration
 // alone: its name labels and selects it, and its spec's phases are its columns
 func TestDomainsSummaryShowsRegisteredPipeline(t *testing.T) {
@@ -1093,11 +1094,12 @@ func TestDomainsSummaryShowsRegisteredPipeline(t *testing.T) {
 	if view.Name != name {
 		t.Fatalf("default view = %q, want the only registered pipeline %q", view.Name, name)
 	}
-	columns, err := module.domainSummaryPhaseColumns(ctx, view)
+	wantColumns := []domainSummaryPhaseColumn{newPhaseColumn(pipeline.PhaseFastInRack), newPhaseColumn(pipeline.PhaseWLST)}
+	phases, err := module.domainSummaryPhases(ctx, view)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantColumns := []domainSummaryPhaseColumn{{Phase: pipeline.PhaseFastInRack}, {Phase: pipeline.PhaseWLST}}
+	columns := phases.columns
 	if !slices.Equal(columns, wantColumns) {
 		t.Errorf("columns = %+v, want %+v", columns, wantColumns)
 	}
@@ -1116,16 +1118,79 @@ func TestDomainsSummaryShowsRegisteredPipeline(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", len(data.Rows))
 	}
 	row := data.Rows[0].(map[string]any)
-	for _, column := range []string{"fast_in_rack", "wlst", "prod_ready"} {
+	for _, column := range []string{"phase:FAST_IN_RACK", "phase:WLST", "prod_ready"} {
 		if _, ok := row[column]; !ok {
 			t.Errorf("row has no %s column: %v", column, row)
 		}
 	}
-	if _, ok := row["snst"]; ok {
+	if _, ok := row["phase:SNST"]; ok {
 		t.Errorf("row shows a phase the spec does not run: %v", row)
 	}
 	if row[screenTestPipelineQueryParam] != name {
 		t.Errorf("row links view %v, want %q", row[screenTestPipelineQueryParam], name)
+	}
+}
+
+// a spec phase named like a fixed column gets its own column: its cells
+// must not overwrite the domain or node a row is about
+func TestSpecPhaseNamedLikeFixedColumnKeepsFixedColumn(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
+	const name = "colliding_phases"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.PipelineScope{ScriptName: "colliding.star", EntrypointName: "main"}, name, []pipeline.SpecPhase{
+		{Name: "DOMAIN", ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: "NODE", ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	block := topology.NewBlock(0, "dom1", "", []string{"n1"})
+	block.DomainName = "dom1"
+	registry := newMockNodeRegistryProvider()
+	registry.AddNode("", "n1", "dcn-n1")
+	module := &Module{
+		logger:               slogt.New(t),
+		pool:                 pool,
+		topologyProvider:     &mockTopologyProvider{topology: &topology.Topology{Blocks: []*topology.Block{block}}},
+		nodeRegistryProvider: registry,
+	}
+
+	summary, err := module.getDomainsSummaryData(ctx, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{screenTestPipelineQueryParam: name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(summary.Rows) != 1 {
+		t.Fatalf("summary rows = %d, want 1", len(summary.Rows))
+	}
+	summaryRow := summary.Rows[0].(map[string]any)
+	if summaryRow["domain"] != "dom1" {
+		t.Errorf("domain column = %v, want dom1", summaryRow["domain"])
+	}
+	for _, column := range []string{"phase:DOMAIN", "phase:NODE"} {
+		if _, ok := summaryRow[column].(domainPhaseCell); !ok {
+			t.Errorf("summary row has no phase cell %s: %v", column, summaryRow)
+		}
+	}
+
+	view, err := module.resolveScreenTestResultsView(ctx, name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phases, err := module.domainSummaryPhases(ctx, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := module.getTopologyNodeDetailData(ctx, "domain", "dom1", []string{"n1"}, view, phases, htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes.Rows) != 1 {
+		t.Fatalf("node rows = %d, want 1", len(nodes.Rows))
+	}
+	nodeRow := nodes.Rows[0].(map[string]any)
+	if nodeRow["node"] != "n1" {
+		t.Errorf("node column = %v, want n1", nodeRow["node"])
+	}
+	if _, ok := nodeRow["phase:NODE"].(domainDetailPhaseCell); !ok {
+		t.Errorf("node row has no phase cell phase:NODE: %v", nodeRow)
 	}
 }
 
@@ -1156,14 +1221,18 @@ func TestDomainsSummaryWithoutRegisteredPipelines(t *testing.T) {
 	if row[screenTestPipelineQueryParam] != "" {
 		t.Errorf("row view = %v, want the manual view", row[screenTestPipelineQueryParam])
 	}
-	for _, column := range []string{"snst", "wlst", "prod_ready", "healthy"} {
+	for _, column := range []string{"phase:SNST", "phase:WLST", "prod_ready", "healthy"} {
 		if _, ok := row[column]; ok {
 			t.Errorf("row has a pipeline column %s: %v", column, row)
 		}
 	}
 }
 
-func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
+// the selected spec alone files a pipeline view's runs: a run of a suite the
+// spec runs lands in that suite's phase, and a run of any other test kind in
+// no column
+func TestGetDomainsSummaryDataSpecViewFilesRunsBySpecSuite(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
 	seedTouchlessPipelines(t, ctx, pool)
@@ -1189,6 +1258,9 @@ func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
 	}
 
 	insert(t, "n1", "screen_test_fast_cross_domain_phase", history.EventTypePassed, now.Add(-1*time.Hour), 1)
+	// the spec runs no suite of this kind, so the run lands in no column,
+	// though the old alias table filed it under SNST
+	insert(t, "n1", "screen_test_screen_snst_phase", history.EventTypeFailed, now.Add(-30*time.Minute), 2)
 
 	block := topology.NewBlock(0, "dom1", "", []string{"n1"})
 	block.DomainName = "dom1"
@@ -1216,10 +1288,10 @@ func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
 	if !ok {
 		t.Fatalf("row is not a map: %T", data.Rows[0])
 	}
-	if got := row["snst"].(fmt.Stringer).String(); got != "-" {
+	if got := row["phase:SNST"].(fmt.Stringer).String(); got != "-" {
 		t.Errorf("SNST = %q, want -", got)
 	}
-	if got := row["fast_cross_domain"].(fmt.Stringer).String(); got != "pass" {
+	if got := row["phase:FAST_CROSS_DOMAIN"].(fmt.Stringer).String(); got != "pass" {
 		t.Errorf("FAST_CROSS_DOMAIN = %q, want pass", got)
 	}
 }
@@ -1526,69 +1598,78 @@ func TestRollUpDomainProdReadiness(t *testing.T) {
 	}
 }
 
-func TestTopologySummaryRollupCellsFoldFastPhases(t *testing.T) {
+func TestResultsViewFilesRunsUnderTheSelectedSpecsPhase(t *testing.T) {
 	t.Parallel()
 
-	cols := func(phases ...pipeline.PhaseType) []domainSummaryPhaseColumn {
-		out := make([]domainSummaryPhaseColumn, len(phases))
-		for i, p := range phases {
-			out[i] = domainSummaryPhaseColumn{Phase: p}
-		}
-		return out
+	runs := func(kind string) []pipeline.SpecRun {
+		return []pipeline.SpecRun{{TestKind: kind}}
 	}
-	// Buckets each status the way loadTopologySummaryRollup does.
-	rollupOf := func(kinds ...string) *topologySummaryRollup {
-		r := &topologySummaryRollup{latestByHostPhase: map[topologySummaryHostPhase]*history.ScreenTestHistory{}}
-		for _, kind := range kinds {
-			phase := phaseForEvent(ScreenTestEntrypointPrefix+kind, "")
-			r.latestByHostPhase[topologySummaryHostPhase{hostname: "n1", phase: phase}] = &history.ScreenTestHistory{EventType: history.EventTypePassed}
-		}
-		return r
+	pipelineView := func(phases ...pipeline.SpecPhase) viewPhases {
+		return specViewPhases(phases)
 	}
-	const fastIn, fastCross = "screen_fast_in_domain_phase", "screen_fast_cross_domain_phase"
+	// test kinds as history records them
+	const (
+		snst      = "screen_test_screen_snst_phase"
+		mnst      = "screen_test_mnst_phase"
+		mrst      = "screen_test_multi_rack_screen_test"
+		wlst      = "screen_test_screen_wlst_phase"
+		fastIn    = "screen_test_screen_fast_in_domain_phase"
+		fastCross = "screen_test_screen_fast_cross_domain_phase"
+		validator = "screen_test_shared_validator"
+		dispatch  = "screen_test_dispatch"
+	)
+	standard := pipelineView(
+		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: runs(snst)},
+		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: runs(mnst)},
+		pipeline.SpecPhase{Name: pipeline.PhaseMRST, Runs: runs(mrst)},
+		pipeline.SpecPhase{Name: pipeline.PhaseWLST, Runs: runs(wlst)},
+	)
+	nvl72 := pipelineView(
+		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: runs(snst)},
+		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: runs(fastIn)},
+		pipeline.SpecPhase{Name: pipeline.PhaseMRST, Runs: runs(fastCross)},
+	)
+	// the same validator runs at a different phase in each spec
+	validatorAtMNST := pipelineView(pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: runs(validator)})
+	validatorAtWLST := pipelineView(pipeline.SpecPhase{Name: pipeline.PhaseWLST, Runs: runs(validator)})
+	// dispatch suites on one validator, told apart by the phase name their runs record
+	dispatchSuites := pipelineView(
+		pipeline.SpecPhase{Name: pipeline.PhaseSNST, Runs: []pipeline.SpecRun{{TestKind: dispatch, PhaseName: "snst_smoke"}}},
+		pipeline.SpecPhase{Name: pipeline.PhaseMNST, Runs: []pipeline.SpecRun{{TestKind: dispatch, PhaseName: "mnst_smoke"}}},
+	)
+	manual := viewPhases{}
 
 	tests := []struct {
-		name    string
-		columns []domainSummaryPhaseColumn
-		kinds   []string
-		want    map[pipeline.PhaseType]string
+		name      string
+		view      viewPhases
+		testKind  string
+		phaseName string
+		want      pipeline.PhaseType
 	}{
-		{
-			name:    "touchless columns show fast results under MNST and MRST",
-			columns: cols(pipeline.PhaseSNST, pipeline.PhaseMNST, pipeline.PhaseMRST, pipeline.PhaseWLST),
-			kinds:   []string{fastIn, fastCross},
-			want: map[pipeline.PhaseType]string{
-				pipeline.PhaseSNST: phaseCellNone, pipeline.PhaseMNST: phaseCellPass,
-				pipeline.PhaseMRST: phaseCellPass, pipeline.PhaseWLST: phaseCellNone,
-			},
-		},
-		{
-			name:    "fast columns keep their own results",
-			columns: cols(pipeline.PhaseSNST, pipeline.PhaseFastInDomain, pipeline.PhaseFastCrossDomain, pipeline.PhaseWLST),
-			kinds:   []string{fastIn, fastCross},
-			want: map[pipeline.PhaseType]string{
-				pipeline.PhaseSNST: phaseCellNone, pipeline.PhaseFastInDomain: phaseCellPass,
-				pipeline.PhaseFastCrossDomain: phaseCellPass, pipeline.PhaseWLST: phaseCellNone,
-			},
-		},
-		{
-			name:    "a view with both columns never double counts",
-			columns: cols(pipeline.PhaseMRST, pipeline.PhaseFastCrossDomain),
-			kinds:   []string{fastCross},
-			want: map[pipeline.PhaseType]string{
-				pipeline.PhaseMRST: phaseCellNone, pipeline.PhaseFastCrossDomain: phaseCellPass,
-			},
-		},
+		{"standard snst", standard, snst, "", pipeline.PhaseSNST},
+		{"standard mnst", standard, mnst, "", pipeline.PhaseMNST},
+		{"standard mrst", standard, mrst, "", pipeline.PhaseMRST},
+		{"standard wlst", standard, wlst, "", pipeline.PhaseWLST},
+		{"nvl72 fast in-domain runs at MNST", nvl72, fastIn, "", pipeline.PhaseMNST},
+		{"nvl72 fast cross-domain runs at MRST", nvl72, fastCross, "", pipeline.PhaseMRST},
+		{"a non-dispatch run's recorded phase name does not matter", nvl72, fastIn, "FAST_IN_DOMAIN", pipeline.PhaseMNST},
+		{"validator at MNST in one spec", validatorAtMNST, validator, "", pipeline.PhaseMNST},
+		{"same validator at WLST in another", validatorAtWLST, validator, "", pipeline.PhaseWLST},
+		{"dispatch suite at SNST", dispatchSuites, dispatch, "snst_smoke", pipeline.PhaseSNST},
+		{"dispatch suite at MNST", dispatchSuites, dispatch, "mnst_smoke", pipeline.PhaseMNST},
+		{"a run the spec does not name lands in no column", nvl72, wlst, "", ""},
+		{"a sequence run the spec does not name lands in no column", nvl72, "screen_test_screentest_sequence", "FAST_IN_DOMAIN", ""},
+		{"a dispatch run under a suite the spec does not name lands in no column", dispatchSuites, dispatch, "wlst_smoke", ""},
+		{"manual view files a run under its recorded phase name", manual, fastIn, "snst_phase", "snst_phase"},
+		{"manual view does not normalize a phase name", manual, fastIn, "SNST", "SNST"},
+		{"manual view gives a run without a phase name no column", manual, fastIn, "", ""},
 	}
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := rollupOf(tt.kinds...).cells([]string{"n1"}, tt.columns)
-			for phase, want := range tt.want {
-				if status := got.Phases[phase].Status; status != want {
-					t.Errorf("phase %s = %q, want %q", phase, status, want)
-				}
+			if got := tt.view.phaseForRun(tt.testKind, tt.phaseName); got != tt.want {
+				t.Errorf("phaseForRun(%q, %q) = %q, want %q", tt.testKind, tt.phaseName, got, tt.want)
 			}
 		})
 	}
