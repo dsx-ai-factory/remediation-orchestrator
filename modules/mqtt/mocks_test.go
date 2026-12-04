@@ -5,6 +5,8 @@ package mqtt
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,24 +19,40 @@ import (
 )
 
 type mockToken struct {
-	err error
+	err    error
+	result map[string]byte
+	done   <-chan struct{}
 }
 
 func (t *mockToken) Wait() bool                     { return true }
 func (t *mockToken) WaitTimeout(time.Duration) bool { return true }
-func (t *mockToken) Done() <-chan struct{}          { ch := make(chan struct{}); close(ch); return ch }
-func (t *mockToken) Error() error                   { return t.err }
+func (t *mockToken) Done() <-chan struct{} {
+	if t.done != nil {
+		return t.done
+	}
+	ch := make(chan struct{})
+	close(ch)
+	return ch
+}
+func (t *mockToken) Error() error            { return t.err }
+func (t *mockToken) Result() map[string]byte { return t.result }
 
 type mockMQTTClient struct {
 	pahomqtt.Client
 
-	mu             sync.Mutex
-	subscriptions  map[string]pahomqtt.MessageHandler
-	defaultHandler pahomqtt.MessageHandler
-	unsubscribed   []string
-	subscribeCalls int
-	subscribeErr   error
-	unsubscribeErr error
+	mu                 sync.Mutex
+	subscriptions      map[string]pahomqtt.MessageHandler
+	defaultHandler     pahomqtt.MessageHandler
+	unsubscribed       []string
+	subscribeCalls     int
+	subscribeErr       error
+	subscribeErrors    map[string]error
+	subscribeGrant     *byte
+	subscribeToken     pahomqtt.Token
+	subscribeStarted   chan struct{}
+	unsubscribeErr     error
+	unsubscribeToken   pahomqtt.Token
+	unsubscribeStarted chan struct{}
 }
 
 func newMockMQTTClient() *mockMQTTClient {
@@ -47,16 +65,37 @@ func (m *mockMQTTClient) Subscribe(topic string, qos byte, callback pahomqtt.Mes
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.subscribeCalls++
+	if m.subscribeToken != nil {
+		if m.subscribeStarted != nil {
+			close(m.subscribeStarted)
+		}
+		return m.subscribeToken
+	}
+	if err := m.subscribeErrors[topic]; err != nil {
+		return &mockToken{err: err}
+	}
 	if m.subscribeErr != nil {
 		return &mockToken{err: m.subscribeErr}
 	}
-	m.subscriptions[topic] = callback
-	return &mockToken{}
+	grant := qos
+	if m.subscribeGrant != nil {
+		grant = *m.subscribeGrant
+	}
+	if grant <= 2 {
+		m.subscriptions[topic] = callback
+	}
+	return &mockToken{result: map[string]byte{topic: grant}}
 }
 
 func (m *mockMQTTClient) Unsubscribe(topics ...string) pahomqtt.Token {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.unsubscribeToken != nil {
+		if m.unsubscribeStarted != nil {
+			close(m.unsubscribeStarted)
+		}
+		return m.unsubscribeToken
+	}
 	if m.unsubscribeErr != nil {
 		return &mockToken{err: m.unsubscribeErr}
 	}
@@ -137,15 +176,45 @@ func (m *mockMessage) isAcknowledged() bool {
 type mockTemporalClient struct {
 	client.Client
 
-	SignalWorkflowFunc            func(ctx context.Context, workflowID, runID, signalName string, arg interface{}) error
+	AdmitFunc                     func(ctx context.Context, workflowID string, message forwardingMessage, options client.StartWorkflowOptions) error
 	DescribeWorkflowExecutionFunc func(ctx context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
 }
 
-func (m *mockTemporalClient) SignalWorkflow(ctx context.Context, workflowID, runID, signalName string, arg interface{}) error {
-	if m.SignalWorkflowFunc != nil {
-		return m.SignalWorkflowFunc(ctx, workflowID, runID, signalName, arg)
+type mockWithStartOperation struct {
+	options      client.StartWorkflowOptions
+	workflowType any
+}
+
+func (*mockWithStartOperation) Get(context.Context) (client.WorkflowRun, error) {
+	return nil, nil
+}
+
+func (m *mockTemporalClient) NewWithStartWorkflowOperation(options client.StartWorkflowOptions, workflowType any, _ ...any) client.WithStartWorkflowOperation {
+	return &mockWithStartOperation{options: options, workflowType: workflowType}
+}
+
+type mockUpdateHandle struct{ err error }
+
+func (*mockUpdateHandle) WorkflowID() string               { return "" }
+func (*mockUpdateHandle) RunID() string                    { return "" }
+func (*mockUpdateHandle) UpdateID() string                 { return "" }
+func (h *mockUpdateHandle) Get(context.Context, any) error { return h.err }
+
+func (m *mockTemporalClient) UpdateWithStartWorkflow(ctx context.Context, options client.UpdateWithStartWorkflowOptions) (client.WorkflowUpdateHandle, error) {
+	start := options.StartWorkflowOperation.(*mockWithStartOperation)
+	args := options.UpdateOptions.Args
+	if len(args) != 1 || options.UpdateOptions.UpdateName != forwarderUpdateName || start.workflowType != forwarderWorkflowName || options.UpdateOptions.WaitForStage != client.WorkflowUpdateStageCompleted {
+		return nil, fmt.Errorf("unexpected MQTT admission: %+v", options.UpdateOptions)
 	}
-	return nil
+	message, ok := args[0].(forwardingMessage)
+	if !ok {
+		return nil, fmt.Errorf("unexpected MQTT message: %T", args[0])
+	}
+	var err error
+	if m.AdmitFunc != nil {
+		err = m.AdmitFunc(ctx, options.UpdateOptions.WorkflowID, message, start.options)
+	}
+	return &mockUpdateHandle{err: err}, nil
 }
 
 func (m *mockTemporalClient) DescribeWorkflowExecution(ctx context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
@@ -159,7 +228,10 @@ type mockSignalstoreClient struct {
 	signals   []signalstore.Signal
 	removed   []string
 	getErr    error
+	getErrFor func() error
 	removeErr error
+	onGet     func(context.Context)
+	onRemove  func(context.Context)
 }
 
 func (m *mockSignalstoreClient) Count(context.Context, ...signalstore.GetOption) (int, error) {
@@ -170,7 +242,13 @@ func (m *mockSignalstoreClient) Create(context.Context, string, string, string, 
 	return "", nil
 }
 
-func (m *mockSignalstoreClient) Get(_ context.Context, _ ...signalstore.GetOption) ([]signalstore.Signal, error) {
+func (m *mockSignalstoreClient) Get(ctx context.Context, _ ...signalstore.GetOption) ([]signalstore.Signal, error) {
+	if m.onGet != nil {
+		m.onGet(ctx)
+	}
+	if m.getErrFor != nil {
+		return m.signals, m.getErrFor()
+	}
 	return m.signals, m.getErr
 }
 
@@ -178,8 +256,16 @@ func (m *mockSignalstoreClient) Kinds(context.Context, ...signalstore.GetOption)
 	return nil, nil
 }
 
-func (m *mockSignalstoreClient) Remove(_ context.Context, name string) error {
+func (m *mockSignalstoreClient) Remove(ctx context.Context, name string) error {
+	if m.onRemove != nil {
+		m.onRemove(ctx)
+	}
 	m.removed = append(m.removed, name)
+	if m.removeErr == nil {
+		m.signals = slices.DeleteFunc(m.signals, func(sig signalstore.Signal) bool {
+			return sig.ID.String() == name
+		})
+	}
 	return m.removeErr
 }
 

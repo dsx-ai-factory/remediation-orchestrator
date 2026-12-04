@@ -636,13 +636,14 @@ func DynamicActivityDefinition(
 
 		// A pinned config ref (onboarding smoke tests) resolves the draft config
 		// the workflow is validating; otherwise modules build from the tenant's
-		// active config.
-		var snapshot *tenant.ConfigSnapshot
-		if configRef := tenantcontext.ConfigRefFromActivityContext(ctx); !configRef.IsZero() {
-			snapshot, err = getter.GetDynamicConfigSnapshotByRef(ctx, tenantConfigID, configRef)
-		} else {
-			snapshot, err = getter.GetDynamicConfigSnapshot(ctx, tenantConfigID)
+		// active config. The same selection applies to a module's later reads.
+		resolveSnapshot := func(readCtx context.Context) (*tenant.ConfigSnapshot, error) {
+			if configRef := tenantcontext.ConfigRefFromActivityContext(readCtx); !configRef.IsZero() {
+				return getter.GetDynamicConfigSnapshotByRef(readCtx, tenantConfigID, configRef)
+			}
+			return getter.GetDynamicConfigSnapshot(readCtx, tenantConfigID)
 		}
+		snapshot, err := resolveSnapshot(ctx)
 		if err != nil {
 			return nil, temporal.NewNonRetryableApplicationError(
 				fmt.Sprintf("failed to resolve tenant %q: %v", tenantConfigID, err), "DynamicActivityTenantFetch", err,
@@ -674,6 +675,14 @@ func DynamicActivityDefinition(
 
 		ctx = secrets.WithActivityValues(ctx, build.secrets)
 		ctx = scriptrt.WithFileSourceRegistry(ctx, build.fileSources)
+		initialConfigRef := snapshot.ConfigRef
+		ctx = tenant.WithConfigRefChangeProbe(ctx, func(readCtx context.Context) (bool, error) {
+			latest, readErr := resolveSnapshot(readCtx)
+			if readErr != nil {
+				return false, readErr
+			}
+			return latest.ConfigRef != initialConfigRef, nil
+		})
 
 		return invokeNamedRegisteredFunction("activity", fullName, activityFn, encodedValues, reflect.ValueOf(ctx), validateActivityFuncType)
 	}

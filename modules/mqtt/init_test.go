@@ -98,6 +98,9 @@ func TestRegisteredConstructorWiresTheMachineStateStarterOnlyWithFullInfra(t *te
 			if !ok {
 				t.Fatalf("Construct() built %T, want *Module", built)
 			}
+			if m.runtime.tenantExecutor != infra.TenantWorkflowExecutor {
+				t.Errorf("tenant executor = %p, want %p", m.runtime.tenantExecutor, infra.TenantWorkflowExecutor)
+			}
 			if got := m.runtime.executeWorkflow != nil; got != tc.wantStarter {
 				t.Fatalf("machine-state starter wired = %t, want %t", got, tc.wantStarter)
 			}
@@ -106,9 +109,6 @@ func TestRegisteredConstructorWiresTheMachineStateStarterOnlyWithFullInfra(t *te
 			}
 			if m.runtime.machineStateEntrypoints != infra.Store {
 				t.Errorf("machine-state entrypoints = %v, want the infra store", m.runtime.machineStateEntrypoints)
-			}
-			if m.runtime.taskQueue != w.TaskQueue() {
-				t.Errorf("task queue = %q, want %q", m.runtime.taskQueue, w.TaskQueue())
 			}
 		})
 	}

@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -276,6 +277,9 @@ func NewModulesFromParsedTOMLConfig(
 		}
 	}
 
+	// Accepted MQTT messages must remain processable after tenant configuration
+	// removes the collector. The forwarder belongs to the process worker.
+	mqtt.RegisterForwarder(w)
 	runtimeCtx := tenantcontext.WithTenantUUIDInContext(ctx, tenant.DefaultTenantUUID.String())
 	if err := registerPersistentWorkflows(runtimeCtx, mods, w, tc); err != nil {
 		return nil, err
