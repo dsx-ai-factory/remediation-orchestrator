@@ -447,10 +447,9 @@ func TestExecuteTestRoundsReceiptThinningFailureOnlyMarksFeedingBatch(t *testing
 		{Group: "dom-b", Ready: true, EffectiveQuorum: 1, Members: []string{"n2"}},
 	}}
 	tick := retick(t, module, spec)
-	// Let dom-b reconcile its running observation; fail the later read
-	// for dom-a's launch receipt.
+	// only dom-a's launch feeds the shared stories read; dom-b's running
+	// member plans no receipts and never touches it
 	cluster.storiesErr = errBoom
-	cluster.storiesErrForNode = "d-n1"
 
 	outcome, conditions, err := module.executeTestRounds(nil, tick, phase, discovered, selected)
 	if err != nil {
@@ -1710,8 +1709,8 @@ func TestPerformBatchesBooksEachLaunchResult(t *testing.T) {
 		{"partial", func(f *fakeCluster) { f.blockedHosts = map[string]bool{"n2": true} }, 1, 0, 0, pipeline.NodeTransitionPhaseStarted, "started snst", []string{"n1"}},
 		{"refused", func(f *fakeCluster) { f.refuseLaunches = true }, 0, 1, 0, pipeline.NodeTransitionPhaseSkipped, "launch refused: gate refused", nil},
 		{"errored", func(f *fakeCluster) { f.launchErr = errBoom }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch failed: launch snst (st/snst) for group b1: boom", nil},
-		{"unknown", func(f *fakeCluster) { f.unknownHosts = map[string]bool{"n1": true} }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch errored; the test may have started: start timed out", []string{"n1", "n2"}},
-		{"count mismatch", func(f *fakeCluster) { f.shortLaunchAnswer = true }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch errored; the test may have started: launch call answered 0 results for 1 requests", []string{"n1", "n2"}},
+		{"unknown", func(f *fakeCluster) { f.unknownHosts = map[string]bool{"n1": true} }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch call failed, outcome unknown; the test may have started: start timed out", []string{"n1", "n2"}},
+		{"count mismatch", func(f *fakeCluster) { f.shortLaunchAnswer = true }, 0, 0, 1, pipeline.NodeTransitionPhaseErrored, "launch call failed, outcome unknown; the test may have started: launch call answered 0 results for 1 requests", []string{"n1", "n2"}},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {

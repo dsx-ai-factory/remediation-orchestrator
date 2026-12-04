@@ -299,10 +299,10 @@ func testNeedsRun(test suite, statuses map[string]nodeTestStatus, cohort []NodeR
 // receipts. Receipts are dispatch bookkeeping, never test evidence: a
 // refusal means the gate answered no — not run by decision, the projection's
 // SKIPPED — a failure means the attempt broke before any answer, ERRORED,
-// a launch marks its launched subset in progress, and an unconfirmed
-// start records the launch error for every requested node. Every shape re-evaluates
-// next tick, so next step stays the phase; a report that is none of these is
-// a producer bug, because receipting it as any would lie
+// a launch marks its launched subset in progress, and an unconfirmed start
+// records the call's failure for every requested node. Every shape
+// re-evaluates next tick, so next step stays the phase; a report that is none
+// of these is a producer bug, because receipting it as any would lie
 func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 	receipts := make([]PlannedAction, 0, len(launches))
 	for _, launch := range launches {
@@ -335,11 +335,12 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 			record.NextPhase = launch.Action.Phase
 			receipts = append(receipts, record)
 		case launch.Outcome.Unknown:
-			// A lost acknowledgement is a launch error until a later tick
-			// observes running work for this node and phase.
+			// the call failed after its start may have gone out, so the
+			// receipt records the failure and the possible start; the next
+			// tick's evidence read shows whether the test runs
 			record := newRecordAction(launch.Action.Phase, launch.Action.Nodes,
 				pipeline.NodeTransitionPhaseErrored, pipeline.PhaseStatusErrored, pipeline.ReasonCodeNone,
-				"launch errored; the test may have started: "+launch.Outcome.Reason)
+				"launch call failed, outcome unknown; the test may have started: "+launch.Outcome.Reason)
 			record.NextPhase = launch.Action.Phase
 			receipts = append(receipts, record)
 		case len(launch.Outcome.Launched) > 0:

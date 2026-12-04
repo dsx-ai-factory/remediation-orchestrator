@@ -90,9 +90,6 @@ func (t *tickRun) judgeMember(snapshot nodePhaseSnapshot, reads []testRead, grou
 		return judgment, refuseState(snapshot.Hostname, verdict, "settlement")
 	}
 	if !decided.concluded() {
-		if t.reconcileReporting {
-			judgment.actions = planReportReconciliation(t.phase.Name, snapshot)
-		}
 		if bucketErr := bucketDisposition(t.outcome, snapshot.Hostname, decided, routedPlan{}); bucketErr != nil {
 			return judgment, bucketErr
 		}
@@ -152,21 +149,10 @@ func (t *tickRun) graduationWaits(hostname string, groupOwesResolution bool) boo
 // and the rest settle as excluded evidence
 func (t *tickRun) settleOutOfCohort(snapshot nodePhaseSnapshot, reads []testRead, verdict memberVerdict) (routedPlan, error) {
 	settlement := perTestSettlement(reads, snapshot.DatacenterNodeID)
-	var routed routedPlan
-	var err error
 	if snapshot.Disposition == dispositionSettledPass && t.graduationWaits(snapshot.Hostname, false) {
-		routed, err = routeResult(t.phase, snapshot, settlement, verdict.leavingRoute(t.failureRoute), true)
-	} else {
-		routed, err = planExcludedSettlement(t.phase, snapshot, settlement, verdict.leavingRoute(t.failureRoute))
+		return routeResult(t.phase, snapshot, settlement, verdict.leavingRoute(t.failureRoute), true)
 	}
-	if err != nil {
-		return routed, err
-	}
-	// reporting rides beside settlement and never changes what it records
-	if t.reconcileReporting {
-		routed.actions = append(routed.actions, planReportReconciliation(t.phase.Name, snapshot)...)
-	}
-	return routed, nil
+	return planExcludedSettlement(t.phase, snapshot, settlement, verdict.leavingRoute(t.failureRoute))
 }
 
 // bucketDisposition files one node's disposition into the tick's outcome

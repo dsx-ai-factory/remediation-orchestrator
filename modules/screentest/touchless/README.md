@@ -522,8 +522,7 @@ The rules every change is reviewed against.
   producer bugs and whole-tick refusals.
 - Reason strings are dedup contract: restatement thinning compares records
   byte for byte, so change a reason only when the situation it names
-  changed. Status-asserting records are the stated exception, compared only
-  on phase, transition and status.
+  changed.
 
 ## Naming
 

@@ -572,8 +572,7 @@ type fakeCluster struct {
 	evidenceErr           error
 	// storiesErr fails only the receipts-thinning read, apart from
 	// evidenceErr, so a test can isolate that one read's failure
-	storiesErr        error
-	storiesErrForNode string
+	storiesErr error
 
 	// statusReads logs evidence reads apart from calls: reads are not world
 	// mutations, and the mutation-sequence assertions must not see them
@@ -696,7 +695,7 @@ func (f *fakeCluster) seedParticipant(hostname, domain string, at time.Time) *fa
 
 func (f *fakeCluster) RecordedStories(_ workflow.Context, _ pipeline.ResolvedScope, datacenterNodeIDs []string) (map[string]RecordedStory, error) {
 	f.recordedStoriesCalls++
-	if f.storiesErr != nil && (f.storiesErrForNode == "" || slices.Contains(datacenterNodeIDs, f.storiesErrForNode)) {
+	if f.storiesErr != nil {
 		return nil, f.storiesErr
 	}
 	if f.evidenceErr != nil {

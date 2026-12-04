@@ -160,7 +160,7 @@ func (t *tickRun) takeLaunches(reports []*runReport, errs []error, rest [][]Plan
 		}
 		if slices.ContainsFunc(rest[i], func(a PlannedAction) bool { return !isLaunch(a) }) {
 			reports[i].Skipped = append(reports[i].Skipped, rest[i]...)
-			errs[i], rest[i] = fmt.Errorf("batch %s mixes launches with other actions; refusing a producer bug", t.batches[i].label), nil
+			errs[i], rest[i] = fmt.Errorf("batch %s has non-launch actions; refusing a producer bug", t.batches[i].label), nil
 			continue
 		}
 		launches = append(launches, rest[i]...)

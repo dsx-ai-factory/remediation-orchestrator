@@ -846,9 +846,6 @@ const (
 	// a phase's launches go out as one batch call, and every run's workflow ID
 	// names the pipeline
 	touchlessBatchLaunchChangeID = "touchless_batch_launch"
-	// a node whose phase evidence shows running work gets an in-progress
-	// record when its recorded story says otherwise, e.g. an unknown launch
-	reconcileRunningReportsChangeID = "touchless_reconcile_running_reports"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
