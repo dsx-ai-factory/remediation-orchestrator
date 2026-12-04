@@ -315,6 +315,9 @@ navigation:
               - page: "history.NodeHistory"
                 slug: "history.nodehistory"
                 path: ./pages/reference/starlark/types/history.nodehistory.mdx
+              - page: "http.MultipartPart"
+                slug: "http.multipartpart"
+                path: ./pages/reference/starlark/types/http.multipartpart.mdx
               - page: "http.Response"
                 slug: "http.response"
                 path: ./pages/reference/starlark/types/http.response.mdx
