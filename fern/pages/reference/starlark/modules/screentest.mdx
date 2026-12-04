@@ -987,7 +987,7 @@ Start a screen test workflow with the given options
 
 ## validator
 
-<StarlarkMember signature="screentest.validator(validation_workflow, on_node_pass?, on_node_fail?, preset_config_json?, launch_args_config?, can_launch?, node_lock_mode?, contract?)">
+<StarlarkMember signature="screentest.validator(validation_workflow, on_node_pass?, on_node_fail?, preset_config_json?, launch_args_config?, can_launch?, node_lock_mode?, contract?, expected_framework?)">
 Register a screen test validator workflow (single node, multi node, multi rack)
 
 <StarlarkParams label="Parameters">
@@ -999,6 +999,7 @@ Register a screen test validator workflow (single node, multi node, multi rack)
 <StarlarkParam name="can_launch" type="function" optional>Optional function to check if the screen test can be launched. The function will be invoked with a list of hostnames and must return a list of hostnames, which the test can be launched on. If no function is provided, it will be assumed that the screen test can be launched.</StarlarkParam>
 <StarlarkParam name="node_lock_mode" type="string" optional>How the orchestrator acquires per-node locks for runs of this validator: one of screentest.NODE\_LOCK\_MODE\_ALL\_OR\_NOTHING (default), NODE\_LOCK\_MODE\_BEST\_EFFORT, NODE\_LOCK\_MODE\_NONE</StarlarkParam>
 <StarlarkParam name="contract" type="string" optional>Optional validator protocol. Use "dispatch" for dispatch requests and result-record File references. Example: screentest.validator(validation\_workflow, contract="dispatch"). Empty string declares no contract.</StarlarkParam>
+<StarlarkParam name="expected_framework" type="string" optional>Optional framework name for a dispatch validator. When a 3.0 dispatch supplies framework.name, it must match this name before execution.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

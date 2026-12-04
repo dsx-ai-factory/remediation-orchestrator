@@ -782,7 +782,7 @@ func TestParseSuiteTags(t *testing.T) {
 // Catalog entries share one dispatch-suite identity; individual invocations
 // do not split the suite's verdict or its retry budget.
 func TestParseSuiteInvocations(t *testing.T) {
-	dispatch, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+	dispatch, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "dispatch", "dispatch_framework": "sample-framework", "invocations": []any{
 		map[string]any{"test_entry_point": map[string]any{"reference": " fast-nccl:single_node ", "test_type": " SNST "}},
 		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
 		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
@@ -803,11 +803,56 @@ func TestParseSuiteInvocations(t *testing.T) {
 	if !reflect.DeepEqual(dispatch.Invocations, want) {
 		t.Errorf("invocations = %+v, want %+v", dispatch.Invocations, want)
 	}
+	if dispatch.DispatchFramework != "sample-framework" || plain.DispatchFramework != "" {
+		t.Errorf("dispatch framework = %q, plain framework = %q", dispatch.DispatchFramework, plain.DispatchFramework)
+	}
 	if dispatch.name() != `st/dispatch[phase="snst"]` {
 		t.Errorf("name() = %q, want the dispatch suite's scoped identity", dispatch.name())
 	}
 	if len(plain.Invocations) != 0 {
 		t.Errorf("invocations = %+v, want none for a test that declares none", plain.Invocations)
+	}
+}
+
+func TestParseSuiteDispatchFramework(t *testing.T) {
+	tests := []struct {
+		name        string
+		framework   any
+		invocations bool
+		wantErr     bool
+	}{
+		{"trimmed name", " sample-framework ", true, false},
+		{"non-string", 7, true, true},
+		{"empty string", "", true, true},
+		{"whitespace only", " \t\n ", true, true},
+		{"without invocations", "sample-framework", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := map[string]any{
+				"script_name": "st", "workflow_name": "dispatch",
+				"dispatch_framework": tt.framework,
+			}
+			if tt.invocations {
+				entry["invocations"] = []any{map[string]any{
+					"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"},
+				}}
+			}
+			got, err := parseSuite("e2e", "snst", entry)
+			if tt.wantErr {
+				const want = "dispatch_framework requires a nonempty string and invocations"
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want it to contain %q", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseSuite: %v", err)
+			}
+			if got.DispatchFramework != "sample-framework" {
+				t.Errorf("dispatch framework = %q, want %q", got.DispatchFramework, "sample-framework")
+			}
+		})
 	}
 }
 

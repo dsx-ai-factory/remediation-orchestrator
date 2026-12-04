@@ -520,14 +520,15 @@ func TestExecutorEffectFailureCarriesAction(t *testing.T) {
 // dispatch launches that ignore plan content
 func TestLaunchRequestFieldDecisionIsExplicit(t *testing.T) {
 	decided := map[string]string{
-		"Nodes":            "relayed from PlannedAction.Nodes",
-		"TestScriptName":   "relayed from PlannedAction.TestScriptName",
-		"TestWorkflowName": "relayed from PlannedAction.TestWorkflowName",
-		"SuiteName":        "relayed from PlannedAction.SuiteName",
-		"Invocations":      "relayed from PlannedAction.Invocations",
-		"Phase":            "relayed from PlannedAction.Phase",
-		"RunTags":          "relayed from PlannedAction.RunTags",
-		"MinLaunchable":    "relayed from PlannedAction.MinLaunchable",
+		"Nodes":             "relayed from PlannedAction.Nodes",
+		"TestScriptName":    "relayed from PlannedAction.TestScriptName",
+		"TestWorkflowName":  "relayed from PlannedAction.TestWorkflowName",
+		"SuiteName":         "relayed from PlannedAction.SuiteName",
+		"Invocations":       "relayed from PlannedAction.Invocations",
+		"DispatchFramework": "relayed from PlannedAction.DispatchFramework",
+		"Phase":             "relayed from PlannedAction.Phase",
+		"RunTags":           "relayed from PlannedAction.RunTags",
+		"MinLaunchable":     "relayed from PlannedAction.MinLaunchable",
 	}
 	fields := reflect.TypeOf(LaunchRequest{})
 	for i := 0; i < fields.NumField(); i++ {

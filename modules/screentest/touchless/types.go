@@ -209,7 +209,8 @@ type PlannedAction struct {
 	SuiteName        string
 	// Invocations stay structured until execution because runtime identity,
 	// time, and targets complete the dispatch contract only at launch.
-	Invocations []specInvocation
+	Invocations       []specInvocation
+	DispatchFramework string
 	// RunTags ride the launch as plan content: what a run is attributable to
 	// — its phase, its locations — is decided when the launch is planned
 	RunTags []string

@@ -162,8 +162,10 @@ func planDispatch(phase phaseSpec, tests []suite, labels, groups []string, due m
 		if floorErr != nil {
 			return groupBatch{}, floorErr
 		}
-		actions = append(actions, newLaunchAction(phase.Name, tagUnit, cohort,
-			test.ScriptName, test.WorkflowName, test.SuiteName, label, floor, stagger, reasons, test.Tags, test.Invocations))
+		action := newLaunchAction(phase.Name, tagUnit, cohort,
+			test.ScriptName, test.WorkflowName, test.SuiteName, label, floor, stagger, reasons, test.Tags, test.Invocations)
+		action.DispatchFramework = test.DispatchFramework
+		actions = append(actions, action)
 	}
 	return newGroupBatch(label, actions, groups)
 }

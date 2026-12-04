@@ -41,7 +41,7 @@ func isDispatchPreflightFailure(err error) bool {
 	return errors.As(err, &applicationErr) && applicationErr.Type() == dispatchPreflightFailureType
 }
 
-func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunInput) (*dispatchResultPublication, error) {
+func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunInput, expectedFramework string) (*dispatchResultPublication, error) {
 	// Other protocols stay with the validator; the shared store accepts 3.0 documents.
 	// An omitted or empty schema uses the validator's 3.0 default.
 	if value := input.Options.LaunchArgs["dispatch_schema"]; value != nil {
@@ -64,7 +64,7 @@ func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunIn
 	}
 	// Record validation independently so an upload timeout cannot erase it.
 	dispatch, err := m.validateDispatchContractFn(ctx, validateDispatchContractArgs{
-		RunID: input.ScreenTestRunID, Nodes: input.Groups[0].Nodes,
+		RunID: input.ScreenTestRunID, Nodes: input.Groups[0].Nodes, ExpectedFramework: expectedFramework,
 	}, temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
 		InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 2 * time.Second, MaximumAttempts: 3,
 	})).Get(ctx)

@@ -28,6 +28,7 @@ type dispatchBuildInput struct {
 	LaunchSequence uint64
 	SentAt         time.Time
 	SuiteName      string
+	FrameworkName  string
 	Nodes          []NodeRef
 	Invocations    []specInvocation
 }
@@ -37,7 +38,7 @@ type dispatchBuildInput struct {
 func (in dispatchBuildInput) contractInput(nodes []NodeRef) sharedresultstore.DispatchContractInput {
 	return sharedresultstore.DispatchContractInput{
 		RunID: in.RunID, LaunchSequence: in.LaunchSequence, SentAt: in.SentAt, SuiteName: in.SuiteName,
-		Sender: dispatchSenderTouchless, Nodes: dispatchNodes(nodes), Invocations: dispatchInvocations(in.Invocations),
+		Sender: dispatchSenderTouchless, FrameworkName: in.FrameworkName, Nodes: dispatchNodes(nodes), Invocations: dispatchInvocations(in.Invocations),
 	}
 }
 
@@ -88,6 +89,7 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 		nil,
 		input.Invocations,
 	)
+	action.DispatchFramework = input.FrameworkName
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetStartTime(input.SentAt)
@@ -163,6 +165,7 @@ func TestDispatchLaunchableNodesRefusesInvalidGateResults(t *testing.T) {
 func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	module := dispatchTestModule()
 	input := validDispatchBuildInput()
+	input.FrameworkName = "sample-framework"
 	message, contract := executeDispatchLaunch(t, module, input)
 	want, err := sharedresultstore.BuildDispatchContract(input.contractInput(input.Nodes))
 	if err != nil {
@@ -173,6 +176,9 @@ func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	}
 	if message.Kind != v3.DispatchKindTestInvocation || message.Sender != dispatchSenderTouchless {
 		t.Errorf("relayed envelope = kind %q sender %q", message.Kind, message.Sender)
+	}
+	if message.Framework == nil || *message.Framework != (v3.Framework{Name: "sample-framework"}) {
+		t.Errorf("dispatch framework = %+v, want the configured framework name without a version", message.Framework)
 	}
 	if len(message.TestInvocation.Invocations) != len(input.Invocations) {
 		t.Errorf("relayed invocations = %d, want %d", len(message.TestInvocation.Invocations), len(input.Invocations))

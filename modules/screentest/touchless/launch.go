@@ -144,8 +144,10 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 		if !testNeedsRun(read.Test, read.Statuses, cohort, phase.MaxTestRuns) {
 			continue
 		}
-		launches = append(launches, newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
-			read.Test.ScriptName, read.Test.WorkflowName, read.Test.SuiteName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations))
+		action := newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
+			read.Test.ScriptName, read.Test.WorkflowName, read.Test.SuiteName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations)
+		action.DispatchFramework = read.Test.DispatchFramework
+		launches = append(launches, action)
 	}
 	return actions, launches, nil
 }

@@ -23,7 +23,7 @@ import (
 
 var (
 	rootSpecKeys       = []string{"name", "suites", "phases", "hold_policy", "bindings"}
-	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations"}
+	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations", "dispatch_framework"}
 	invocationKeys     = []string{"test_entry_point", "criteria"}
 	testEntryPointKeys = []string{"reference", "test_type"}
 	// metric and resolved_from stay out: a criterion going down in a dispatch
@@ -640,7 +640,15 @@ func parseSuite(spec, suiteName string, raw any) (suite, error) {
 	if invErr != nil {
 		return suite{}, invErr
 	}
-	return suite{SuiteName: suiteName, ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations}, nil
+	var framework string
+	if raw, present := dict["dispatch_framework"]; present {
+		value, ok := raw.(string)
+		framework = strings.TrimSpace(value)
+		if !ok || framework == "" || len(invocations) == 0 {
+			return suite{}, fmt.Errorf("pipeline spec %s suite %q: dispatch_framework requires a nonempty string and invocations", spec, suiteName)
+		}
+	}
+	return suite{SuiteName: suiteName, ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations, DispatchFramework: framework}, nil
 }
 
 // parseInvocations reads a suite test's optional invocations: the tests its

@@ -30,6 +30,7 @@ func dispatchLaunchArgs(ctx workflow.Context, req LaunchRequest, launchableHostn
 		SentAt:         workflow.Now(ctx),
 		SuiteName:      req.SuiteName,
 		Sender:         dispatchSenderTouchless,
+		FrameworkName:  req.DispatchFramework,
 		Nodes:          dispatchNodes(launchableNodes),
 		Invocations:    dispatchInvocations(req.Invocations),
 	})

@@ -147,6 +147,10 @@ loads.
   apart by `script_name`/`workflow_name`, so one validator workflow cannot back
   two suites. The older list-of-tests form still loads but is deprecated: it
   stays only until every deployed spec is republished in the single-dict form.
+  A suite with `invocations` can declare `dispatch_framework` to name the
+  framework in the dispatch. A dispatch validator can register with
+  `expected_framework` to check the declared name before execution. The result
+  reports the version that ran.
 - `bindings.role_bindings`: the placement each role maps to (see Bindings). A
   testing role such as `screening` takes no `role_intake_policy` entry.
 - `bindings.role_intake_policy`: the intake state each destination role

@@ -29,7 +29,8 @@ type suite struct {
 	Tags []string
 	// Dispatch launches select their suite name on phase-scoped evidence reads; otherwise
 	// another suite using the same validator could satisfy this test.
-	Invocations []specInvocation
+	Invocations       []specInvocation
+	DispatchFramework string
 }
 
 // evidencePhaseName isolates dispatch suites sharing a validator without changing legacy reads.
