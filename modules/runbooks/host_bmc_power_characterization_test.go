@@ -442,11 +442,13 @@ func TestHostBMCPowerFlagGate(t *testing.T) {
 					trace = append(trace, "password")
 					return nil, nil
 				}
-				env.RegisterDelayedCallback(func() {
-					if !reflect.DeepEqual(trace, []string{"flag start"}) {
+				checkBlocked := func() {
+					if len(trace) != 0 && !reflect.DeepEqual(trace, []string{"flag start"}) {
 						t.Errorf("work crossed blocked flag: %v", trace)
 					}
-				}, time.Millisecond)
+				}
+				env.RegisterDelayedCallback(checkBlocked, 0) // Before the workflow starts.
+				env.RegisterDelayedCallback(checkBlocked, time.Millisecond)
 				env.ExecuteWorkflow(func(ctx workflow.Context) error {
 					r, err := bmcRunOperation(ctx, m, bmcPowerConfig(), op)
 					if !reflect.ValueOf(r).IsNil() {

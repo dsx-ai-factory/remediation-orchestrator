@@ -279,7 +279,7 @@ func (rt *Runtime) logDeprecatedClusterIDArg(thread *starlark.Thread, function, 
 // makeStarFnWithKwargs keeps execution separate from binding so accepted
 // signatures share conversion, execution context, and result handling.
 func makeStarFnWithKwargs(rt *Runtime, name string, gofn reflect.Value, requiredParams []ArgType, optionalParams []ArgType, allowedDuringValidation bool) *starlark.Builtin {
-	return starlark.NewBuiltin(name, func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	return starlark.NewBuiltin(name, func(thread *starlark.Thread, builtin *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		if isMetadataValidationThread(thread) && !allowedDuringValidation {
 			return starlark.None, fmt.Errorf("%s is not allowed while collecting script metadata", name)
 		}
@@ -304,7 +304,7 @@ func makeStarFnWithKwargs(rt *Runtime, name string, gofn reflect.Value, required
 
 		results := gofn.Call(goArguments)
 
-		return fromGoFnResults(rt, name, results, maestroOptions)
+		return fromGoFnResults(rt, builtin, results, maestroOptions)
 	})
 }
 
@@ -629,25 +629,32 @@ func prependGoFnContext(functionName string, gofn reflect.Value, thread *starlar
 	return rvs, nil
 }
 
+// goCallError marks errors returned by the Go function or its output conversion.
+type goCallError struct {
+	message string
+	cause   error
+	origin  *starlark.Builtin
+}
+
+func (e *goCallError) Error() string { return e.message }
+func (e *goCallError) Unwrap() error { return e.cause }
+
 // fromGoFnResults keeps function errors eligible for Result wrapping without
 // wrapping argument-binding or conversion failures.
-func fromGoFnResults(rt *Runtime, functionName string, out []reflect.Value, maestroOpts map[string]interface{}) (starlark.Value, error) {
+func fromGoFnResults(rt *Runtime, builtin *starlark.Builtin, out []reflect.Value, maestroOpts map[string]interface{}) (starlark.Value, error) {
 	outVal, err := makeStarOut(rt, out)
 
-	// Check if we should wrap in Result type
 	if maestroOpts != nil {
 		if useResult, ok := maestroOpts["use_result"].(bool); ok && useResult {
 			if err != nil {
-				// Return Err(error)
 				return Err(starlark.String(err.Error())), nil
 			}
-			// Return Ok(value)
 			return Ok(outVal), nil
 		}
 	}
 
 	if err != nil {
-		return outVal, fmt.Errorf("error in %s: %w", functionName, err)
+		return outVal, &goCallError{message: fmt.Errorf("error in %s: %w", builtin.Name(), err).Error(), cause: err, origin: builtin}
 	}
 
 	return outVal, nil

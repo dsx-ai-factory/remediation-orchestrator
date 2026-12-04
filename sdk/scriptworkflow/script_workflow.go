@@ -205,6 +205,9 @@ func (wr *WorkflowRunner) ResolveRuntime(ctx workflow.Context, ref tenant.Config
 // CreateFunctionCallMetricHook returns a FunctionHook that increments a counter per call.
 func CreateFunctionCallMetricHook() scriptrt.FunctionHook {
 	return func(functionName string, thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple, position string) error {
+		if functionName == "try_fn" {
+			return nil
+		}
 		ctx, ok := scriptrt.TemporalWorkflowContextFromThread(thread)
 		if !ok {
 			return nil
@@ -216,10 +219,12 @@ func CreateFunctionCallMetricHook() scriptrt.FunctionHook {
 	}
 }
 
-// CreateFunctionErrorMetricHook returns a FunctionReturnHook that increments a counter when an error occurs.
-// This includes errors that are returned to the starlark scripts wrapped in Result objects when the caller sets use_result=True.
+// CreateFunctionErrorMetricHook returns a FunctionReturnHook that counts raised errors and returned Err Results.
 func CreateFunctionErrorMetricHook() scriptrt.FunctionReturnHook {
 	return func(functionName string, thread *starlark.Thread, result starlark.Value, callErr error) {
+		if functionName == "try_fn" {
+			return
+		}
 		useResult := "false"
 		if callErr == nil {
 			if wrappedResult, ok := result.(*scriptrt.Result); !ok || !wrappedResult.IsErr() {
@@ -232,8 +237,7 @@ func CreateFunctionErrorMetricHook() scriptrt.FunctionReturnHook {
 			return
 		}
 		mh := workflow.GetMetricsHandler(ctx)
-		// Include use_result as a dimension, so we can track errors that directly led to scripts failures,
-		// versus those that scripts may have handled (both could be important failures).
+		// A raised error is false even if a caller handles it later; a returned Err is true.
 		fnMetrics := mh.WithTags(map[string]string{"function": functionName, "use_result": useResult})
 		fnMetrics.Counter(scriptrt.MetricStarlarkFunctionCallsFailed).Inc(1)
 	}

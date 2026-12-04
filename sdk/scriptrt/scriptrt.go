@@ -317,6 +317,16 @@ func addDocOnlyBuiltins(builtinModule *StarModule) {
 		},
 	}
 
+	builtinModule.Functions["try_fn"] = &docStarFn{
+		doc: "Call a Go-backed API with forwarded positional and keyword arguments. Return Ok(value) on success or Err(message) for an API or return-conversion error. Binding, input-conversion, and other errors propagate.\nExample: try_fn(stringutils.base64_decode, \"YQ==\") -> Ok(\"a\")",
+		params: []ArgType{
+			{Name: "callable", Type: "function", Doc: "The function to call."},
+		},
+		returns: []ArgType{
+			{Name: "result", Type: "Result", Doc: "The call's result."},
+		},
+	}
+
 	builtinModule.Functions["result"] = &docStarFn{
 		doc: "Creates a Result value with optional value and error fields.",
 		params: []ArgType{
@@ -613,7 +623,7 @@ func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
 		builtIns[name] = module
 	}
 
-	// Add Result type constructors
+	builtIns["try_fn"] = starlark.NewBuiltin("try_fn", makeTryFn)
 	builtIns["result"] = starlark.NewBuiltin("result", makeResult)
 	builtIns["ok"] = starlark.NewBuiltin("ok", makeOk)
 	builtIns["err"] = starlark.NewBuiltin("err", makeErr)

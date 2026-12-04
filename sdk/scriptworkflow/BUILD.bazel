@@ -70,6 +70,7 @@ go_test(
         "script_workflow_featureflags_test.go",
         "script_workflow_indexing_test.go",
         "temporal_namespace_test.go",
+        "try_fn_metrics_test.go",
     ],
     embed = [":scriptworkflow"],
     deps = [

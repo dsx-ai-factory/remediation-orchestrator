@@ -78,6 +78,7 @@ go_test(
         "scriptrt_testing_module_test.go",
         "starlark_test.go",
         "starlight_test.go",
+        "try_fn_test.go",
         "type_lookup_test.go",
     ],
     embed = [":scriptrt"],
