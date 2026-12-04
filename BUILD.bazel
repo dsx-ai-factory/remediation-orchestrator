@@ -155,6 +155,7 @@ exports_files([
     ".bazelversion",
     ".github/scripts/codeql_report.js",
     ".github/scripts/release.py",
+    ".github/sla.toml",
     ".github/workflows/release.yml",
     ".nvmrc",
     "CONTRIBUTING.md",
