@@ -195,6 +195,211 @@ func TestMNSTResultsFromExtendedReportsExitCode(t *testing.T) {
 	}
 }
 
+// mnstHarnessArgv builds an MNST run's wfrun options, delivers them the way
+// production does, and returns the argv the harness binary receives. The host
+// step is the ssh module's: ToArgs words joined by spaces into a `bash -s`
+// script. The container step is wfrun's `bash -c <command>`. Stub harness
+// binaries on PATH record their argv. Paths under /logs are moved into the
+// test's directory for the run and mapped back in the result.
+func mnstHarnessArgv(t *testing.T, run func(workflow.Context, *Module) error) []string {
+	t.Helper()
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	argvFile := filepath.Join(dir, "argv")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\nprintf '%s\\0' \"$@\" > '" + argvFile + "'\n"
+	for _, name := range []string{"multiperf", "multinccl", "multimegatron"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	node := &noderegistry.DatacenterNode{DatacenterNodeID: "control", Hostname: "control", ClusterID: "cluster", Tags: []string{"management-host"}}
+	node.Sync.Status = noderegistry.SyncStatusCurrent
+	var options *WfrunOptions
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		m := &Module{mnstConfig: &MNSTConfig{}, registryCredentialsTemplate: "synthetic", nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}}}
+		m.command = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+			if a.Command == "echo $SLURM_CONF" {
+				return &command.ExecuteCommandResult{Stdout: "/operator/slurm.conf\n"}, nil
+			}
+			return &command.ExecuteCommandResult{}, nil
+		}}
+		m.wfrunExecImpl = func(_ workflow.Context, _ *Module, a *wfrunExecArgs) (*wfrunExecResult, error) {
+			options = &a.options
+			return &wfrunExecResult{}, nil
+		}
+		return run(ctx, m)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if options == nil {
+		t.Fatal("the MNST run started no wfrun execution")
+	}
+
+	options.Command = strings.ReplaceAll(options.Command, "/logs/", dir+"/")
+	host := exec.Command("bash", "-s")
+	host.Stdin = strings.NewReader(`printf '%s\0' ` + strings.Join(options.ToArgs(), " "))
+	words, err := host.Output()
+	if err != nil {
+		t.Fatalf("host shell failed: %v", err)
+	}
+	var containerCommand string
+	for _, word := range strings.Split(strings.TrimSuffix(string(words), "\x00"), "\x00") {
+		if value, ok := strings.CutPrefix(word, "-command="); ok {
+			containerCommand = value
+		}
+	}
+	if containerCommand == "" {
+		t.Fatal("the host shell delivered no -command= word")
+	}
+
+	container := exec.Command("bash", "-c", containerCommand)
+	container.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	out, _ := container.CombinedOutput()
+	raw, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatalf("no harness ran: %v (output: %s)", err, out)
+	}
+	argv := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	for i := range argv {
+		argv[i] = strings.ReplaceAll(argv[i], dir+"/", "/logs/")
+	}
+	return argv
+}
+
+// TestMNSTHarnessArgv pins the argv each MNST harness receives. The srun
+// prefix is compared by its whitespace-separated words, which is how the
+// harnesses split it.
+func TestMNSTHarnessArgv(t *testing.T) {
+	hosts := []*noderegistry.DatacenterNode{{DatacenterNodeID: "b", Hostname: "b"}, {DatacenterNodeID: "a", Hostname: "a"}}
+	clusterConfig := &ClusterConfig{ClusterID: "cluster"}
+	srun := func(job, immediate, slurmTimeout string) []string {
+		return []string{
+			"/cm/local/apps/slurm/current/bin/srun",
+			"--job-name=" + job,
+			"--disable-status",
+			"--input=none",
+			"--immediate=" + immediate,
+			"--exclusive",
+			"--gres=gpu:4",
+			`--time="` + slurmTimeout + `"`,
+			`--account="root"`,
+			`--reservation="maint"`,
+			`--nodelist="b,a"`,
+			`--container-image="registry.example.test/pytorch:24"`,
+			"--no-container-mount-home",
+			"--no-container-remap-root",
+			"--container-entrypoint-log",
+		}
+	}
+
+	tests := []struct {
+		name       string
+		run        func(workflow.Context, *Module) error
+		want       []string
+		wantPrefix []string
+	}{
+		{
+			name: "iperf",
+			run: func(ctx workflow.Context, m *Module) error {
+				_, err := MNSTIperfTestImpl(ctx, m, &MNSTIperfArgs{ClusterConfig: clusterConfig, Hosts: hosts}, &MNSTIperfConfig{
+					IperfImage:    "docker://registry.example.test/image:tag",
+					Tests:         "tcp,udp",
+					SSHKnownHosts: "/etc/ssh/mnst_known_hosts",
+				})
+				return err
+			},
+			want: []string{
+				"--targets=b,a",
+				"--tests=tcp,udp",
+				"--output-file=/logs/extended_results.json",
+				`--startup-command=numactl --cpunodebind=0 --localalloc enroot start --mount="/tmp:/tmp" /tmp/breakfix-image-sqfs/image:tag.sqfs`,
+				"--json",
+				"--ssh-known-hosts=/etc/ssh/mnst_known_hosts",
+			},
+		},
+		{
+			name: "NVLink",
+			run: func(ctx workflow.Context, m *Module) error {
+				_, err := MNSTNVLinkTestImpl(ctx, m, &MNSTNVLinkArgs{ClusterConfig: clusterConfig, Hosts: hosts}, &MNSTNVLinkConfig{
+					PytorchImage:     "registry.example.test/pytorch:24",
+					NCCLTests:        "all_reduce_perf",
+					NCCLTestsArgs:    "-b 8 -e 8G -f 2",
+					Constraints:      "nvl72",
+					SlurmReservation: "maint",
+					SlurmTimeout:     "01:00:00",
+					WfrunTimeout:     "2m",
+				})
+				return err
+			},
+			want: []string{
+				"--env-var=SLURM_CONF=/operator/slurm.conf",
+				"--command-prefix=",
+				"--nodes=b,a",
+				"--nccl-tests=all_reduce_perf",
+				"--nccl-tests-args=-b 8 -e 8G -f 2",
+				"--constraints=nvl72",
+				"--output-file=/logs/extended_results.json",
+				"--loglevel=DEBUG",
+				"--json",
+			},
+			wantPrefix: srun("mnst_nccl-tests_nvl", "600", "01:00:00"),
+		},
+		{
+			name: "Megatron",
+			run: func(ctx workflow.Context, m *Module) error {
+				_, err := MNSTMegatronTestImpl(ctx, m, &MNSTMegatronArgs{ClusterConfig: clusterConfig, Hosts: hosts}, &MNSTMegatronConfig{
+					PytorchImage:     "registry.example.test/pytorch:24",
+					MegatronArgs:     "--num-layers 4 --seq-length 2048",
+					PretrainGPT:      "/opt/megatron/pretrain_gpt.py",
+					Throughput:       "100",
+					SlurmReservation: "maint",
+					SlurmTimeout:     "02:00:00",
+					WfrunTimeout:     "2m",
+				})
+				return err
+			},
+			want: []string{
+				"--env-var=SLURM_CONF=/operator/slurm.conf",
+				"--command-prefix=",
+				"--nodes=b,a",
+				"--test-args=--num-layers 4 --seq-length 2048",
+				"--pretrain-gpt=/opt/megatron/pretrain_gpt.py",
+				"--throughput_per_gpu=100",
+				"--output-file=/logs/extended_results.json",
+				"--loglevel=DEBUG",
+				"--json",
+			},
+			wantPrefix: srun("mnst_megatron", "120", "02:00:00"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mnstHarnessArgv(t, tt.run)
+			var gotPrefix []string
+			for i, arg := range got {
+				if prefix, ok := strings.CutPrefix(arg, "--command-prefix="); ok {
+					gotPrefix = strings.Fields(prefix)
+					got[i] = "--command-prefix="
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("argv =\n  %q\nwant\n  %q", got, tt.want)
+			}
+			if !reflect.DeepEqual(gotPrefix, tt.wantPrefix) {
+				t.Errorf("--command-prefix words =\n  %q\nwant\n  %q", gotPrefix, tt.wantPrefix)
+			}
+		})
+	}
+}
+
 func TestMNSTOrchestratorSelection(t *testing.T) {
 	first := &noderegistry.DatacenterNode{DatacenterNodeID: "first", Hostname: "first", ClusterID: "cluster", Tags: []string{"management-host"}}
 	second := &noderegistry.DatacenterNode{DatacenterNodeID: "second", Hostname: "second", ClusterID: "cluster", Tags: []string{"management-host"}}

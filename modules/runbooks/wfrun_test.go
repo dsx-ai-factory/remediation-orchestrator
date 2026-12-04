@@ -9,6 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -1257,6 +1261,60 @@ func TestShouldQuote(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := shouldQuote(c.input); got != c.expected {
 				t.Errorf("shouldQuote(%q) = %v, want %v", c.input, got, c.expected)
+			}
+		})
+	}
+}
+
+// TestToArgsDeliversValuesLiterally runs ToArgs through bash the way the ssh
+// module does, joining the words with spaces into one `bash -s` script, and
+// checks each value arrives as its own bytes with nothing run on the host.
+func TestToArgsDeliversValuesLiterally(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string // MARKER becomes a path the host shell must never create
+	}{
+		{name: "command substitution", value: "$(touch MARKER)"},
+		{name: "backticks", value: "`touch MARKER`"},
+		{name: "variable", value: "$HOME"},
+		{name: "backslash", value: `a\b`},
+		{name: "single quote", value: "it's"},
+		{name: "double quote", value: `say "hi"`},
+		{name: "newline", value: "two\nlines"},
+		{name: "spaces", value: "two  words"},
+	}
+	// Subtest names hold spaces, which t.TempDir copies into its path.
+	dir := t.TempDir()
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := filepath.Join(dir, fmt.Sprint(i))
+			value := strings.ReplaceAll(tt.value, "MARKER", marker)
+			options := WfrunOptions{
+				Image:          "registry.example.test/tool:" + value,
+				Command:        "run " + value,
+				Mounts:         []string{"/src/" + value + ":/dst"},
+				OutputPath:     "/out/" + value,
+				AdditionalArgs: []string{value},
+			}
+			host := exec.Command("bash", "-s")
+			host.Stdin = strings.NewReader(`printf '%s\0' ` + strings.Join(options.ToArgs(), " "))
+			out, err := host.Output()
+			if err != nil {
+				t.Errorf("host shell failed: %v", err)
+			}
+			got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+			want := []string{
+				"-image=registry.example.test/tool:" + value,
+				"-command=run " + value,
+				"-mount=/src/" + value + ":/dst",
+				"-output-path=/out/" + value,
+				value,
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("delivered words =\n  %q\nwant\n  %q", got, want)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the host shell ran part of a value: stat %s: %v", marker, err)
 			}
 		})
 	}
