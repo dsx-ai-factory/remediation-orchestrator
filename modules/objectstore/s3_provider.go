@@ -51,22 +51,10 @@ func newS3ObjectStoreProvider(client S3Client, presignClient PresignClient) Obje
 }
 
 func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (ObjectStoreProvider, error) {
-	objectStoreCfg, err := config.LoadDefaultConfig(ctx)
+	// Credentials belong to the module, so ambient AWS identities must not affect initialization.
+	objectStoreCfg, err := config.LoadDefaultConfig(ctx, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create object store config: %w", err)
-	}
-
-	// Specifying the credentials explicitly. The last value is intentionally left blank because we don't
-	// have a session value to specify.
-	var creds aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
-	if mc.RoleArn != "" {
-		stsClient := sts.NewFromConfig(objectStoreCfg, func(o *sts.Options) {
-			o.Region = mc.Region
-			o.Credentials = creds
-		})
-		creds = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(stsClient, mc.RoleArn, func(o *stscreds.AssumeRoleOptions) {
-			o.RoleSessionName = "maestro-session"
-		}))
 	}
 
 	s3Client := s3.NewFromConfig(objectStoreCfg, func(o *s3.Options) {
@@ -91,7 +79,7 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 		// which was the default behavior in the past.
 		o.UsePathStyle = true
 
-		o.Credentials = creds
+		o.Credentials = s3CredentialsProvider(objectStoreCfg, mc)
 
 		if mc.DisableIntegrityProtections {
 			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
@@ -100,6 +88,34 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 	})
 
 	return newS3ObjectStoreProvider(s3Client, s3.NewPresignClient(s3Client)), nil
+}
+
+func s3CredentialsProvider(cfg aws.Config, mc *ModuleConfig) aws.CredentialsProvider {
+	if mc.WebIdentityTokenFile != "" {
+		// Web identity authenticates with the JWT, independently of any process-wide AWS credentials.
+		stsClient := sts.NewFromConfig(cfg, func(o *sts.Options) {
+			o.Region = mc.Region
+			o.Credentials = aws.AnonymousCredentials{}
+		})
+		return aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(stsClient, mc.RoleArn,
+			stscreds.IdentityTokenFile(mc.WebIdentityTokenFile),
+			func(o *stscreds.WebIdentityRoleOptions) {
+				o.RoleSessionName = "maestro-session"
+			},
+		))
+	}
+
+	creds := credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
+	if mc.RoleArn == "" {
+		return creds
+	}
+	stsClient := sts.NewFromConfig(cfg, func(o *sts.Options) {
+		o.Region = mc.Region
+		o.Credentials = creds
+	})
+	return aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(stsClient, mc.RoleArn, func(o *stscreds.AssumeRoleOptions) {
+		o.RoleSessionName = "maestro-session"
+	}))
 }
 
 func (p *s3ObjectStoreProvider) ObjectExists(ctx context.Context, bucketName, objectKey string) (bool, int64, error) {

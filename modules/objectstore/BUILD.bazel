@@ -64,11 +64,13 @@ go_test(
         "objectstore_test.go",
         "provider_edge_test.go",
         "s3_provider_test.go",
+        "s3_web_identity_test.go",
         "tenant_scoped_provider_test.go",
         "upload_file_test.go",
     ],
     embed = [":objectstore"],
     deps = [
+        "//modules",
         "//sdk/scriptrt",
         "//sdk/tenant",
         "//sdk/tenantcontext",

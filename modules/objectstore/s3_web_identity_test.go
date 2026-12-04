@@ -1,0 +1,322 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package objectstore
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
+	setWebIdentityTestEnv(t)
+	const (
+		roleARN      = "arn:aws:iam::123456789012:role/result-writer"
+		initialJWT   = "initial-workload-jwt"
+		rotatedJWT   = "rotated-workload-jwt"
+		initialKeyID = "ASIAWEBIDENTITY1"
+		rotatedKeyID = "ASIAWEBIDENTITY2"
+		payload      = `{"result":"passed"}`
+	)
+	var mu sync.Mutex
+	var exchangedJWTs []string
+	stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse STS request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if got := r.PostForm.Get("Action"); got != "AssumeRoleWithWebIdentity" {
+			t.Errorf("STS action = %q, want AssumeRoleWithWebIdentity", got)
+		}
+		if got := r.PostForm.Get("RoleArn"); got != roleARN {
+			t.Errorf("STS role = %q, want %q", got, roleARN)
+		}
+		if got := r.PostForm.Get("RoleSessionName"); got != "maestro-session" {
+			t.Errorf("STS session name = %q, want maestro-session", got)
+		}
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("Web Identity exchange included Authorization header %q", got)
+		}
+		if got := r.Header.Get("X-Amz-Security-Token"); got != "" {
+			t.Errorf("Web Identity exchange included ambient session token %q", got)
+		}
+		token := r.PostForm.Get("WebIdentityToken")
+		keyID := initialKeyID
+		if token == rotatedJWT {
+			keyID = rotatedKeyID
+		} else if token != initialJWT {
+			t.Errorf("unexpected Web Identity token %q", token)
+		}
+		mu.Lock()
+		exchangedJWTs = append(exchangedJWTs, token)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/xml")
+		fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <AssumeRoleWithWebIdentityResult>
+    <Credentials>
+      <AccessKeyId>%s</AccessKeyId>
+      <SecretAccessKey>temporary-test-secret</SecretAccessKey>
+      <SessionToken>session-%s</SessionToken>
+      <Expiration>%s</Expiration>
+    </Credentials>
+  </AssumeRoleWithWebIdentityResult>
+</AssumeRoleWithWebIdentityResponse>`, keyID, keyID, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	}))
+	defer stsServer.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
+
+	var s3Headers []http.Header
+	var uploadedBodies []string
+	s3Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read S3 request: %v", err)
+		}
+		mu.Lock()
+		s3Headers = append(s3Headers, r.Header.Clone())
+		if r.Method == http.MethodPut {
+			uploadedBodies = append(uploadedBodies, string(body))
+		}
+		mu.Unlock()
+		if r.URL.Path != "/bucket/result.json" {
+			t.Errorf("S3 path = %q, want /bucket/result.json", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Query().Has("uploads"):
+			io.WriteString(w, `<InitiateMultipartUploadResult><Bucket>bucket</Bucket><Key>result.json</Key><UploadId>upload-id</UploadId></InitiateMultipartUploadResult>`)
+		case r.Method == http.MethodPut && r.URL.Query().Get("uploadId") == "upload-id":
+			w.Header().Set("ETag", `"test-part"`)
+		case r.Method == http.MethodPost && r.URL.Query().Get("uploadId") == "upload-id":
+			io.WriteString(w, `<CompleteMultipartUploadResult><Bucket>bucket</Bucket><Key>result.json</Key><ETag>"test-object"</ETag></CompleteMultipartUploadResult>`)
+		default:
+			t.Errorf("unexpected S3 request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer s3Server.Close()
+
+	tokenPath := filepath.Join(t.TempDir(), "jwt_svid")
+	writeWebIdentityTestToken(t, tokenPath, initialJWT)
+	provider, err := newS3ObjectStoreProviderFromConfig(context.Background(), &ModuleConfig{
+		BucketName:                  "bucket",
+		BaseEndpoint:                s3Server.URL,
+		Region:                      "us-east-2",
+		RoleArn:                     roleARN,
+		WebIdentityTokenFile:        tokenPath,
+		DisableIntegrityProtections: true,
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	mu.Lock()
+	initialExchanges := len(exchangedJWTs)
+	mu.Unlock()
+	if initialExchanges != 0 {
+		t.Fatal("provider construction contacted STS before an upload")
+	}
+	for range 2 {
+		if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
+			t.Fatalf("upload with initial token: %v", err)
+		}
+	}
+	mu.Lock()
+	cachedExchanges := len(exchangedJWTs)
+	mu.Unlock()
+	if cachedExchanges != 1 {
+		t.Fatalf("STS exchanges after two uploads = %d, want one cached exchange", cachedExchanges)
+	}
+
+	writeWebIdentityTestToken(t, tokenPath, rotatedJWT)
+	s3Provider := provider.(*s3ObjectStoreProvider)
+	client := s3Provider.s3Client.(*s3.Client)
+	cache, ok := client.Options().Credentials.(*aws.CredentialsCache)
+	if !ok {
+		t.Fatalf("S3 credentials = %T, want *aws.CredentialsCache", client.Options().Credentials)
+	}
+	// Invalidation exercises refresh immediately without waiting for credentials to expire.
+	cache.Invalidate()
+	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
+		t.Fatalf("upload with rotated token: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(exchangedJWTs) != 2 || exchangedJWTs[0] != initialJWT || exchangedJWTs[1] != rotatedJWT {
+		t.Errorf("STS exchanged JWTs = %v, want initial then rotated token", exchangedJWTs)
+	}
+	if len(uploadedBodies) != 3 {
+		t.Fatalf("uploaded parts = %d, want 3", len(uploadedBodies))
+	}
+	for i, body := range uploadedBodies {
+		if body != payload {
+			t.Errorf("upload %d body = %q, want %q", i, body, payload)
+		}
+	}
+	if len(s3Headers) != 9 {
+		t.Fatalf("S3 requests = %d, want 9 multipart requests", len(s3Headers))
+	}
+	for i, headers := range s3Headers {
+		wantKeyID := initialKeyID
+		if i >= 6 {
+			wantKeyID = rotatedKeyID
+		}
+		if got := headers.Get("Authorization"); !strings.Contains(got, "Credential="+wantKeyID+"/") {
+			t.Errorf("S3 request %d Authorization = %q, want exchanged key %q", i, got, wantKeyID)
+		}
+		if got := headers.Get("X-Amz-Security-Token"); got != "session-"+wantKeyID {
+			t.Errorf("S3 request %d session token = %q, want session-%s", i, got, wantKeyID)
+		}
+		for _, values := range headers {
+			for _, value := range values {
+				if strings.Contains(value, initialJWT) || strings.Contains(value, rotatedJWT) {
+					t.Errorf("S3 request %d leaked JWT in headers", i)
+				}
+			}
+		}
+	}
+}
+
+func TestS3WebIdentityFailureDoesNotUseAmbientCredentials(t *testing.T) {
+	for _, missingToken := range []bool{true, false} {
+		name := "STS rejects token"
+		if missingToken {
+			name = "missing token file"
+		}
+		t.Run(name, func(t *testing.T) {
+			setWebIdentityTestEnv(t)
+			var mu sync.Mutex
+			var stsRequests, s3Requests int
+			stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				stsRequests++
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/xml")
+				w.WriteHeader(http.StatusForbidden)
+				io.WriteString(w, `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>test token rejected</Message></Error></ErrorResponse>`)
+			}))
+			defer stsServer.Close()
+			t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
+			s3Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				s3Requests++
+				mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer s3Server.Close()
+			tokenPath := filepath.Join(t.TempDir(), "jwt_svid")
+			if !missingToken {
+				writeWebIdentityTestToken(t, tokenPath, "rejected-workload-jwt")
+			}
+			provider, err := newS3ObjectStoreProviderFromConfig(context.Background(), &ModuleConfig{
+				BucketName:           "bucket",
+				BaseEndpoint:         s3Server.URL,
+				Region:               "us-east-2",
+				RoleArn:              "arn:aws:iam::123456789012:role/result-writer",
+				WebIdentityTokenFile: tokenPath,
+			})
+			if err != nil {
+				t.Fatalf("create lazy credentials provider: %v", err)
+			}
+			err = provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader("result")))
+			if err == nil {
+				t.Fatal("upload succeeded without usable Web Identity credentials")
+			}
+			if missingToken && !strings.Contains(err.Error(), tokenPath) {
+				t.Errorf("missing-token error = %v, want the failed token path", err)
+			}
+			if !missingToken && !strings.Contains(err.Error(), "AccessDenied") {
+				t.Errorf("STS rejection error = %v, want AccessDenied", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			wantSTSRequests := 1
+			if missingToken {
+				wantSTSRequests = 0
+			}
+			if stsRequests != wantSTSRequests || s3Requests != 0 {
+				t.Errorf("requests: STS=%d S3=%d, want STS=%d S3=0", stsRequests, s3Requests, wantSTSRequests)
+			}
+		})
+	}
+}
+
+func TestS3WebIdentityInitializationIgnoresAmbientIdentity(t *testing.T) {
+	setWebIdentityTestEnv(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", filepath.Join(t.TempDir(), "unrelated-token"))
+	t.Setenv("AWS_ROLE_ARN", "")
+
+	var mu sync.Mutex
+	var stsRequests int
+	stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		stsRequests++
+		mu.Unlock()
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer stsServer.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
+
+	tokenPath := filepath.Join(t.TempDir(), "jwt_svid")
+	writeWebIdentityTestToken(t, tokenPath, "module-workload-jwt")
+	provider, err := newS3ObjectStoreProviderFromConfig(context.Background(), &ModuleConfig{
+		BucketName:           "bucket",
+		BaseEndpoint:         "http://localhost:0",
+		Region:               "us-east-2",
+		RoleArn:              "arn:aws:iam::123456789012:role/result-writer",
+		WebIdentityTokenFile: tokenPath,
+	})
+	if err != nil {
+		t.Fatalf("module-scoped identity initialization used incomplete ambient identity: %v", err)
+	}
+	if provider == nil {
+		t.Fatal("provider is nil")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if stsRequests != 0 {
+		t.Fatalf("provider initialization made %d STS requests, want none", stsRequests)
+	}
+}
+
+func setWebIdentityTestEnv(t *testing.T) {
+	t.Helper()
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", configPath)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", configPath)
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AMBIENTKEY")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "ambient-test-secret")
+	t.Setenv("AWS_SESSION_TOKEN", "ambient-test-session")
+}
+
+func writeWebIdentityTestToken(t *testing.T, path, token string) {
+	t.Helper()
+	if err := os.WriteFile(path+".next", []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".next", path); err != nil {
+		t.Fatal(err)
+	}
+}
