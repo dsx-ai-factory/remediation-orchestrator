@@ -25,16 +25,25 @@ func (t *mockToken) WaitTimeout(time.Duration) bool { return true }
 func (t *mockToken) Done() <-chan struct{}          { ch := make(chan struct{}); close(ch); return ch }
 func (t *mockToken) Error() error                   { return t.err }
 
+type mockSubscribeToken struct {
+	mockToken
+	result map[string]byte
+}
+
+func (t *mockSubscribeToken) Result() map[string]byte { return t.result }
+
 type mockMQTTClient struct {
 	pahomqtt.Client
 
-	mu             sync.Mutex
-	subscriptions  map[string]pahomqtt.MessageHandler
-	defaultHandler pahomqtt.MessageHandler
-	unsubscribed   []string
-	subscribeCalls int
-	subscribeErr   error
-	unsubscribeErr error
+	mu               sync.Mutex
+	subscriptions    map[string]pahomqtt.MessageHandler
+	defaultHandler   pahomqtt.MessageHandler
+	unsubscribed     []string
+	subscribeCalls   int
+	subscribeErr     error
+	subscribeFunc    func(string) pahomqtt.Token
+	subscribeResults map[string]map[string]byte
+	unsubscribeErr   error
 }
 
 func newMockMQTTClient() *mockMQTTClient {
@@ -44,14 +53,23 @@ func newMockMQTTClient() *mockMQTTClient {
 }
 
 func (m *mockMQTTClient) Subscribe(topic string, qos byte, callback pahomqtt.MessageHandler) pahomqtt.Token {
+	if m.subscribeFunc != nil {
+		return m.subscribeFunc(topic)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.subscribeCalls++
 	if m.subscribeErr != nil {
 		return &mockToken{err: m.subscribeErr}
 	}
-	m.subscriptions[topic] = callback
-	return &mockToken{}
+	result, ok := m.subscribeResults[topic]
+	if !ok {
+		result = map[string]byte{topic: qos}
+	}
+	if code, exists := result[topic]; exists && code <= 2 {
+		m.subscriptions[topic] = callback
+	}
+	return &mockSubscribeToken{result: result}
 }
 
 func (m *mockMQTTClient) Unsubscribe(topics ...string) pahomqtt.Token {
@@ -106,7 +124,7 @@ func (m *mockMQTTClient) simulateMessage(topic, payload string) *mockMessage {
 	}
 	m.mu.Unlock()
 
-	msg := &mockMessage{topic: topic, payload: []byte(payload)}
+	msg := &mockMessage{topic: topic, payload: []byte(payload), ackDone: make(chan struct{})}
 	if matched && defaultHandler != nil {
 		defaultHandler(m, msg)
 		return msg
@@ -121,6 +139,7 @@ type mockMessage struct {
 	topic   string
 	payload []byte
 	acked   atomic.Bool
+	ackDone chan struct{}
 }
 
 func (m *mockMessage) Duplicate() bool   { return false }
@@ -129,7 +148,12 @@ func (m *mockMessage) Retained() bool    { return false }
 func (m *mockMessage) Topic() string     { return m.topic }
 func (m *mockMessage) MessageID() uint16 { return 0 }
 func (m *mockMessage) Payload() []byte   { return m.payload }
-func (m *mockMessage) Ack()              { m.acked.Store(true) }
+func (m *mockMessage) Ack() {
+	if m.acked.CompareAndSwap(false, true) && m.ackDone != nil {
+		close(m.ackDone)
+	}
+}
+
 func (m *mockMessage) isAcknowledged() bool {
 	return m.acked.Load()
 }
