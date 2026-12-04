@@ -4,9 +4,11 @@
 package mqtt
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -1139,5 +1141,145 @@ func TestEnsureRegistryPrunesMissingWorkflowAndDelivers(t *testing.T) {
 	want := []string{"new/new-signal", "running/" + runningID.String()}
 	if !slices.Equal(delivered, want) {
 		t.Errorf("deliveries = %v, want %v", delivered, want)
+	}
+}
+
+func TestRegistrySUBACKResults(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		result  map[string]byte
+		wantErr bool
+	}{
+		{name: "qos0", result: map[string]byte{"#": 0}},
+		{name: "qos1", result: map[string]byte{"#": 1}},
+		{name: "qos2", result: map[string]byte{"#": 2}},
+		{name: "rejected", result: map[string]byte{"#": 0x80}, wantErr: true},
+		{name: "invalid", result: map[string]byte{"#": 3}, wantErr: true},
+		{name: "missing", result: map[string]byte{"other": 1}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mqttClient := newMockMQTTClient()
+			mqttClient.subscribeResults = map[string]map[string]byte{"#": tt.result}
+			r := newTestRegistry(t, mqttClient, &mockTemporalClient{}, nil)
+			var logs bytes.Buffer
+			r.logger = slogt.New(t, slogt.Factory(func(w io.Writer) slog.Handler {
+				return slog.NewJSONHandler(io.MultiWriter(w, &logs), nil)
+			}))
+			err := r.register("#", "wildcard", "run", "signal")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("register() error = %v, wantErr %t", err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), `"#"`) {
+				t.Errorf("error does not name topic: %v", err)
+			}
+			if got := r.subscriberCount("#"); (got == 0) != tt.wantErr {
+				t.Errorf("subscriberCount = %d, want empty = %t", got, tt.wantErr)
+			}
+			if tt.wantErr && (!strings.Contains(logs.String(), `"msg":"MQTT subscribe failed"`) || !strings.Contains(logs.String(), `"topic":"#"`) || strings.Contains(logs.String(), "subscribed to MQTT topic")) {
+				t.Errorf("expected only a subscribe failure naming topic, got %s", logs.String())
+			}
+			if r.activeTopics["#"] == tt.wantErr {
+				t.Errorf("activeTopics = %v, want active = %t", r.activeTopics, !tt.wantErr)
+			}
+		})
+	}
+	if err := checkSubscription("#", &mockToken{}); err == nil {
+		t.Fatal("token without SUBACK results was accepted")
+	}
+}
+
+func TestRegistryRejectedWildcardDoesNotReceiveAllowedMessages(t *testing.T) {
+	for _, lifecycle := range []string{"register", "restore", "reconnect"} {
+		t.Run(lifecycle, func(t *testing.T) {
+			mqttClient := newMockMQTTClient()
+			var delivered []string
+			tc := &mockTemporalClient{SignalWorkflowFunc: func(_ context.Context, workflowID, _, _ string, _ interface{}) error {
+				delivered = append(delivered, workflowID)
+				return nil
+			}}
+			r := newTestRegistry(t, mqttClient, tc, nil)
+			const allowed = "sensors/device/state"
+			if err := r.register(allowed, "allowed", "run", "allowed-signal"); err != nil {
+				t.Fatal(err)
+			}
+			if lifecycle == "restore" {
+				r.setClient(nil)
+			}
+			if lifecycle != "register" {
+				if err := r.register("#", "wildcard", "run", "wildcard-signal"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mqttClient.subscribeResults = map[string]map[string]byte{"#": {"#": 0x80}}
+			if lifecycle == "register" {
+				if err := r.register("#", "wildcard", "run", "wildcard-signal"); err == nil {
+					t.Fatal("broker rejection returned no error")
+				}
+			} else {
+				if lifecycle == "restore" {
+					// A stored wildcard must not receive even before its first SUBACK.
+					r.messageHandler(nil, &mockMessage{topic: allowed, payload: []byte("before SUBACK")})
+					if len(delivered) != 0 {
+						t.Fatalf("unacknowledged subscriptions received messages: %v", delivered)
+					}
+					r.setClient(mqttClient)
+				}
+				r.resubscribeAll()
+			}
+			mqttClient.simulateMessage(allowed, "marker")
+			if !slices.Equal(delivered, []string{"allowed"}) {
+				t.Fatalf("delivered = %v, want only allowed", delivered)
+			}
+			// Retrying the same signal must not bypass a previously rejected SUBACK.
+			if err := r.register("#", "wildcard", "run", "wildcard-signal"); err == nil {
+				t.Fatal("retry accepted rejected wildcard")
+			}
+			mqttClient.subscribeResults = nil
+			r.resubscribeAll()
+			delivered = nil
+			mqttClient.simulateMessage(allowed, "after permission restored")
+			slices.Sort(delivered)
+			want := []string{"allowed", "wildcard"}
+			if lifecycle == "register" {
+				want = []string{"allowed"}
+			}
+			if !slices.Equal(delivered, want) {
+				t.Fatalf("deliveries after recovery = %v, want %v", delivered, want)
+			}
+		})
+	}
+}
+
+func TestRegistryMachineStateRejectedSUBACK(t *testing.T) {
+	mqttClient := newMockMQTTClient()
+	r := newTestRegistry(t, mqttClient, &mockTemporalClient{}, nil)
+	var starts int
+	r.configureMachineStateStarter("task-queue", func(_ context.Context, _ core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+		starts++
+		return nil, nil
+	})
+	entrypoint := scriptrt.NewTestEntrypoint("repair", EntrypointTypeOnMachineState, uuid.New(), "repair.star")
+	if err := r.refreshMachineStateEntrypoints(t.Context(), []*scriptrt.Entrypoint{entrypoint}); err != nil {
+		t.Fatal(err)
+	}
+	// An overlapping allowed subscription can still deliver messages to the default handler.
+	if err := r.register("#", "observer", "run", "signal"); err != nil {
+		t.Fatal(err)
+	}
+	mqttClient.subscribeResults = map[string]map[string]byte{NICOMachineStateTopic: {NICOMachineStateTopic: 0x80}}
+	r.resubscribeAll()
+	mqttClient.simulateMessage("NICO/v1/machine/host-1/state", `{"machine_id":"host-1","timestamp":"2026-09-18T10:00:00Z","managed_host_state":{"state":"failed","machine_id":"dpu-1","details":{"failed_at":"2026-09-18T09:59:00Z"}}}`)
+	if starts != 0 {
+		t.Fatalf("started %d workflows for rejected machine-state subscription", starts)
+	}
+	if err := r.refreshMachineStateEntrypoints(t.Context(), []*scriptrt.Entrypoint{entrypoint}); err == nil {
+		t.Fatal("refresh accepted rejected machine-state subscription")
+	}
+	mqttClient.subscribeResults = nil
+	if err := r.refreshMachineStateEntrypoints(t.Context(), []*scriptrt.Entrypoint{entrypoint}); err != nil {
+		t.Fatalf("refresh after permission restored: %v", err)
+	}
+	if !r.activeTopics[NICOMachineStateTopic] {
+		t.Fatal("machine-state subscription did not recover")
 	}
 }

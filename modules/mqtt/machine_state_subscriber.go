@@ -155,17 +155,13 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 
 	for key, sub := range wanted {
 		current, exists := r.machineStateSubs[key]
-		if exists && current.topic == sub.topic {
-			r.machineStateSubs[key] = sub
-			continue
-		}
-		if exists {
+		if exists && current.topic != sub.topic {
 			delete(r.machineStateSubs, key)
 			if r.topicSubscriptionCountLocked(current.topic) == 0 {
 				r.unsubscribeLocked(current.topic)
 			}
 		}
-		if r.topicSubscriptionCountLocked(sub.topic) == 0 && r.client != nil {
+		if r.client != nil && !r.activeTopics[sub.topic] {
 			if err := r.subscribeLocked(sub.topic); err != nil {
 				errs = append(errs, err)
 				continue

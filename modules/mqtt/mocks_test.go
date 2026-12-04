@@ -25,16 +25,24 @@ func (t *mockToken) WaitTimeout(time.Duration) bool { return true }
 func (t *mockToken) Done() <-chan struct{}          { ch := make(chan struct{}); close(ch); return ch }
 func (t *mockToken) Error() error                   { return t.err }
 
+type mockSubscribeToken struct {
+	mockToken
+	result map[string]byte
+}
+
+func (t *mockSubscribeToken) Result() map[string]byte { return t.result }
+
 type mockMQTTClient struct {
 	pahomqtt.Client
 
-	mu             sync.Mutex
-	subscriptions  map[string]pahomqtt.MessageHandler
-	defaultHandler pahomqtt.MessageHandler
-	unsubscribed   []string
-	subscribeCalls int
-	subscribeErr   error
-	unsubscribeErr error
+	mu               sync.Mutex
+	subscriptions    map[string]pahomqtt.MessageHandler
+	defaultHandler   pahomqtt.MessageHandler
+	unsubscribed     []string
+	subscribeCalls   int
+	subscribeErr     error
+	subscribeResults map[string]map[string]byte
+	unsubscribeErr   error
 }
 
 func newMockMQTTClient() *mockMQTTClient {
@@ -50,8 +58,14 @@ func (m *mockMQTTClient) Subscribe(topic string, qos byte, callback pahomqtt.Mes
 	if m.subscribeErr != nil {
 		return &mockToken{err: m.subscribeErr}
 	}
-	m.subscriptions[topic] = callback
-	return &mockToken{}
+	result, ok := m.subscribeResults[topic]
+	if !ok {
+		result = map[string]byte{topic: qos}
+	}
+	if code, exists := result[topic]; exists && code <= 2 {
+		m.subscriptions[topic] = callback
+	}
+	return &mockSubscribeToken{result: result}
 }
 
 func (m *mockMQTTClient) Unsubscribe(topics ...string) pahomqtt.Token {

@@ -100,8 +100,9 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 		return nil, fmt.Errorf("mqtt: rebuild subscriptions from signalstore: %w", rebuildErr)
 	}
 
-	onConnect := func(_ pahomqtt.Client) {
-		r.registry.resubscribeAll()
+	onConnect := func(c pahomqtt.Client) {
+		registry.setClient(c)
+		registry.resubscribeAll()
 	}
 	defaultHandler := func(c pahomqtt.Client, msg pahomqtt.Message) {
 		r.registry.messageHandler(c, msg)
@@ -119,8 +120,8 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 
 	r.logger.Info("connected to MQTT broker", "broker_url", r.cfg.BrokerURL)
 
-	r.registry.setClient(mqttClient)
-	r.registry.resubscribeAll()
+	registry.setClient(mqttClient)
+	registry.subscribePending()
 	return r.registry, nil
 }
 
