@@ -5,6 +5,7 @@ package runbooks
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
@@ -36,13 +37,12 @@ func TestPowerResetNode(t *testing.T) {
 	}
 	nodeRegistry := &noderegistry.MockNodeRegistry{Nodes: nodes}
 	tests := []struct {
-		name                 string
-		args                 PowerResetNodeArgs
-		commandResults       map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse
-		prepareTestRunnerErr error
-		bmcPasswordResetErr  error
-		wantErr              bool
-		wantSuccess          bool
+		name                string
+		args                PowerResetNodeArgs
+		commandResults      map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse
+		bmcPasswordResetErr error
+		wantErr             string
+		wantSuccess         bool
 	}{
 		{
 			name: "successful power reset",
@@ -86,14 +86,12 @@ func TestPowerResetNode(t *testing.T) {
 					Result: &command.ExecuteCommandResult{ExitCode: 0, Stdout: "5.00 4.50\n"},
 				},
 			},
-			prepareTestRunnerErr: nil,
-			wantErr:              false,
-			wantSuccess:          true,
+			wantSuccess: true,
 		},
 		{
 			name: "power reset command fails",
 			args: PowerResetNodeArgs{
-				config: &ClusterConfig{},
+				config: config,
 				nodeID: "node1",
 			},
 			commandResults: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
@@ -108,14 +106,12 @@ func TestPowerResetNode(t *testing.T) {
 					Result: &command.ExecuteCommandResult{ExitCode: 1},
 				},
 			},
-			prepareTestRunnerErr: nil,
-			wantErr:              true,
-			wantSuccess:          false,
+			wantErr: "chassis power reset failed with exit code 1",
 		},
 		{
 			name: "node never comes back online",
 			args: PowerResetNodeArgs{
-				config: &ClusterConfig{},
+				config: config,
 				nodeID: "node1",
 			},
 			commandResults: func() map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse {
@@ -131,52 +127,17 @@ func TestPowerResetNode(t *testing.T) {
 				})] = &commandtest.MockCommandResponse{
 					Result: &command.ExecuteCommandResult{ExitCode: 0},
 				}
-				// All poll attempts fail
-				for i := 0; i < 60; i++ {
-					results[commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
-						NodeID:  "control_host",
-						Command: "echo",
-						Args:    []string{fmt.Sprintf("test%d", i)},
-					})] = &commandtest.MockCommandResponse{
-						Result: &command.ExecuteCommandResult{ExitCode: 1},
-					}
+				// The node never answers the reachability probe
+				results[commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+					NodeID:  "node1",
+					Command: "echo",
+					Args:    []string{"test"},
+				})] = &commandtest.MockCommandResponse{
+					Result: &command.ExecuteCommandResult{ExitCode: 1},
 				}
 				return results
 			}(),
-			prepareTestRunnerErr: nil,
-			wantErr:              true,
-			wantSuccess:          false,
-		},
-		{
-			name: "prepareTestRunner returns error",
-			args: PowerResetNodeArgs{
-				config: &ClusterConfig{},
-				nodeID: "node1",
-			},
-			commandResults: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-				// Power reset command
-				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
-					NodeID:  "control_host",
-					Command: ipmitoolCommand,
-					Args: []string{
-						"host1.bmc.net", "user",
-						"chassis", "power", "reset",
-					},
-				}): {
-					Result: &command.ExecuteCommandResult{ExitCode: 0},
-				},
-				// Poll reboot command (first attempt)
-				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
-					NodeID:  "control_host",
-					Command: "echo",
-					Args:    []string{"test0"},
-				}): {
-					Result: &command.ExecuteCommandResult{ExitCode: 0},
-				},
-			},
-			prepareTestRunnerErr: fmt.Errorf("prepareTestRunner failed"),
-			wantErr:              true,
-			wantSuccess:          false,
+			wantSuccess: false,
 		},
 		{
 			name: "bmc password reset fails",
@@ -213,10 +174,8 @@ func TestPowerResetNode(t *testing.T) {
 					Result: &command.ExecuteCommandResult{ExitCode: 0, Stdout: "5.00 4.50\n"},
 				},
 			},
-			prepareTestRunnerErr: nil,
-			bmcPasswordResetErr:  fmt.Errorf("failed to reset BMC password"),
-			wantErr:              false,
-			wantSuccess:          true,
+			bmcPasswordResetErr: fmt.Errorf("failed to reset BMC password"),
+			wantSuccess:         true,
 		},
 	}
 
@@ -229,13 +188,6 @@ func TestPowerResetNode(t *testing.T) {
 			module := &Module{command: mockExecutor, featureFlags: featureflags.NewMockFeatureFlags(nil)}
 			module.nodeRegistry = nodeRegistry
 
-			// Set a default implementation for prepareTestRunnerImpl
-			module.prepareTestRunnerImpl = func(ctx workflow.Context, m *Module, args *prepareTestRunnerArgs) (*prepareTestRunnerResult, error) {
-				if tt.prepareTestRunnerErr != nil {
-					return nil, tt.prepareTestRunnerErr
-				}
-				return &prepareTestRunnerResult{}, nil
-			}
 			module.bmcPasswordResetImpl = func(ctx workflow.Context, m *Module, args *bmcPasswordResetArgs) (*bmcPasswordResetResult, error) {
 				if tt.bmcPasswordResetErr != nil {
 					return nil, tt.bmcPasswordResetErr
@@ -270,9 +222,9 @@ func TestPowerResetNode(t *testing.T) {
 			env.GetWorkflowResult(&result)
 			err = env.GetWorkflowError()
 
-			if tt.wantErr {
-				if err == nil {
-					t.Error("expected error but got nil")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %v, want one containing %q", err, tt.wantErr)
 				}
 				if result != nil {
 					t.Error("expected nil result but got non-nil")
