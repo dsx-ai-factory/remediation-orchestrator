@@ -366,59 +366,56 @@ func TestRunFieldDiagnostics(t *testing.T) {
 }
 
 func TestFieldDiagsCommonProdRunbook(t *testing.T) {
-	testSuite := &testsuite.WorkflowTestSuite{}
-	m := &Module{
-		command:      &command.Module{},
-		nodeRegistry: &noderegistry.Module{},
-	}
-	args := &fieldDiagsArgs{
-		config: &ClusterConfig{},
-		nodeID: "test-node",
-	}
+	for _, tc := range []struct {
+		name        string
+		grep        *commandtest.MockCommandResponse
+		wantResult  string
+		wantMessage string
+	}{
+		{name: "pass found", grep: &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{}}, wantResult: "PASS", wantMessage: "COMMON field diagnostics pass"},
+		{name: "pass missing", grep: &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{ExitCode: 1}}, wantResult: "FAIL", wantMessage: "COMMON field diagnostics fail"},
+		{name: "output unreadable", grep: &commandtest.MockCommandResponse{Error: errors.New("ssh down")}, wantResult: "FAIL", wantMessage: "Failed to read output file: ssh down"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := setupTestEnv(t)
+			te.args.config.FieldiagSrc = defaultDiagSrc
+			const logPath = "/tmp/logs/240101-120000"
+			const outputPath = "/tmp/logs/240101-120000-fieldiag.out"
+			key := func(cmd string, cmdArgs ...string) commandtest.MockExecuteCommandArgs {
+				return commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: te.nodeID, Command: cmd, Args: cmdArgs})
+			}
+			ok := &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{}}
+			te.module = &Module{
+				command: commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+					key("sudo", "rsync", "-av", "--delete", "--exclude", "logs", defaultDiagSrc+"/", defaultFieldiagPath+"/"):                ok,
+					key(`printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`): ok,
+					key("sudo", "chmod", "-R", "755", defaultFieldiagPath+"/unloaddriver.sh"):                                                ok,
+					// lsmod exits 1 when no nvidia module is loaded, so setup skips the unload
+					key("lsmod | grep nvidia"): {Result: &command.ExecuteCommandResult{ExitCode: 1}},
+					key(`sudo bash -c '(cd /raid/scratch/FD && exec /raid/scratch/FD/fieldiag.sh --level1 --no_bmc --skip_os_check --fail_on_first_error --log "$1" | tee "$2")' bash`, logPath, outputPath): ok,
+					key("grep", "-i", "Final Result: PASS", outputPath):   tc.grep,
+					key("sudo rm -f /etc/modprobe.d/nvidia-disable.conf"): ok,
+				}),
+				filetransfer: &recordingFiletransfer{},
+				createDirectoryImpl: func(_ workflow.Context, _ *Module, _ *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
+					return &CreateDirectoryResult{}, nil
+				},
+			}
 
-	// Test successful validation
-	{
-		env := testSuite.NewTestWorkflowEnvironment()
-		var result *report.Report
-		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			var err error
-			result, err = runCommonFieldDiagnostics(ctx, m, args, "--level1 --no_bmc", "COMMON")
-			if err != nil {
+			var result *report.Report
+			te.env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				ctx, _ = withTestID(ctx, "field-diagnostics-test")
+				var err error
+				result, err = runCommonFieldDiagnostics(ctx, te.module, te.args, "--level1 --no_bmc", "COMMON")
 				return err
-			}
-			if result == nil {
-				return fmt.Errorf("result should not be nil")
-			}
-			if result.Result != "PASS" {
-				return fmt.Errorf("expected Result to be 'PASS', got %v", result.Result)
-			}
-			if result.Message != "COMMON field diagnostics pass" {
-				return fmt.Errorf("expected Message to be 'COMMON field diagnostics pass', got %s", result.Message)
-			}
-			return nil
-		})
-	}
+			})
 
-	// Test failed validation
-	{
-		env := testSuite.NewTestWorkflowEnvironment()
-		var result *report.Report
-		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			var err error
-			result, err = runCommonFieldDiagnostics(ctx, m, args, "--level1 --no_bmc", "COMMON")
-			if err != nil {
-				return err
+			if err := te.env.GetWorkflowError(); err != nil {
+				t.Fatalf("runCommonFieldDiagnostics() error = %v", err)
 			}
-			if result == nil {
-				return fmt.Errorf("result should not be nil")
+			if result == nil || result.Result != tc.wantResult || result.Message != tc.wantMessage || result.Category != "FIELD_DIAGS_COMMON" {
+				t.Errorf("runCommonFieldDiagnostics() = %#v, want result %q, message %q, category FIELD_DIAGS_COMMON", result, tc.wantResult, tc.wantMessage)
 			}
-			if result.Result != "FAIL" {
-				return fmt.Errorf("expected Result to be 'FAIL', got %v", result.Result)
-			}
-			if result.Message != "COMMON field diagnostics fail" {
-				return fmt.Errorf("expected Message to be 'COMMON field diagnostics fail', got %s", result.Message)
-			}
-			return nil
 		})
 	}
 }
