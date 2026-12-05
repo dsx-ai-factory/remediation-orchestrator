@@ -112,7 +112,7 @@ func TestValidationBoundaryRecordedHistory(t *testing.T) {
 			}
 			var gotOutcome *validationBoundaryOutcome
 			replayer := worker.NewWorkflowReplayer()
-			replayer.RegisterWorkflowWithOptions(validationBoundaryReplayWorkflow(scenario, expected, func(o validationBoundaryOutcome) { gotOutcome = &o }), workflow.RegisterOptions{Name: validationBoundaryWorkflow})
+			replayer.RegisterWorkflowWithOptions(validationBoundaryReplayWorkflow(t, scenario, expected, func(o validationBoundaryOutcome) { gotOutcome = &o }), workflow.RegisterOptions{Name: validationBoundaryWorkflow})
 			started := history.Events[0].GetWorkflowExecutionStartedEventAttributes()
 			if err := replayer.ReplayWorkflowHistoryWithOptions(temporallog.NewStructuredLogger(slogt.New(t)), history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: started.GetWorkflowId(), RunID: started.GetOriginalExecutionRunId()}}); err != nil {
 				t.Fatal(err)
@@ -158,10 +158,10 @@ func validationBoundaryPublish(_ context.Context, a dcgmPublicationArgs) (*dcgmP
 	return &dcgmPublicationResult{Path: string(a.TestID)}, nil
 }
 
-func validationBoundaryReplayWorkflow(scenario string, expected []command.ExecuteCommandArgs, observed func(validationBoundaryOutcome)) func(workflow.Context) error {
+func validationBoundaryReplayWorkflow(t testing.TB, scenario string, expected []command.ExecuteCommandArgs, observed func(validationBoundaryOutcome)) func(workflow.Context) error {
 	return func(ctx workflow.Context) error {
 		ctx, _ = withTestID(ctx, "validation-boundary")
-		e := &validationBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(nil), expected: expected}
+		e := &validationBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, nil), expected: expected}
 		image := &ImageConfig{Host: "registry.example.test", Org: "sample", Team: "sample", Name: "validation", Tag: "stable"}
 		config := &ClusterConfig{ScreenTestImage: image, DcgmImage: image, FeatureFlags: []string{FeatureFlagNvssvt, FeatureFlagSnstEnabled, FeatureFlagSnstNccl}, NvssvtTests: []string{"synthetic-first", "synthetic-second"}}
 		node := &noderegistry.DatacenterNode{DatacenterNodeID: "node-1", Hostname: "node-1"}

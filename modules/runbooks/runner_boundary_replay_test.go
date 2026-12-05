@@ -82,7 +82,7 @@ func TestRunnerBoundaryRecordedHistory(t *testing.T) {
 			if record {
 				taskQueue := "runner-boundary-" + scenario
 				w := worker.New(tc, taskQueue, worker.Options{})
-				w.RegisterWorkflowWithOptions(runnerBoundaryReplayWorkflow(scenario, nil), workflow.RegisterOptions{Name: runnerBoundaryWorkflow})
+				w.RegisterWorkflowWithOptions(runnerBoundaryReplayWorkflow(t, scenario, nil), workflow.RegisterOptions{Name: runnerBoundaryWorkflow})
 				w.RegisterActivityWithOptions(runnerBoundaryCommandActivity, activity.RegisterOptions{Name: runnerBoundaryActivity})
 				if err := w.Start(); err != nil {
 					t.Fatal(err)
@@ -138,7 +138,7 @@ func TestRunnerBoundaryRecordedHistory(t *testing.T) {
 				t.Fatal("history has no runner commands")
 			}
 			replayer := worker.NewWorkflowReplayer()
-			replayer.RegisterWorkflowWithOptions(runnerBoundaryReplayWorkflow(scenario, expected), workflow.RegisterOptions{Name: runnerBoundaryWorkflow})
+			replayer.RegisterWorkflowWithOptions(runnerBoundaryReplayWorkflow(t, scenario, expected), workflow.RegisterOptions{Name: runnerBoundaryWorkflow})
 			started := history.Events[0].GetWorkflowExecutionStartedEventAttributes()
 			if err := replayer.ReplayWorkflowHistoryWithOptions(temporallog.NewStructuredLogger(slogt.New(t)), history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: started.GetWorkflowId(), RunID: started.GetOriginalExecutionRunId()}}); err != nil {
 				t.Fatal(err)
@@ -172,9 +172,9 @@ func (e *runnerBoundaryReplayExecutor) ExecuteCommand(ctx workflow.Context, args
 	return &result, err
 }
 
-func runnerBoundaryReplayWorkflow(scenario string, expected []command.ExecuteCommandArgs) func(workflow.Context) error {
+func runnerBoundaryReplayWorkflow(t testing.TB, scenario string, expected []command.ExecuteCommandArgs) func(workflow.Context) error {
 	return func(ctx workflow.Context) error {
-		executor := &runnerBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(nil), scenario: scenario, expected: expected}
+		executor := &runnerBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, nil), scenario: scenario, expected: expected}
 		module := &Module{wfrunResourceBaseURL: os.Getenv("RUNBOOKS_WFRUN_RESOURCE_BASE_URL"), command: executor, featureFlags: featureflags.NewMockFeatureFlags(map[string]bool{"wfrun_retry_together": scenario == "acquire-atomic"}), prepareTestRunnerImpl: prepareTestRunnerProdRunbook}
 		module.createDirectoryImpl = func(ctx workflow.Context, _ *Module, args *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
 			_, err := executor.ExecuteCommand(ctx, command.ExecuteCommandArgs{NodeID: string(args.nodeID), Command: "mkdir", Args: []string{args.dirPath}})

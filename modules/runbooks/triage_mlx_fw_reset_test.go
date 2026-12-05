@@ -451,7 +451,7 @@ func TestTriageMlxFwResetDirectValidatesHostBeforeSSH(t *testing.T) {
 
 	validationErr := errors.New("private-node.internal: failed to run command 'echo test'")
 	validationCalled := false
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(filteredMlxFirmwareJournalCommand("node-1")): {{Error: errors.New("SSH must not run before host validation")}},
 	})
 	module := &Module{

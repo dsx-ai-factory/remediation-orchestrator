@@ -151,7 +151,7 @@ func TestExecuteTriageSSH(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			executor := commandtest.NewSequentialMockCommandExecutor(
+			executor := commandtest.NewSequentialMockCommandExecutor(t,
 				map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 					commandtest.NewMockExecuteCommandArgs(args): {test.response},
 				},

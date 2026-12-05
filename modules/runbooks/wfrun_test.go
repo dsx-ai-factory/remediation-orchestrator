@@ -507,7 +507,7 @@ func TestWfrunExec(t *testing.T) {
 					tc.options.ImageDownloadMaxDuration = 10 * time.Minute
 				}
 
-				mockExecutor := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+				mockExecutor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 					commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 						Command: wfrunBinaryPath,
 						Args:    append([]string{"exec"}, tc.options.ToArgs()...),
@@ -619,7 +619,7 @@ func TestWfrunExecUnaffectedByUploadRemoval(t *testing.T) {
 				},
 				Timeout: 30 * time.Second,
 			}
-			executor := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			executor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(wantCommand): {
 					Result: &command.ExecuteCommandResult{
 						Stdout: "synthetic diagnostic output\n" + `WFRUN_RESULTS_REPORT:{"result":"PASS","retryable":false,"schema":"v1.5.0"}`,
@@ -873,7 +873,7 @@ func TestWfrunExecInfraRetry(t *testing.T) {
 					NodeID:  nodeID,
 				})
 
-				mockExecutor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+				mockExecutor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 					mockArgs: responses,
 				})
 				mockNodeRegistry := &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{}}
@@ -1700,7 +1700,7 @@ func TestWfrunPreparationFailureAndIgnoredOutput(t *testing.T) {
 		}
 	}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	executor := commandtest.NewMockCommandExecutor(nil)
+	executor := commandtest.NewMockCommandExecutor(t, nil)
 	m := &Module{command: executor, prepareTestRunnerImpl: func(workflow.Context, *Module, *prepareTestRunnerArgs) (*prepareTestRunnerResult, error) {
 		return nil, fmt.Errorf("acquisition")
 	}}

@@ -5,6 +5,7 @@ package commandtest
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"go.temporal.io/sdk/workflow"
@@ -16,9 +17,22 @@ type mockContext struct {
 	workflow.Context
 }
 
+// recordingTB keeps the failures a mock reports instead of failing the test.
+type recordingTB struct {
+	testing.TB
+	errors []string
+}
+
+func (r *recordingTB) Helper() {}
+
+func (r *recordingTB) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
 func TestMockCommandExecutor(t *testing.T) {
 	commandArgs := command.ExecuteCommandArgs{Command: "echo", Args: []string{"hello"}, NodeID: "node1"}
-	mockExecutor := NewMockCommandExecutor(map[MockExecuteCommandArgs]*MockCommandResponse{
+	recorder := &recordingTB{TB: t}
+	mockExecutor := NewMockCommandExecutor(recorder, map[MockExecuteCommandArgs]*MockCommandResponse{
 		NewMockExecuteCommandArgs(commandArgs):                                                   {Result: &command.ExecuteCommandResult{ExitCode: 0, Stdout: "hello\n"}},
 		NewMockExecuteCommandArgs(command.ExecuteCommandArgs{Command: "error", NodeID: "node1"}): {Error: errors.New("simulated error")},
 	})
@@ -28,9 +42,12 @@ func TestMockCommandExecutor(t *testing.T) {
 	assertResult(t, &command.ExecuteCommandResult{ExitCode: 0, Stdout: "hello\n"}, got)
 	mockExecutor.AssertExecuteCommandCalledWithArgs(t, commandArgs)
 
-	got, err = mockExecutor.ExecuteCommand(&mockContext{}, command.ExecuteCommandArgs{Command: "unmocked", NodeID: "node1"})
-	assertNoError(t, err)
-	assertResult(t, &command.ExecuteCommandResult{ExitCode: 0}, got)
+	got, err = mockExecutor.ExecuteCommand(&mockContext{}, command.ExecuteCommandArgs{Command: "unmocked", Args: []string{"a b"}, NodeID: "node1"})
+	assertError(t, `commandtest: no mock for command "unmocked" with args ["a b"] on node "node1"`, err)
+	if got != nil {
+		t.Errorf("unmocked result = %#v, want nil", got)
+	}
+	assertEqual(t, 1, len(recorder.errors))
 
 	_, err = mockExecutor.ExecuteCommand(&mockContext{}, command.ExecuteCommandArgs{Command: "error", NodeID: "node1"})
 	assertError(t, "simulated error", err)
@@ -53,7 +70,7 @@ func TestCreateMockMapping(t *testing.T) {
 }
 
 func TestMockCommandExecutorWaits(t *testing.T) {
-	executor := NewMockCommandExecutor(map[MockExecuteCommandArgs]*MockCommandResponse{
+	executor := NewMockCommandExecutor(t, map[MockExecuteCommandArgs]*MockCommandResponse{
 		NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "reachable", Command: "echo", Args: []string{"test"}}):   {Result: &command.ExecuteCommandResult{ExitCode: 0}},
 		NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "unreachable", Command: "echo", Args: []string{"test"}}): {Error: errors.New("unreachable")},
 		NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "node1", Command: "test"}):                               {Result: &command.ExecuteCommandResult{ExitCode: 1}},
@@ -78,7 +95,7 @@ func TestMockCommandExecutorWaits(t *testing.T) {
 
 func TestSequentialMockCommandExecutor(t *testing.T) {
 	args := command.ExecuteCommandArgs{Command: "retry", Args: []string{"--attempt"}, NodeID: "node1"}
-	executor := NewSequentialMockCommandExecutor(map[MockExecuteCommandArgs][]*MockCommandResponse{
+	executor := NewSequentialMockCommandExecutor(t, map[MockExecuteCommandArgs][]*MockCommandResponse{
 		NewMockExecuteCommandArgs(args): {
 			{Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "first attempt failed"}},
 			{Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "second attempt failed"}},
@@ -102,7 +119,7 @@ func TestSequentialMockCommandExecutor(t *testing.T) {
 
 func TestSequentialMockCommandExecutorWaits(t *testing.T) {
 	probeArgs := command.ExecuteCommandArgs{NodeID: "node1", Command: "echo", Args: []string{"test"}}
-	executor := NewSequentialMockCommandExecutor(map[MockExecuteCommandArgs][]*MockCommandResponse{
+	executor := NewSequentialMockCommandExecutor(t, map[MockExecuteCommandArgs][]*MockCommandResponse{
 		NewMockExecuteCommandArgs(probeArgs): {
 			{Error: errors.New("unreachable")},
 			{Result: &command.ExecuteCommandResult{ExitCode: 0}},
@@ -114,6 +131,26 @@ func TestSequentialMockCommandExecutorWaits(t *testing.T) {
 	assertEqual(t, true, result.Reachable)
 	assertEqual(t, 2, result.Attempts)
 	assertEqual(t, 2, executor.GetExecuteCommandCallCount())
+}
+
+func TestSequentialMockCommandExecutorFailsUnmatchedCommands(t *testing.T) {
+	recorder := &recordingTB{TB: t}
+	executor := NewSequentialMockCommandExecutor(recorder, nil)
+
+	got, err := executor.ExecuteCommand(&mockContext{}, command.ExecuteCommandArgs{Command: "unmocked", NodeID: "node1"})
+	assertError(t, `commandtest: no mock for command "unmocked" with args [] on node "node1"`, err)
+	if got != nil {
+		t.Errorf("unmocked result = %#v, want nil", got)
+	}
+
+	probe, err := executor.WaitForResponse(&mockContext{}, command.WaitForResponseArgs{NodeID: "node1"})
+	assertNoError(t, err)
+	assertEqual(t, false, probe.Reachable)
+
+	success, err := executor.WaitForSuccess(&mockContext{}, command.WaitForSuccessArgs{NodeID: "node1", Command: "check"})
+	assertNoError(t, err)
+	assertEqual(t, false, success.Success)
+	assertEqual(t, 3, len(recorder.errors))
 }
 
 func assertNoError(t testing.TB, err error) {

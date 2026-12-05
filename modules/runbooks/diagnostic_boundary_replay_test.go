@@ -76,7 +76,7 @@ func TestDiagnosticBoundaryRecordedHistory(t *testing.T) {
 			if record {
 				taskQueue := "diagnostic-boundary-" + scenario
 				w := worker.New(tc, taskQueue, worker.Options{})
-				w.RegisterWorkflowWithOptions(diagnosticBoundaryReplayWorkflow(scenario, nil), workflow.RegisterOptions{Name: diagnosticBoundaryWorkflow})
+				w.RegisterWorkflowWithOptions(diagnosticBoundaryReplayWorkflow(t, scenario, nil), workflow.RegisterOptions{Name: diagnosticBoundaryWorkflow})
 				w.RegisterActivityWithOptions(diagnosticBoundaryCommandActivity, activity.RegisterOptions{Name: diagnosticBoundaryActivity})
 				if err := w.Start(); err != nil {
 					t.Fatal(err)
@@ -131,7 +131,7 @@ func TestDiagnosticBoundaryRecordedHistory(t *testing.T) {
 				t.Fatal("history has no diagnostic commands")
 			}
 			replayer := worker.NewWorkflowReplayer()
-			replayer.RegisterWorkflowWithOptions(diagnosticBoundaryReplayWorkflow(scenario, expected), workflow.RegisterOptions{Name: diagnosticBoundaryWorkflow})
+			replayer.RegisterWorkflowWithOptions(diagnosticBoundaryReplayWorkflow(t, scenario, expected), workflow.RegisterOptions{Name: diagnosticBoundaryWorkflow})
 			started := history.Events[0].GetWorkflowExecutionStartedEventAttributes()
 			if err := replayer.ReplayWorkflowHistoryWithOptions(temporallog.NewStructuredLogger(slogt.New(t)), history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: started.GetWorkflowId(), RunID: started.GetOriginalExecutionRunId()}}); err != nil {
 				t.Fatal(err)
@@ -164,9 +164,9 @@ func (e *diagnosticBoundaryReplayExecutor) UploadDirectory(ctx workflow.Context,
 	return err
 }
 
-func diagnosticBoundaryReplayWorkflow(scenario string, expected []command.ExecuteCommandArgs) func(workflow.Context) error {
+func diagnosticBoundaryReplayWorkflow(t testing.TB, scenario string, expected []command.ExecuteCommandArgs) func(workflow.Context) error {
 	return func(ctx workflow.Context) error {
-		e := &diagnosticBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(nil), scenario: scenario, expected: expected}
+		e := &diagnosticBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, nil), scenario: scenario, expected: expected}
 		m := &Module{gpuFieldDiagSource: os.Getenv("RUNBOOKS_GPU_FIELD_DIAG_SOURCE"), command: e, filetransfer: e, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{Hostname: "node.example.test", DatacenterNodeID: "node-1"}}}}
 		m.createDirectoryImpl = func(ctx workflow.Context, _ *Module, args *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
 			_, err := e.ExecuteCommand(ctx, command.ExecuteCommandArgs{NodeID: string(args.nodeID), Command: "mkdir", Args: []string{args.dirPath}})

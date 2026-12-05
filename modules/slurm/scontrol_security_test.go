@@ -200,7 +200,7 @@ func TestGetRecentDrainEventsViaKeepsNodeFilterLiteral(t *testing.T) {
 		t.Run(nodeID, func(t *testing.T) {
 			var commands []command.ExecuteCommandArgs
 			executor := argsRecordingExecutor{
-				MockCommandExecutor: commandtest.NewMockCommandExecutor(nil),
+				MockCommandExecutor: commandtest.NewMockCommandExecutor(t, nil),
 				calls:               &commands,
 			}
 			module := &Module{command: executor}

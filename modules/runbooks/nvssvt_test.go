@@ -270,7 +270,7 @@ func TestNvssvtTest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := ts.NewTestWorkflowEnvironment()
-			mockCmd := commandtest.NewMockCommandExecutor(tt.commandResults)
+			mockCmd := commandtest.NewMockCommandExecutor(t, tt.commandResults)
 
 			m := &Module{
 				nvssvtProfile: "synthetic-profile",

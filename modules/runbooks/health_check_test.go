@@ -81,7 +81,7 @@ func TestHealthCheckProdRunbook(t *testing.T) {
 			runbookModule := &Module{
 				healthCheckScriptPath: "/opt/operator/health.py",
 				featureFlags:          featureFlags,
-				command: commandtest.NewMockCommandExecutor(commandtest.CreateMockMapping(
+				command: commandtest.NewMockCommandExecutor(t, commandtest.CreateMockMapping(
 					command.ExecuteCommandArgs{
 						Command: "sudo",
 						Args: []string{
@@ -280,7 +280,7 @@ func TestHealthCheckDirectSSHRunbook(t *testing.T) {
 				Command: "sudo",
 				Args:    []string{scriptPath, "-v", "--no-slurm"},
 			}
-			mockModule.command = commandtest.NewMockCommandExecutor(commandtest.CreateMockMapping(
+			mockModule.command = commandtest.NewMockCommandExecutor(t, commandtest.CreateMockMapping(
 				baseCmd,
 				map[string]commandtest.MockResponse{
 					"test-node": tt.mockResponse,

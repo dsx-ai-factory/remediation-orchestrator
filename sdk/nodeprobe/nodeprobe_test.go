@@ -95,7 +95,7 @@ func TestFindHealthyNode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := &mockWorkflowContext{}
-			executor := commandtest.NewMockCommandExecutor(commandtest.CreateMockMapping(tt.baseCmd, tt.responses))
+			executor := commandtest.NewMockCommandExecutor(t, commandtest.CreateMockMapping(tt.baseCmd, tt.responses))
 			nodes := createTestNodes(tt.nodeCount)
 
 			args := FindHealthyNodeArgs{
@@ -132,7 +132,7 @@ func TestFindHealthyNode(t *testing.T) {
 
 func TestFindHealthyNode_EmptyNodeList(t *testing.T) {
 	ctx := &mockWorkflowContext{}
-	executor := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{})
+	executor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{})
 
 	args := FindHealthyNodeArgs{
 		Nodes:                []*noderegistry.DatacenterNode{},
@@ -158,7 +158,7 @@ func TestFindHealthyNode_NodeFieldsSetCorrectly(t *testing.T) {
 
 	baseCmd := command.ExecuteCommandArgs{Command: "test-command", Args: []string{"arg1"}}
 	responses := map[string]commandtest.MockResponse{"test-node-id": commandtest.SuccessResponse()}
-	executor := commandtest.NewMockCommandExecutor(commandtest.CreateMockMapping(baseCmd, responses))
+	executor := commandtest.NewMockCommandExecutor(t, commandtest.CreateMockMapping(baseCmd, responses))
 
 	args := FindHealthyNodeArgs{
 		Nodes:                nodes,
@@ -174,7 +174,7 @@ func TestFindHealthyNode_NodeFieldsSetCorrectly(t *testing.T) {
 
 func TestFindHealthyNode_RandomizationDoesNotModifyOriginal(t *testing.T) {
 	ctx := &mockWorkflowContext{}
-	executor := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{}) // Will return success by default
+	executor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{}) // Will return success by default
 	nodes := createTestNodes(3)
 
 	// Keep a copy of the original order

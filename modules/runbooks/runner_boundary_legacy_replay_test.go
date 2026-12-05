@@ -137,7 +137,7 @@ func TestRunnerBoundaryLegacyRecordedHistory(t *testing.T) {
 				}
 			}
 			replayer := worker.NewWorkflowReplayer()
-			replayer.RegisterWorkflowWithOptions(runnerBoundaryLegacyReplayWorkflow(scenario, expected, &outcome), workflow.RegisterOptions{Name: runnerBoundaryLegacyWorkflow})
+			replayer.RegisterWorkflowWithOptions(runnerBoundaryLegacyReplayWorkflow(t, scenario, expected, &outcome), workflow.RegisterOptions{Name: runnerBoundaryLegacyWorkflow})
 			started := history.Events[0].GetWorkflowExecutionStartedEventAttributes()
 			if err := replayer.ReplayWorkflowHistoryWithOptions(temporallog.NewStructuredLogger(slogt.New(t)), history, worker.ReplayWorkflowHistoryOptions{OriginalExecution: workflow.Execution{ID: started.GetWorkflowId(), RunID: started.GetOriginalExecutionRunId()}}); err != nil {
 				t.Fatal(err)
@@ -156,10 +156,10 @@ type runnerBoundaryLegacyOutcome struct {
 	Elapsed    time.Duration
 }
 
-func runnerBoundaryLegacyReplayWorkflow(scenario string, expected []command.ExecuteCommandArgs, want *runnerBoundaryLegacyOutcome) func(workflow.Context) (runnerBoundaryLegacyOutcome, error) {
+func runnerBoundaryLegacyReplayWorkflow(t testing.TB, scenario string, expected []command.ExecuteCommandArgs, want *runnerBoundaryLegacyOutcome) func(workflow.Context) (runnerBoundaryLegacyOutcome, error) {
 	return func(ctx workflow.Context) (runnerBoundaryLegacyOutcome, error) {
 		started := workflow.Now(ctx)
-		executor := &runnerBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(nil), scenario: scenario, expected: expected}
+		executor := &runnerBoundaryReplayExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, nil), scenario: scenario, expected: expected}
 		module := &Module{wfrunResourceBaseURL: os.Getenv("RUNBOOKS_WFRUN_RESOURCE_BASE_URL"), command: executor, featureFlags: featureflags.NewMockFeatureFlags(map[string]bool{"wfrun_retry_together": true}), prepareTestRunnerImpl: prepareTestRunnerProdRunbook}
 		module.createDirectoryImpl = func(ctx workflow.Context, _ *Module, args *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
 			_, err := executor.ExecuteCommand(ctx, command.ExecuteCommandArgs{NodeID: string(args.nodeID), Command: "mkdir", Args: []string{args.dirPath}})
@@ -189,7 +189,7 @@ func runnerBoundaryRecordLegacy(t *testing.T, tc client.Client, filename, scenar
 	t.Helper()
 	taskQueue := "runner-boundary-" + scenario
 	w := worker.New(tc, taskQueue, worker.Options{})
-	w.RegisterWorkflowWithOptions(runnerBoundaryLegacyReplayWorkflow(scenario, nil, nil), workflow.RegisterOptions{Name: runnerBoundaryLegacyWorkflow})
+	w.RegisterWorkflowWithOptions(runnerBoundaryLegacyReplayWorkflow(t, scenario, nil, nil), workflow.RegisterOptions{Name: runnerBoundaryLegacyWorkflow})
 	w.RegisterActivityWithOptions(runnerBoundaryCommandActivity, activity.RegisterOptions{Name: runnerBoundaryActivity})
 	if err := w.Start(); err != nil {
 		t.Fatal(err)

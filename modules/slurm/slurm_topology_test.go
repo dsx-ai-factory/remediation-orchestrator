@@ -353,7 +353,7 @@ func TestModule_syncTopology(t *testing.T) {
 			if tc.topologyName != "" {
 				expectedTopologyArgs = append(expectedTopologyArgs, tc.topologyName)
 			}
-			mockCommand := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			mockCommand := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "test-node-001",
 					Command: "sudo $(which scontrol)",

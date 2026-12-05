@@ -29,7 +29,7 @@ func TestValidationConstructorAndBindings(t *testing.T) {
 	t.Parallel()
 	for _, storage := range []*objectstore.Module{nil, {}} {
 		w := &validationRegistrationWorker{Worker: workerimpl.NewMockWorker(), activities: map[string][]any{}}
-		m, err := NewModule(&ModuleConfig{}, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, storage, nil, nil, "", w)
+		m, err := NewModule(&ModuleConfig{}, commandtest.NewMockCommandExecutor(t, nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, storage, nil, nil, "", w)
 		if err != nil {
 			t.Fatal(err)
 		}

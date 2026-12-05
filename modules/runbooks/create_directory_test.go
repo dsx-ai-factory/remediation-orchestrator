@@ -67,7 +67,7 @@ func TestCreateDirectory(t *testing.T) {
 			}
 
 			mockModule := &Module{
-				command:      commandtest.NewMockCommandExecutor(mapping),
+				command:      commandtest.NewMockCommandExecutor(t, mapping),
 				maestroGroup: maestroGroup,
 			}
 

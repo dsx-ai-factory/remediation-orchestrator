@@ -102,7 +102,7 @@ func TestPollReboot(t *testing.T) {
 			env := ts.NewTestWorkflowEnvironment()
 
 			m := &Module{
-				command: commandtest.NewMockCommandExecutor(tt.commandMocks),
+				command: commandtest.NewMockCommandExecutor(t, tt.commandMocks),
 			}
 
 			var reachable, rebootConfirmed bool

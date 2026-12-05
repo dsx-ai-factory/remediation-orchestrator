@@ -363,7 +363,7 @@ func TestSnstValidationImpl(t *testing.T) {
 			mockModule := &Module{snstPrologScript: "echo synthetic-prolog"}
 
 			// Mock command so prolog (55-imex-check.sh) runs successfully before SNST tests (unmapped = success)
-			mockModule.command = commandtest.NewMockCommandExecutor(nil)
+			mockModule.command = commandtest.NewMockCommandExecutor(t, nil)
 
 			// Mock prepareTestRunnerImpl
 			mockModule.prepareTestRunnerImpl = func(ctx workflow.Context, m *Module, args *prepareTestRunnerArgs) (*prepareTestRunnerResult, error) {

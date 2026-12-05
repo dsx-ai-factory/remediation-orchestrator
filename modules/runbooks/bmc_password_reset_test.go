@@ -176,7 +176,7 @@ func TestBmcPasswordReset(t *testing.T) {
 			env := testSuite.NewTestWorkflowEnvironment()
 
 			m := &Module{
-				command: commandtest.NewMockCommandExecutor(tt.commandResults),
+				command: commandtest.NewMockCommandExecutor(t, tt.commandResults),
 			}
 
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*bmcPasswordResetResult, error) {

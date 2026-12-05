@@ -120,7 +120,7 @@ func TestTriageKillTaskClearsCleanNode(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID):  {ibResponse("Ss 1\nS 22\n")},
 		killTaskGPU(nodeID): {ibResponse("")},
 		killTaskDF(nodeID):  {ibResponse("Use%\n 41%\n")},
@@ -143,7 +143,7 @@ func TestTriageKillTaskIgnoresTransientUninterruptibleProcess(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID):  {ibResponse("Ss 1\nD 300\n"), ibResponse("Ss 1\nS 300\n")},
 		killTaskGPU(nodeID): {ibResponse("")},
 		killTaskDF(nodeID):  {ibResponse("Use%\n 41%\n")},
@@ -166,7 +166,7 @@ func TestTriageKillTaskDoesNotClearPersistentUninterruptibleProcess(t *testing.T
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID): {ibResponse("D 300\nD 301\n"), ibResponse("D 300\nS 301\n")},
 	})
 	module := &Module{ssh: executor, healthCheckImpl: healthCheckResult("PASS")}
@@ -191,7 +191,7 @@ func TestTriageKillTaskDoesNotClearWhenGPUIsHeld(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID):  {ibResponse("Ss 1\n")},
 		killTaskGPU(nodeID): {ibResponse("4242\n")},
 	})
@@ -210,7 +210,7 @@ func TestTriageKillTaskDoesNotClearWhenRootDiskIsNearlyFull(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID):  {ibResponse("Ss 1\n")},
 		killTaskGPU(nodeID): {ibResponse("")},
 		killTaskDF(nodeID):  {ibResponse("Use%\n 95%\n")},
@@ -230,7 +230,7 @@ func TestTriageKillTaskDoesNotClearWhenHealthCheckFails(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID):  {ibResponse("Ss 1\n")},
 		killTaskGPU(nodeID): {ibResponse("")},
 		killTaskDF(nodeID):  {ibResponse("Use%\n 41%\n")},
@@ -251,7 +251,7 @@ func TestTriageKillTaskReturnsErrorWhenSSHFails(t *testing.T) {
 
 	const nodeID = "node-1"
 	transportErr := errors.New("node.example: connection refused")
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		killTaskPS(nodeID): {{Error: transportErr}},
 	})
 	module := &Module{ssh: executor, healthCheckImpl: healthCheckResult("PASS")}

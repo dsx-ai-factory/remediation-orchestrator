@@ -21,7 +21,7 @@ func TestPowerResetNode(t *testing.T) {
 	nodes := []*noderegistry.DatacenterNode{
 		{
 			DatacenterNodeID: "node1",
-			Hostname:         "host1.bmc.net",
+			Hostname:         "host1",
 		},
 		{
 			DatacenterNodeID: "control_host",
@@ -209,7 +209,7 @@ func TestPowerResetNode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := ts.NewTestWorkflowEnvironment()
-			mockExecutor := commandtest.NewMockCommandExecutor(tt.commandResults)
+			mockExecutor := commandtest.NewMockCommandExecutor(t, tt.commandResults)
 			module := &Module{command: mockExecutor, featureFlags: featureflags.NewMockFeatureFlags(nil)}
 			module.nodeRegistry = nodeRegistry
 

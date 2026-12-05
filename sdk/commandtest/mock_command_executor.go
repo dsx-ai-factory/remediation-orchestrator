@@ -72,17 +72,29 @@ func FailureResponse(exitCode int) MockResponse {
 	return MockResponse{ExitCode: exitCode}
 }
 
+// unmatched fails t for a command the mapping does not hold and returns the error
+// the call gets. Errorf rather than Fatalf, since workflow code calls the mock off
+// the test goroutine.
+func unmatched(t testing.TB, args command.ExecuteCommandArgs) error {
+	t.Helper()
+	t.Errorf("commandtest: no mock for ExecuteCommand %#v", args)
+	return fmt.Errorf("commandtest: no mock for command %q with args %q on node %q", args.Command, args.Args, args.NodeID)
+}
+
 // MockCommandExecutor implements command.CommandExecutor for tests.
 type MockCommandExecutor struct {
+	t              testing.TB
 	commandMapping map[MockExecuteCommandArgs]*MockCommandResponse
 	calledWithArgs []command.ExecuteCommandArgs
 }
 
 var _ command.CommandExecutor = (*MockCommandExecutor)(nil)
 
-// NewMockCommandExecutor creates a mock command executor with the given results mapping.
-func NewMockCommandExecutor(mapping map[MockExecuteCommandArgs]*MockCommandResponse) *MockCommandExecutor {
+// NewMockCommandExecutor creates a mock command executor with the given results
+// mapping. A command the mapping does not hold fails t and returns an error.
+func NewMockCommandExecutor(t testing.TB, mapping map[MockExecuteCommandArgs]*MockCommandResponse) *MockCommandExecutor {
 	return &MockCommandExecutor{
+		t:              t,
 		commandMapping: mapping,
 		calledWithArgs: []command.ExecuteCommandArgs{},
 	}
@@ -94,7 +106,7 @@ func (m *MockCommandExecutor) ExecuteCommand(ctx workflow.Context, args command.
 	m.calledWithArgs = append(m.calledWithArgs, args)
 	result, ok := m.commandMapping[mock]
 	if !ok {
-		return &command.ExecuteCommandResult{ExitCode: 0}, nil
+		return nil, unmatched(m.t, args)
 	}
 	if result.Error != nil {
 		return nil, result.Error
@@ -154,6 +166,7 @@ func (m *MockCommandExecutor) GetExecuteCommandCallCount() int {
 
 // SequentialMockCommandExecutor implements command.CommandExecutor with sequential responses.
 type SequentialMockCommandExecutor struct {
+	t              testing.TB
 	commandMapping map[MockExecuteCommandArgs][]*MockCommandResponse
 	responseIndex  map[string]int
 	calledWithArgs []command.ExecuteCommandArgs
@@ -161,9 +174,11 @@ type SequentialMockCommandExecutor struct {
 
 var _ command.CommandExecutor = (*SequentialMockCommandExecutor)(nil)
 
-// NewSequentialMockCommandExecutor creates a sequential mock executor with the given mapping.
-func NewSequentialMockCommandExecutor(mapping map[MockExecuteCommandArgs][]*MockCommandResponse) *SequentialMockCommandExecutor {
+// NewSequentialMockCommandExecutor creates a sequential mock executor with the
+// given mapping. A command the mapping does not hold fails t and returns an error.
+func NewSequentialMockCommandExecutor(t testing.TB, mapping map[MockExecuteCommandArgs][]*MockCommandResponse) *SequentialMockCommandExecutor {
 	return &SequentialMockCommandExecutor{
+		t:              t,
 		commandMapping: mapping,
 		responseIndex:  make(map[string]int),
 		calledWithArgs: []command.ExecuteCommandArgs{},
@@ -177,7 +192,7 @@ func (m *SequentialMockCommandExecutor) ExecuteCommand(ctx workflow.Context, arg
 
 	responses, ok := m.commandMapping[mock]
 	if !ok {
-		return &command.ExecuteCommandResult{ExitCode: 0}, nil
+		return nil, unmatched(m.t, args)
 	}
 
 	idx := m.responseIndex[mock.key]
@@ -204,11 +219,8 @@ func (m *SequentialMockCommandExecutor) WaitForResponse(ctx workflow.Context, ar
 		Command: "echo",
 		Args:    []string{"test"},
 	})
-	responses := m.commandMapping[mockKey]
-	maxAttempts := len(responses)
-	if maxAttempts == 0 {
-		return &command.WaitForResponseResult{Reachable: true, Attempts: 1}, nil
-	}
+	// an unmapped probe still runs once, so it fails like any unmapped command
+	maxAttempts := max(len(m.commandMapping[mockKey]), 1)
 
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		result, err := m.ExecuteCommand(ctx, command.ExecuteCommandArgs{
@@ -231,11 +243,8 @@ func (m *SequentialMockCommandExecutor) WaitForSuccess(ctx workflow.Context, arg
 		IP:       args.IP,
 		Command:  args.Command,
 	})
-	responses := m.commandMapping[mockKey]
-	maxAttempts := len(responses)
-	if maxAttempts == 0 {
-		return &command.WaitForSuccessResult{Success: true, Attempts: 1, Result: &command.ExecuteCommandResult{ExitCode: 0}}, nil
-	}
+	// an unmapped command still runs once, so it fails like any other
+	maxAttempts := max(len(m.commandMapping[mockKey]), 1)
 
 	var lastError string
 	for attempt := 1; attempt <= maxAttempts; attempt++ {

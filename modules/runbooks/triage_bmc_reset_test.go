@@ -234,7 +234,7 @@ func TestTriageBmcReset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := ts.NewTestWorkflowEnvironment()
 
-			mockExecutor := commandtest.NewMockCommandExecutor(tc.commandResults)
+			mockExecutor := commandtest.NewMockCommandExecutor(t, tc.commandResults)
 			module := &Module{
 				command: mockExecutor,
 				nodeRegistry: &noderegistry.MockNodeRegistry{

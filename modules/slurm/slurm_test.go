@@ -404,7 +404,7 @@ func TestCallScontrol(t *testing.T) {
 			}
 			mapping[mockArgs] = responses
 
-			mockExecutor := commandtest.NewSequentialMockCommandExecutor(mapping)
+			mockExecutor := commandtest.NewSequentialMockCommandExecutor(t, mapping)
 
 			module := &Module{
 				command: mockExecutor,
@@ -496,7 +496,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		for args, response := range scontrolResponses {
 			mapping[args] = response
 		}
-		mockExecutor := commandtest.NewMockCommandExecutor(mapping)
+		mockExecutor := commandtest.NewMockCommandExecutor(t, mapping)
 
 		sm := &Module{
 			clusterID:       "test-cluster",
@@ -568,7 +568,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 	t.Run("empty node list is no-op", func(t *testing.T) {
 		var testSuite testsuite.WorkflowTestSuite
 		env := testSuite.NewTestWorkflowEnvironment()
-		mockExecutor := commandtest.NewMockCommandExecutor(nil)
+		mockExecutor := commandtest.NewMockCommandExecutor(t, nil)
 		sm := &Module{command: mockExecutor}
 
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -920,7 +920,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 	t.Run("strip with an empty node list is a no-op", func(t *testing.T) {
 		var testSuite testsuite.WorkflowTestSuite
 		env := testSuite.NewTestWorkflowEnvironment()
-		mockExecutor := commandtest.NewMockCommandExecutor(nil)
+		mockExecutor := commandtest.NewMockCommandExecutor(t, nil)
 		sm := &Module{command: mockExecutor}
 
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -1006,7 +1006,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 		for args, response := range scontrolResponses {
 			mapping[args] = response
 		}
-		mockExecutor := commandtest.NewMockCommandExecutor(mapping)
+		mockExecutor := commandtest.NewMockCommandExecutor(t, mapping)
 
 		sm := &Module{
 			clusterID:       "test-cluster",
@@ -1073,7 +1073,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 	t.Run("empty node list is no-op", func(t *testing.T) {
 		var testSuite testsuite.WorkflowTestSuite
 		env := testSuite.NewTestWorkflowEnvironment()
-		mockExecutor := commandtest.NewMockCommandExecutor(nil)
+		mockExecutor := commandtest.NewMockCommandExecutor(t, nil)
 		sm := &Module{command: mockExecutor}
 
 		var result *BulkSetSlurmStateResult
@@ -1431,7 +1431,7 @@ func TestBulkSetSlurmStateMatchesPerNodePath(t *testing.T) {
 
 		sm := &Module{
 			clusterID:       "test-cluster",
-			command:         commandtest.NewMockCommandExecutor(mapping),
+			command:         commandtest.NewMockCommandExecutor(t, mapping),
 			noderegistry:    &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{scontrolNode}},
 			scontrolNodeTag: "scontrol-host",
 			resolveScontrolHostFn: func(_ workflow.Context, node *noderegistry.DatacenterNode) (string, error) {
@@ -1663,7 +1663,7 @@ func TestScontrolUpdatesMarkNodesStaleAfterWriting(t *testing.T) {
 			}
 			sm := &Module{
 				clusterID:       "test-cluster",
-				command:         orderedCommandExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(tt.responses), events: &events},
+				command:         orderedCommandExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, tt.responses), events: &events},
 				noderegistry:    &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{scontrolNode}},
 				scontrolNodeTag: "scontrol-host",
 				resolveScontrolHostFn: func(_ workflow.Context, node *noderegistry.DatacenterNode) (string, error) {
@@ -1830,7 +1830,7 @@ example-cluster-v1|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESE
 				Hostname:         "test-node-hostname",
 			}
 
-			mockExecutor := commandtest.NewMockCommandExecutor(
+			mockExecutor := commandtest.NewMockCommandExecutor(t,
 				map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 					commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 						NodeID:  nodeID,
@@ -3301,7 +3301,7 @@ func TestDrainEventSetupResolvesOncePerRun(t *testing.T) {
 		Tags:             []string{"scontrol-host"},
 		Sync:             noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent},
 	}
-	mockExecutor := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+	mockExecutor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 			NodeID: "scontrol-node-id", Command: "which", Args: []string{"scontrol"},
 		}): {Result: &command.ExecuteCommandResult{ExitCode: 0}},
@@ -3695,7 +3695,7 @@ func TestRunScontrolUpdates(t *testing.T) {
 			},
 			activity.RegisterOptions{Name: "slurm/mark_nodes_as_stale"},
 		)
-		mock := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+		mock := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "scontrol-1", Command: "run() {\n" + script + "\n}; run", Args: args, Timeout: 90 * time.Second}): response,
 		})
 		sm := &Module{
@@ -3866,7 +3866,7 @@ func TestScontrolHostFiltersAreShared(t *testing.T) {
 		ClusterID: "test-cluster", DatacenterNodeID: "scontrol-1", Tags: []string{"scontrol-host"},
 		Sync: noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent},
 	}
-	mock := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+	mock := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "scontrol-1", Command: "which", Args: []string{"scontrol"}}): {
 			Result: &command.ExecuteCommandResult{},
 		},

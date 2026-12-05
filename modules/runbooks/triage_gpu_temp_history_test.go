@@ -449,7 +449,7 @@ func TestTriageGpuTempHistory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := ts.NewTestWorkflowEnvironment()
 
-			mockExecutor := commandtest.NewMockCommandExecutor(tc.commandResults)
+			mockExecutor := commandtest.NewMockCommandExecutor(t, tc.commandResults)
 
 			var nodeRegistry noderegistry.NodeRegistry
 			if tc.name != "nil nodeRegistry error" {

@@ -47,7 +47,7 @@ func TestNewModuleAllowsMissingFiletransfer(t *testing.T) {
 
 	m, err := NewModule(
 		&ModuleConfig{},
-		commandtest.NewMockCommandExecutor(nil),
+		commandtest.NewMockCommandExecutor(t, nil),
 		&mockRegistry{},
 		&featureflags.Module{},
 		nil,
@@ -70,7 +70,7 @@ func TestNewModuleInjectsFiletransfer(t *testing.T) {
 	filetransferModule := &filetransfer.Module{}
 	m, err := NewModule(
 		&ModuleConfig{},
-		commandtest.NewMockCommandExecutor(nil),
+		commandtest.NewMockCommandExecutor(t, nil),
 		&mockRegistry{},
 		&featureflags.Module{},
 		nil,

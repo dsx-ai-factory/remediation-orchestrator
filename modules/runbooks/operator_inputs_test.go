@@ -112,7 +112,7 @@ TOKEN = "secret-reference"`, present: true},
 				storage, executor = &objectstore.Module{}, &ssh.Module{}
 			}
 			before := cfg
-			m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &mockRegistry{}, &featureflags.Module{}, storage, nil, executor, "synthetic", worker.NewMockWorker())
+			m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(t, nil), &mockRegistry{}, &featureflags.Module{}, storage, nil, executor, "synthetic", worker.NewMockWorker())
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -206,7 +206,7 @@ func TestTriageIbInterfaceDirectSuccess(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(directIBCommandMapping(nodeID))
+	executor := commandtest.NewSequentialMockCommandExecutor(t, directIBCommandMapping(nodeID))
 	module := &Module{ssh: executor}
 	module.healthCheckImpl = func(
 		workflow.Context,
@@ -232,7 +232,7 @@ func TestTriageIbInterfaceDirectReturnsFalseWhenInterfaceStaysDown(t *testing.T)
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "ibdev2netdev")): {
 			ibResponse("mlx5_1 port 1 ==> ibp27s0 (Down)"),
 			ibResponse("mlx5_1 port 1 ==> ibp27s0 (Down)"),
@@ -267,7 +267,7 @@ func TestTriageIbInterfaceDirectReturnsFalseForMultipleNonzeroCounters(t *testin
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "ibdev2netdev")): {ibResponse("mlx5_1 port 1 ==> ibp27s0 (Up)")},
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", "/sys/class/infiniband", "-path", "/sys/class/infiniband/mlx*/device/net/*", "-print")): {
 			ibResponse("/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n/sys/class/infiniband/mlx5_2/device/net/ibp28s0"),
@@ -306,7 +306,7 @@ func TestTriageIbInterfaceDirectReturnsFalseWhenHealthCheckDoesNotPass(t *testin
 
 	const nodeID = "node-1"
 	module := &Module{
-		ssh: commandtest.NewSequentialMockCommandExecutor(directIBCommandMapping(nodeID)),
+		ssh: commandtest.NewSequentialMockCommandExecutor(t, directIBCommandMapping(nodeID)),
 		healthCheckImpl: func(workflow.Context, *Module, *HealthCheckArgs) (*HealthCheckResult, error) {
 			return &HealthCheckResult{Results: &ResultsReport{Result: "FAIL"}}, nil
 		},
@@ -327,7 +327,7 @@ func TestTriageIbInterfaceDirectWrapsHealthCheckErrors(t *testing.T) {
 	const nodeID = "node-1"
 	healthCheckErr := errors.New("node.example: health check command failed")
 	module := &Module{
-		ssh: commandtest.NewSequentialMockCommandExecutor(directIBCommandMapping(nodeID)),
+		ssh: commandtest.NewSequentialMockCommandExecutor(t, directIBCommandMapping(nodeID)),
 		validateHostPresentImpl: func(
 			workflow.Context,
 			*Module,
@@ -373,7 +373,7 @@ func TestTriageIbInterfaceDirectValidatesHostBeforeSSH(t *testing.T) {
 
 	validationErr := errors.New("node.example: validation failed")
 	validationCalled := false
-	executor := commandtest.NewSequentialMockCommandExecutor(nil)
+	executor := commandtest.NewSequentialMockCommandExecutor(t, nil)
 	module := &Module{
 		ssh: executor,
 		validateHostPresentImpl: func(
@@ -414,7 +414,7 @@ func TestTriageIbInterfaceDirectTreatsRecoveryAsBestEffort(t *testing.T) {
 	mapping := directIBCommandMapping(nodeID)
 	mapping[commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "sudo", "ip", "link", "set", "ibp27s0", "up"))] = []*commandtest.MockCommandResponse{{Error: fmt.Errorf("recovery unavailable")}}
 	module := &Module{
-		ssh: commandtest.NewSequentialMockCommandExecutor(mapping),
+		ssh: commandtest.NewSequentialMockCommandExecutor(t, mapping),
 		healthCheckImpl: func(workflow.Context, *Module, *HealthCheckArgs) (*HealthCheckResult, error) {
 			return &HealthCheckResult{Results: &ResultsReport{Result: "PASS"}}, nil
 		},
@@ -442,7 +442,7 @@ func TestTriageIbInterfaceDirectRequiresCounterReset(t *testing.T) {
 		},
 	}}
 	module := &Module{
-		ssh: commandtest.NewSequentialMockCommandExecutor(mapping),
+		ssh: commandtest.NewSequentialMockCommandExecutor(t, mapping),
 		healthCheckImpl: func(workflow.Context, *Module, *HealthCheckArgs) (*HealthCheckResult, error) {
 			t.Fatal("health check ran after counter reset failure")
 			return nil, nil
@@ -465,7 +465,7 @@ func TestTriageIbInterfaceDirectReturnsParseErrors(t *testing.T) {
 	t.Parallel()
 
 	const nodeID = "node-1"
-	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
+	executor := commandtest.NewSequentialMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "ibdev2netdev")): {ibResponse("malformed interface output")},
 	})
 	healthCheckCalled := false

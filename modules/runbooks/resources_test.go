@@ -14,7 +14,7 @@ import (
 )
 
 func setupTestModule(t *testing.T) *Module {
-	mockCommand := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+	mockCommand := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 			NodeID:  "wrong-route",
 			Command: "ip --json route",
