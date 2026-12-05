@@ -6,6 +6,8 @@ package runbooks
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,7 +153,7 @@ func TestSetupPaths(t *testing.T) {
 			te := setupTestEnv(t)
 
 			te.module = &Module{
-				command:      commandtest.NewMockCommandExecutor(nil),
+				command:      commandtest.NewMockCommandExecutor(t, nil),
 				nodeRegistry: setupMockNodeRegistry(te.nodeID, false),
 				createDirectoryImpl: func(ctx workflow.Context, m *Module, args *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
 					if tt.mkdirError != nil || tt.mkdirExitCode != 0 {
@@ -261,7 +263,7 @@ func TestSetupDiagnosticEnv(t *testing.T) {
 
 			// Create mock commands
 			rsyncArgs, rsyncResp := createMockCommand(te.nodeID, "sudo", []string{"rsync", "-av", "--delete", "--exclude", "logs", defaultDiagSrc + "/", defaultFieldiagPath + "/"}, tt.rsyncExitCode, tt.rsyncError)
-			echoArgs, echoResp := createMockCommand(te.nodeID, "echo -e blacklist nvidia\ninstall nvidia /bin/false | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null", nil, tt.echoExitCode, tt.echoError)
+			echoArgs, echoResp := createMockCommand(te.nodeID, `printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`, nil, tt.echoExitCode, tt.echoError)
 			lsArgs, lsResp := createMockCommand(te.nodeID, "ls", []string{"-l", defaultFieldiagPath + "/unloaddriver.sh"}, tt.lsExitCode, tt.lsError)
 			chmodArgs, chmodResp := createMockCommand(te.nodeID, "sudo", []string{"chmod", "-R", "755", defaultFieldiagPath + "/unloaddriver.sh"}, tt.chmodExitCode, tt.chmodError)
 			lsmodArgs, lsmodResp := createMockCommand(te.nodeID, "lsmod | grep nvidia", nil, tt.lsmodExitCode, tt.lsmodError)
@@ -278,7 +280,7 @@ func TestSetupDiagnosticEnv(t *testing.T) {
 			}
 
 			te.module = &Module{
-				command: commandtest.NewMockCommandExecutor(mapping),
+				command: commandtest.NewMockCommandExecutor(t, mapping),
 			}
 
 			// Execute the workflow
@@ -342,7 +344,7 @@ func TestRunFieldDiagnostics(t *testing.T) {
 				te := setupTestEnv(t)
 				te.args.config.IstTar = "ist-1.2.tar.gz"
 				want := branch.want(te)
-				executor := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+				executor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 					commandtest.NewMockExecuteCommandArgs(want): outcome.response,
 				})
 				te.module = &Module{command: executor}
@@ -472,6 +474,60 @@ func TestRunCommonFieldDiagnosticsUploadOrdering(t *testing.T) {
 	}
 	if len(uploader.args) != 1 || uploader.args[0] != wantArgs {
 		t.Errorf("UploadDirectory() calls = %#v, want [%#v]", uploader.args, wantArgs)
+	}
+}
+
+func TestRunCommonFieldDiagnosticsRemovesNvidiaDisableConf(t *testing.T) {
+	t.Parallel()
+
+	removal := command.ExecuteCommandArgs{Command: "sudo rm -f /etc/modprobe.d/nvidia-disable.conf", NodeID: "node-1"}
+	for _, tc := range []struct {
+		name        string
+		diagsErr    error
+		version     workflow.Version
+		wantRemoved bool
+	}{
+		{name: "diagnostics pass", version: 1, wantRemoved: true},
+		{name: "diagnostics fail", diagsErr: errors.New("ssh down"), version: 1, wantRemoved: true},
+		{name: "history before the removal", version: workflow.DefaultVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			executor := &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				if strings.Contains(a.Command, "fieldiag.sh") {
+					return &command.ExecuteCommandResult{}, tc.diagsErr
+				}
+				// lsmod exits 1 when no nvidia module is loaded, so setup skips the unload
+				return &command.ExecuteCommandResult{ExitCode: 1}, nil
+			}}
+			m := &Module{
+				command: executor,
+				createDirectoryImpl: func(_ workflow.Context, _ *Module, _ *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
+					return &CreateDirectoryResult{}, nil
+				},
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.OnGetVersion(fieldDiagsNvidiaDisableCleanupChangeID, workflow.DefaultVersion, workflow.Version(1)).Return(tc.version).Once()
+			defer env.AssertExpectations(t)
+			var err error
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				_, err = runCommonFieldDiagnostics(ctx, m, &fieldDiagsArgs{config: &ClusterConfig{}, nodeID: "node-1"}, "--level1 --no_bmc", "COMMON")
+				return nil
+			})
+			if workflowErr := env.GetWorkflowError(); workflowErr != nil {
+				t.Fatal(workflowErr)
+			}
+			if (err != nil) != (tc.diagsErr != nil) {
+				t.Fatalf("runCommonFieldDiagnostics() error = %v, want %v", err, tc.diagsErr)
+			}
+			removed := slices.IndexFunc(executor.calls, func(got command.ExecuteCommandArgs) bool { return reflect.DeepEqual(got, removal) })
+			switch {
+			case !tc.wantRemoved && removed >= 0:
+				t.Errorf("ExecuteCommand calls %#v remove the config, want no removal", executor.calls)
+			case tc.wantRemoved && removed != len(executor.calls)-1:
+				t.Errorf("ExecuteCommand calls %#v, want %#v last", executor.calls, removal)
+			}
+		})
 	}
 }
 

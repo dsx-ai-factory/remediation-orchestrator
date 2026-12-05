@@ -113,18 +113,19 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 		nodeID: NodeID("test-node-id"),
 	}
 
-	buildMock := func(mapping map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse) *commandtest.MockCommandExecutor {
-		return commandtest.NewMockCommandExecutor(mapping)
+	nodeCommand := func(cmd string, cmdArgs ...string) commandtest.MockExecuteCommandArgs {
+		return commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: string(args.nodeID), Command: cmd, Args: cmdArgs})
 	}
-	rsyncCmd := commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
-		NodeID:  string(args.nodeID),
-		Command: "sudo rsync -av --delete --exclude 'logs'",
-		Args:    []string{"diagnostics.example.invalid::bundle/synthetic/", "/raid/scratch/FD/"},
-	})
+	rsyncCmd := nodeCommand("sudo rsync -av --delete --exclude 'logs'", "diagnostics.example.invalid::bundle/synthetic/", "/raid/scratch/FD/")
+	writeCmd := nodeCommand(`printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`)
+	unloadCmd := nodeCommand("sudo /raid/scratch/FD/unloaddriver.sh")
+	removeCmd := nodeCommand("sudo rm -f /etc/modprobe.d/nvidia-disable.conf")
+	ok := &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{}}
 	// run executes the runbook in a closure: a workflow argument goes through the
 	// data converter, which drops the Module's unexported fields.
 	run := func(mod *Module) *testsuite.TestWorkflowEnvironment {
 		env := suite.NewTestWorkflowEnvironment()
+		env.SetStartTime(time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC))
 		env.ExecuteWorkflow(func(ctx workflow.Context) (*fieldDiagsGpuResult, error) {
 			ctx, _ = withTestID(ctx, "test_suite_field_diags")
 			return fieldDiagsGpuProdRunbook(ctx, mod, args)
@@ -145,7 +146,7 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 		mod := &Module{
 			gpuFieldDiagSource:  "diagnostics.example.invalid::bundle/synthetic",
 			nodeRegistry:        &mockRegistry{node: nil, err: errors.New("no node")},
-			command:             buildMock(nil),
+			command:             commandtest.NewMockCommandExecutor(t, nil),
 			filetransfer:        &recordingFiletransfer{},
 			createDirectoryImpl: mockCreateDirectorySuccess,
 		}
@@ -157,7 +158,7 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 		mod := &Module{
 			gpuFieldDiagSource: "diagnostics.example.invalid::bundle/synthetic",
 			nodeRegistry:       &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host1"}, err: nil},
-			command:            buildMock(nil),
+			command:            commandtest.NewMockCommandExecutor(t, nil),
 			filetransfer:       &recordingFiletransfer{},
 			createDirectoryImpl: func(_ workflow.Context, _ *Module, dir *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
 				if dir.dirPath == "/raid/scratch/FD" {
@@ -171,13 +172,12 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 	})
 
 	t.Run("RsyncError", func(t *testing.T) {
-		mapping := map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-			rsyncCmd: {Error: fmt.Errorf("rsync error")},
-		}
 		mod := &Module{
-			gpuFieldDiagSource:  "diagnostics.example.invalid::bundle/synthetic",
-			nodeRegistry:        &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host2"}, err: nil},
-			command:             buildMock(mapping),
+			gpuFieldDiagSource: "diagnostics.example.invalid::bundle/synthetic",
+			nodeRegistry:       &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host2"}, err: nil},
+			command: commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+				rsyncCmd: {Error: fmt.Errorf("rsync error")},
+			}),
 			filetransfer:        &recordingFiletransfer{},
 			createDirectoryImpl: mockCreateDirectorySuccess,
 		}
@@ -186,17 +186,14 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 	})
 
 	t.Run("ShellConfigWriteError", func(t *testing.T) {
-		shellCmd := `sudo bash -c echo -e "blacklist nvidia\ninstall nvidia /bin/false\n" | tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`
-		mapping := map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
-				NodeID:  string(args.nodeID),
-				Command: shellCmd,
-			}): {Error: fmt.Errorf("tee fail")},
-		}
 		mod := &Module{
-			gpuFieldDiagSource:  "diagnostics.example.invalid::bundle/synthetic",
-			nodeRegistry:        &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host3"}, err: nil},
-			command:             buildMock(mapping),
+			gpuFieldDiagSource: "diagnostics.example.invalid::bundle/synthetic",
+			nodeRegistry:       &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host3"}, err: nil},
+			command: commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+				rsyncCmd:  ok,
+				writeCmd:  {Error: fmt.Errorf("tee fail")},
+				removeCmd: ok,
+			}),
 			filetransfer:        &recordingFiletransfer{},
 			createDirectoryImpl: mockCreateDirectorySuccess,
 		}
@@ -205,15 +202,16 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 	})
 
 	t.Run("FieldiagScriptTimeout", func(t *testing.T) {
-		baseMock := buildMock(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-			rsyncCmd: {Result: &command.ExecuteCommandResult{ExitCode: 0}},
+		baseMock := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			rsyncCmd:  ok,
+			writeCmd:  ok,
+			unloadCmd: ok,
+			removeCmd: ok,
 		})
-		timeoutExec := &timeoutExecutor{base: baseMock}
-
 		mod := &Module{
 			gpuFieldDiagSource:  "diagnostics.example.invalid::bundle/synthetic",
 			nodeRegistry:        &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host4"}, err: nil},
-			command:             timeoutExec,
+			command:             &timeoutExecutor{base: baseMock},
 			filetransfer:        &recordingFiletransfer{},
 			createDirectoryImpl: mockCreateDirectorySuccess,
 		}
@@ -221,36 +219,28 @@ func TestFieldDiagsGpuProdRunbook(t *testing.T) {
 	})
 
 	t.Run("HappyPath", func(t *testing.T) {
-		env := suite.NewTestWorkflowEnvironment()
-
-		baseMock := buildMock(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-			rsyncCmd: {Result: &command.ExecuteCommandResult{ExitCode: 0}},
+		baseMock := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			rsyncCmd:  ok,
+			writeCmd:  ok,
+			unloadCmd: ok,
+			nodeCommand(`sudo bash -c '(cd /raid/scratch/FD && exec /raid/scratch/FD/fieldiag.sh --gpufielddiag --skip_os_check --fail_on_first_error --log "$1" | tee "$2")' bash`,
+				"/tmp/logs/host5-240102-030405", "/tmp/logs/host5-240102-030405-fieldiag.out"): ok,
+			removeCmd: ok,
 		})
-		grepExec := &grepSuccessExecutor{base: baseMock}
-
 		mod := &Module{
 			gpuFieldDiagSource:  "diagnostics.example.invalid::bundle/synthetic",
 			nodeRegistry:        &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host5"}, err: nil},
-			command:             grepExec,
+			command:             &grepSuccessExecutor{base: baseMock},
 			filetransfer:        &recordingFiletransfer{},
 			createDirectoryImpl: mockCreateDirectorySuccess,
 		}
 
-		// Create a wrapper workflow that sets up the test ID context
-		wrapperWorkflow := func(ctx workflow.Context) (*fieldDiagsGpuResult, error) {
-			// Set up test ID in context
-			ctx, _ = withTestID(ctx, "test_suite_field_diags")
-			return fieldDiagsGpuProdRunbook(ctx, mod, args)
-		}
-
-		env.RegisterWorkflow(wrapperWorkflow)
-		env.ExecuteWorkflow(wrapperWorkflow)
+		env := run(mod)
 		if !env.IsWorkflowCompleted() {
 			t.Fatal("workflow did not complete")
 		}
 		var res fieldDiagsGpuResult
-		err := env.GetWorkflowResult(&res)
-		if err != nil {
+		if err := env.GetWorkflowResult(&res); err != nil {
 			t.Fatalf("expected no error in success path, got: %v", err)
 		}
 		if res.Results.Result != "PASS" {
@@ -415,6 +405,10 @@ func TestFieldDiagsGpuSendsPathsAsArgs(t *testing.T) {
 			Timeout: time.Hour,
 		},
 		{
+			Command: `printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`,
+			NodeID:  "node-1",
+		},
+		{
 			Command: `sudo bash -c '(cd /raid/scratch/FD && exec /raid/scratch/FD/fieldiag.sh --gpufielddiag --skip_os_check --fail_on_first_error --log "$1" | tee "$2")' bash`,
 			Args:    []string{logPath, outputPath},
 			NodeID:  "node-1",
@@ -429,6 +423,10 @@ func TestFieldDiagsGpuSendsPathsAsArgs(t *testing.T) {
 		if !slices.ContainsFunc(executor.calls, func(got command.ExecuteCommandArgs) bool { return reflect.DeepEqual(got, want) }) {
 			t.Errorf("no ExecuteCommand call %#v in %#v", want, executor.calls)
 		}
+	}
+	removal := command.ExecuteCommandArgs{Command: "sudo rm -f /etc/modprobe.d/nvidia-disable.conf", NodeID: "node-1"}
+	if last := executor.calls[len(executor.calls)-1]; !reflect.DeepEqual(last, removal) {
+		t.Errorf("last ExecuteCommand call = %#v, want %#v", last, removal)
 	}
 }
 

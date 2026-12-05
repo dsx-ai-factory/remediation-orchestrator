@@ -20,6 +20,28 @@ const (
 	defaultLogPath      = "/tmp/logs"
 )
 
+// nvidiaDisableConf keeps the nvidia module from loading while field diagnostics
+// unload the driver and run
+const nvidiaDisableConf = "/etc/modprobe.d/nvidia-disable.conf"
+
+// nvidiaDisableCommand writes both lines into nvidiaDisableConf: printf turns each
+// \n into a newline, and sudo runs the tee that writes the file
+const nvidiaDisableCommand = `printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee ` + nvidiaDisableConf + ` > /dev/null`
+
+// fieldDiagsNvidiaDisableCleanupChangeID gates removing nvidiaDisableConf when IST
+// or HGX diagnostics end; histories from before it never removed the file. Keep
+// this ID stable because Temporal records it in workflow history.
+const fieldDiagsNvidiaDisableCleanupChangeID = "field_diags_nvidia_disable_cleanup"
+
+func removeNvidiaDisableConf(ctx workflow.Context, m *Module, nodeID NodeID) {
+	if _, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		Command: "sudo rm -f " + nvidiaDisableConf,
+		NodeID:  string(nodeID),
+	}); err != nil {
+		workflow.GetLogger(ctx).Warn("Failed to remove the nvidia disable config", "path", nvidiaDisableConf, "error", err)
+	}
+}
+
 type fieldDiagsArgs struct {
 	config *ClusterConfig
 	nodeID NodeID
@@ -66,7 +88,7 @@ func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs) e
 
 	_, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		NodeID:  string(args.nodeID),
-		Command: "echo -e blacklist nvidia\ninstall nvidia /bin/false | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null",
+		Command: nvidiaDisableCommand,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create nvidia-disable.conf: %w", err)
@@ -197,6 +219,9 @@ func runCommonFieldDiagnostics(ctx workflow.Context, m *Module, args *fieldDiags
 		return nil, err
 	}
 
+	if workflow.GetVersion(ctx, fieldDiagsNvidiaDisableCleanupChangeID, workflow.DefaultVersion, 1) == 1 {
+		defer removeNvidiaDisableConf(ctx, m, args.nodeID)
+	}
 	if err = setupDiagnosticEnv(ctx, m, args); err != nil {
 		return nil, err
 	}

@@ -5,7 +5,6 @@ package runbooks
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,7 +33,6 @@ func fieldDiagsGpuProdRunbook(ctx workflow.Context, m *Module, args *fieldDiagsG
 	}
 	const fieldiagPath = "/raid/scratch/FD"
 	const logOutputPath = "/tmp/logs"
-	const configFile = "/etc/modprobe.d/nvidia-disable.conf"
 
 	// set log paths
 	ts := workflow.Now(ctx).Format("060102-150405")
@@ -76,29 +74,14 @@ func fieldDiagsGpuProdRunbook(ctx workflow.Context, m *Module, args *fieldDiagsG
 	}
 
 	// run fielddiags on the node (along with config and driver unload)
-	// 1) ensure /etc/modprobe.d/nvidia-disable.conf is removed on exit
-	// Go equivalent of `trap 'rm -f /etc/modprobe.d/nvidia-disable.conf' EXIT`
-	defer func() {
-		if _, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
-			Command: fmt.Sprintf("sudo rm -f %s", configFile),
-			NodeID:  string(args.nodeID),
-		}); err != nil {
-			log.Printf("failed to remove %q: %v", configFile, err)
-		}
-	}()
+	// 1) ensure nvidiaDisableConf is removed on exit
+	defer removeNvidiaDisableConf(ctx, m, args.nodeID)
 
-	// 2) run shell command that echoes our two lines and pipes into tee,
-	// dropping tee’s own stdout
-	shellCmd := fmt.Sprintf(
-		"echo -e %q | tee %s > /dev/null",
-		"blacklist nvidia\ninstall nvidia /bin/false\n",
-		configFile,
-	)
-	cmdArgs := command.ExecuteCommandArgs{
-		Command: fmt.Sprintf("sudo bash -c %s", shellCmd),
+	// 2) keep the driver from loading while fieldiag runs
+	if _, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		Command: nvidiaDisableCommand,
 		NodeID:  string(args.nodeID),
-	}
-	if _, err = m.command.ExecuteCommand(ctx, cmdArgs); err != nil {
+	}); err != nil {
 		return nil, fmt.Errorf("failed to execute command: %w", err)
 	}
 
