@@ -122,6 +122,11 @@ func registryCredentialsCommand(m *Module, tmpDir string) (string, []string, map
 		if registry.host == "" {
 			continue
 		}
+		// netrc splits its tokens on whitespace, so a host or login holding any
+		// would shift the line's fields
+		if strings.ContainsFunc(registry.host+registry.login, unicode.IsSpace) {
+			return "", nil, nil, fmt.Errorf("%s_host and %s_login must not contain whitespace", registry.name, registry.name)
+		}
 		lines = append(lines, fmt.Sprintf(`printf 'machine %%s login %%s password %%s\n' "$%d" "$%d" "$%s"`, len(args)+1, len(args)+2, registry.tokenVariable))
 		args = append(args, registry.host, registry.login)
 		environment[registry.tokenVariable] = registry.secret

@@ -519,6 +519,16 @@ func TestMNSTRegistryCredentials(t *testing.T) {
 			module:  Module{artifactoryRegistryHost: "artifactory.example.test", artifactoryRegistryLogin: "operator", nvcrRegistryLogin: "$oauthtoken"},
 			wantErr: "nvcr_registry_host and nvcr_registry_login must be set together",
 		},
+		{
+			name:    "artifactory host with a space",
+			module:  Module{artifactoryRegistryHost: "artifactory.example.test ", artifactoryRegistryLogin: "operator"},
+			wantErr: "artifactory_registry_host and artifactory_registry_login must not contain whitespace",
+		},
+		{
+			name:    "nvcr login with a newline",
+			module:  Module{nvcrRegistryHost: "nvcr.example.test", nvcrRegistryLogin: "$oauthtoken\nmachine other.example.test"},
+			wantErr: "nvcr_registry_host and nvcr_registry_login must not contain whitespace",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []command.ExecuteCommandArgs

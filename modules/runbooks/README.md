@@ -75,8 +75,10 @@ existing configuration/history boundary is retained; these runbooks add no new
 per-operation configuration snapshot. Keep secrets as named secret references;
 credential values are resolved at the activity boundary, not embedded in workflow
 configuration. Each registry host gets a netrc line with its login and the
-matching token secret (RUNBOOKS_ARTIFACTORY_TOKEN or RUNBOOKS_NVCR_TOKEN); an
-empty host skips that line.
+matching token secret (RUNBOOKS_ARTIFACTORY_TOKEN or RUNBOOKS_NVCR_TOKEN). A
+registry's host and login are set together or both left empty, and a registry
+left empty gets no line. Multi-node screen tests fail when no registry is set, or
+when a host or login contains whitespace.
 
 command, noderegistry and featureflags are required dependencies. Direct host/DCGM
 and Hobbits paths require ssh; Hobbits uploads and publish_eud_results require
