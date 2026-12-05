@@ -6,6 +6,7 @@ package runbooks
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,7 +109,7 @@ func TestIsValidWfrun(t *testing.T) {
 
 			mockModule := &Module{
 				wfrunResourceBaseURL: "https://packages.example.invalid/test/resources",
-				command:              commandtest.NewMockCommandExecutor(mapping),
+				command:              commandtest.NewMockCommandExecutor(t, mapping),
 			}
 
 			// Execute the workflow
@@ -360,7 +361,7 @@ func TestDownloadAndInstallWfrun(t *testing.T) {
 
 			mockModule := &Module{
 				wfrunResourceBaseURL: "https://packages.example.invalid/test/resources",
-				command:              commandtest.NewMockCommandExecutor(mapping),
+				command:              commandtest.NewMockCommandExecutor(t, mapping),
 				featureFlags:         featureflags.NewMockFeatureFlags(nil), // Feature flag disabled by default
 			}
 
@@ -571,7 +572,7 @@ func TestDownloadAndInstallWfrunWithRetryTogether(t *testing.T) {
 
 				mockModule := &Module{
 					wfrunResourceBaseURL: "https://packages.example.invalid/test/resources",
-					command:              commandtest.NewMockCommandExecutor(mapping),
+					command:              commandtest.NewMockCommandExecutor(t, mapping),
 					featureFlags:         mockFeatureFlags,
 				}
 
@@ -696,7 +697,7 @@ func TestDownloadAndInstallWfrunWithRetryTogether(t *testing.T) {
 
 				mockModule := &Module{
 					wfrunResourceBaseURL: "https://packages.example.invalid/test/resources",
-					command:              commandtest.NewMockCommandExecutor(mapping),
+					command:              commandtest.NewMockCommandExecutor(t, mapping),
 					featureFlags:         mockFeatureFlags,
 				}
 
@@ -813,12 +814,12 @@ func TestSetupWfrun(t *testing.T) {
 				"NVCR_TOKEN":        "{secret:RUNBOOKS_NVCR_TOKEN}",
 			}
 			if wfrunSupportsNewArtifactoryToken(tt.wfrunVersion) {
-				setupCmd = fmt.Sprintf(`run() { %s setup --artifactory-user="$1" --artifactory-token=$ARTIFACTORY_TOKEN --new-artifactory-user="$2" --new-artifactory-token=$NEW_ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`, wfrunLocation)
-				setupArgv = []string{tt.artifactoryUser, tt.newArtifactoryUser}
+				setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --new-artifactory-user="$3" --new-artifactory-token=$NEW_ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+				setupArgv = []string{wfrunLocation, tt.artifactoryUser, tt.newArtifactoryUser}
 				setupEnv["NEW_ARTIFACTORY_TOKEN"] = "{secret:RUNBOOKS_NEW_ARTIFACTORY_TOKEN}"
 			} else {
-				setupCmd = fmt.Sprintf(`run() { %s setup --artifactory-user="$1" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`, wfrunLocation)
-				setupArgv = []string{tt.artifactoryUser}
+				setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+				setupArgv = []string{wfrunLocation, tt.artifactoryUser}
 			}
 			setupArgs := command.ExecuteCommandArgs{
 				NodeID:      nodeID,
@@ -829,10 +830,10 @@ func TestSetupWfrun(t *testing.T) {
 			mockSetupArgs := commandtest.NewMockExecuteCommandArgs(setupArgs)
 
 			// Mock the version command
-			versionCmd := fmt.Sprintf("%s version || echo \"wfrun version precedes versioning\"", wfrunLocation)
 			versionArgs := command.ExecuteCommandArgs{
 				NodeID:  nodeID,
-				Command: versionCmd,
+				Command: `run() { "$1" version || echo "wfrun version precedes versioning"; }; run`,
+				Args:    []string{wfrunLocation},
 			}
 			mockVersionArgs := commandtest.NewMockExecuteCommandArgs(versionArgs)
 
@@ -854,7 +855,7 @@ func TestSetupWfrun(t *testing.T) {
 
 			mockModule := &Module{
 				wfrunResourceBaseURL: "https://packages.example.invalid/test/resources",
-				command:              commandtest.NewMockCommandExecutor(mapping),
+				command:              commandtest.NewMockCommandExecutor(t, mapping),
 			}
 
 			// Execute the workflow
@@ -924,102 +925,42 @@ func TestPrepareTestRunnerProdRunbook(t *testing.T) {
 				nodeID: NodeID("test-node"),
 			}
 
-			// Mock all the command executions that will happen
-			commandMappings := make(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse)
-
-			// 1. Initial isValidWfrun check for existing wfrun
-			initialCheckArgs := command.ExecuteCommandArgs{
-				NodeID:  "test-node",
-				Command: wfrunVersionScript,
-				Args:    []string{"/opt/bin/wfrun"},
+			const signedURL = "https://example.com/wfrun"
+			resourceURL := fmt.Sprintf("https://packages.example.invalid/test/resources/%s/%s/files", tt.config.WfrunArtifactName, tt.config.WfrunArtifactVersion)
+			existingStdout := ""
+			if tt.initialWfrunExitCode == 0 {
+				existingStdout = fmt.Sprintf(`{"version": "%s"}`, tt.config.WfrunArtifactVersion)
 			}
-			commandMappings[commandtest.NewMockExecuteCommandArgs(initialCheckArgs)] = &commandtest.MockCommandResponse{
-				Result: &command.ExecuteCommandResult{
-					ExitCode: tt.initialWfrunExitCode,
-					Stdout:   map[bool]string{true: fmt.Sprintf("{\"version\": \"%s\"}", tt.config.WfrunArtifactVersion), false: ""}[tt.initialWfrunExitCode == 0],
-				},
-			}
-
-			// 2. URL fetch for download (this will succeed)
-			urlCmd := `run() { curl -H "Authorization: Bearer $NVCR_TOKEN" -H "Content-Type: application/json" "$1" | jq -r '.urls[0]'; }; run`
-			urlArgv := []string{fmt.Sprintf("https://packages.example.invalid/%s/resources/%s/%s/files", "test", tt.config.WfrunArtifactName, tt.config.WfrunArtifactVersion)}
-			urlArgs := command.ExecuteCommandArgs{
-				NodeID:  "test-node",
-				Command: urlCmd,
-				Args:    urlArgv,
-				Environment: map[string]string{
-					"NVCR_TOKEN": "test-nvcr-token",
-				},
-			}
-			commandMappings[commandtest.NewMockExecuteCommandArgs(urlArgs)] = &commandtest.MockCommandResponse{
-				Result: &command.ExecuteCommandResult{
-					ExitCode: 0,
-					Stdout:   "https://example.com/wfrun",
-				},
-			}
-
-			// 3. Download command (this will succeed)
-			// Since we can't predict the UUID, we'll mock any download command
-			for i := 0; i < 10; i++ { // Mock several possible UUIDs
-				testUUID := fmt.Sprintf("test-uuid-%d", i)
-				downloadCmd := "curl -v -s --retry-all-errors --retry-max-time 600 --retry-delay 15 --retry 32 -o"
-				downloadArgv := []string{fmt.Sprintf("/tmp/wfrun_%s", testUUID), "https://example.com/wfrun"}
-				downloadArgs := command.ExecuteCommandArgs{
-					NodeID:  "test-node",
-					Command: downloadCmd,
-					Args:    downloadArgv,
-					Timeout: 700000000000, // 700 seconds in nanoseconds
+			// the download path comes from a random UUID, so the executor learns it
+			// from the download and expects it in every later command
+			var tempPath string
+			executor := &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				switch {
+				case a.NodeID != "test-node":
+				case a.Command == wfrunVersionScript && slices.Equal(a.Args, []string{"/opt/bin/wfrun"}):
+					return &command.ExecuteCommandResult{ExitCode: tt.initialWfrunExitCode, Stdout: existingStdout}, nil
+				case a.Command == `run() { curl -H "Authorization: Bearer $NVCR_TOKEN" -H "Content-Type: application/json" "$1" | jq -r '.urls[0]'; }; run` && slices.Equal(a.Args, []string{resourceURL}):
+					return &command.ExecuteCommandResult{Stdout: signedURL}, nil
+				case a.Command == "curl -v -s --retry-all-errors --retry-max-time 600 --retry-delay 15 --retry 32 -o" && len(a.Args) == 2 && strings.HasPrefix(a.Args[0], "/tmp/wfrun_") && a.Args[1] == signedURL:
+					tempPath = a.Args[0]
+					return &command.ExecuteCommandResult{}, nil
+				case tempPath != "" && a.Command == "chmod +xw" && slices.Equal(a.Args, []string{tempPath}):
+					return &command.ExecuteCommandResult{}, nil
+				case tempPath != "" && a.Command == wfrunVersionScript && slices.Equal(a.Args, []string{tempPath}):
+					return &command.ExecuteCommandResult{ExitCode: tt.downloadWfrunExitCode}, nil
+				case a.Command == `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run` && slices.Equal(a.Args, []string{"/opt/bin/wfrun", "test-user"}):
+					return &command.ExecuteCommandResult{}, nil
+				case a.Command == `run() { "$1" version || echo "wfrun version precedes versioning"; }; run` && slices.Equal(a.Args, []string{"/opt/bin/wfrun"}):
+					return &command.ExecuteCommandResult{}, nil
 				}
-				commandMappings[commandtest.NewMockExecuteCommandArgs(downloadArgs)] = &commandtest.MockCommandResponse{
-					Result: &command.ExecuteCommandResult{ExitCode: 0},
-				}
-
-				// 4. Chmod command
-				chmodArgs := command.ExecuteCommandArgs{
-					NodeID:  "test-node",
-					Command: "chmod +xw",
-					Args:    []string{fmt.Sprintf("/tmp/wfrun_%s", testUUID)},
-				}
-				commandMappings[commandtest.NewMockExecuteCommandArgs(chmodArgs)] = &commandtest.MockCommandResponse{
-					Result: &command.ExecuteCommandResult{ExitCode: 0},
-				}
-
-				// 5. Downloaded wfrun validation check (this is where our bug scenario happens)
-				downloadedCheckArgs := command.ExecuteCommandArgs{
-					NodeID:  "test-node",
-					Command: fmt.Sprintf("/tmp/wfrun_%s exec --help", testUUID),
-					Args:    []string{},
-				}
-				commandMappings[commandtest.NewMockExecuteCommandArgs(downloadedCheckArgs)] = &commandtest.MockCommandResponse{
-					Result: &command.ExecuteCommandResult{
-						ExitCode: tt.downloadWfrunExitCode,
-						Stderr:   map[bool]string{true: "DESCRIPTION", false: ""}[tt.downloadWfrunExitCode == 0],
-					},
-				}
-			}
-
-			// 6. Setup command (only if we get this far)
-			setupArgs := command.ExecuteCommandArgs{
-				NodeID:  "test-node",
-				Command: "/opt/bin/wfrun setup --artifactory-user=test-user --artifactory-token=test-token --nvcr-token=test-nvcr-token",
-			}
-			commandMappings[commandtest.NewMockExecuteCommandArgs(setupArgs)] = &commandtest.MockCommandResponse{
-				Result: &command.ExecuteCommandResult{ExitCode: 0},
-			}
-
-			// 7. Version check command
-			versionArgs := command.ExecuteCommandArgs{
-				NodeID:  "test-node",
-				Command: "/opt/bin/wfrun version || echo \"wfrun version precedes versioning\"",
-			}
-			commandMappings[commandtest.NewMockExecuteCommandArgs(versionArgs)] = &commandtest.MockCommandResponse{
-				Result: &command.ExecuteCommandResult{ExitCode: 0},
-			}
+				t.Errorf("unexpected ExecuteCommand %#v", a)
+				return nil, fmt.Errorf("unexpected command %q", a.Command)
+			}}
 
 			// Create mock module
 			mockModule := &Module{
 				wfrunResourceBaseURL: "https://packages.example.invalid/test/resources",
-				command:              commandtest.NewMockCommandExecutor(commandMappings),
+				command:              executor,
 				featureFlags:         featureflags.NewMockFeatureFlags(nil), // Feature flag disabled by default
 			}
 
@@ -1087,7 +1028,7 @@ nvcr_registry_login = ""`} {
 		if _, err := toml.Decode(input, &cfg); err != nil {
 			t.Fatal(err)
 		}
-		m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
+		m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(t, nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1129,7 +1070,7 @@ nvcr_registry_login = ""`} {
 	cfg.ArtifactoryRegistryLogin = "explicit-artifactory_registry_login"
 	cfg.NVCRRegistryHost = "explicit-nvcr_registry_host"
 	cfg.NVCRRegistryLogin = "explicit-nvcr_registry_login"
-	m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
+	m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(t, nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
 	if err != nil {
 		t.Fatal(err)
 	}

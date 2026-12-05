@@ -282,8 +282,8 @@ func setupWfrun(
 		return fmt.Errorf("artifactory user is empty")
 	}
 
-	setupCmd := fmt.Sprintf(`run() { %s setup --artifactory-user="$1" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`, wfrunLocation)
-	setupArgs := []string{artifactoryUser}
+	setupCmd := `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+	setupArgs := []string{wfrunLocation, artifactoryUser}
 	env := map[string]string{
 		"ARTIFACTORY_TOKEN": "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}",
 		"NVCR_TOKEN":        "{secret:RUNBOOKS_NVCR_TOKEN}",
@@ -293,7 +293,7 @@ func setupWfrun(
 		if newArtifactoryUser == "" {
 			return fmt.Errorf("new artifactory user is empty")
 		}
-		setupCmd = fmt.Sprintf(`run() { %s setup --artifactory-user="$1" --artifactory-token=$ARTIFACTORY_TOKEN --new-artifactory-user="$2" --new-artifactory-token=$NEW_ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`, wfrunLocation)
+		setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --new-artifactory-user="$3" --new-artifactory-token=$NEW_ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
 		setupArgs = append(setupArgs, newArtifactoryUser)
 		env["NEW_ARTIFACTORY_TOKEN"] = "{secret:RUNBOOKS_NEW_ARTIFACTORY_TOKEN}"
 	}
@@ -315,7 +315,8 @@ func setupWfrun(
 	// Check version for logging purposes
 	_, err = runbookModule.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		NodeID:  string(nodeID),
-		Command: fmt.Sprintf("%s version || echo \"wfrun version precedes versioning\"", wfrunLocation),
+		Command: `run() { "$1" version || echo "wfrun version precedes versioning"; }; run`,
+		Args:    []string{wfrunLocation},
 	})
 	if err != nil {
 		return fmt.Errorf("failed to check wfrun version: %w", err)
