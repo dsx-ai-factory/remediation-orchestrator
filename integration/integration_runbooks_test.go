@@ -566,15 +566,15 @@ func TestTriageIbInterface(t *testing.T) {
 			expectedSuccess: true,
 			expectedCommands: []string{
 				"ibdev2netdev",
-				"sudo ip link set ibp27s0 up",
+				"sudo 'ip' 'link' 'set' 'ibp27s0' 'up'",
 				"ibdev2netdev",
-				"find /sys/class/infiniband -path '/sys/class/infiniband/mlx*/device/net/*' -print",
-				"readlink -f /sys/class/infiniband/mlx5_1/device/net/ibp27s0/device",
-				"sudo ethtool -S ibp27s0",
-				"find /sys/class/infiniband -mindepth 1 -maxdepth 1 -name 'mlx*' -printf '%f '",
-				"cat /sys/class/infiniband/mlx5_1/ports/1/link_layer",
-				"cat /sys/class/infiniband/mlx5_1/ports/1/lid",
-				"sudo perfquery -R -a 17",
+				"find '/sys/class/infiniband' '-path' '/sys/class/infiniband/mlx*/device/net/*' '-print'",
+				"readlink '-f' '/sys/class/infiniband/mlx5_1/device/net/ibp27s0/device'",
+				"sudo 'ethtool' '-S' 'ibp27s0'",
+				"find '/sys/class/infiniband' '-mindepth' '1' '-maxdepth' '1' '-name' 'mlx*' '-printf' '%f '",
+				"cat '/sys/class/infiniband/mlx5_1/ports/1/link_layer'",
+				"cat '/sys/class/infiniband/mlx5_1/ports/1/lid'",
+				"sudo 'perfquery' '-R' '-a' '17'",
 			},
 			expectedHealthCheckCount: 1,
 		},
@@ -585,7 +585,7 @@ func TestTriageIbInterface(t *testing.T) {
 			expectedSuccess: false,
 			expectedCommands: []string{
 				"ibdev2netdev",
-				"sudo ip link set ibp27s0 up",
+				"sudo 'ip' 'link' 'set' 'ibp27s0' 'up'",
 				"ibdev2netdev",
 			},
 			expectedHealthCheckCount: 0,
@@ -806,9 +806,9 @@ func TestTriageMlxFwReset(t *testing.T) {
 	controlHosts := []string{"control1", "control2"}
 	clusterName := "test-cluster"
 	expectedCommands := []string{
-		`bash -c 'set -o pipefail; sudo journalctl --boot --no-pager --output=cat | { grep -F -- "firmware internal" || [ "$?" -eq 1 ]; }'`,
-		"sudo mst status -v",
-		"sudo mlxfwreset --device mlx5_4 --yes reset",
+		`bash '-c' 'set -o pipefail; sudo journalctl --boot --no-pager --output=cat | { grep -F -- "firmware internal" || [ "$?" -eq 1 ]; }'`,
+		"sudo 'mst' 'status' '-v'",
+		"sudo 'mlxfwreset' '--device' 'mlx5_4' '--yes' 'reset'",
 	}
 
 	testCases := []struct {
@@ -1694,7 +1694,7 @@ func (eb *ExecutionBuilder) WithBMCUserLookup(succeeds bool) *ExecutionBuilder {
 
 // WithControlValidationFor registers the IP route command for control host validation
 func (eb *ExecutionBuilder) WithControlValidationFor(bmcRoute string) *ExecutionBuilder {
-	pattern := regexp.MustCompile("ip --json route")
+	pattern := regexp.MustCompile(`ip '--json' 'route'`)
 	err := eb.sim.RegisterExecution(pattern, func(statement string, envVars map[string]string, count int) (exitCode int, stdout string, stderr string, fatal bool) {
 		response := `[{"dst":"default","gateway":"10.65.35.254","dev":"ens1f0np0","flags":[]},{"dst":"default","gateway":"10.170.190.62","dev":"ens1f0np0.30","metric":100,"flags":["onlink"]},{"dst":"10.65.35.192/26","dev":"ens1f0np0","protocol":"kernel","scope":"link","prefsrc":"10.65.35.225","flags":[]},{"dst":"` + bmcRoute + `","gateway":"10.170.190.62","dev":"ens1f0np0.30","flags":[]},{"dst":"10.170.190.0/26","dev":"ens1f0np0.30","protocol":"kernel","scope":"link","prefsrc":"10.170.190.17","flags":[]}]`
 		return 0, response, "", false
@@ -1708,7 +1708,9 @@ func (eb *ExecutionBuilder) WithControlValidationFor(bmcRoute string) *Execution
 // WithConnectivityTest registers the echo test command for polling behavior and the
 // cat /proc/uptime command for uptime verification after reboot.
 func (eb *ExecutionBuilder) WithConnectivityTest(succeeds bool) *ExecutionBuilder {
-	pattern := regexp.MustCompile("echo test")
+	// validate_host_present sends "echo test", and the reboot polls send echo with
+	// "test" as an arg, so it arrives quoted
+	pattern := regexp.MustCompile(`^echo '?test'?$`)
 	err := eb.sim.RegisterExecution(pattern, func(statement string, envVars map[string]string, count int) (exitCode int, stdout string, stderr string, fatal bool) {
 		eb.t.Logf("Echo command executed: %s (attempt %d) - returning exit code %d", statement, count, exitCode)
 		if succeeds {
@@ -1721,7 +1723,7 @@ func (eb *ExecutionBuilder) WithConnectivityTest(succeeds bool) *ExecutionBuilde
 	}
 	// Register uptime handler so verifyRebootUptime gets a parseable response.
 	// 0.5s uptime is always less than the >=1s elapsed since rebootIssuedAt in tests.
-	uptimePattern := regexp.MustCompile(`cat /proc/uptime`)
+	uptimePattern := regexp.MustCompile(`^cat '/proc/uptime'$`)
 	err = eb.sim.RegisterExecution(uptimePattern, func(statement string, envVars map[string]string, count int) (exitCode int, stdout string, stderr string, fatal bool) {
 		eb.t.Logf("Uptime command executed: %s (attempt %d)", statement, count)
 		return 0, "0.50 0.25", "", false
@@ -1737,8 +1739,8 @@ func (eb *ExecutionBuilder) WithConnectivityTest(succeeds bool) *ExecutionBuilde
 func (eb *ExecutionBuilder) WithDCGMDiagnostic(pass bool) *ExecutionBuilder {
 	const remainingSecondsPattern = `(10740|107[0-3][0-9]|10[0-6][0-9]{2}|[1-9][0-9]{0,3})`
 	pattern := regexp.MustCompile(
-		`^timeout --signal=TERM --kill-after=30s ` + remainingSecondsPattern +
-			`s dcgmi diag -r 2 -p 'nvbandwidth\.is_allowed=false' -j -v$`,
+		`^timeout '--signal=TERM' '--kill-after=30s' '` + remainingSecondsPattern +
+			`s' 'dcgmi' 'diag' '-r' '2' '-p' 'nvbandwidth\.is_allowed=false' '-j' '-v'$`,
 	)
 	return eb.registerPattern(pattern, func(statement string, envVars map[string]string, count int) (int, string, string, bool) {
 		eb.t.Logf("DCGM diagnostic command executed: %s (attempt %d) - pass=%t", statement, count, pass)
@@ -1814,7 +1816,7 @@ func (eb *ExecutionBuilder) WithWfrunSequence(commandSubstring string, results [
 	}
 
 	// Mock wfrun validation check (wfrun version) - only register once
-	validationPatternString := ".*wfrun version.*"
+	validationPatternString := regexp.QuoteMeta(`run() { "$1" version; }; run `) + `'\S*wfrun'`
 	if !eb.registeredPatterns[validationPatternString] {
 		validationPattern := regexp.MustCompile(validationPatternString)
 		err = eb.sim.RegisterExecution(validationPattern, func(statement string, envVars map[string]string, count int) (exitCode int, stdout string, stderr string, fatal bool) {
@@ -2031,49 +2033,49 @@ func (eb *ExecutionBuilder) WithDirectIBTriage(recovers bool, executedCommands *
 		},
 	)
 	register(
-		regexp.MustCompile(`sudo ip link set ibp27s0 up`),
+		regexp.MustCompile(`sudo 'ip' 'link' 'set' 'ibp27s0' 'up'`),
 		func(int) (int, string, string, bool) {
 			return 0, "", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`find /sys/class/infiniband -path '/sys/class/infiniband/mlx\*/device/net/\*' -print`),
+		regexp.MustCompile(`find '/sys/class/infiniband' '-path' '/sys/class/infiniband/mlx\*/device/net/\*' '-print'`),
 		func(int) (int, string, string, bool) {
 			return 0, "/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`readlink -f /sys/class/infiniband/mlx5_1/device/net/ibp27s0/device`),
+		regexp.MustCompile(`readlink '-f' '/sys/class/infiniband/mlx5_1/device/net/ibp27s0/device'`),
 		func(int) (int, string, string, bool) {
 			return 0, "/sys/devices/pci0000:00/0000:65:00.0\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`sudo ethtool -S ibp27s0`),
+		regexp.MustCompile(`sudo 'ethtool' '-S' 'ibp27s0'`),
 		func(int) (int, string, string, bool) {
 			return 0, "link_down_events_phy: 1\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`find /sys/class/infiniband -mindepth 1 -maxdepth 1 -name 'mlx\*' -printf '%f\s+'`),
+		regexp.MustCompile(`find '/sys/class/infiniband' '-mindepth' '1' '-maxdepth' '1' '-name' 'mlx\*' '-printf' '%f\s+'`),
 		func(int) (int, string, string, bool) {
 			return 0, "mlx5_1\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`cat /sys/class/infiniband/mlx5_1/ports/1/link_layer`),
+		regexp.MustCompile(`cat '/sys/class/infiniband/mlx5_1/ports/1/link_layer'`),
 		func(int) (int, string, string, bool) {
 			return 0, "InfiniBand\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`cat /sys/class/infiniband/mlx5_1/ports/1/lid`),
+		regexp.MustCompile(`cat '/sys/class/infiniband/mlx5_1/ports/1/lid'`),
 		func(int) (int, string, string, bool) {
 			return 0, "17\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`sudo perfquery -R -a 17`),
+		regexp.MustCompile(`sudo 'perfquery' '-R' '-a' '17'`),
 		func(int) (int, string, string, bool) {
 			return 0, "", "", false
 		},
@@ -2087,19 +2089,19 @@ func (eb *ExecutionBuilder) WithDirectMlxFwReset(resetExitCode int, executedComm
 	}
 
 	register(
-		regexp.MustCompile(regexp.QuoteMeta(`bash -c 'set -o pipefail; sudo journalctl --boot --no-pager --output=cat | { grep -F -- "firmware internal" || [ "$?" -eq 1 ]; }'`)),
+		regexp.MustCompile(regexp.QuoteMeta(`bash '-c' 'set -o pipefail; sudo journalctl --boot --no-pager --output=cat | { grep -F -- "firmware internal" || [ "$?" -eq 1 ]; }'`)),
 		func(int) (int, string, string, bool) {
 			return 0, "mlx5_core 0000:65:00.0: health issue, firmware internal error\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`sudo mst status -v`),
+		regexp.MustCompile(`sudo 'mst' 'status' '-v'`),
 		func(int) (int, string, string, bool) {
 			return 0, "ConnectX  /dev/mst/device0  65:00.0  mlx5_4  net-ibp101s0  0\n", "", false
 		},
 	)
 	register(
-		regexp.MustCompile(`sudo mlxfwreset --device mlx5_4 --yes reset`),
+		regexp.MustCompile(`sudo 'mlxfwreset' '--device' 'mlx5_4' '--yes' 'reset'`),
 		func(int) (int, string, string, bool) {
 			if resetExitCode != 0 {
 				return resetExitCode, "", "firmware reset failed", false

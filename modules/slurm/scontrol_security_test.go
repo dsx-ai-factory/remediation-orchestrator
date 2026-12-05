@@ -18,10 +18,24 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/commandtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/shellquote"
 )
+
+// argsRecordingExecutor keeps every command the module sends.
+type argsRecordingExecutor struct {
+	*commandtest.MockCommandExecutor
+	calls *[]command.ExecuteCommandArgs
+}
+
+func (e argsRecordingExecutor) ExecuteCommand(ctx workflow.Context, args command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+	*e.calls = append(*e.calls, args)
+	return e.MockCommandExecutor.ExecuteCommand(ctx, args)
+}
 
 func TestReadNodeStatesCommandKeepsNodeListLiteral(t *testing.T) {
 	directory := t.TempDir()
@@ -88,7 +102,7 @@ func TestScontrolCommandKeepsValuesLiteral(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			script := "sudo() { \"$@\"; }\n" + commandName + " " + strings.Join(commandArgs, " ")
+			script := "sudo() { \"$@\"; }\n" + shellquote.Join(commandName, commandArgs)
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
 			cmd.Dir = directory
 			cmd.Env = append(os.Environ(), "PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -104,18 +118,17 @@ func TestScontrolCommandKeepsValuesLiteral(t *testing.T) {
 	}
 }
 
-func TestScontrolCommandQuotesArgumentsAcrossSudoVersions(t *testing.T) {
+func TestScontrolCommandAcrossSudoVersions(t *testing.T) {
 	for _, sudoVersion := range []workflow.Version{workflow.DefaultVersion, 1} {
 		t.Run(fmt.Sprintf("sudo version=%d", sudoVersion), func(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
 			env.OnGetVersion("slurm_call_scontrol_use_sudo", workflow.DefaultVersion, workflow.Version(1)).Return(sudoVersion)
 			rawArgs := []string{"update", "nodename=node-[1-2]", "state=DRAIN"}
-			wantArgs := []string{"update", "'nodename=node-[1-2]'", "state=DRAIN", `reason="line \"quoted\" \$HOME"`}
+			wantArgs := []string{"update", "nodename=node-[1-2]", "state=DRAIN", `reason=line "quoted" $HOME`}
 			wantCommand := "$(which scontrol)"
 			if sudoVersion == workflow.DefaultVersion {
-				wantCommand = "sudo"
-				wantArgs = append([]string{"$(which scontrol)"}, wantArgs...)
+				wantCommand = "sudo $(which scontrol)"
 			}
 			sm := &Module{}
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -157,7 +170,7 @@ func TestScontrolCommandPreservesSimulatorReason(t *testing.T) {
 				t.Fatal(err)
 			}
 			cluster := mcs.NewClusterState("node-1")
-			if _, err := cluster.ApplySSHCommand("node-1", commandLine); err != nil {
+			if _, err := cluster.ApplySSHCommand("node-1", simcore.CanonicalCommand(commandLine)); err != nil {
 				t.Fatal(err)
 			}
 			node, ok := cluster.GetNode("node-1")
@@ -185,10 +198,10 @@ func TestGetRecentDrainEventsViaKeepsNodeFilterLiteral(t *testing.T) {
 		"node with spaces",
 	} {
 		t.Run(nodeID, func(t *testing.T) {
-			var commands []string
-			executor := orderedCommandExecutor{
+			var commands []command.ExecuteCommandArgs
+			executor := argsRecordingExecutor{
 				MockCommandExecutor: commandtest.NewMockCommandExecutor(nil),
-				events:              &commands,
+				calls:               &commands,
 			}
 			module := &Module{command: executor}
 			var suite testsuite.WorkflowTestSuite
@@ -203,9 +216,9 @@ func TestGetRecentDrainEventsViaKeepsNodeFilterLiteral(t *testing.T) {
 				t.Fatal(err)
 			}
 			if len(commands) != 1 {
-				t.Fatalf("commands = %q, want one sacctmgr query", commands)
+				t.Fatalf("commands = %+v, want one sacctmgr query", commands)
 			}
-			script := "sacctmgr() { printf '%s\\000' \"$@\"; }\n" + commands[0]
+			script := "sacctmgr() { printf '%s\\000' \"$@\"; }\n" + shellquote.Join(commands[0].Command, commands[0].Args)
 			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
 			cmd.Dir = directory
 			output, err := cmd.CombinedOutput()

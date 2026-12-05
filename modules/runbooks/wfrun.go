@@ -289,7 +289,7 @@ func (o *WfrunOptions) ToArgs() []string {
 			}
 			// Convert each element to string
 			for j := 0; j < fieldValue.Len(); j++ {
-				args = append(args, fmt.Sprintf("-%s=%s", tag, command.ShellQuote(fieldValue.Index(j).String())))
+				args = append(args, fmt.Sprintf("-%s=%s", tag, fieldValue.Index(j).String()))
 			}
 		} else {
 			fieldValue := reflect.ValueOf(*o).Field(i)
@@ -297,20 +297,12 @@ func (o *WfrunOptions) ToArgs() []string {
 				continue
 			}
 
-			var value any
-			if field.Type.Kind() == reflect.String {
-				value = command.ShellQuote(fieldValue.String())
-			} else {
-				value = fieldValue.Interface()
-			}
-			args = append(args, fmt.Sprintf("-%s=%v", tag, value))
+			args = append(args, fmt.Sprintf("-%s=%v", tag, fieldValue.Interface()))
 		}
 	}
 
 	// add any additional arguments
-	for _, arg := range o.AdditionalArgs {
-		args = append(args, command.ShellQuote(arg))
-	}
+	args = append(args, o.AdditionalArgs...)
 	return args
 }
 
