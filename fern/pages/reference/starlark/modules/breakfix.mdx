@@ -1,0 +1,91 @@
+---
+title: "breakfix"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+import { StarlarkParams } from "../../../../components/StarlarkParams";
+import { StarlarkParam } from "../../../../components/StarlarkParam";
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Registers fact-triggered repair workflows and records their accept or skip decisions. Workflows supply repair policy and operations. History integration and prevention of overlapping repairs remain the workflow author's responsibility.
+
+### Prerequisites
+
+- A Maestro worker with access to PostgreSQL and Temporal.
+- A configured provider that publishes Knowledge Graph observations and exposes a fact catalog, such as Slurm.
+
+### Setup
+
+- Enable the module in tenant TOML:
+
+```toml
+[modules.breakfix]
+```
+
+- Register a workflow with `breakfix.on_fact()` and record an ingestion decision with `breakfix.accept()` or `breakfix.skip()`.
+- See the [Break-Fix module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/breakfix/README.md) for configuration and a Slurm example.
+
+<Note>
+This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
+</Note>
+
+Admit physical-asset facts to repair workflows.
+
+## Members
+
+- [accept](#accept)
+- [on_fact](#on_fact)
+- [skip](#skip)
+
+## accept
+
+<StarlarkMember signature="breakfix.accept(repair, reason?)">
+Accept this repair admission.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="repair" type="breakfix.RepairContext">Repair context supplied to this workflow.</StarlarkParam>
+<StarlarkParam name="reason" type="string" optional>Why this asset is eligible for repair.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="repair" type="breakfix.RepairContext">Original repair context after acceptance commits.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## on_fact
+
+<StarlarkMember signature="breakfix.on_fact(callback_name, workflow, source, fact, match?)">
+Register a workflow for a provider fact during top-level script loading.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="callback_name" type="string">Unique callback name within this script's on\_fact registrations.</StarlarkParam>
+<StarlarkParam name="workflow" type="workflows.Workflow">Registered workflow that will perform flow admission.</StarlarkParam>
+<StarlarkParam name="source" type="string">Configured provider publishing the fact.</StarlarkParam>
+<StarlarkParam name="fact" type="any">Knowledge Graph selector selected from the provider's facts catalog.</StarlarkParam>
+<StarlarkParam name="match" type="any" optional>Dictionary of string property names and exact string values required for admission consideration.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## skip
+
+<StarlarkMember signature="breakfix.skip(repair, reason)">
+Skip this repair admission.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="repair" type="breakfix.RepairContext">Repair context supplied to this workflow.</StarlarkParam>
+<StarlarkParam name="reason" type="string">Why this asset will not enter repair.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="repair" type="breakfix.RepairContext">Original repair context after skipping commits.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>

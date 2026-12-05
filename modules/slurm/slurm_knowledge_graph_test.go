@@ -5,15 +5,102 @@ package slurm
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/neilotoole/slogt"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
+
+func TestSlurmNodeStateFactRegistration(t *testing.T) {
+	catalog, catalogErr := newSlurmFactCatalog()
+	if catalogErr != nil {
+		t.Fatal(catalogErr)
+	}
+	sm := &Module{factCatalog: catalog}
+	provider := scriptrt.WithModule("slurm", sm)
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		provider, scriptrt.WithBuiltin(workflows.NewModule(nil)),
+	))
+	_, loadErr := rt.LoadScript(&scriptrt.Script{Name: "catalog.star", Contents: `
+def check_catalog():
+    fact = slurm.facts.node_state
+    if (fact.system, fact.name) != ("slurm", "node_state"):
+        fail("incorrect Slurm fact identity")
+    if fact.properties != {"fact_type": ["node_state"]}:
+        fail("incorrect Slurm selector filters")
+
+check_catalog()
+`})
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	bm, constructErr := breakfix.NewModule(&breakfix.ModuleConfig{}, workertest.NewRecordingWorker(), nil)
+	if constructErr != nil {
+		t.Fatal(constructErr)
+	}
+	rt = scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		provider, scriptrt.WithModule("breakfix", bm), scriptrt.WithBuiltin(workflows.NewModule(nil)),
+	))
+	session, registrationErr := rt.LoadScript(&scriptrt.Script{Name: "repair.star", Contents: `
+def repair_node(repair):
+    """Admit a Slurm node.
+
+    Args:
+        repair: breakfix.RepairContext, The repair admission.
+    """
+    pass
+
+wf = register_workflow(repair_node)
+breakfix.on_fact("repair_drain", wf, "slurm", slurm.facts.node_state, match={"state": "DRAIN"})
+`})
+	if registrationErr != nil {
+		t.Fatal(registrationErr)
+	}
+	entrypoint, err := session.GetEntrypoint(scriptrt.EntrypointTypeOnFact, "repair_drain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger, err := scriptrt.GetEntrypointOpt[orchestration.Trigger](entrypoint, "opts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trigger.Source != "slurm" || trigger.FactName != slurmNodeStateFactType || trigger.Fact.System != slurmKnowledgeGraphSystem || !slices.Equal(trigger.Fact.Properties, []knowledge.Property{{Type: "fact_type", Value: slurmNodeStateFactType}}) || trigger.Match["state"] != "DRAIN" {
+		t.Fatalf("unexpected registered trigger: %+v", trigger)
+	}
+}
+
+func TestSlurmNodeStateFactProperties(t *testing.T) {
+	fact := slurmKnowledgeGraphFact(slurmKnowledgeGraphNode{
+		nodeID: "node-001", states: []string{"DOWN", "DRAIN"}, reason: "health check failed",
+		reasonSetByUser: "healthcheck", reservations: []string{"repair", "diagnostics"},
+	})
+	want := []knowledge.Property{
+		{Type: "fact_type", Value: "node_state"},
+		{Type: "hostname", Value: "node-001"},
+		{Type: "state", Value: "DOWN"},
+		{Type: "state", Value: "DRAIN"},
+		{Type: "reason", Value: "health check failed"},
+		{Type: "reason_set_by_user", Value: "healthcheck"},
+		{Type: "reservation", Value: "repair"},
+		{Type: "reservation", Value: "diagnostics"},
+	}
+	if fact.System != "slurm" || fact.SystemKey != "node-001" || !slices.Equal(fact.Properties, want) {
+		t.Fatalf("unexpected published fact: %+v", fact)
+	}
+}
 
 func TestSlurmKnowledgeGraphPrepopulatePublishesNonDefaultTenant(t *testing.T) {
 	ctx := context.Background()
@@ -31,6 +118,45 @@ func TestSlurmKnowledgeGraphPrepopulatePublishesNonDefaultTenant(t *testing.T) {
 	}
 	if !currentSlurmFactExists(t, pool, tenantA, "nvl72001-T01") {
 		t.Fatalf("expected non-default seeded Slurm KG fact")
+	}
+	catalog, catalogErr := newSlurmFactCatalog()
+	if catalogErr != nil {
+		t.Fatal(catalogErr)
+	}
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		scriptrt.WithBuiltin(workflows.NewModule(nil)),
+		scriptrt.WithModule("slurm", &Module{factCatalog: catalog}),
+	))
+	session, loadErr := rt.LoadScript(&scriptrt.Script{Name: "selector.star", Contents: "selector = slurm.facts.node_state"})
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	value, selectorErr := session.GetGlobal("selector")
+	if selectorErr != nil {
+		t.Fatal(selectorErr)
+	}
+	_, factSelector, selectorErr := knowledgestar.FactFromStarValue(value)
+	if selectorErr != nil {
+		t.Fatal(selectorErr)
+	}
+	seq, _, queryErr := knowledge.New(pool).Query(ctxA, &knowledge.Query{
+		System: factSelector.System, Properties: factSelector.Properties,
+	})
+	if queryErr != nil {
+		t.Fatal(queryErr)
+	}
+	count := 0
+	for fact, factErr := range seq {
+		if factErr != nil {
+			t.Fatal(factErr)
+		}
+		if fact.ValidFrom.IsZero() || fact.TenantUUID != tenantA {
+			t.Fatalf("invalid fact identity: %+v", fact)
+		}
+		count++
+	}
+	if count != 5 {
+		t.Fatalf("node_state query returned %d facts, want 5", count)
 	}
 }
 

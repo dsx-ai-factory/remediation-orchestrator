@@ -27,6 +27,7 @@ Modules and named families inherit the Experimental project default unless they 
 | [`archive`](#archive) | Experimental |
 | [`bcm`](#bcm) | Experimental |
 | [`bcm_<name> (named family)`](#bcm_-named-instances) | Experimental |
+| [`breakfix`](#breakfix) | Experimental |
 | [`builtins`](#builtins) | Experimental |
 | [`causalgraph`](#causalgraph) | Experimental |
 | [`childworkflow`](#childworkflow) | Experimental |
@@ -209,6 +210,28 @@ Provides independent BCM connections for deployments that use multiple BCM servi
 [modules.bcm_example]
 url = "{env:BCM_URL}"
 ```
+
+### breakfix
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Registers fact-triggered repair workflows and records their accept or skip decisions. Workflows supply repair policy and operations. History integration and prevention of overlapping repairs remain the workflow author's responsibility.
+
+#### Prerequisites
+
+- A Maestro worker with access to PostgreSQL and Temporal.
+- A configured provider that publishes Knowledge Graph observations and exposes a fact catalog, such as Slurm.
+
+#### Setup
+
+- Enable the module in tenant TOML:
+
+```toml
+[modules.breakfix]
+```
+
+- Register a workflow with `breakfix.on_fact()` and record an ingestion decision with `breakfix.accept()` or `breakfix.skip()`.
+- See the [Break-Fix module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/breakfix/README.md) for configuration and a Slurm example.
 
 ### builtins
 

@@ -15,6 +15,7 @@ Types returned by Remediation Orchestrator globals and modules.
 - [agent.AgentWorkflowResults](./agent.agentworkflowresults.mdx): The result of an agent workflow execution.
 - [archive.ArchiveCreator](./archive.archivecreator.mdx): A file archive creator.
 - [archive.ArchiveReader](./archive.archivereader.mdx): A file archive reader and extractor.
+- [breakfix.RepairContext](./breakfix.repaircontext.mdx): The provider observation supplied to a repair workflow.
 - [childworkflow.ChildWorkflowHandle](./childworkflow.childworkflowhandle.mdx): A handle to a running child workflow. Use get() to block for the result, or pass as a key to patterns.select() for event-driven composition.
 - [childworkflow.ParentClosePolicy](./childworkflow.parentclosepolicy.mdx): Temporal parent-close policies for child workflows.
 - [childworkflow.WorkflowResult](./childworkflow.workflowresult.mdx): Result of a completed child workflow execution.
@@ -141,6 +142,8 @@ Types returned by Remediation Orchestrator globals and modules.
 - [slurm.BulkSetSlurmStateNodeResult](./slurm.bulksetslurmstatenoderesult.mdx): Per-node result for a bulk Slurm state update.
 - [slurm.BulkSetSlurmStateResult](./slurm.bulksetslurmstateresult.mdx): Bulk Slurm state update result.
 - [slurm.BulkSetSlurmStateSummary](./slurm.bulksetslurmstatesummary.mdx): Summary counts for a bulk Slurm state update.
+- [slurm.Fact](./slurm.fact.mdx): A named Knowledge Graph selector.
+- [slurm.FactCatalog](./slurm.factcatalog.mdx): A provider's named Knowledge Graph selectors.
 - [slurm.Node](./slurm.node.mdx): A slurm node object.
 - [slurm.ParsedDrainReason](./slurm.parseddrainreason.mdx): A parsed drain reason object containing tags and cleaned reason.
 - [ssh.ExecuteResult](./ssh.executeresult.mdx): Represents the result of an SSH command execution (stdout, stderr, exit_code).

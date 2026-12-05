@@ -1,0 +1,43 @@
+---
+title: "breakfix.RepairContext"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+The provider observation supplied to a repair workflow.
+
+## Members
+
+- [observed_at](#observed_at)
+- [properties](#properties)
+- [source](#source)
+- [system_key](#system_key)
+
+## observed_at
+
+<StarlarkMember signature="breakfix.RepairContext.observed_at" type="time">
+Fact version timestamp.
+</StarlarkMember>
+
+## properties
+
+<StarlarkMember signature="breakfix.RepairContext.properties" type="dict[string:list[string]]">
+Original fact properties, preserving repeated values.
+</StarlarkMember>
+
+## source
+
+<StarlarkMember signature="breakfix.RepairContext.source" type="string">
+Provider publishing the triggering fact.
+</StarlarkMember>
+
+## system_key
+
+<StarlarkMember signature="breakfix.RepairContext.system_key" type="string">
+Key the provider uses when publishing the fact (Fact.SystemKey).
+</StarlarkMember>

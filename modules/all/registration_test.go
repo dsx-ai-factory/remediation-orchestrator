@@ -16,7 +16,7 @@ import (
 // Production public binaries import this aggregate rather than individual modules.
 func TestPublicAggregateModules(t *testing.T) {
 	for _, name := range []string{
-		"agent", "claim", "command", "featureflags", "history", "jira", "kv",
+		"agent", "breakfix", "claim", "command", "featureflags", "history", "jira", "kv",
 		"llm", "monitor", "nautobot", "nico", "noderegistry", "redfish",
 		"screentest", "screentest_results", "scriptnoderegistrypopulator",
 		"signalstore", "slack", "ssh", "syncnoderegistry", "touchless", "validation",

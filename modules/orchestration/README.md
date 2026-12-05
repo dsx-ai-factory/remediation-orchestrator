@@ -4,9 +4,9 @@
 > that can be extended to multiple workflow concepts, including Break-Fix and
 > Screen Test. Its design and APIs may change as concrete modules adopt it.
 
-This package defines the common Go interface and fields for fact-triggered
-flows. Fact-driven workflow modules such as Break-Fix and Screen Test extend the
-shared `Run` with their own typed context and admission policy.
+This package defines the shared contracts and run storage for fact-triggered
+flows. Concrete modules define their own workflow context, inputs, and admission
+policy. `RunStore` keeps orchestration metadata in `orchestration_runs`.
 
 A **fact-triggered workflow** is a script-defined workflow registered through
 `on_fact()` to launch when a provider observation matches its trigger. A
@@ -29,7 +29,7 @@ runtime structures:
 | --- | --- |
 | `Module` | Interface for a fact-driven workflow module: Starlark bindings, schedule declarations, and access to its controller. |
 | `Controller` | Owns fact discovery, matching, scheduling, workflow identity, and execution. Retains the fact-driven workflow module's `LaunchLifecycle` implementation. |
-| `LaunchLifecycle` | Lifecycle interface implemented by a fact-driven workflow module to prepare workflow launches and handle launch success or failure. |
+| `LaunchLifecycle` | Lifecycle interface implemented by a fact-driven workflow module to validate registrations, prepare workflow launches, and handle launch outcomes. |
 
 The module interface is:
 
@@ -45,11 +45,16 @@ Every fact-driven workflow module must provide a controller through
 `OrchestrationController()`. Embedding `*orchestration.Controller` supplies that
 method and the common `on_fact()` function. Alternatively, the module can keep a
 named controller field, return it from the accessor, and forward its
-`ToStarDict()`, `StarTypes()`, and `ScheduleSpecs()` methods.
+`ToStarDict()` and `ScheduleSpecs()` methods.
 
-The module passes its orchestration type, `LaunchLifecycle`, worker, and
-`ControllerConfig` to `NewController`. Embedding the controller also supplies
-`ScheduleSpecs()`; the module loader installs the declared polling schedule.
+The module passes its orchestration type, `LaunchLifecycle`, worker,
+`ControllerConfig`, and runtime dependencies to `NewController`. Embedding the
+controller also supplies `ScheduleSpecs()`; the module loader installs the
+declared polling schedule.
+
+`controller.go` supplies `Controller.SetIngestionDecision` and its shared activity for
+recording acceptance or skipping from a workflow. Concrete modules retain their
+admission policy; orchestration metadata stays in the shared run store.
 Construction registers the polling workflow and reconciliation activity on the
 worker, without creating schedules or starting execution. The declared schedule
 uses the `SKIP` overlap policy; the loader scopes its ID by tenant. Each scheduled
@@ -59,20 +64,24 @@ pass reconciles existing pending runs before polling facts and considering launc
 validation and observation identity, and `reconcile.go` follows up pending runs.
 `run.go` defines the persisted `Run`, ingestion states, and `RunStore`.
 
+Every concrete module implements `LaunchLifecycle.ValidateRegistration` to check
+its expected workflow inputs during `OnFact`, before registration is saved.
+Modules needing no additional checks must still implement the method and
+return `nil`.
+
 ### Controller configuration
 
 An execution-enabled module constructs the controller with its infrastructure:
 
 ```go
 controller, err := orchestration.NewController("breakfix", module, w,
-    orchestration.ControllerConfig{
-        Runtime: &orchestration.ControllerRuntime{
-            Graph:            graph,
-            Store:            scriptStore,
-            Runs:             orchestration.NewRunStore(pool),
-            WorkflowExecutor: executor,
-            ExecuteWorkflow:  maestro.ExecuteWorkflow,
-        },
+    orchestration.ControllerConfig{PollInterval: time.Minute},
+    &orchestration.ControllerRuntime{
+        Graph:            graph,
+        Store:            scriptStore,
+        Runs:             orchestration.NewRunStore(pool),
+        WorkflowExecutor: executor,
+        ExecuteWorkflow:  maestro.ExecuteWorkflow,
     })
 ```
 
@@ -86,7 +95,23 @@ together. The graph and store operations use the tenant from the execution conte
 | `PollInterval` | One minute | Interval between scheduled reconciliation passes. |
 | `ActivityTimeout` | Five minutes | Start-to-close and schedule-to-close limits for the reconciliation activity. |
 | `IngestionTimeout` | Five minutes | Timeout used to compute the deadline for a new run or blocked retry. |
-| `Runtime` | `nil` | Registration-only construction; no polling schedule is declared. |
+
+`ControllerConfig` contains only tenant settings and can be embedded in a
+concrete module's configuration without repeating the fields or validation:
+
+```go
+type ModuleConfig struct {
+    orchestration.ControllerConfig
+    // Additional module-specific settings go here.
+}
+```
+
+The embedded fields retain their TOML names (`poll_interval`, `activity_timeout`,
+and `ingestion_timeout`) directly under the concrete module's table. A module
+that defines its own `Validate()` must call `ControllerConfig.Validate()` before
+checking its additional settings. Runtime dependencies are passed separately to
+`NewController`; a nil runtime enables registration-only construction without a
+polling schedule.
 
 Durations must not be negative; zero selects the default. Registration-only
 construction still requires a worker and registers the same handlers, so a
@@ -96,10 +121,15 @@ and reconciliation updates each have an internal fifteen-second timeout, shorten
 to at most half the remaining parent-context time. These per-operation limits
 share the reconciliation activity's overall timeout.
 
-Concrete modules preserve the controller's bindings and `StarTypes()` when adding
-their own. They implement read-only launch preparation and admission activities; no
-subject schema or subject-resolution method is required. This branch does not
-wire a concrete Break-Fix module or a Slurm catalog into the loader.
+Concrete modules preserve the controller's bindings when adding their own and
+register only their module-specific Starlark types. Providers register their
+catalog and selector types; the controller consumes those values without
+registering copies under the consuming module's namespace. Concrete modules
+implement read-only launch preparation and module-specific admission policy;
+no subject schema or subject-resolution method is required. The
+[Break-Fix module](../breakfix/README.md) uses the shared admission activity.
+Providers expose their own catalogs. Slurm registers `slurm.facts.node_state`
+for its published node-state observations.
 
 ## Storing orchestration runs
 
@@ -127,25 +157,48 @@ the observed blocked version. If acceptance also creates a module-specific recor
 both changes must commit in the same database transaction. A separate
 module-specific record is optional.
 
-`TransitionIngestion` records the supplied decision without enforcing the deadline.
-Admission activities should lock the run with `GetForUpdate`, check its deadline
-and eligibility, and commit their decision in the same transaction. Reconciliation
-uses conditional transitions so a concurrent committed decision is preserved.
+Concrete modules must ensure their workflows record `ACCEPTED` before performing
+module-specific work, or `SKIPPED` when declining an observation. Launching a
+workflow does not accept its run. Reconciliation marks runs without a decision
+as failed or timed out.
+
+`Controller.SetIngestionDecision(ctx, state, reason)` is the workflow-facing helper
+for modules that only need to record admission. It schedules the
+`<orchestration_type>/transition_ingestion` activity with the current workflow and
+Temporal run IDs. The activity permits only `ACCEPTED` or `SKIPPED`, requires a
+nonblank reason, locks the tenant- and module-scoped run, and checks its ingestion
+deadline. It records the execution identity and decision in one transaction,
+returning the persisted `*Run` for callers that need it. Break-Fix ignores that
+return value and returns the original fact-only `RepairContext` to the script.
+Identical retries preserve the committed outcome, including after the deadline;
+conflicting decisions or execution IDs are rejected. Both execution and
+metadata-only controllers register this activity.
+
+`RunStore.TransitionIngestion` records the supplied decision without enforcing
+the deadline. Modules that must create domain records atomically with acceptance
+can implement their own activity using a transaction-backed `RunStore`: lock the
+run with `GetForUpdate`, check its deadline and eligibility, and commit the domain
+record and decision together. Do not create the domain record separately from
+`SetIngestionDecision`. Reconciliation uses conditional transitions so a concurrent
+committed decision is preserved.
 
 ## Controlling workflow launch
 
 Fact-driven workflow modules implement `orchestration.LaunchLifecycle` to customize
-workflow launch preparation and best-effort outcome reporting:
+registration validation, workflow launch preparation, and best-effort outcome reporting:
 
 ```go
 type LaunchLifecycle interface {
+    ValidateRegistration(*scriptrt.Session, *scriptrt.Workflow) error
     PrepareFactLaunch(context.Context, *scriptrt.Entrypoint, Trigger, *knowledge.Fact, string) (*PreparedLaunch, error)
     FactLaunchSucceeded(context.Context, *PreparedLaunch, client.WorkflowRun) error
     FactLaunchFailed(context.Context, *PreparedLaunch, error) error
 }
 ```
 
-The controller calls `PrepareFactLaunch` with the entrypoint, trigger, observation,
+`ValidateRegistration` runs before an entrypoint is saved; an error rejects
+registration during script loading. The controller later calls
+`PrepareFactLaunch` with the entrypoint, trigger, observation,
 and deterministic workflow ID after inserting an `INGESTING` run or claiming a
 blocked run for retry.
 Preparation may read that run and other data, validate inputs, and build an
@@ -225,13 +278,11 @@ uses the fact's `ValidFrom`, independently of poll time.
 
 ## Extending a flow context
 
-A flow context is a module-defined struct holding data for one workflow
-execution. This illustrative context embeds `orchestration.Run` to include its
-shared fields:
+A flow context is a module-defined struct holding the data a script needs for
+one workflow execution:
 
 ```go
 type RepairFlow struct {
-    orchestration.Run
     AssetSerial string
 }
 ```
@@ -239,10 +290,10 @@ type RepairFlow struct {
 `RepairFlow` is an example type. Each fact-driven workflow module defines its own
 context fields.
 
-Embedding does not save the context automatically. `RunStore` saves the shared
-`Run` fields in `orchestration_runs`; the module decides how to store any extra
-fields. Temporal also serializes a context passed as workflow input through
-`PreparedLaunch.Args` when the workflow starts.
+`RunStore` keeps orchestration metadata in `orchestration_runs`; workflow input
+does not need to include it. Ingestion decisions use the current Temporal
+execution to identify the stored run. Temporal serializes the module context
+passed through `PreparedLaunch.Args` when the workflow starts.
 
 Build the context in memory during preparation. Persist any domain-specific
 records from workflow activities, with the initial record committed atomically
@@ -253,7 +304,7 @@ for interrupted preparation. A database failure while recording `BLOCKED` is
 returned to the caller; no additional background retry mechanism is provided.
 
 `LaunchLifecycle` is implemented by a fact-driven workflow module and defines
-read-only preparation independently of the execution data.
+registration validation and read-only preparation independently of the execution data.
 
 ## Registering a fact-triggered workflow
 
@@ -265,8 +316,7 @@ without importing orchestration. A selector contains `System` and fixed
 key, or validity timestamps. Those fields belong to individual observations.
 Catalog names are labels; they do not implicitly add graph filters.
 
-For example, a provider whose observations include a `fact_type` property can
-publish this catalog:
+The Slurm module registers this catalog during construction:
 
 ```go
 catalog, err := knowledgestar.NewFactCatalog(map[string]*knowledge.Fact{
@@ -286,19 +336,30 @@ inputs. Its Starlark adapter exposes `name`, `system`, and
 `properties` (property names mapped to lists of fixed values), preserving the
 underlying `*knowledge.Fact` for registration.
 
-`fact_type` is an ordinary graph property, not a required discriminator. The
-current Slurm publisher does not emit it. A catalog for that publisher would use
-`"node_state": {System: "slurm"}` to select Slurm observations without a property
-filter. Adding `fact_type` to a selector requires publishing that property too.
-An empty fixed-property list selects all observations from the system.
+`fact_type` is an ordinary graph property, not a required discriminator for all
+providers. Slurm publishes `fact_type="node_state"` alongside `hostname`, repeated
+`state` values, optional `reason` and `reason_set_by_user`, and repeated
+`reservation` values. Its `SystemKey` is the Slurm node ID. The catalog name and
+fixed property both use `node_state`; the fixed property supplies the graph filter.
+
+Live synchronization and seeded Slurm data use the same publisher. Existing
+observations receive the discriminator on the next successful Slurm sync; until
+then, observations without it do not match this selector. The catalog itself
+performs no database reads or writes.
 
 ### Registration API
 
 Scripts select one provider selector and additional match conditions:
 
 ```python
-def repair_drained_node():
-    pass
+def repair_drained_node(repair):
+    """Process a drained Slurm node.
+
+    Args:
+        repair: breakfix.RepairContext, The triggering provider observation.
+    """
+    repair = breakfix.accept(repair, reason="drained node selected for repair")
+    # Perform diagnosis and repair after accepting the observation.
 
 repair_workflow = register_workflow(repair_drained_node)
 
@@ -311,9 +372,9 @@ breakfix.on_fact(
 )
 ```
 
-The provider catalog in this example is illustrative; this increment does not
-wire a catalog into the Slurm module. Each matching observation is considered
-independently, so several drained nodes can produce separate runs.
+The loaded Slurm module exposes the catalog used in this example. Each matching
+observation is considered independently, so several drained nodes can produce
+separate runs.
 
 | Argument | Meaning |
 | --- | --- |

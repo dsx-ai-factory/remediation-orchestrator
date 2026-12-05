@@ -101,7 +101,7 @@ func (c *Controller) queryFacts(ctx context.Context, trigger Trigger) ([]*knowle
 	if len(properties) > 1 {
 		properties = properties[:1]
 	}
-	seq, _, err := c.config.Runtime.Graph.Query(ctx, &knowledge.Query{
+	seq, _, err := c.runtime.Graph.Query(ctx, &knowledge.Query{
 		System: trigger.Fact.System, Properties: properties,
 	})
 	if err != nil {
@@ -148,5 +148,5 @@ func (c *Controller) workflowID(ctx context.Context, entrypoint *scriptrt.Entryp
 		return "", err
 	}
 	sum := sha256.Sum256(key)
-	return c.config.Runtime.WorkflowExecutor.ResolveID(ctx, workflowexec.LogicalID(fmt.Sprintf("%s-%x", c.orchestrationType, sum)))
+	return c.runtime.WorkflowExecutor.ResolveID(ctx, workflowexec.LogicalID(fmt.Sprintf("%s-%x", c.orchestrationType, sum)))
 }

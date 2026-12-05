@@ -5,9 +5,22 @@ package slurm
 
 import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 )
 
-const slurmKnowledgeGraphSystem = "slurm"
+const (
+	slurmKnowledgeGraphSystem = "slurm"
+	slurmNodeStateFactType    = "node_state"
+)
+
+func newSlurmFactCatalog() (*knowledgestar.FactCatalog, error) {
+	return knowledgestar.NewFactCatalog(map[string]*knowledge.Fact{
+		slurmNodeStateFactType: {
+			System:     slurmKnowledgeGraphSystem,
+			Properties: []knowledge.Property{{Type: "fact_type", Value: slurmNodeStateFactType}},
+		},
+	})
+}
 
 type slurmKnowledgeGraphNode struct {
 	nodeID          string
@@ -19,6 +32,7 @@ type slurmKnowledgeGraphNode struct {
 
 func slurmKnowledgeGraphFact(node slurmKnowledgeGraphNode) *knowledge.Fact {
 	properties := []knowledge.Property{
+		{Type: "fact_type", Value: slurmNodeStateFactType},
 		{Type: "hostname", Value: node.nodeID},
 	}
 
