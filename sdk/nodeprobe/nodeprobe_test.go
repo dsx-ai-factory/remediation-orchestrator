@@ -174,8 +174,13 @@ func TestFindHealthyNode_NodeFieldsSetCorrectly(t *testing.T) {
 
 func TestFindHealthyNode_RandomizationDoesNotModifyOriginal(t *testing.T) {
 	ctx := &mockWorkflowContext{}
-	executor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{}) // Will return success by default
 	nodes := createTestNodes(3)
+	baseCmd := command.ExecuteCommandArgs{Command: "test-command"}
+	responses := map[string]commandtest.MockResponse{}
+	for _, node := range nodes {
+		responses[node.DatacenterNodeID] = commandtest.SuccessResponse()
+	}
+	executor := commandtest.NewMockCommandExecutor(t, commandtest.CreateMockMapping(baseCmd, responses))
 
 	// Keep a copy of the original order
 	originalOrder := make([]string, len(nodes))
@@ -185,7 +190,7 @@ func TestFindHealthyNode_RandomizationDoesNotModifyOriginal(t *testing.T) {
 
 	args := FindHealthyNodeArgs{
 		Nodes:                nodes,
-		CommandArgs:          command.ExecuteCommandArgs{Command: "test-command"},
+		CommandArgs:          baseCmd,
 		DisableRandomization: true,
 	}
 

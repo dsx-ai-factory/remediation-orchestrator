@@ -488,6 +488,7 @@ func TestRunCommonFieldDiagnosticsRemovesNvidiaDisableConf(t *testing.T) {
 		{name: "diagnostics fail", diagsErr: errors.New("ssh down"), version: 1, wantRemoved: true},
 		{name: "history before the removal", version: workflow.DefaultVersion},
 	} {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			executor := &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {

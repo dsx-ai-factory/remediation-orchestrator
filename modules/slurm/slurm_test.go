@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -492,6 +493,22 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 0},
 			},
+		}
+		// Every reservation update these subtests issue succeeds unless scontrolResponses overrides it.
+		for _, args := range [][]string{
+			{"update", "reservation=old-a", "nodes-=node-[01-02]"},
+			{"update", "reservation=old-c", "nodes-=node-01"},
+			{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			{"update", "reservation=old-c", "nodes+=node-01"},
+			{"update", "reservation=new-reservation", "nodes+=node-[01-02]"},
+			{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
+			{"update", "reservation=new-reservation", "nodes+=node[001-501]"},
+		} {
+			mapping[commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+				NodeID:  "scontrol-node-id",
+				Command: "$(which scontrol)",
+				Args:    args,
+			})] = &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{ExitCode: 0}}
 		}
 		for args, response := range scontrolResponses {
 			mapping[args] = response
@@ -1104,7 +1121,13 @@ func TestBulkSetSlurmState(t *testing.T) {
 	})
 
 	t.Run("sets state for the whole cohort in one scontrol call", func(t *testing.T) {
-		env, sm, mockExecutor, c := setup(t, nil, nil)
+		env, sm, mockExecutor, c := setup(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+				NodeID:  "scontrol-node-id",
+				Command: "$(which scontrol)",
+				Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+			}): {Result: &command.ExecuteCommandResult{ExitCode: 0}},
+		}, nil)
 
 		var result *BulkSetSlurmStateResult
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -1394,7 +1417,7 @@ func TestBulkSetSlurmStateMatchesPerNodePath(t *testing.T) {
 		{ClusterID: "test-cluster", NodeID: "nvl72d001-T03", ScontrolState: []string{"IDLE"}},
 	}
 
-	newEnv := func(t *testing.T, rejected []string) (*testsuite.TestWorkflowEnvironment, *Module) {
+	newEnv := func(t *testing.T, accepted, rejected []string) (*testsuite.TestWorkflowEnvironment, *Module) {
 		t.Helper()
 
 		var testSuite testsuite.WorkflowTestSuite
@@ -1409,7 +1432,6 @@ func TestBulkSetSlurmStateMatchesPerNodePath(t *testing.T) {
 			},
 		}
 
-		// Unmapped commands succeed, so only the rejected node lists need an entry.
 		mapping := map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
@@ -1418,6 +1440,13 @@ func TestBulkSetSlurmStateMatchesPerNodePath(t *testing.T) {
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 0},
 			},
+		}
+		for _, nodeList := range accepted {
+			mapping[commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+				NodeID:  "scontrol-node-id",
+				Command: "$(which scontrol)",
+				Args:    []string{"update", "state=RESUME", "nodename=" + nodeList},
+			})] = &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{ExitCode: 0}}
 		}
 		for _, nodeList := range rejected {
 			mapping[commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
@@ -1511,7 +1540,7 @@ func TestBulkSetSlurmStateMatchesPerNodePath(t *testing.T) {
 	}
 
 	// scontrol is called once per node here, so the rejection is confined to T03.
-	perNodeEnv, perNodeModule := newEnv(t, []string{"nvl72d001-T03"})
+	perNodeEnv, perNodeModule := newEnv(t, []string{"nvl72d001-T01", "nvl72d001-T02"}, []string{"nvl72d001-T03"})
 	perNodeEnv.ExecuteWorkflow(func(ctx workflow.Context) error {
 		for _, nodeID := range nodeIDs {
 			if err := perNodeModule.SetSlurmState(ctx, nodeID, "RESUME", false); err != nil {
@@ -1523,7 +1552,7 @@ func TestBulkSetSlurmStateMatchesPerNodePath(t *testing.T) {
 	perNodeErr := perNodeEnv.GetWorkflowError()
 
 	// One call over the compressed list, non-zero because T03 was rejected.
-	bulkEnv, bulkModule := newEnv(t, []string{"nvl72d001-T[01-03]"})
+	bulkEnv, bulkModule := newEnv(t, nil, []string{"nvl72d001-T[01-03]"})
 	bulkEnv.ExecuteWorkflow(func(ctx workflow.Context) error {
 		_, err := bulkModule.BulkSetSlurmState(ctx, nodeIDs, "RESUME", false)
 		return err
@@ -1654,6 +1683,24 @@ func TestScontrolUpdatesMarkNodesStaleAfterWriting(t *testing.T) {
 			var testSuite testsuite.WorkflowTestSuite
 			env := testSuite.NewTestWorkflowEnvironment()
 			var events []string
+			// Every update the cases issue succeeds unless the case's responses override it.
+			responses := map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "scontrol-node-id", Command: "which", Args: []string{"scontrol"}}): {Result: &command.ExecuteCommandResult{}},
+			}
+			for _, args := range [][]string{
+				{"update", "nodename=nvl72d001-T01", "reason=[tag] message; old"},
+				{"update", "state=DOWN", "nodename=nvl72d001-T01"},
+				{"update", "state=DRAIN", "nodename=nvl72d001-T01", "reason=reason"},
+				{"update", "state=DRAIN", "nodename=nvl72d001-T[01-02]", "reason=reason"},
+				{"update", "state=RESUME", "nodename=nvl72d001-T[01-02]"},
+				{"update", "reservation=new-reservation", "nodes+=nvl72d001-T01"},
+				{"update", "reservation=old-a", "nodes-=nvl72d001-T01"},
+				{"update", "reservation=old-a", "nodes-=nvl72d001-T[01-02]"},
+				{"update", "reservation=old-a", "nodes+=nvl72d001-T[01-02]"},
+			} {
+				responses[cmd(args...)] = &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{}}
+			}
+			maps.Copy(responses, tt.responses)
 			scontrolNode := &noderegistry.DatacenterNode{
 				ClusterID:        "test-cluster",
 				DatacenterNodeID: "scontrol-node-id",
@@ -1663,7 +1710,7 @@ func TestScontrolUpdatesMarkNodesStaleAfterWriting(t *testing.T) {
 			}
 			sm := &Module{
 				clusterID:       "test-cluster",
-				command:         orderedCommandExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, tt.responses), events: &events},
+				command:         orderedCommandExecutor{MockCommandExecutor: commandtest.NewMockCommandExecutor(t, responses), events: &events},
 				noderegistry:    &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{scontrolNode}},
 				scontrolNodeTag: "scontrol-host",
 				resolveScontrolHostFn: func(_ workflow.Context, node *noderegistry.DatacenterNode) (string, error) {
@@ -3301,21 +3348,29 @@ func TestDrainEventSetupResolvesOncePerRun(t *testing.T) {
 		Tags:             []string{"scontrol-host"},
 		Sync:             noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent},
 	}
-	mockExecutor := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+	nodeIDs := []string{"nvl72D008-T01", "nvl72D008-T02", "nvl72D008-T03"}
+	mapping := map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 			NodeID: "scontrol-node-id", Command: "which", Args: []string{"scontrol"},
 		}): {Result: &command.ExecuteCommandResult{ExitCode: 0}},
 		commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 			NodeID: "scontrol-node-id", Command: "timedatectl", Args: []string{"show", "--property=Timezone"},
 		}): {Result: &command.ExecuteCommandResult{ExitCode: 0, Stdout: "Timezone=America/Los_Angeles\n"}},
-	})
+	}
+	for _, nodeID := range nodeIDs {
+		mapping[commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+			NodeID:  "scontrol-node-id",
+			Command: "sacctmgr show Event where",
+			Args:    []string{"--parsable2", "--noheader", "format=Cluster,NodeName,TimeStart,TimeEnd,State,Reason,User", "Node=" + nodeID, "State=DRAIN"},
+		})] = &commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{}}
+	}
+	mockExecutor := commandtest.NewMockCommandExecutor(t, mapping)
 	module := &Module{
 		command:         mockExecutor,
 		noderegistry:    &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{scontrolNode}},
 		scontrolNodeTag: "scontrol-host",
 	}
 
-	nodeIDs := []string{"nvl72D008-T01", "nvl72D008-T02", "nvl72D008-T03"}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		availableNode, err := module.GetScontrolNode(ctx, false)
 		if err != nil {

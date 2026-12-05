@@ -200,8 +200,17 @@ func TestGetRecentDrainEventsViaKeepsNodeFilterLiteral(t *testing.T) {
 		t.Run(nodeID, func(t *testing.T) {
 			var commands []command.ExecuteCommandArgs
 			executor := argsRecordingExecutor{
-				MockCommandExecutor: commandtest.NewMockCommandExecutor(t, nil),
-				calls:               &commands,
+				MockCommandExecutor: commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+					commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+						NodeID:  "cli-node",
+						Command: "sacctmgr show Event where",
+						Args: []string{
+							"--parsable2", "--noheader", "format=Cluster,NodeName,TimeStart,TimeEnd,State,Reason,User",
+							"Node=" + nodeID, "State=DRAIN", "Start=2026-01-02T03:04:05", "End=2026-01-02T04:04:05",
+						},
+					}): {Result: &command.ExecuteCommandResult{}},
+				}),
+				calls: &commands,
 			}
 			module := &Module{command: executor}
 			var suite testsuite.WorkflowTestSuite

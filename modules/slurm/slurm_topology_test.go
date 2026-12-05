@@ -356,6 +356,11 @@ func TestModule_syncTopology(t *testing.T) {
 			mockCommand := commandtest.NewMockCommandExecutor(t, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "test-node-001",
+					Command: "which",
+					Args:    []string{"scontrol"},
+				}): {Result: &command.ExecuteCommandResult{}},
+				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+					NodeID:  "test-node-001",
 					Command: "sudo $(which scontrol)",
 					Args:    expectedTopologyArgs,
 				}): {

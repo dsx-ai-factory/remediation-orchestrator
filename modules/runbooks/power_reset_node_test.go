@@ -69,6 +69,14 @@ func TestPowerResetNode(t *testing.T) {
 				}): {
 					Result: &command.ExecuteCommandResult{ExitCode: 0},
 				},
+				// Reachability probe the mock's WaitForResponse sends
+				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+					NodeID:  "node1",
+					Command: "echo",
+					Args:    []string{"test"},
+				}): {
+					Result: &command.ExecuteCommandResult{ExitCode: 0},
+				},
 				// Uptime check after reboot confirmed
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node1",
@@ -185,6 +193,14 @@ func TestPowerResetNode(t *testing.T) {
 						"host1.bmc.net", "user",
 						"chassis", "power", "reset",
 					},
+				}): {
+					Result: &command.ExecuteCommandResult{ExitCode: 0},
+				},
+				// Reachability probe the mock's WaitForResponse sends
+				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+					NodeID:  "node1",
+					Command: "echo",
+					Args:    []string{"test"},
 				}): {
 					Result: &command.ExecuteCommandResult{ExitCode: 0},
 				},
