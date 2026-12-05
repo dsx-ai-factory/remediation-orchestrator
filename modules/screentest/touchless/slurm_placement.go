@@ -338,9 +338,6 @@ type groupMove struct {
 	// args are the script's values, which it shifts off at its end
 	args  []string
 	lines int
-	// inlinedSize is the length the script had with its values written into the
-	// text, the measure executions from before argsSizedChunksChangeID chunk by
-	inlinedSize int
 }
 
 // MoveGroups moves each request's nodes into its role's reservation: the requests
@@ -448,7 +445,6 @@ func (p *slurmPlacement) MoveGroups(ctx workflow.Context, requests []moveRequest
 		if scriptErr != nil {
 			results[move.index].Err = scriptErr
 		}
-		move.inlinedSize = inlinedScriptSize(invocation, move.nodeList, move.steps)
 	}
 
 	runnable := slices.DeleteFunc(scripted, func(move groupMove) bool { return results[move.index].Err != nil })
@@ -458,7 +454,9 @@ func (p *slurmPlacement) MoveGroups(ctx workflow.Context, requests []moveRequest
 	gate := scontrolLine(invocation, "ping", nil) + fmt.Sprintf(" >/dev/null || { echo 'no slurm controller responding'; exit %d; }\n", noControllerExit)
 	size := groupMove.size
 	if changeVersion(ctx, argsSizedChunksChangeID) == workflow.DefaultVersion {
-		size = func(move groupMove) int { return move.inlinedSize }
+		// executions from before argsSizedChunksChangeID chunk by the length the
+		// script had with its values written into the text
+		size = func(move groupMove) int { return inlinedScriptSize(invocation, move.nodeList, move.steps) }
 	}
 	for _, chunk := range scriptChunks(runnable, gate, size) {
 		var script strings.Builder
@@ -519,13 +517,14 @@ func scriptChunks(moves []groupMove, gate string, moveSize func(groupMove) int) 
 	size := 0
 	for _, move := range moves {
 		last := len(chunks) - 1
-		if last < 0 || len(chunks[last]) == maxGroupsPerScript || size+moveSize(move) > maxScriptBytes {
+		moveBytes := moveSize(move)
+		if last < 0 || len(chunks[last]) == maxGroupsPerScript || size+moveBytes > maxScriptBytes {
 			chunks = append(chunks, nil)
 			last++
 			size = len(gate)
 		}
 		chunks[last] = append(chunks[last], move)
-		size += moveSize(move)
+		size += moveBytes
 	}
 	return chunks
 }
