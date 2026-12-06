@@ -32,6 +32,7 @@ go_test(
         "//moduleloader",
         "//modules/all",
         "//sdk/dbtest",
+        "//sdk/shellquote",
         "//testenv/postgres",
         "//third_party/starlark-go/starlark",
         "//third_party/starlark-go/starlarkstruct",

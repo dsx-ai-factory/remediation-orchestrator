@@ -14,19 +14,30 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 	mcsrender "github.com/dsx-ai-factory/remediation-orchestrator/mcs/render"
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/shellquote"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 const groupRenderPingGate = "scontrol ping >/dev/null || { echo 'controller unavailable'; exit 99; }\n"
 
-func groupRenderMove(node, destination string) string {
-	return fmt.Sprintf("(\n"+
-		"  hostname >/dev/null\n"+
-		"  scontrol update state='DRAIN' nodename='%s' reason='moving' || { echo 'drain failed'; exit 1; }\n"+
-		"  scontrol update reservation='source' nodes-='%s' || { echo 'remove failed'; exit 2; }\n"+
-		"  scontrol update reservation='%s' nodes+='%s' || { echo 'add failed'; exit 3; }\n"+
-		"  scontrol update state='RESUME' nodename='%s' || { echo 'resume failed'; exit 4; }\n"+
-		")\necho \"group %s exit=$?\"\n", node, node, destination, node, node, node)
+// groupRenderMove is one group the way moveScript sends it: fixed text that
+// reads the node and destination from the args, shifted off after the group
+const groupRenderMove = "(\n" +
+	"  hostname >/dev/null\n" +
+	"  scontrol update state=DRAIN nodename=\"$1\" reason=moving || { echo 'drain failed'; exit 1; }\n" +
+	"  scontrol update reservation=source nodes-=\"$1\" || { echo 'remove failed'; exit 2; }\n" +
+	"  scontrol update reservation=\"$2\" nodes+=\"$1\" || { echo 'add failed'; exit 3; }\n" +
+	"  scontrol update state=RESUME nodename=\"$1\" || { echo 'resume failed'; exit 4; }\n" +
+	")\necho \"group $1 exit=$?\"\nshift 2\n"
+
+// groupRenderScript is the ping gate and one move group per node, sent with the
+// args line ssh.bash writes
+func groupRenderScript(nodes ...string) string {
+	var args []string
+	for _, node := range nodes {
+		args = append(args, node, "destination")
+	}
+	return shellquote.Join("set --", args) + "\n" + groupRenderPingGate + strings.Repeat(groupRenderMove, len(nodes))
 }
 
 func newGroupRenderHarness(t *testing.T) *mcsCluster {
@@ -93,7 +104,7 @@ func TestGroupedRenderRouteCustomFailureStopsOnlyItsGroup(t *testing.T) {
 			"stdout": starlark.String("custom drain\n"), "stderr": starlark.String("refused\n"), "exit_code": starlark.MakeInt(5),
 		}), nil
 	}))
-	script := groupRenderPingGate + groupRenderMove("node-01", "destination") + groupRenderMove("node-02", "destination")
+	script := groupRenderScript("node-01", "node-02")
 	result := harness.HandleCommand(simcore.ControlNode, script)
 	if result.Stdout != "custom drain\ndrain failed\ngroup node-01 exit=1\ngroup node-02 exit=0\n" || result.Stderr != "refused\n" || result.ExitCode != 0 {
 		t.Fatalf("result = %+v", result)
@@ -130,7 +141,7 @@ func TestGroupedRenderRouteMatchesCanonicalPrimitive(t *testing.T) {
 		starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String("state=DRAIN"), handler, starlark.NewList(nil)}, nil); err != nil {
 		t.Fatal(err)
 	}
-	script := groupRenderPingGate + groupRenderMove("node-01", "destination") + groupRenderMove("node-02", "destination")
+	script := groupRenderScript("node-01", "node-02")
 	result := harness.HandleCommand(simcore.ControlNode, script)
 	if result.Stdout != "quoted match\ngroup node-01 exit=0\nquoted match\ngroup node-02 exit=0\n" || result.ExitCode != 0 {
 		t.Fatalf("quoted route result = %+v", result)
@@ -157,6 +168,34 @@ func TestGroupedRenderRouteMatchesCanonicalPrimitive(t *testing.T) {
 	}
 }
 
+func TestGroupedRenderRouteReservesOnlyTheCanonicalText(t *testing.T) {
+	harness := newGroupRenderHarness(t)
+	var calls []groupedRenderCall
+	handler := starlark.NewBuiltin("sent_text_renderer", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+		calls = append(calls, readGroupedRenderCall(t, args))
+		return starlark.None, nil
+	})
+	if _, err := harness.onRender(nil, nil,
+		starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String(`nodename="$1"`), handler, starlark.NewList(nil)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	script := groupRenderScript("node-01")
+	if result := harness.HandleCommand(simcore.ControlNode, script); result.ExitCode != 0 {
+		t.Fatalf("script result = %+v", result)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a route for the sent text ran on a script primitive: %v", calls)
+	}
+	const next = `run() { scontrol update state=DRAIN nodename="$1" reason=next; }; run 'node-01'`
+	if result := harness.HandleCommand(simcore.ControlNode, next); result.ExitCode != 0 {
+		t.Fatal(result)
+	}
+	want := []groupedRenderCall{{command: "scontrol update state=DRAIN nodename=node-01 reason=next", sequence: 1}}
+	if !reflect.DeepEqual(calls, want) {
+		t.Errorf("calls = %v, want %v: the script reserved a turn it never took", calls, want)
+	}
+}
+
 func TestGroupedRenderRouteKeepsStaticWholeScriptInterception(t *testing.T) {
 	harness := newGroupRenderHarness(t)
 	before := groupRenderNodes(harness.cluster)
@@ -171,7 +210,7 @@ func TestGroupedRenderRouteKeepsStaticWholeScriptInterception(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	script := groupRenderPingGate + groupRenderMove("node-01", "destination") + groupRenderMove("node-02", "destination")
+	script := groupRenderScript("node-01", "node-02")
 	result := harness.HandleCommand(simcore.ControlNode, script)
 	if result.Stdout != "static response\n" || result.ExitCode != 17 || result.Stderr != "" {
 		t.Errorf("result = %+v, want static whole-script response", result)
@@ -209,7 +248,7 @@ func TestRenderRouteCommandTextBoundary(t *testing.T) {
 			}
 			input := command
 			if tc.grouped {
-				input = "(\n" + command + "\n)\n"
+				input = shellquote.Join("set --", []string{"quoted value"}) + "\n(\nprobe \"$1\" >/dev/null || { echo 'failed'; exit 1; }\n)\n"
 			}
 			result := harness.HandleCommand("node-01", input)
 			if !slices.Equal(commands, tc.commands) {
@@ -242,7 +281,7 @@ func TestGroupedRenderRoutesMatchEachPrimitive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	script := groupRenderPingGate + groupRenderMove("node-01", "destination")
+	script := groupRenderScript("node-01")
 	result := harness.HandleCommand(simcore.ControlNode, script)
 	if result.ExitCode != 0 || result.Stdout != "resumed\ngroup node-01 exit=0\n" || result.Stderr != "" {
 		t.Fatalf("multi-route result = %+v", result)

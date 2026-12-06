@@ -171,7 +171,12 @@ func (c *parsedCommand) stmtEdits(stmts []*syntax.Stmt, args []string, edits *[]
 			args, err = c.stmtEdits(cmd.Stmts, args, edits)
 		case *syntax.BinaryCmd:
 			if cmd.Op == syntax.AndStmt || cmd.Op == syntax.OrStmt {
-				args, err = c.stmtEdits([]*syntax.Stmt{cmd.X, cmd.Y}, args, edits)
+				// either side may not run, so a shift beside && or || would hold only
+				// on some paths
+				if hasShift(cmd.X) || hasShift(cmd.Y) {
+					return nil, fmt.Errorf("a shift beside %s runs only on some paths", cmd.Op)
+				}
+				_, err = c.stmtEdits([]*syntax.Stmt{cmd.X, cmd.Y}, args, edits)
 			} else {
 				for _, side := range []*syntax.Stmt{cmd.X, cmd.Y} {
 					if _, err = c.stmtEdits([]*syntax.Stmt{side}, args, edits); err != nil {
@@ -219,6 +224,18 @@ func shiftCount(stmt *syntax.Stmt) (count int, ok bool, err error) {
 		return 0, true, fmt.Errorf("shift count %q is not a number of args", call.Args[1].Lit())
 	}
 	return count, true, nil
+}
+
+// hasShift is true when a shift runs anywhere under node
+func hasShift(node syntax.Node) bool {
+	found := false
+	syntax.Walk(node, func(n syntax.Node) bool {
+		if call, ok := n.(*syntax.CallExpr); ok && len(call.Args) > 0 && call.Args[0].Lit() == "shift" {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // wordEdits adds the edits for the words under node reading args. A shift under
@@ -273,6 +290,20 @@ func (c *parsedCommand) wordEdit(word *syntax.Word, args []string, edits *[]edit
 			return "", fmt.Errorf("$%d is past the %d args", n, len(args))
 		}
 		return args[n-1], nil
+	}
+	// bash splits an unquoted reference's value into words, which one value word
+	// cannot show
+	for _, r := range refs {
+		if r.quoted {
+			continue
+		}
+		v, err := value(r.n)
+		if err != nil {
+			return false, err
+		}
+		if strings.ContainsAny(v, " \t\n") {
+			return false, fmt.Errorf("unquoted $%d splits its value %q into words", r.n, v)
+		}
 	}
 	switch {
 	case len(refs) == 0:
@@ -396,6 +427,10 @@ func positional(exp *syntax.ParamExp) (n int, rest, ok bool, err error) {
 		n, err := strconv.Atoi(name)
 		if err != nil {
 			return 0, false, false, fmt.Errorf("$%s is past any args", name)
+		}
+		if n < 1 {
+			// ${00} names $0, which is no arg
+			return 0, false, false, fmt.Errorf("unsupported expansion of $%s", name)
 		}
 		return n, false, true, nil
 	case name == "@":

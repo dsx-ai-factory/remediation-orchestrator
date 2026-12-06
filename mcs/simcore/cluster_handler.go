@@ -23,7 +23,8 @@ type ClusterCommandHandler struct {
 }
 
 // RendererSelector limits snapshot copying to the renderer needed by an executed
-// primitive. The command retains its original quoting. A nil renderer uses the
+// primitive. A single command reaches it as sent; each primitive of a grouped
+// script reaches it as canonical text. A nil renderer uses the
 // normal Go path without a snapshot; nil node IDs include all nodes, while an
 // empty slice includes only the command node through RenderContext.Node.
 type RendererSelector func(command string) (mcs.RendererFunc, []string)
@@ -45,8 +46,8 @@ func (h *ClusterCommandHandler) HandleCommand(nodeID, command string) *CommandRe
 // primitive's effects so unrelated commands cannot expand its snapshot. Custom
 // renderers see completed effects; declining one never repeats them. Grouped
 // scripts preserve shell control flow and select only primitives they execute.
-// The selector sees the command as sent; the classifier, renderers and
-// callbacks see its canonical text. Text that does not parse fails with exit 2
+// The selector sees a single command as sent and a script's primitives as
+// canonical text; the classifier, renderers and callbacks see canonical text. Text that does not parse fails with exit 2
 // and runs nothing, as bash fails it.
 func (h *ClusterCommandHandler) HandleCommandWithRendererSelector(nodeID, command string, selector RendererSelector) *CommandResult {
 	parsed, err := parseCommand(command)
@@ -112,10 +113,18 @@ func isDefaultBridgeNode(nodeID string) bool {
 // the single-command path. Anything outside the grammar fails closed instead of
 // being classified as something it is not.
 
-// isGroupScript is true for a body with a group at its top level; any other
+// IsGroupScript is true for a command that runs through the script path, whose
+// primitives a RendererSelector sees as canonical text
+func IsGroupScript(command string) bool {
+	parsed, err := parseCommand(command)
+	return err == nil && parsed.isGroupScript()
+}
+
+// isGroupScript is true for a command that carries args and has a group at its
+// top level, the shape a composed set of scontrol updates is sent in; any other
 // command keeps the single-command path
 func (c *parsedCommand) isGroupScript() bool {
-	return slices.ContainsFunc(c.body, func(stmt *syntax.Stmt) bool {
+	return len(c.args) > 0 && slices.ContainsFunc(c.body, func(stmt *syntax.Stmt) bool {
 		_, group := stmt.Cmd.(*syntax.Subshell)
 		return group
 	})
@@ -127,7 +136,7 @@ func (h *ClusterCommandHandler) runScript(nodeID string, script *parsedCommand, 
 	case script.prefix != "":
 		run.failure = "a script defines no functions but run"
 	default:
-		if err := checkStmts(script.body); err != nil {
+		if err := checkStmts(script.body, false); err != nil {
 			run.failure = err.Error()
 		} else {
 			run.stmts(script.body)
@@ -140,48 +149,70 @@ func (h *ClusterCommandHandler) runScript(nodeID string, script *parsedCommand, 
 }
 
 // checkStmts refuses anything outside the grammar before any of the script runs;
-// only a value the args do not hold is found while it runs
-func checkStmts(stmts []*syntax.Stmt) error {
+// only a value the args do not hold, or one an unquoted reference would split, is
+// found while it runs. inBraces is true for the commands of `|| { ...; }`, the
+// only place `;` ends a command.
+func checkStmts(stmts []*syntax.Stmt, inBraces bool) error {
 	for _, stmt := range stmts {
-		if err := checkStmt(stmt); err != nil {
+		if !inBraces && stmt.Semicolon.IsValid() {
+			return fmt.Errorf("a command ends in ; outside braces")
+		}
+		if err := checkStmt(stmt, inBraces); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkStmt(stmt *syntax.Stmt) error {
+func checkStmt(stmt *syntax.Stmt, inBraces bool) error {
 	call, isCall := stmt.Cmd.(*syntax.CallExpr)
 	switch {
 	case !plainStmt(stmt):
 		return fmt.Errorf("a statement is negated or backgrounded")
-	case len(stmt.Redirs) > 1 || len(stmt.Redirs) == 1 && (!isCall || !isDevNull(stmt.Redirs[0])):
+	case isCall && len(call.Assigns) > 0:
+		return fmt.Errorf("a command sets variables")
+	case len(stmt.Redirs) > 1 || len(stmt.Redirs) == 1 && (!isCall || isBuiltin(call) || !isDevNull(stmt.Redirs[0])):
 		return fmt.Errorf("only a command's stdout goes to /dev/null")
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.Subshell:
-		return checkStmts(cmd.Stmts)
-	case *syntax.Block:
-		return checkStmts(cmd.Stmts)
+		if inBraces {
+			return fmt.Errorf("a group is inside braces")
+		}
+		return checkStmts(cmd.Stmts, false)
 	case *syntax.BinaryCmd:
 		if cmd.Op != syntax.OrStmt {
 			return fmt.Errorf("commands are joined with %s; only || is supported", cmd.Op)
 		}
-		if err := checkStmt(cmd.X); err != nil {
+		if left, ok := cmd.X.Cmd.(*syntax.CallExpr); !ok || len(left.Args) == 0 || isBuiltin(left) {
+			return fmt.Errorf("|| follows a command only")
+		}
+		if err := checkStmt(cmd.X, inBraces); err != nil {
 			return err
 		}
-		return checkStmt(cmd.Y)
+		switch right := cmd.Y.Cmd.(type) {
+		case *syntax.Block:
+			if !plainStmt(cmd.Y) || len(cmd.Y.Redirs) > 0 {
+				return fmt.Errorf("braces after || are written { A; B; }")
+			}
+			return checkStmts(right.Stmts, true)
+		case *syntax.CallExpr:
+			if len(right.Args) > 0 && right.Args[0].Lit() == "echo" {
+				return checkStmt(cmd.Y, inBraces)
+			}
+		}
+		return fmt.Errorf("|| is followed by braces or echo only")
 	case *syntax.CallExpr:
 	default:
 		return fmt.Errorf("a %T is outside the script grammar", cmd)
 	}
-	if len(call.Assigns) > 0 {
-		return fmt.Errorf("a command sets variables")
-	}
-	switch call.Args[0].Lit() {
+	switch name := call.Args[0].Lit(); name {
 	case "exit", "shift":
-		if _, err := strconv.Atoi(literalArg(call)); err != nil {
-			return fmt.Errorf("%s is written `%s N`", call.Args[0].Lit(), call.Args[0].Lit())
+		if n, err := strconv.Atoi(literalArg(call)); err != nil || n < 0 {
+			return fmt.Errorf("%s is written `%s N`", name, name)
+		}
+		if name == "shift" && inBraces {
+			return fmt.Errorf("a shift after || runs only on some paths")
 		}
 		return nil
 	case "echo":
@@ -190,21 +221,60 @@ func checkStmt(stmt *syntax.Stmt) error {
 		}
 		return nil
 	}
-	var err error
-	syntax.Walk(call, func(n syntax.Node) bool {
-		switch n := n.(type) {
-		case *syntax.CallExpr:
-			if len(n.Args) > 0 && n.Args[0].Lit() == "shift" {
-				err = fmt.Errorf("shift inside a command")
-			}
-		case *syntax.Word:
-			if _, _, wordErr := wordRefs(n); wordErr != nil {
-				err = wordErr
-			}
+	for _, word := range call.Args {
+		if _, _, err := wordRefs(word); err != nil {
+			return err
 		}
-		return err == nil
-	})
-	return err
+		if err := checkExpansions(word.Parts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isBuiltin is true for the script's own exit, shift and echo
+func isBuiltin(call *syntax.CallExpr) bool {
+	return len(call.Args) > 0 && slices.Contains([]string{"exit", "shift", "echo"}, call.Args[0].Lit())
+}
+
+// checkExpansions refuses every expansion in a command's words but positional
+// parameters and the $(which scontrol) an scontrol invocation starts with
+func checkExpansions(parts []syntax.WordPart) error {
+	for _, part := range parts {
+		switch part := part.(type) {
+		case *syntax.Lit:
+		case *syntax.SglQuoted:
+			if part.Dollar {
+				return fmt.Errorf("$'...' is outside the script grammar")
+			}
+		case *syntax.DblQuoted:
+			if part.Dollar {
+				return fmt.Errorf("$\"...\" is outside the script grammar")
+			}
+			if err := checkExpansions(part.Parts); err != nil {
+				return err
+			}
+		case *syntax.ParamExp:
+			if _, _, ok, err := positional(part); err != nil || !ok {
+				return fmt.Errorf("a command expands a parameter other than $n")
+			}
+		case *syntax.CmdSubst:
+			if !isWhichScontrol(part) {
+				return fmt.Errorf("a command substitution other than $(which scontrol)")
+			}
+		default:
+			return fmt.Errorf("a %T is outside the script grammar", part)
+		}
+	}
+	return nil
+}
+
+func isWhichScontrol(subst *syntax.CmdSubst) bool {
+	if len(subst.Stmts) != 1 || !plainStmt(subst.Stmts[0]) || len(subst.Stmts[0].Redirs) > 0 {
+		return false
+	}
+	call, ok := subst.Stmts[0].Cmd.(*syntax.CallExpr)
+	return ok && len(call.Assigns) == 0 && len(call.Args) == 2 && call.Args[0].Lit() == "which" && call.Args[1].Lit() == "scontrol"
 }
 
 // echoable is true for parts that expand only $? and $n

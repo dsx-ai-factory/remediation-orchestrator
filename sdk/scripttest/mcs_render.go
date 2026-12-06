@@ -109,8 +109,14 @@ func (c *mcsCluster) commandRoute(node, command string) (simcore.CommandResult, 
 	var matched string
 	found := false
 	canonical := simcore.CanonicalCommand(command)
+	// A script's primitives reach selectCommandRenderer as canonical text, so its
+	// routes are reserved on that text alone.
+	sent := command
+	if simcore.IsGroupScript(command) {
+		sent = canonical
+	}
 	consider := func(substring string) {
-		if !routeMatches(command, canonical, substring) {
+		if !routeMatches(sent, canonical, substring) {
 			return
 		}
 		// Break length ties by substring so the choice does not follow map order.
@@ -138,7 +144,7 @@ func (c *mcsCluster) commandRoute(node, command string) (simcore.CommandResult, 
 	}
 	var substrings []string
 	for substring := range c.renderers[node] {
-		if routeMatches(command, canonical, substring) {
+		if routeMatches(sent, canonical, substring) {
 			substrings = append(substrings, substring)
 		}
 	}

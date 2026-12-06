@@ -19,13 +19,33 @@ import (
 
 const rendererPingGate = "timeout 180 sudo $(which scontrol) ping >/dev/null || { echo 'controller unavailable'; exit 99; }\n"
 
-func rendererMoveGroup(node, destination string) string {
-	return fmt.Sprintf("(\n"+
-		"  scontrol update state='DRAIN' nodename='%s' reason='moving' || { echo 'drain failed'; exit 1; }\n"+
-		"  scontrol update reservation='source' nodes-='%s' || { echo 'remove failed'; exit 2; }\n"+
-		"  scontrol update reservation='%s' nodes+='%s' || { echo 'add failed'; exit 3; }\n"+
-		"  scontrol update state='RESUME' nodename='%s' || { echo 'resume failed'; exit 4; }\n"+
-		")\necho \"group %s exit=$?\"\n", node, node, destination, node, node, node)
+// setArgs is the line ssh.bash puts before a script to send it args
+func setArgs(args ...string) string {
+	return shellquote.Join("set --", args) + "\n"
+}
+
+// rendererMoveGroup is one group the way moveScript sends it: fixed text that
+// reads the node and destination from the args, shifted off after the group
+func rendererMoveGroup(node, destination string) (string, []string) {
+	return "(\n" +
+		"  scontrol update state=DRAIN nodename=\"$1\" reason=moving || { echo 'drain failed'; exit 1; }\n" +
+		"  scontrol update reservation=source nodes-=\"$1\" || { echo 'remove failed'; exit 2; }\n" +
+		"  scontrol update reservation=\"$2\" nodes+=\"$1\" || { echo 'add failed'; exit 3; }\n" +
+		"  scontrol update state=RESUME nodename=\"$1\" || { echo 'resume failed'; exit 4; }\n" +
+		")\necho \"group $1 exit=$?\"\nshift 2\n", []string{node, destination}
+}
+
+// rendererMoveScript is the ping gate and one move group per node, with the
+// groups' args on the set line
+func rendererMoveScript(moves ...[2]string) string {
+	var text string
+	var args []string
+	for _, move := range moves {
+		group, groupArgs := rendererMoveGroup(move[0], move[1])
+		text += group
+		args = append(args, groupArgs...)
+	}
+	return setArgs(args...) + rendererPingGate + text
 }
 
 func rendererScriptCluster(t *testing.T) (*mcs.ClusterState, *simcore.ClusterCommandHandler) {
@@ -52,9 +72,9 @@ func sortedRendererNodes(cluster *mcs.ClusterState) []mcs.NodeState {
 }
 
 func TestGroupedRendererFallbackMatchesDefault(t *testing.T) {
-	success := rendererMoveGroup("node-01", "destination") + rendererMoveGroup("node-02", "destination")
-	failedAdd := rendererMoveGroup("node-01", "missing") + rendererMoveGroup("node-02", "destination")
-	cleanup := strings.Replace(failedAdd, "echo 'add failed'; exit 3;", "scontrol update reservation=source nodes+=node-01; echo 'cleanup applied'; exit 3;", 1)
+	success := rendererMoveScript([2]string{"node-01", "destination"}, [2]string{"node-02", "destination"})
+	failedAdd := rendererMoveScript([2]string{"node-01", "missing"}, [2]string{"node-02", "destination"})
+	cleanup := strings.Replace(failedAdd, "echo 'add failed'; exit 3;", "scontrol update reservation=source nodes+=\"$1\"; echo 'cleanup applied'; exit 3;", 1)
 	for _, tc := range []struct {
 		name             string
 		script           string
@@ -90,7 +110,7 @@ func TestGroupedRendererFallbackMatchesDefault(t *testing.T) {
 			baseline, original := rendererScriptCluster(t)
 			cluster.SetControllersDown(tc.controllersDown)
 			baseline.SetControllersDown(tc.controllersDown)
-			script := rendererPingGate + tc.script
+			script := tc.script
 			var commands []string
 			renderer := func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 				commands = append(commands, ctx.Event.Command)
@@ -148,7 +168,7 @@ func TestGroupedRendererUnsupportedScriptFailsBeforeExecution(t *testing.T) {
 				return mcs.CommandResponse{Stdout: "must not run\n"}, true, nil
 			}
 			result := handler.HandleCommandWithRendererSelector(simcore.ControlNode,
-				"(\nscontrol update state=DRAIN nodename=node-01 reason=unexpected\n"+tail,
+				setArgs("node-01")+"(\nscontrol update state=DRAIN nodename=\"$1\" reason=unexpected\n"+tail,
 				func(string) (mcs.RendererFunc, []string) {
 					return renderer, nil
 				})
@@ -200,9 +220,9 @@ func TestGroupedRendererUsesPrimitiveResultsForControlFlow(t *testing.T) {
 		return mcs.CommandResponse{Stdout: "custom output\n", Stderr: "custom error\n", ExitCode: 1}, true, nil
 	}
 	result := handler.HandleCommandWithRendererSelector(simcore.ControlNode,
-		rendererPingGate+"(\nscontrol update state=DRAIN nodename=node-01 reason=custom\n"+
+		setArgs("node-01", "custom")+rendererPingGate+"(\nscontrol update state=DRAIN nodename=\"$1\" reason=\"$2\"\n"+
 			"probe || { echo 'probe failed'; exit 7; }\n"+
-			"scontrol update state=RESUME nodename=node-01\n)\necho \"group exit=$?\"\n",
+			"scontrol update state=RESUME nodename=\"$1\"\n)\necho \"group exit=$?\"\n",
 		func(command string) (mcs.RendererFunc, []string) {
 			selectedCommands = append(selectedCommands, command)
 			return renderer, []string{"node-02"}
@@ -286,19 +306,20 @@ func TestGroupedRendererFallbackSeesCanonicalText(t *testing.T) {
 
 func TestRendererSelectorScopesPerPrimitive(t *testing.T) {
 	_, handler := rendererScriptCluster(t)
-	commands := []string{"hostname", "scontrol show nodes", "sinfo"}
+	commands := []string{"hostname", "scontrol show node node-02", "sinfo"}
 	scopes := map[string][]string{
-		"hostname":            {},
-		"scontrol show nodes": {"node-02"},
-		"sinfo":               nil,
+		"hostname":                   {},
+		"scontrol show node node-02": {"node-02"},
+		"sinfo":                      nil,
 	}
 	wantNodes := map[string][]string{
-		"hostname":            {},
-		"scontrol show nodes": {"node-02"},
-		"sinfo":               {"keeper", "node-01", "node-02"},
+		"hostname":                   {},
+		"scontrol show node node-02": {"node-02"},
+		"sinfo":                      {"keeper", "node-01", "node-02"},
 	}
 	var selected, rendered []string
-	result := handler.HandleCommandWithRendererSelector("node-01", "(\n"+strings.Join(commands, "\n")+"\n)\n", func(command string) (mcs.RendererFunc, []string) {
+	script := setArgs("node-02") + "(\nhostname\nscontrol show node \"$1\"\nsinfo\n)\n"
+	result := handler.HandleCommandWithRendererSelector("node-01", script, func(command string) (mcs.RendererFunc, []string) {
 		selected = append(selected, command)
 		scope, ok := scopes[command]
 		if !ok {
@@ -332,7 +353,7 @@ func TestRendererSelectorRejectsUnknownScopeBeforeEffects(t *testing.T) {
 			before := sortedRendererNodes(cluster)
 			command := "scontrol update state=DRAIN nodename=node-01 reason=scoped"
 			if grouped {
-				command = "(\n" + command + "\n)\n"
+				command = setArgs("node-01") + "(\nscontrol update state=DRAIN nodename=\"$1\" reason=scoped\n)\n"
 			}
 			selected, rendered := 0, 0
 			result := handler.HandleCommandWithRendererSelector("node-01", command, func(string) (mcs.RendererFunc, []string) {
@@ -356,9 +377,9 @@ func TestRendererSelectorWithoutRendererUsesDefault(t *testing.T) {
 	for _, grouped := range []bool{false, true} {
 		t.Run(fmt.Sprintf("grouped=%v", grouped), func(t *testing.T) {
 			_, handler := rendererScriptCluster(t)
-			command := "hostname"
+			command, stdout := "hostname", "node-01\n"
 			if grouped {
-				command = "(\nhostname\n)\n"
+				command, stdout = setArgs("node-01")+"(\nhostname\n)\necho \"group $1 exit=$?\"\n", "node-01\ngroup node-01 exit=0\n"
 			}
 			calls := 0
 			result := handler.HandleCommandWithRendererSelector("node-01", command, func(string) (mcs.RendererFunc, []string) {
@@ -366,7 +387,7 @@ func TestRendererSelectorWithoutRendererUsesDefault(t *testing.T) {
 				// No renderer means no snapshot, so irrelevant node IDs are ignored.
 				return nil, []string{"missing"}
 			})
-			if result.ExitCode != 0 || result.Stdout != "node-01\n" || calls != 1 {
+			if result.ExitCode != 0 || result.Stdout != stdout || calls != 1 {
 				t.Errorf("result = %+v, selector calls = %d", result, calls)
 			}
 			if want := handler.HandleCommand("node-01", command); !reflect.DeepEqual(result, want) {
@@ -390,9 +411,9 @@ func TestRendererFallbackExecutesActionOnce(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			command := "hostname"
+			command, stdout := "hostname", "node-01\n"
 			if grouped {
-				command = "(\nhostname\n)\n"
+				command, stdout = setArgs("node-01")+"(\nhostname\n)\necho \"group $1 exit=$?\"\n", "node-01\ngroup node-01 exit=0\n"
 			}
 			calls := 0
 			renderer := func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
@@ -406,7 +427,7 @@ func TestRendererFallbackExecutesActionOnce(t *testing.T) {
 				func(string) (mcs.RendererFunc, []string) {
 					return renderer, nil
 				})
-			if result.ExitCode != 0 || result.Stdout != "node-01\n" || calls != 1 {
+			if result.ExitCode != 0 || result.Stdout != stdout || calls != 1 {
 				t.Fatalf("result = %+v, calls = %d", result, calls)
 			}
 			node, _ := cluster.GetNode("node-01")
@@ -421,7 +442,7 @@ func TestRendererFallbackExecutesActionOnce(t *testing.T) {
 // needs the whole cluster; including that scope wastes copying on every probe.
 // Both paths use Go callbacks so the comparison excludes Starlark conversion.
 func BenchmarkRendererSelectorMixedScript(b *testing.B) {
-	const script = "(\nprobe || { cluster-report; exit 1; }\n)\n"
+	const script = "(\nprobe \"$1\" || { cluster-report; exit 1; }\n)\n"
 	for _, nodeCount := range []int{10, 1000} {
 		b.Run(fmt.Sprintf("nodes=%d", nodeCount), func(b *testing.B) {
 			ids := make([]string, nodeCount)
@@ -439,7 +460,7 @@ func BenchmarkRendererSelectorMixedScript(b *testing.B) {
 						return mcs.CommandResponse{Stdout: ctx.Node.ID}, true, nil
 					}
 					selector := func(command string) (mcs.RendererFunc, []string) {
-						if perPrimitive && command == "probe" {
+						if perPrimitive && command == "probe "+ids[0] {
 							return renderer, []string{}
 						}
 						return renderer, nil
@@ -447,7 +468,7 @@ func BenchmarkRendererSelectorMixedScript(b *testing.B) {
 					b.ReportAllocs()
 					b.ResetTimer()
 					for range b.N {
-						result := handler.HandleCommandWithRendererSelector(ids[0], script, selector)
+						result := handler.HandleCommandWithRendererSelector(ids[0], setArgs(ids[0])+script, selector)
 						if result.ExitCode != 0 || result.Stdout != ids[0] {
 							b.Fatalf("result = %+v, want the successful probe only", result)
 						}
@@ -594,5 +615,57 @@ func TestValueHoldingAGroupLineTakesTheSinglePath(t *testing.T) {
 	}
 	if node, _ := cluster.GetNode("node-01"); node.DrainReason != reason {
 		t.Errorf("reason = %q, want %q", node.DrainReason, reason)
+	}
+}
+
+func TestGroupScriptOutsideTheGrammarFailsClosed(t *testing.T) {
+	for _, tt := range []struct{ name, script string }{
+		{"negative shift", "(\n  shift -1\n)\n"},
+		{"negative exit", "(\n  exit -1\n)\n"},
+		{"${00}", "(\n  scontrol update state=\"${00}\" nodename=\"$2\"\n)\n"},
+		{"shift after ||", "(\n  scontrol update state=\"$1\" nodename=\"$2\" || shift 1\n)\n"},
+		{"shift in braces", "(\n  scontrol update state=\"$1\" nodename=\"$2\" || { shift 1; exit 1; }\n)\n"},
+		{"unquoted ref whose value splits", "(\n  scontrol update state=\"$1\" nodename=\"$2\" reason=$3\n)\n"},
+		{"; chain", "(\n  scontrol update state=\"$1\" nodename=\"$2\"; hostname\n)\n"},
+		{"non-positional expansion", "(\n  scontrol update state=\"$1\" nodename=\"$2\" reason=\"$HOME\"\n)\n"},
+		{"command substitution", "(\n  scontrol update state=\"$1\" nodename=$(hostname)\n)\n"},
+		{"command after ||", "(\n  scontrol update state=\"$1\" nodename=\"$2\" || hostname\n)\n"},
+		{"|| chain", "(\n  scontrol update state=\"$1\" nodename=\"$2\" || hostname || echo x\n)\n"},
+		{"braces outside ||", "(\n  { scontrol update state=\"$1\" nodename=\"$2\"; }\n)\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster, handler := rendererScriptCluster(t)
+			before := sortedRendererNodes(cluster)
+			calls := 0
+			command := shellquote.Join("set --", []string{"DRAIN", "node-01", "a b"}) + "\n" + tt.script
+			result := handler.HandleCommandWithRendererSelector(simcore.ControlNode, command, func(string) (mcs.RendererFunc, []string) {
+				return func(mcs.RenderContext) (mcs.CommandResponse, bool, error) {
+					calls++
+					return mcs.CommandResponse{Stdout: "must not run\n"}, true, nil
+				}, nil
+			})
+			if result.ExitCode != 2 || !strings.Contains(result.Stderr, "mcs: unsupported script") {
+				t.Errorf("result = %+v, want unsupported script", result)
+			}
+			if calls != 0 || !reflect.DeepEqual(before, sortedRendererNodes(cluster)) {
+				t.Error("unsupported script invoked its renderer or changed state")
+			}
+		})
+	}
+}
+
+func TestGroupWithoutArgsTakesTheSinglePath(t *testing.T) {
+	_, handler := rendererScriptCluster(t)
+	var selected []string
+	const command = "(scontrol show node --json | cat)"
+	result := handler.HandleCommandWithRendererSelector(simcore.ControlNode, command, func(command string) (mcs.RendererFunc, []string) {
+		selected = append(selected, command)
+		return nil, nil
+	})
+	if result.ExitCode != 0 {
+		t.Fatalf("result = %+v, want the single-command path", result)
+	}
+	if !slices.Equal(selected, []string{command}) {
+		t.Errorf("selector saw %q, want the command as sent", selected)
 	}
 }

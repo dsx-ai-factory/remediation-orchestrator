@@ -46,13 +46,13 @@ func TestCanonicalCommand(t *testing.T) {
 		},
 		{
 			name:    "run call with a trailing arg list",
-			command: `run() { sudo ipmitool -H "$1" -U "$2" -P $REDFISH_PASSWORD -L OPERATOR "${@:3}"; }; run 'bmc-1' 'admin' 'chassis' 'power' 'status'`,
-			want:    `sudo ipmitool -H bmc-1 -U admin -P $REDFISH_PASSWORD -L OPERATOR chassis power status`,
+			command: `run() { sudo ipmitool -H "$1" -U "$2" -P "$REDFISH_PASSWORD" -L OPERATOR "${@:3}"; }; run 'bmc-1' 'admin' 'chassis' 'power' 'status'`,
+			want:    `sudo ipmitool -H bmc-1 -U admin -P "$REDFISH_PASSWORD" -L OPERATOR chassis power status`,
 		},
 		{
 			name:    "single quotes keep their dollars",
-			command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run 'admin'`,
-			want:    `sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep admin | awk '{print $1}'`,
+			command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run 'admin'`,
+			want:    `sudo ipmitool -L OPERATOR user list 1 | awk -v u=admin '$2 == u {print $1}'`,
 		},
 		{
 			name:    "refs inside a double-quoted string",
@@ -141,6 +141,26 @@ func TestCanonicalCommand(t *testing.T) {
 			name:    "a ref past the args stays as sent",
 			command: `run() { grep "$2"; }; run 'a'`,
 			want:    `run() { grep "$2"; }; run 'a'`,
+		},
+		{
+			name:    "a shift beside || stays as sent",
+			command: "set -- 'a' 'b'\nscontrol ping || shift 1\necho \"$1\"",
+			want:    "set -- 'a' 'b'\nscontrol ping || shift 1\necho \"$1\"",
+		},
+		{
+			name:    "an unquoted ref whose value splits stays as sent",
+			command: `run() { grep $1 f; }; run 'a b'`,
+			want:    `run() { grep $1 f; }; run 'a b'`,
+		},
+		{
+			name:    "an unquoted ref whose value is one word",
+			command: `run() { grep $1 f; }; run 'ab'`,
+			want:    `grep ab f`,
+		},
+		{
+			name:    "${00} stays as sent",
+			command: `run() { echo "${00}" | cat; }; run 'a'`,
+			want:    `run() { echo "${00}" | cat; }; run 'a'`,
 		},
 		{
 			name:    "plain command",
