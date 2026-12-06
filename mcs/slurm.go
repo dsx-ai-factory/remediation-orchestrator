@@ -14,7 +14,7 @@ import (
 
 var (
 	nodeNameRE            = regexp.MustCompile(`(?i)\bNodeName=([^ \t]+)`)
-	reasonRE              = regexp.MustCompile(`(?i)\breason=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\s"']+))`)
+	reasonRE              = regexp.MustCompile(`(?i)\breason=(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'\\'')*)'|([^\s"']+))`)
 	slurmStateRE          = regexp.MustCompile(`(?i)\bstate=([^ \t]+)`)
 	reservationRE         = regexp.MustCompile(`(?i)\b(?:reservation|reservationname)=([^ \t]+)`)
 	reservationNodeRE     = regexp.MustCompile(`(?i)\bnodes=([^ \t]+)`)
@@ -537,14 +537,15 @@ func applyCommandReason(node *NodeState, command string, now time.Time) {
 }
 
 // commandReason returns the reason= value of an scontrol update, unescaping a
-// double-quoted value.
+// double-quoted value and a single-quoted one written as shellquote.Quote writes
+// it.
 func commandReason(command string) string {
 	matches := reasonRE.FindStringSubmatch(command)
 	switch {
 	case matches == nil:
 		return ""
 	case matches[2] != "":
-		return matches[2]
+		return strings.ReplaceAll(matches[2], `'\''`, "'")
 	case matches[3] != "":
 		return matches[3]
 	default:

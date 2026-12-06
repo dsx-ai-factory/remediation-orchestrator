@@ -51,7 +51,7 @@ func TestJoin(t *testing.T) {
 	}{
 		{name: "args", command: "run() { echo \"$1\"; }; run", args: []string{"a b", "it's"}, want: `run() { echo "$1"; }; run 'a b' 'it'\''s'`},
 		{name: "empty arg", command: "printf %s", args: []string{""}, want: "printf %s ''"},
-		{name: "no args", command: "uptime", want: "uptime "},
+		{name: "no args", command: "uptime", want: "uptime"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -126,6 +126,7 @@ require (
 	k8s.io/apiserver v0.35.0
 	k8s.io/cli-runtime v0.32.1
 	k8s.io/client-go v0.35.4
+	mvdan.cc/sh/v3 v3.14.1
 	sigs.k8s.io/yaml v1.6.0
 )
 

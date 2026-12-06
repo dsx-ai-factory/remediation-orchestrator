@@ -32,7 +32,7 @@ func TestExecuteCommandPassesArgsAsData(t *testing.T) {
 		{
 			name: "no args keeps the command as written",
 			args: command.ExecuteCommandArgs{Command: "hostname; whoami"},
-			want: "hostname; whoami ",
+			want: "hostname; whoami",
 		},
 	}
 	for _, tt := range tests {

@@ -11,9 +11,12 @@ func Quote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// Join is the shell text command.execute sends: the command, a space, then each
-// arg as one quoted word.
+// Join is the shell text command.execute sends: the command, then each arg as
+// one quoted word after a space.
 func Join(command string, args []string) string {
+	if len(args) == 0 {
+		return command
+	}
 	quoted := make([]string, len(args))
 	for i, arg := range args {
 		quoted[i] = Quote(arg)

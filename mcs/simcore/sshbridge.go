@@ -868,8 +868,10 @@ func retainBounded(retained, fragment []byte, oversized bool, limit int) ([]byte
 	return retained, false
 }
 
+// readUserCommand reads the inlined command as bash reads it from the quoted
+// heredoc: every line up to the terminator, unchanged.
 func (p *managementScriptParser) readUserCommand() (string, error) {
-	var command strings.Builder
+	var lines []string
 	for {
 		line, err := p.readLine()
 		if err != nil {
@@ -878,19 +880,13 @@ func (p *managementScriptParser) readUserCommand() (string, error) {
 		if line == inlinedCommandTerminator {
 			break
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if command.Len() > 0 {
-			command.WriteByte('\n')
-		}
-		command.WriteString(line)
+		lines = append(lines, line)
 	}
-	if command.Len() == 0 {
+	command := strings.Join(lines, "\n")
+	if strings.TrimSpace(command) == "" {
 		return "", fmt.Errorf("command is empty")
 	}
-	return command.String(), nil
+	return command, nil
 }
 
 func (p *managementScriptParser) readStructuralLine() (string, error) {

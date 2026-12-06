@@ -162,6 +162,26 @@ func TestGroupedRendererUnsupportedScriptFailsBeforeExecution(t *testing.T) {
 	}
 }
 
+func TestUnparseableCommandFailsBeforeExecution(t *testing.T) {
+	cluster, handler := rendererScriptCluster(t)
+	before := sortedRendererNodes(cluster)
+	calls := 0
+	result := handler.HandleCommandWithRendererSelector(simcore.ControlNode,
+		"scontrol update state=DRAIN nodename=node-01 reason='unterminated",
+		func(string) (mcs.RendererFunc, []string) {
+			return func(mcs.RenderContext) (mcs.CommandResponse, bool, error) {
+				calls++
+				return mcs.CommandResponse{Stdout: "must not run\n"}, true, nil
+			}, nil
+		})
+	if result.ExitCode != 2 || !strings.Contains(result.Stderr, "unsupported script") {
+		t.Errorf("result = %+v, want unsupported-script failure", result)
+	}
+	if calls != 0 || !reflect.DeepEqual(before, sortedRendererNodes(cluster)) {
+		t.Error("unparseable command invoked its renderer or changed state")
+	}
+}
+
 func TestGroupedRendererUsesPrimitiveResultsForControlFlow(t *testing.T) {
 	cluster, handler := rendererScriptCluster(t)
 	var commands, selectedCommands []string
@@ -219,9 +239,10 @@ func TestPrimitiveRendererOverridesDefault(t *testing.T) {
 	}
 }
 
-func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
+func TestGroupedRendererFallbackSeesCanonicalText(t *testing.T) {
 	cluster, handler := rendererScriptCluster(t)
-	const original = "scontrol update state='DRAIN' nodename='node-01' reason='moving'"
+	sent := shellquote.Join("set --", []string{"DRAIN", "node-01", "moving"}) + "\n" +
+		"(\nscontrol update state=\"$1\" nodename=\"$2\" reason=\"$3\"\n)\n"
 	const canonical = "scontrol update state=DRAIN nodename=node-01 reason=moving"
 	selectorCalls, callbackCalls, defaultCalls := 0, 0, 0
 	cluster.RegisterRenderer(mcs.ActionSlurmDrain, func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
@@ -234,10 +255,10 @@ func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
 		}
 		return mcs.CommandResponse{Stdout: "canonical response\n"}, true, nil
 	})
-	result := handler.HandleCommandWithRendererSelector("node-01", "(\n"+original+"\n)\n", func(command string) (mcs.RendererFunc, []string) {
+	result := handler.HandleCommandWithRendererSelector("node-01", sent, func(command string) (mcs.RendererFunc, []string) {
 		selectorCalls++
-		if command != original {
-			t.Errorf("selector command = %q, want original spelling %q", command, original)
+		if command != canonical {
+			t.Errorf("selector command = %q, want canonical %q", command, canonical)
 		}
 		node, _ := cluster.GetNode("node-01")
 		if node.SlurmFlags[mcs.SlurmFlagDrain] {
@@ -245,8 +266,8 @@ func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
 		}
 		return func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 			callbackCalls++
-			if ctx.Event.Command != original || ctx.Event.Kind != mcs.ActionSlurmDrain {
-				t.Errorf("callback command/kind = %q/%q, want original spelling and canonical classification", ctx.Event.Command, ctx.Event.Kind)
+			if ctx.Event.Command != canonical || ctx.Event.Kind != mcs.ActionSlurmDrain {
+				t.Errorf("callback command/kind = %q/%q, want canonical text and classification", ctx.Event.Command, ctx.Event.Kind)
 			}
 			if len(ctx.Nodes()) != 0 || !ctx.Node.SlurmFlags[mcs.SlurmFlagDrain] {
 				t.Errorf("callback did not receive the requested post-action snapshot: %+v", ctx)
@@ -506,10 +527,10 @@ func TestSetLineArgsReachTheScript(t *testing.T) {
 	}
 }
 
-func TestRunCallRoutesAndCallbacksSeeTheTextAsSent(t *testing.T) {
+func TestRunCallRoutesSeeTheTextAsSentAndCallbacksTheCanonicalText(t *testing.T) {
 	cluster, handler := rendererScriptCluster(t)
 	sent := shellquote.Join(`run() { scontrol update state="$1" nodename="$2" reason="$3"; }; run`, []string{"DRAIN", "node-01", "a b"})
-	const canonical = `scontrol update state=DRAIN nodename=node-01 reason="a b"`
+	const canonical = `scontrol update state=DRAIN nodename=node-01 reason='a b'`
 	defaultCommands := []string{}
 	cluster.RegisterRenderer(mcs.ActionSlurmDrain, func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		defaultCommands = append(defaultCommands, ctx.Event.Command)
@@ -526,13 +547,52 @@ func TestRunCallRoutesAndCallbacksSeeTheTextAsSent(t *testing.T) {
 	if result.ExitCode != 0 {
 		t.Fatalf("result = %+v", result)
 	}
-	if !slices.Equal(selected, []string{sent}) || !slices.Equal(called, []string{sent}) {
-		t.Errorf("selector saw %q, callback saw %q, want the text as sent %q", selected, called, sent)
+	if !slices.Equal(selected, []string{sent}) {
+		t.Errorf("selector saw %q, want the text as sent %q", selected, sent)
+	}
+	if !slices.Equal(called, []string{canonical}) {
+		t.Errorf("callback saw %q, want the canonical text %q", called, canonical)
 	}
 	if !slices.Equal(defaultCommands, []string{canonical}) {
 		t.Errorf("default renderer saw %q, want %q", defaultCommands, canonical)
 	}
 	if node, _ := cluster.GetNode("node-01"); node.DrainReason != "a b" {
 		t.Errorf("reason = %q, want %q", node.DrainReason, "a b")
+	}
+}
+
+func TestGroupScriptShiftEndsWithItsGroup(t *testing.T) {
+	cluster, handler := rendererScriptCluster(t)
+	sent := shellquote.Join("set --", []string{"DRAIN", "node-01"}) + "\n" +
+		"(\n  shift 1\n)\nscontrol update state=\"$1\" nodename=\"$2\"\n"
+	const want = "scontrol update state=DRAIN nodename=node-01"
+	var selected []string
+	result := handler.HandleCommandWithRendererSelector(simcore.ControlNode, sent, func(command string) (mcs.RendererFunc, []string) {
+		selected = append(selected, command)
+		return nil, nil
+	})
+	if result.ExitCode != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if !slices.Equal(selected, []string{want}) {
+		t.Errorf("selector saw %q, want %q", selected, want)
+	}
+	if canonical := simcore.CanonicalCommand(sent); !strings.Contains(canonical, want) {
+		t.Errorf("canonical text = %q, want it to hold %q", canonical, want)
+	}
+	if node, _ := cluster.GetNode("node-01"); !node.SlurmFlags[mcs.SlurmFlagDrain] {
+		t.Errorf("node-01 = %+v, want drained", node)
+	}
+}
+
+func TestValueHoldingAGroupLineTakesTheSinglePath(t *testing.T) {
+	cluster, handler := rendererScriptCluster(t)
+	reason := "a\n(\nb"
+	result := handler.HandleCommand(simcore.ControlNode, shellquote.Join("scontrol update", []string{"state=DRAIN", "nodename=node-01", "reason=" + reason}))
+	if result.ExitCode != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if node, _ := cluster.GetNode("node-01"); node.DrainReason != reason {
+		t.Errorf("reason = %q, want %q", node.DrainReason, reason)
 	}
 }

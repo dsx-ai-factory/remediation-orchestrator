@@ -54,6 +54,7 @@ go_test(
     size = "large",
     srcs = [
         "auth_test.go",
+        "bash_bridge_test.go",
         "bash_error_test.go",
         "cancellation_replay_test.go",
         "cancellation_test.go",
@@ -85,6 +86,7 @@ go_test(
         "//modules/workflows",
         "//sdk/identity",
         "//sdk/scriptrt",
+        "//sdk/shellquote",
         "//sdk/sshexec",
         "//sdk/temporaltest",
         "//sdk/temporalutil",
