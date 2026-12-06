@@ -86,7 +86,7 @@ func TestGroupedRenderRouteCustomFailureStopsOnlyItsGroup(t *testing.T) {
 	registerGroupedRenderer(t, harness, starlark.NewBuiltin("group_renderer", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 		call := readGroupedRenderCall(t, args)
 		calls = append(calls, call)
-		if call.command != "scontrol update state='DRAIN' nodename='node-01' reason='moving'" {
+		if call.command != "scontrol update state=DRAIN nodename=node-01 reason=moving" {
 			return starlark.None, nil
 		}
 		return renderTestResponse(t, starlark.StringDict{
@@ -116,7 +116,9 @@ func TestGroupedRenderRouteCustomFailureStopsOnlyItsGroup(t *testing.T) {
 	}
 }
 
-func TestGroupedRenderRouteMatchesOriginalQuotedPrimitive(t *testing.T) {
+// a route matches the command as the shell runs it, so its substring need not
+// appear in the input text
+func TestRenderRouteMatchesCommandAfterQuoteRemoval(t *testing.T) {
 	harness := newGroupRenderHarness(t)
 	var calls []groupedRenderCall
 	handler := starlark.NewBuiltin("quoted_group_renderer", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
@@ -127,32 +129,31 @@ func TestGroupedRenderRouteMatchesOriginalQuotedPrimitive(t *testing.T) {
 		return renderTestResponse(t, starlark.StringDict{"stdout": starlark.String("quoted match\n")}), nil
 	})
 	if _, err := harness.onRender(nil, nil,
-		starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String("state='DRAIN'"), handler, starlark.NewList(nil)}, nil); err != nil {
+		starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String("state=DRAIN"), handler, starlark.NewList(nil)}, nil); err != nil {
 		t.Fatal(err)
 	}
 	script := groupRenderPingGate + groupRenderMove("node-01", "destination") + groupRenderMove("node-02", "destination")
 	result := harness.HandleCommand(simcore.ControlNode, script)
 	if result.Stdout != "quoted match\ngroup node-01 exit=0\nquoted match\ngroup node-02 exit=0\n" || result.ExitCode != 0 {
-		t.Fatalf("quoted route result = %+v", result)
+		t.Fatalf("route result = %+v", result)
 	}
 	want := []groupedRenderCall{
-		{command: "scontrol update state='DRAIN' nodename='node-01' reason='moving'", sequence: 1},
-		{command: "scontrol update state='DRAIN' nodename='node-02' reason='moving'", sequence: 1},
+		{command: "scontrol update state=DRAIN nodename=node-01 reason=moving", sequence: 1},
+		{command: "scontrol update state=DRAIN nodename=node-02 reason=moving", sequence: 1},
 	}
 	if !reflect.DeepEqual(calls, want) {
-		t.Errorf("quoted route calls = %v, want %v", calls, want)
+		t.Errorf("route calls = %v, want %v", calls, want)
 	}
 	for _, name := range []string{"node-01", "node-02"} {
 		node, _ := harness.cluster.GetNode(name)
 		if !node.Reservations["destination"] || node.Reservations["source"] || node.SlurmFlags[mcs.SlurmFlagDrain] {
-			t.Errorf("quoted callback changed script completion for %s: %+v", name, node)
+			t.Errorf("callback changed script completion for %s: %+v", name, node)
 		}
 	}
-	const next = "scontrol update state='DRAIN' nodename='node-01' reason='next'"
-	if result := harness.HandleCommand(simcore.ControlNode, next); result.ExitCode != 0 {
+	if result := harness.HandleCommand(simcore.ControlNode, "scontrol update state='DRAIN' nodename='node-01' reason='next'"); result.ExitCode != 0 {
 		t.Fatal(result)
 	}
-	if len(calls) != 3 || calls[2] != (groupedRenderCall{command: next, sequence: 2}) {
+	if len(calls) != 3 || calls[2] != (groupedRenderCall{command: "scontrol update state=DRAIN nodename=node-01 reason=next", sequence: 2}) {
 		t.Errorf("next matching SSH command did not advance the route sequence: %v", calls)
 	}
 }
@@ -181,22 +182,20 @@ func TestGroupedRenderRouteKeepsStaticWholeScriptInterception(t *testing.T) {
 	}
 }
 
+// a route matches one simple command by its words, never the shell text
+// around it
 func TestRenderRouteCommandTextBoundary(t *testing.T) {
-	const primitive = "probe 'quoted value'"
-	const command = primitive + " >/dev/null || { echo 'failed'; exit 1; }"
+	const input = "probe 'quoted value' >/dev/null || { echo 'failed'; exit 1; }"
 	for _, tc := range []struct {
-		name     string
-		grouped  bool
 		pattern  string
 		commands []string
-		stdout   string
 	}{
-		{name: "direct full command", pattern: command, commands: []string{command}, stdout: "rendered\n"},
-		{name: "grouped full command", grouped: true, pattern: command},
-		{name: "direct primitive pattern", pattern: primitive, commands: []string{command}, stdout: "rendered\n"},
-		{name: "grouped primitive pattern", grouped: true, pattern: primitive, commands: []string{primitive}},
+		{pattern: input},
+		{pattern: "probe 'quoted value'"},
+		{pattern: `probe "quoted value"`, commands: []string{`probe "quoted value"`}},
+		{pattern: "quoted value", commands: []string{`probe "quoted value"`}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.pattern, func(t *testing.T) {
 			harness := newRenderHarness(t, mcs.NewClusterState("node-01"))
 			var commands []string
 			handler := starlark.NewBuiltin("render", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
@@ -206,16 +205,12 @@ func TestRenderRouteCommandTextBoundary(t *testing.T) {
 			if _, err := harness.onRender(nil, nil, starlark.Tuple{starlark.String("node-01"), starlark.String(tc.pattern), handler}, nil); err != nil {
 				t.Fatal(err)
 			}
-			input := command
-			if tc.grouped {
-				input = "(\n" + command + "\n)\n"
-			}
 			result := harness.HandleCommand("node-01", input)
 			if !slices.Equal(commands, tc.commands) {
 				t.Errorf("rendered commands = %q, want %q", commands, tc.commands)
 			}
-			if result.ExitCode != 0 || result.Stdout != tc.stdout || result.Stderr != "" {
-				t.Errorf("result = %+v, want stdout %q and successful exit", result, tc.stdout)
+			if result.ExitCode != 0 || result.Stdout != "" || result.Stderr != "" {
+				t.Errorf("result = %+v, want the redirect to discard the output and a successful exit", result)
 			}
 		})
 	}
@@ -225,14 +220,14 @@ func TestGroupedRenderRoutesMatchEachPrimitive(t *testing.T) {
 	harness := newGroupRenderHarness(t)
 	baseline := newGroupRenderHarness(t)
 	var calls []string
-	for _, pattern := range []string{"state='DRAIN'", "state='RESUME'", "scontrol update"} {
+	for _, pattern := range []string{"state=DRAIN", "state=RESUME", "scontrol update"} {
 		handler := starlark.NewBuiltin("render", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 			call := readGroupedRenderCall(t, args)
 			calls = append(calls, pattern+": "+call.command)
 			if call.sequence != 1 {
 				t.Errorf("sequence = %d, want 1", call.sequence)
 			}
-			if pattern == "state='DRAIN'" || pattern == "scontrol update" {
+			if pattern == "state=DRAIN" || pattern == "scontrol update" {
 				return starlark.None, nil
 			}
 			return renderTestResponse(t, starlark.StringDict{"stdout": starlark.String("resumed\n")}), nil
@@ -247,12 +242,12 @@ func TestGroupedRenderRoutesMatchEachPrimitive(t *testing.T) {
 		t.Fatalf("multi-route result = %+v", result)
 	}
 	want := []string{
-		"scontrol update: scontrol update state='DRAIN' nodename='node-01' reason='moving'",
-		"state='DRAIN': scontrol update state='DRAIN' nodename='node-01' reason='moving'",
-		"scontrol update: scontrol update reservation='source' nodes-='node-01'",
-		"scontrol update: scontrol update reservation='destination' nodes+='node-01'",
-		"scontrol update: scontrol update state='RESUME' nodename='node-01'",
-		"state='RESUME': scontrol update state='RESUME' nodename='node-01'",
+		"scontrol update: scontrol update state=DRAIN nodename=node-01 reason=moving",
+		"state=DRAIN: scontrol update state=DRAIN nodename=node-01 reason=moving",
+		"scontrol update: scontrol update reservation=source nodes-=node-01",
+		"scontrol update: scontrol update reservation=destination nodes+=node-01",
+		"scontrol update: scontrol update state=RESUME nodename=node-01",
+		"state=RESUME: scontrol update state=RESUME nodename=node-01",
 	}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("calls = %v, want %v", calls, want)

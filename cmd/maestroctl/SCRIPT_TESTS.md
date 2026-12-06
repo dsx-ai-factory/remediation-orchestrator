@@ -323,8 +323,9 @@ A cluster serves one environment. Its methods:
 
 The initial whole-input choice across both route types uses the longest
 substring, then lexicographically first; an exact tie favors `on_command`.
-If a render route wins, execution uses the per-command renderer chain above.
-Unregistered commands keep normal MCS
+If no static route wins, the input runs and each simple command matches every
+render route of the node by the chain above, whether or not the input text
+holds the route's substring. Unregistered commands keep normal MCS
 rendering. Use `"mcs-scontrol"` for the `slurm` module's `scontrol update`;
 Slurm sync's `scontrol show` cannot be overridden. `cluster.command` bypasses
 both route types.

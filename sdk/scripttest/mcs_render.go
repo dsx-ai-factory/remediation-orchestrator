@@ -122,24 +122,22 @@ func (c *mcsCluster) commandRoute(node, command string) (simcore.CommandResult, 
 	for substring := range c.renderers[node] {
 		consider(substring)
 	}
-	if !found {
-		return simcore.CommandResult{}, nil, false
-	}
 	// Static responses win an exact-substring tie because they model failures
 	// that must happen before MCS can apply the command.
-	if responses := c.commands[node][matched]; responses != nil {
+	if responses := c.commands[node][matched]; found && responses != nil {
 		result := responses.results[responses.next]
 		if responses.next < len(responses.results)-1 {
 			responses.next++
 		}
 		return result, nil, true
 	}
-	var substrings []string
-	for substring := range c.renderers[node] {
-		if strings.Contains(command, substring) {
-			substrings = append(substrings, substring)
-		}
+	if len(c.renderers[node]) == 0 {
+		return simcore.CommandResult{}, nil, false
 	}
+	// Each simple command matches routes by its text as the shell runs it,
+	// after quote removal and expansion, which the input text does not show.
+	// Every route of the node is therefore a candidate.
+	substrings := slices.Collect(maps.Keys(c.renderers[node]))
 	sort.Slice(substrings, func(i, j int) bool {
 		if len(substrings[i]) != len(substrings[j]) {
 			return len(substrings[i]) > len(substrings[j])
