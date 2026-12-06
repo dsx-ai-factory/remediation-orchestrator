@@ -1296,18 +1296,32 @@ func TestMCSSpecPipelineCoreSnstLaunchStaggerAcrossDomains(t *testing.T) {
 		t.Fatalf("tick_entry: %v", err)
 	}
 
-	var snstRuns int
-	var staggerSeconds float64
-	if err := env.Pool.QueryRow(specSimTenantContext(t),
-		"SELECT COUNT(*), EXTRACT(EPOCH FROM (MAX(created_at) - MIN(created_at))) FROM screentest_runs WHERE tenant_uuid = $1 AND entrypoint_name = $2",
-		tenant.DefaultTenantUUID, testnames.NormalizeTestWorkflowName(specCoreSnstWorkflow)).Scan(&snstRuns, &staggerSeconds); err != nil {
-		t.Fatalf("count SNST runs: %v", err)
+	// A run row's created_at is written by the started workflow's first
+	// activity, after the launch returned, so it trails the launch by a
+	// varying delay. The workflow's start time is set inside the launch call.
+	rows, err := env.Pool.Query(specSimTenantContext(t),
+		"SELECT workflow_id, run_id FROM screentest_runs WHERE tenant_uuid = $1 AND entrypoint_name = $2",
+		tenant.DefaultTenantUUID, testnames.NormalizeTestWorkflowName(specCoreSnstWorkflow))
+	if err != nil {
+		t.Fatalf("list SNST runs: %v", err)
 	}
-	if snstRuns != 2 {
-		t.Errorf("SNST dispatches = %d, want one per domain", snstRuns)
+	defer rows.Close()
+	var starts []time.Time
+	for rows.Next() {
+		var workflowID, runID string
+		if err := rows.Scan(&workflowID, &runID); err != nil {
+			t.Fatalf("scan SNST run: %v", err)
+		}
+		starts = append(starts, describeWorkflowRun(t, env, workflowID, runID).GetWorkflowExecutionInfo().GetStartTime().AsTime())
 	}
-	if staggerSeconds < 1 {
-		t.Errorf("SNST dispatches %.3fs apart, want at least the 1s stagger between domains", staggerSeconds)
+	if err := rows.Err(); err != nil {
+		t.Fatalf("list SNST runs: %v", err)
+	}
+	if len(starts) != 2 {
+		t.Fatalf("SNST dispatches = %d, want one per domain", len(starts))
+	}
+	if gap := starts[0].Sub(starts[1]).Abs(); gap < time.Second {
+		t.Errorf("SNST workflows started %s apart, want at least the 1s stagger between domains", gap)
 	}
 }
 
