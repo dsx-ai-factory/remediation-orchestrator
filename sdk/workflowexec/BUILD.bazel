@@ -27,6 +27,7 @@ go_library(
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
         "@io_temporal_go_api//serviceerror",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//temporal",
@@ -42,6 +43,7 @@ go_test(
         "schedule_test.go",
         "tenant_schedule_test.go",
         "tenant_test.go",
+        "tenant_update_test.go",
     ],
     embed = [":workflowexec"],
     deps = [

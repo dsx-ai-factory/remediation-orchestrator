@@ -59,20 +59,18 @@ func (e *machineStateDispatchError) Unwrap() error {
 }
 
 type machineStateSubscription struct {
-	key             string
-	topic           string
-	entrypoint      *scriptrt.Entrypoint
-	dispatchContext context.Context
+	key        string
+	topic      string
+	entrypoint *scriptrt.Entrypoint
 }
 
 // Option customizes the MQTT module.
 type Option func(*Module)
 
 // WithMachineStateWorkflowStarter enables machine-state events to start registered workflows.
-func WithMachineStateWorkflowStarter(entrypoints machineStateEntrypointProvider, taskQueue string, executeWorkflow executeWorkflowFunc) Option {
+func WithMachineStateWorkflowStarter(entrypoints machineStateEntrypointProvider, executeWorkflow executeWorkflowFunc) Option {
 	return func(m *Module) {
 		m.runtime.machineStateEntrypoints = entrypoints
-		m.runtime.taskQueue = taskQueue
 		m.runtime.executeWorkflow = executeWorkflow
 	}
 }
@@ -116,24 +114,17 @@ func (r *Runtime) refreshMachineStateEntrypoints(ctx context.Context, registry *
 	if r.machineStateEntrypoints == nil {
 		return nil
 	}
-	entrypoints, err := r.machineStateEntrypoints.GetLatestEntrypoints(ctx, EntrypointTypeOnMachineState)
+	readCtx, cancel := context.WithTimeout(ctx, storeOperationTimeout)
+	entrypoints, err := r.machineStateEntrypoints.GetLatestEntrypoints(readCtx, EntrypointTypeOnMachineState)
+	cancel()
 	if err != nil {
 		return err
 	}
-	return registry.refreshMachineStateEntrypoints(ctx, entrypoints)
+	return registry.refreshMachineStateEntrypoints(entrypoints)
 }
 
-func (r *topicRegistry) configureMachineStateStarter(taskQueue string, executeWorkflow executeWorkflowFunc) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.taskQueue = taskQueue
-	r.executeWorkflow = executeWorkflow
-}
-
-func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entrypoints []*scriptrt.Entrypoint) error {
+func (r *topicRegistry) refreshMachineStateEntrypoints(entrypoints []*scriptrt.Entrypoint) error {
 	wanted := make(map[string]machineStateSubscription, len(entrypoints))
-	dispatchContext := context.WithoutCancel(ctx)
 	var errs []error
 	for _, entrypoint := range entrypoints {
 		topic, err := machineStateEntrypointTopic(entrypoint)
@@ -143,10 +134,9 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 		}
 		key := machineStateSubscriptionKey(entrypoint)
 		wanted[key] = machineStateSubscription{
-			key:             key,
-			topic:           topic,
-			entrypoint:      entrypoint,
-			dispatchContext: dispatchContext,
+			key:        key,
+			topic:      topic,
+			entrypoint: entrypoint,
 		}
 	}
 
@@ -154,33 +144,11 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 	defer r.mu.Unlock()
 
 	for key, sub := range wanted {
-		current, exists := r.machineStateSubs[key]
-		if exists && current.topic == sub.topic {
-			r.machineStateSubs[key] = sub
-			continue
-		}
-		if exists {
-			delete(r.machineStateSubs, key)
-			if r.topicSubscriptionCountLocked(current.topic) == 0 {
-				r.unsubscribeLocked(current.topic)
-			}
-		}
-		if r.topicSubscriptionCountLocked(sub.topic) == 0 && r.client != nil {
-			if err := r.subscribeLocked(sub.topic); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-		}
 		r.machineStateSubs[key] = sub
 	}
-
-	for key, current := range r.machineStateSubs {
-		if _, ok := wanted[key]; ok {
-			continue
-		}
-		delete(r.machineStateSubs, key)
-		if r.topicSubscriptionCountLocked(current.topic) == 0 {
-			r.unsubscribeLocked(current.topic)
+	for key := range r.machineStateSubs {
+		if _, ok := wanted[key]; !ok {
+			delete(r.machineStateSubs, key)
 		}
 	}
 
@@ -244,6 +212,9 @@ func (r *topicRegistry) startMachineStateWorkflow(ctx context.Context, sub machi
 		r.recordMachineStateDispatchAttempt(ctx, "started")
 		r.logger.Info("machine-state workflow dispatched",
 			"topic", topic,
+			"payload_bytes", len(payload),
+			"script", sub.entrypoint.ScriptName(),
+			"entrypoint", sub.entrypoint.Name(),
 			"host_machine_id", event.HostMachineID,
 			"component_machine_id", event.ManagedHostState.ComponentMachineID,
 			"incident_key", incidentKey,
@@ -255,6 +226,9 @@ func (r *topicRegistry) startMachineStateWorkflow(ctx context.Context, sub machi
 		r.recordMachineStateDispatchAttempt(ctx, "duplicate")
 		r.logger.Info("duplicate machine-state incident ignored",
 			"topic", topic,
+			"payload_bytes", len(payload),
+			"script", sub.entrypoint.ScriptName(),
+			"entrypoint", sub.entrypoint.Name(),
 			"host_machine_id", event.HostMachineID,
 			"component_machine_id", event.ManagedHostState.ComponentMachineID,
 			"incident_key", incidentKey,
