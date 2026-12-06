@@ -362,7 +362,7 @@ func TestSnstValidationImpl(t *testing.T) {
 			// Mock the module functions
 			mockModule := &Module{snstPrologScript: "echo synthetic-prolog"}
 
-			// Mock command so prolog (55-imex-check.sh) runs successfully before SNST tests (unmapped = success)
+			// No case enables Nemotron, so the prolog never runs and any command fails the test
 			mockModule.command = commandtest.NewMockCommandExecutor(t, nil)
 
 			// Mock prepareTestRunnerImpl

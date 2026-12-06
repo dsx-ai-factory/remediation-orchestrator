@@ -1280,7 +1280,7 @@ func TestMCSSpecPipelineCoreRegistryReadErrorFailsTick(t *testing.T) {
 // TestMCSSpecPipelineCoreSnstLaunchStaggerAcrossDomains pins launch pacing: one
 // pacing state spans the tick's per-group batches, so the second domain's
 // dispatch waits the full stagger behind the first, visible as wall-clock
-// spacing between the two dispatch rows on the real-time server
+// spacing between the two SNST workflows' start times on the real-time server
 func TestMCSSpecPipelineCoreSnstLaunchStaggerAcrossDomains(t *testing.T) {
 	t.Parallel()
 
