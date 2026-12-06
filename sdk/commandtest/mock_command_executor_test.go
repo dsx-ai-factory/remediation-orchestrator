@@ -153,6 +153,43 @@ func TestSequentialMockCommandExecutorFailsUnmatchedCommands(t *testing.T) {
 	assertEqual(t, 3, len(recorder.errors))
 }
 
+func TestMockExecuteCommandArgsKeepsArgListsApart(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		mapped, call command.ExecuteCommandArgs
+	}{
+		{name: "one arg with a space and two args", mapped: command.ExecuteCommandArgs{Command: "echo", Args: []string{"a b"}}, call: command.ExecuteCommandArgs{Command: "echo", Args: []string{"a", "b"}}},
+		{name: "no args and one empty arg", mapped: command.ExecuteCommandArgs{Command: "echo"}, call: command.ExecuteCommandArgs{Command: "echo", Args: []string{""}}},
+		{name: "dash in the node and in the command", mapped: command.ExecuteCommandArgs{NodeID: "a-b", Command: "c"}, call: command.ExecuteCommandArgs{NodeID: "a", Command: "b-c"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &recordingTB{TB: t}
+			executor := NewMockCommandExecutor(recorder, map[MockExecuteCommandArgs]*MockCommandResponse{
+				NewMockExecuteCommandArgs(tc.mapped): {Result: &command.ExecuteCommandResult{}},
+			})
+			if _, err := executor.ExecuteCommand(&mockContext{}, tc.call); err == nil {
+				t.Errorf("ExecuteCommand(%#v) matched the mock for %#v", tc.call, tc.mapped)
+			}
+			assertEqual(t, 1, len(recorder.errors))
+		})
+	}
+}
+
+func TestSequentialMockCommandExecutorFailsEmptyResponses(t *testing.T) {
+	args := command.ExecuteCommandArgs{Command: "retry", NodeID: "node1"}
+	recorder := &recordingTB{TB: t}
+	executor := NewSequentialMockCommandExecutor(recorder, map[MockExecuteCommandArgs][]*MockCommandResponse{
+		NewMockExecuteCommandArgs(args): {},
+	})
+
+	got, err := executor.ExecuteCommand(&mockContext{}, args)
+	assertError(t, `commandtest: no mock for command "retry" with args [] on node "node1"`, err)
+	if got != nil {
+		t.Errorf("empty responses result = %#v, want nil", got)
+	}
+	assertEqual(t, 1, len(recorder.errors))
+}
+
 func assertNoError(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {

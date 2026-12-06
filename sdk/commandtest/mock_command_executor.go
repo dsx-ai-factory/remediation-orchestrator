@@ -24,9 +24,10 @@ type MockCommandResponse struct {
 	Error  error
 }
 
-// NewMockExecuteCommandArgs creates MockExecuteCommandArgs with a stable key.
+// NewMockExecuteCommandArgs creates MockExecuteCommandArgs with a stable key. The
+// node, command and each arg are quoted, so different calls never share a key.
 func NewMockExecuteCommandArgs(args command.ExecuteCommandArgs) MockExecuteCommandArgs {
-	key := fmt.Sprintf("%s-%s-%v", args.NodeID, args.Command, args.Args)
+	key := fmt.Sprintf("%q %q %q", args.NodeID, args.Command, args.Args)
 
 	return MockExecuteCommandArgs{key: key}
 }
@@ -190,8 +191,8 @@ func (m *SequentialMockCommandExecutor) ExecuteCommand(ctx workflow.Context, arg
 	mock := NewMockExecuteCommandArgs(args)
 	m.calledWithArgs = append(m.calledWithArgs, args)
 
-	responses, ok := m.commandMapping[mock]
-	if !ok {
+	responses := m.commandMapping[mock]
+	if len(responses) == 0 {
 		return nil, unmatched(m.t, args)
 	}
 
