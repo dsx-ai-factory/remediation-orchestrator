@@ -52,6 +52,9 @@ func TestJoin(t *testing.T) {
 		{name: "args", command: "run() { echo \"$1\"; }; run", args: []string{"a b", "it's"}, want: `run() { echo "$1"; }; run 'a b' 'it'\''s'`},
 		{name: "empty arg", command: "printf %s", args: []string{""}, want: "printf %s ''"},
 		{name: "no args", command: "uptime", want: "uptime"},
+		{name: "trailing newline", command: "echo ready\n", args: []string{"hostname"}, want: "echo ready 'hostname'"},
+		{name: "trailing blanks", command: "echo ready \t\n ", args: []string{"hostname"}, want: "echo ready 'hostname'"},
+		{name: "trailing newline without args", command: "echo ready\n", want: "echo ready\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

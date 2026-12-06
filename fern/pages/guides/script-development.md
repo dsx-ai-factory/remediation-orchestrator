@@ -42,7 +42,9 @@ and timeout enforcement — the script only contains business logic.
 Pass runtime values, such as node names or reasons, in `args`. Each arg reaches
 the node as one literal word, so a value never changes the command. Keep shell
 syntax in the command text, and when a value belongs in the middle of that
-text, reference it as a quoted positional parameter:
+text, reference it as a quoted positional parameter. The args follow the
+command text on the same line, so a command that takes args cannot end in a
+comment:
 
 ```starlark
 command.execute(node_id, 'run() { systemctl | grep loaded | grep -- "$1"; }; run', args = [service])

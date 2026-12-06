@@ -12,7 +12,9 @@ func Quote(value string) string {
 }
 
 // Join is the shell text command.execute sends: the command, then each arg as
-// one quoted word after a space.
+// one quoted word after a space. With args, the command's trailing blanks and
+// newlines are dropped, so a newline at its end cannot turn the args into a
+// command of their own. A command that takes args cannot end in a comment.
 func Join(command string, args []string) string {
 	if len(args) == 0 {
 		return command
@@ -21,5 +23,5 @@ func Join(command string, args []string) string {
 	for i, arg := range args {
 		quoted[i] = Quote(arg)
 	}
-	return command + " " + strings.Join(quoted, " ")
+	return strings.TrimRight(command, " \t\n") + " " + strings.Join(quoted, " ")
 }
