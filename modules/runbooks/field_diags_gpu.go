@@ -26,7 +26,12 @@ type fieldDiagsGpuResult struct {
 	Results *report.Report
 }
 
-func fieldDiagsGpuProdRunbook(ctx workflow.Context, m *Module, args *fieldDiagsGpuArgs) (*fieldDiagsGpuResult, error) {
+// legacyGpuNvidiaDisableCommand is the write GPU field diagnostics ran before
+// fieldDiagsNvidiaDisableCleanupChangeID: bash -c runs only echo, so tee writes
+// without sudo
+const legacyGpuNvidiaDisableCommand = `sudo bash -c echo -e "blacklist nvidia\ninstall nvidia /bin/false\n" | tee ` + nvidiaDisableConf + ` > /dev/null`
+
+func fieldDiagsGpuProdRunbook(ctx workflow.Context, m *Module, args *fieldDiagsGpuArgs) (_ *fieldDiagsGpuResult, err error) {
 	diagSrc := m.gpuFieldDiagSource
 	if diagSrc == "" {
 		return nil, fmt.Errorf("GPU field diagnostic source is not configured")
@@ -74,15 +79,30 @@ func fieldDiagsGpuProdRunbook(ctx workflow.Context, m *Module, args *fieldDiagsG
 	}
 
 	// run fielddiags on the node (along with config and driver unload)
-	// 1) ensure nvidiaDisableConf is removed on exit
-	defer removeNvidiaDisableConf(ctx, m, args.nodeID)
+	// 1) ensure nvidiaDisableConf is removed on exit. Histories from before
+	// fieldDiagsNvidiaDisableCleanupChangeID ran legacyGpuNvidiaDisableCommand and
+	// ignored the exit codes of the write and the removal.
+	cleanup := nvidiaDisableCleanup(ctx)
+	defer func() {
+		if removeErr := removeNvidiaDisableConf(ctx, m, args.nodeID); removeErr != nil && cleanup && err == nil {
+			err = removeErr
+		}
+	}()
 
 	// 2) keep the driver from loading while fieldiag runs
-	if _, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
-		Command: nvidiaDisableCommand,
+	disableCommand := legacyGpuNvidiaDisableCommand
+	if cleanup {
+		disableCommand = nvidiaDisableCommand
+	}
+	disable, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		Command: disableCommand,
 		NodeID:  string(args.nodeID),
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("failed to execute command: %w", err)
+	}
+	if cleanup && disable.ExitCode != 0 {
+		return nil, fmt.Errorf("failed to create nvidia-disable.conf: exit code %d: %s", disable.ExitCode, disable.Stderr)
 	}
 
 	// 3) unload driver (try up to 5 times)

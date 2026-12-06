@@ -6,7 +6,6 @@ package runbooks
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -231,6 +230,13 @@ func TestSetupDiagnosticEnv(t *testing.T) {
 			errContains:   "failed to create nvidia-disable.conf",
 		},
 		{
+			name:          "write exits non-zero",
+			rsyncExitCode: 0,
+			echoExitCode:  1,
+			wantErr:       true,
+			errContains:   "failed to create nvidia-disable.conf: exit code 1",
+		},
+		{
 			name:          "chmod fails",
 			rsyncExitCode: 0,
 			echoExitCode:  0,
@@ -285,7 +291,8 @@ func TestSetupDiagnosticEnv(t *testing.T) {
 
 			// Execute the workflow
 			te.env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				return setupDiagnosticEnv(ctx, te.module, te.args)
+				_, err := setupDiagnosticEnv(ctx, te.module, te.args, true)
+				return err
 			})
 
 			// Verify results
@@ -477,53 +484,88 @@ func TestRunCommonFieldDiagnosticsUploadOrdering(t *testing.T) {
 func TestRunCommonFieldDiagnosticsRemovesNvidiaDisableConf(t *testing.T) {
 	t.Parallel()
 
-	removal := command.ExecuteCommandArgs{Command: "sudo rm -f /etc/modprobe.d/nvidia-disable.conf", NodeID: "node-1"}
+	const write = `printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`
+	const legacyWrite = "echo -e blacklist nvidia\ninstall nvidia /bin/false | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null"
+	const removal = "sudo rm -f /etc/modprobe.d/nvidia-disable.conf"
 	for _, tc := range []struct {
 		name        string
-		diagsErr    error
 		version     workflow.Version
+		results     map[string]*command.ExecuteCommandResult
+		errs        map[string]error
+		cancel      bool
+		wantWrite   string
 		wantRemoved bool
+		wantErr     string
 	}{
-		{name: "diagnostics pass", version: 1, wantRemoved: true},
-		{name: "diagnostics fail", diagsErr: errors.New("ssh down"), version: 1, wantRemoved: true},
-		{name: "history before the removal", version: workflow.DefaultVersion},
+		{name: "diagnostics pass", version: 1, wantWrite: write, wantRemoved: true},
+		{name: "diagnostics fail", version: 1, errs: map[string]error{"fieldiag.sh": errors.New("ssh down")}, wantWrite: write, wantRemoved: true, wantErr: "ssh down"},
+		{name: "rsync fails before the write", version: 1, errs: map[string]error{"rsync": errors.New("rsync failed")}, wantErr: "rsync failed"},
+		{name: "write exits non-zero", version: 1, results: map[string]*command.ExecuteCommandResult{write: {ExitCode: 1, Stderr: "read-only file system"}}, wantWrite: write, wantRemoved: true, wantErr: "exit code 1"},
+		{name: "removal exits non-zero", version: 1, results: map[string]*command.ExecuteCommandResult{removal: {ExitCode: 1, Stderr: "permission denied"}}, wantWrite: write, wantRemoved: true, wantErr: "exit code 1"},
+		{name: "workflow cancelled during diagnostics", version: 1, cancel: true, wantWrite: write, wantRemoved: true, wantErr: "canceled"},
+		{name: "history before the cleanup keeps the old write", version: workflow.DefaultVersion, results: map[string]*command.ExecuteCommandResult{legacyWrite: {ExitCode: 1}}, wantWrite: legacyWrite},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			executor := &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
-				if strings.Contains(a.Command, "fieldiag.sh") {
-					return &command.ExecuteCommandResult{}, tc.diagsErr
+			var calls []string
+			executor := &mockCommandModule{executeCommandFunc: func(ctx workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				// a cancelled context never reaches the node, as with the real module
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
 				}
-				// lsmod exits 1 when no nvidia module is loaded, so setup skips the unload
-				return &command.ExecuteCommandResult{ExitCode: 1}, nil
+				calls = append(calls, strings.Join(append([]string{a.Command}, a.Args...), " "))
+				if strings.Contains(a.Command, "fieldiag.sh") && tc.cancel {
+					return nil, workflow.Sleep(ctx, time.Hour)
+				}
+				for match, err := range tc.errs {
+					if strings.Contains(calls[len(calls)-1], match) {
+						return nil, err
+					}
+				}
+				if result, ok := tc.results[a.Command]; ok {
+					return result, nil
+				}
+				if a.Command == "lsmod | grep nvidia" {
+					// lsmod exits 1 when no nvidia module is loaded, so setup skips the unload
+					return &command.ExecuteCommandResult{ExitCode: 1}, nil
+				}
+				return &command.ExecuteCommandResult{}, nil
 			}}
 			m := &Module{
-				command: executor,
+				command:      executor,
+				filetransfer: &recordingFiletransfer{},
 				createDirectoryImpl: func(_ workflow.Context, _ *Module, _ *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
 					return &CreateDirectoryResult{}, nil
 				},
 			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			env.OnGetVersion(fieldDiagsNvidiaDisableCleanupChangeID, workflow.DefaultVersion, workflow.Version(1)).Return(tc.version).Once()
-			defer env.AssertExpectations(t)
+			if tc.cancel {
+				env.RegisterDelayedCallback(env.CancelWorkflow, time.Minute)
+			}
 			var err error
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				ctx, _ = withTestID(ctx, "field-diagnostics-test")
 				_, err = runCommonFieldDiagnostics(ctx, m, &fieldDiagsArgs{config: &ClusterConfig{}, nodeID: "node-1"}, "--level1 --no_bmc", "COMMON")
 				return nil
 			})
-			if workflowErr := env.GetWorkflowError(); workflowErr != nil {
-				t.Fatal(workflowErr)
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("runCommonFieldDiagnostics() error = %v, want %q", err, tc.wantErr)
 			}
-			if (err != nil) != (tc.diagsErr != nil) {
-				t.Fatalf("runCommonFieldDiagnostics() error = %v, want %v", err, tc.diagsErr)
+			wrote := slices.Contains(calls, tc.wantWrite)
+			if tc.wantWrite == "" {
+				wrote = slices.Contains(calls, write) || slices.Contains(calls, legacyWrite)
 			}
-			removed := slices.IndexFunc(executor.calls, func(got command.ExecuteCommandArgs) bool { return reflect.DeepEqual(got, removal) })
+			if wrote != (tc.wantWrite != "") {
+				t.Errorf("ExecuteCommand calls %q, want write %q", calls, tc.wantWrite)
+			}
+			removed := slices.Index(calls, removal)
 			switch {
 			case !tc.wantRemoved && removed >= 0:
-				t.Errorf("ExecuteCommand calls %#v remove the config, want no removal", executor.calls)
-			case tc.wantRemoved && removed != len(executor.calls)-1:
-				t.Errorf("ExecuteCommand calls %#v, want %#v last", executor.calls, removal)
+				t.Errorf("ExecuteCommand calls %q remove the config, want no removal", calls)
+			case tc.wantRemoved && removed != len(calls)-1:
+				t.Errorf("ExecuteCommand calls %q, want %q last", calls, removal)
 			}
 		})
 	}

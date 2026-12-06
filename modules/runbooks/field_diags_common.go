@@ -28,18 +28,40 @@ const nvidiaDisableConf = "/etc/modprobe.d/nvidia-disable.conf"
 // \n into a newline, and sudo runs the tee that writes the file
 const nvidiaDisableCommand = `printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee ` + nvidiaDisableConf + ` > /dev/null`
 
-// fieldDiagsNvidiaDisableCleanupChangeID gates removing nvidiaDisableConf when IST
-// or HGX diagnostics end; histories from before it never removed the file. Keep
-// this ID stable because Temporal records it in workflow history.
+// legacyNvidiaDisableCommand is the write that histories from before
+// fieldDiagsNvidiaDisableCleanupChangeID ran: the newline splits it into two
+// commands, so the file ends up empty and nothing removes it
+const legacyNvidiaDisableCommand = "echo -e blacklist nvidia\ninstall nvidia /bin/false | sudo tee " + nvidiaDisableConf + " > /dev/null"
+
+// fieldDiagsNvidiaDisableCleanupChangeID gates writing nvidiaDisableConf with
+// nvidiaDisableCommand, removing it when IST or HGX diagnostics end, and failing
+// on a non-zero exit from the write or the removal; histories from before it ran
+// legacyNvidiaDisableCommand (GPU: legacyGpuNvidiaDisableCommand) and ignored
+// those exit codes. Keep this ID stable because Temporal records it in workflow
+// history.
 const fieldDiagsNvidiaDisableCleanupChangeID = "field_diags_nvidia_disable_cleanup"
 
-func removeNvidiaDisableConf(ctx workflow.Context, m *Module, nodeID NodeID) {
-	if _, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+// nvidiaDisableCleanup is the one GetVersion call for
+// fieldDiagsNvidiaDisableCleanupChangeID, shared by every field diagnostics runbook
+func nvidiaDisableCleanup(ctx workflow.Context) bool {
+	return workflow.GetVersion(ctx, fieldDiagsNvidiaDisableCleanupChangeID, workflow.DefaultVersion, 1) == 1
+}
+
+// removeNvidiaDisableConf removes nvidiaDisableConf on a context the workflow's
+// cancellation does not reach, so a cancelled run still removes it
+func removeNvidiaDisableConf(ctx workflow.Context, m *Module, nodeID NodeID) error {
+	ctx, _ = workflow.NewDisconnectedContext(ctx)
+	result, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		Command: "sudo rm -f " + nvidiaDisableConf,
 		NodeID:  string(nodeID),
-	}); err != nil {
-		workflow.GetLogger(ctx).Warn("Failed to remove the nvidia disable config", "path", nvidiaDisableConf, "error", err)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to remove %s: %w", nvidiaDisableConf, err)
 	}
+	if result.ExitCode != 0 {
+		return fmt.Errorf("failed to remove %s: exit code %d: %s", nvidiaDisableConf, result.ExitCode, result.Stderr)
+	}
+	return nil
 }
 
 type fieldDiagsArgs struct {
@@ -75,7 +97,11 @@ func setupPaths(ctx workflow.Context, m *Module, args *fieldDiagsArgs) (string, 
 	return logPath, outputPath, nil
 }
 
-func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs) error {
+// setupDiagnosticEnv reports whether it wrote nvidiaDisableConf with
+// nvidiaDisableCommand, so the caller removes it only then; cleanup false runs
+// legacyNvidiaDisableCommand for histories from before
+// fieldDiagsNvidiaDisableCleanupChangeID
+func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs, cleanup bool) (bool, error) {
 	_, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		NodeID:  string(args.nodeID),
 		Command: "sudo",
@@ -83,15 +109,22 @@ func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs) e
 		Timeout: 3 * time.Hour,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to rsync diagnostic files: %w", err)
+		return false, fmt.Errorf("failed to rsync diagnostic files: %w", err)
 	}
 
-	_, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+	disableCommand := legacyNvidiaDisableCommand
+	if cleanup {
+		disableCommand = nvidiaDisableCommand
+	}
+	disable, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		NodeID:  string(args.nodeID),
-		Command: nvidiaDisableCommand,
+		Command: disableCommand,
 	})
 	if err != nil {
-		return fmt.Errorf("failed to create nvidia-disable.conf: %w", err)
+		return cleanup, fmt.Errorf("failed to create nvidia-disable.conf: %w", err)
+	}
+	if cleanup && disable.ExitCode != 0 {
+		return true, fmt.Errorf("failed to create nvidia-disable.conf: exit code %d: %s", disable.ExitCode, disable.Stderr)
 	}
 
 	_, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
@@ -100,7 +133,7 @@ func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs) e
 		Args:    []string{"chmod", "-R", "755", defaultFieldiagPath + "/unloaddriver.sh"},
 	})
 	if err != nil {
-		return fmt.Errorf("failed to make unloaddriver.sh executable: %w", err)
+		return cleanup, fmt.Errorf("failed to make unloaddriver.sh executable: %w", err)
 	}
 
 	result, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
@@ -108,7 +141,7 @@ func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs) e
 		Command: "lsmod | grep nvidia",
 	})
 	if err == nil && result.ExitCode == 1 {
-		return nil
+		return cleanup, nil
 	}
 
 	for i := 0; i < 5; i++ {
@@ -122,13 +155,13 @@ func setupDiagnosticEnv(ctx workflow.Context, m *Module, args *fieldDiagsArgs) e
 		}
 
 		if i == 4 {
-			return fmt.Errorf("failed to unload driver after 5 attempts")
+			return cleanup, fmt.Errorf("failed to unload driver after 5 attempts")
 		}
 
 		workflow.Sleep(ctx, args.config.GetGpuDriverUnloadWait())
 	}
 
-	return nil
+	return cleanup, nil
 }
 
 func runFieldDiagnostics(ctx workflow.Context, m *Module, args *fieldDiagsArgs, logPath, outputPath string, flags ...string) error {
@@ -210,8 +243,7 @@ func (m *Module) uploadLogs(ctx workflow.Context, nodeID NodeID, logOutputPath s
 	return nil
 }
 
-func runCommonFieldDiagnostics(ctx workflow.Context, m *Module, args *fieldDiagsArgs, flags string, diagType string) (*report.Report, error) {
-	var err error
+func runCommonFieldDiagnostics(ctx workflow.Context, m *Module, args *fieldDiagsArgs, flags string, diagType string) (_ *report.Report, err error) {
 	var logPath, outputPath string
 
 	logPath, outputPath, err = setupPaths(ctx, m, args)
@@ -219,10 +251,16 @@ func runCommonFieldDiagnostics(ctx workflow.Context, m *Module, args *fieldDiags
 		return nil, err
 	}
 
-	if workflow.GetVersion(ctx, fieldDiagsNvidiaDisableCleanupChangeID, workflow.DefaultVersion, 1) == 1 {
-		defer removeNvidiaDisableConf(ctx, m, args.nodeID)
+	cleanup := nvidiaDisableCleanup(ctx)
+	written, err := setupDiagnosticEnv(ctx, m, args, cleanup)
+	if written {
+		defer func() {
+			if removeErr := removeNvidiaDisableConf(ctx, m, args.nodeID); removeErr != nil && err == nil {
+				err = removeErr
+			}
+		}()
 	}
-	if err = setupDiagnosticEnv(ctx, m, args); err != nil {
+	if err != nil {
 		return nil, err
 	}
 

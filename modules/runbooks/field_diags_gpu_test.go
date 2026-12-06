@@ -462,3 +462,84 @@ func TestFieldDiagsGpuRequiresTestID(t *testing.T) {
 		t.Error("upload called without a test ID")
 	}
 }
+
+func TestFieldDiagsGpuNvidiaDisableCleanup(t *testing.T) {
+	t.Parallel()
+
+	const write = `printf 'blacklist nvidia\ninstall nvidia /bin/false\n' | sudo tee /etc/modprobe.d/nvidia-disable.conf > /dev/null`
+	const removal = "sudo rm -f /etc/modprobe.d/nvidia-disable.conf"
+	// base's write, as the runbook built it before the change ID
+	legacyWrite := fmt.Sprintf("sudo bash -c %s", fmt.Sprintf("echo -e %q | tee %s > /dev/null", "blacklist nvidia\ninstall nvidia /bin/false\n", "/etc/modprobe.d/nvidia-disable.conf"))
+	if legacyGpuNvidiaDisableCommand != legacyWrite {
+		t.Fatalf("legacyGpuNvidiaDisableCommand = %q, want base's %q", legacyGpuNvidiaDisableCommand, legacyWrite)
+	}
+	for _, tc := range []struct {
+		name      string
+		version   workflow.Version
+		results   map[string]*command.ExecuteCommandResult
+		cancel    bool
+		wantWrite string
+		wantErr   string
+	}{
+		{name: "diagnostics pass", version: 1, wantWrite: write},
+		{name: "write exits non-zero", version: 1, results: map[string]*command.ExecuteCommandResult{write: {ExitCode: 1, Stderr: "read-only file system"}}, wantWrite: write, wantErr: "exit code 1"},
+		{name: "removal exits non-zero", version: 1, results: map[string]*command.ExecuteCommandResult{removal: {ExitCode: 1, Stderr: "permission denied"}}, wantWrite: write, wantErr: "exit code 1"},
+		{name: "workflow cancelled during diagnostics", version: 1, cancel: true, wantWrite: write, wantErr: "canceled"},
+		{
+			name: "history before the cleanup keeps the old write and its exit codes", version: workflow.DefaultVersion,
+			results: map[string]*command.ExecuteCommandResult{legacyWrite: {ExitCode: 1}, removal: {ExitCode: 1}}, wantWrite: legacyWrite,
+		},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var calls []string
+			executor := &mockCommandModule{executeCommandFunc: func(ctx workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				// a cancelled context never reaches the node, as with the real module
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				calls = append(calls, a.Command)
+				if strings.Contains(a.Command, "fieldiag.sh") && tc.cancel {
+					return nil, workflow.Sleep(ctx, time.Hour)
+				}
+				if result, ok := tc.results[a.Command]; ok {
+					return result, nil
+				}
+				if strings.Contains(a.Command, "grep -qi") {
+					return &command.ExecuteCommandResult{Stdout: "0"}, nil
+				}
+				return &command.ExecuteCommandResult{}, nil
+			}}
+			m := &Module{
+				gpuFieldDiagSource: "diagnostics.example.invalid::bundle/synthetic",
+				nodeRegistry:       &mockRegistry{node: &noderegistry.DatacenterNode{Hostname: "host1"}},
+				command:            executor,
+				filetransfer:       &recordingFiletransfer{},
+				createDirectoryImpl: func(_ workflow.Context, _ *Module, _ *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
+					return &CreateDirectoryResult{}, nil
+				},
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.OnGetVersion(fieldDiagsNvidiaDisableCleanupChangeID, workflow.DefaultVersion, workflow.Version(1)).Return(tc.version).Once()
+			if tc.cancel {
+				env.RegisterDelayedCallback(env.CancelWorkflow, time.Minute)
+			}
+			var err error
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				ctx, _ = withTestID(ctx, "field-diagnostics-test")
+				_, err = fieldDiagsGpuProdRunbook(ctx, m, &fieldDiagsGpuArgs{config: &ClusterConfig{}, nodeID: NodeID("node-1")})
+				return nil
+			})
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("fieldDiagsGpuProdRunbook() error = %v, want %q", err, tc.wantErr)
+			}
+			if !slices.Contains(calls, tc.wantWrite) {
+				t.Errorf("ExecuteCommand calls %q, want write %q", calls, tc.wantWrite)
+			}
+			if len(calls) == 0 || calls[len(calls)-1] != removal {
+				t.Errorf("ExecuteCommand calls %q, want %q last", calls, removal)
+			}
+		})
+	}
+}
