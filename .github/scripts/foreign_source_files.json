@@ -49,6 +49,15 @@
             "classification": "nvidia-authored",
             "reason": "NVIDIA-authored documentation describing the repository's third-party overlay layout"
         },
+        "third_party/cc_mvdan_sh_v3": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored Bazel module-override patch, build wiring, and documentation; the upstream-derived patch payload is attributed by the projected-source notice inventory"
+        },
+        "third_party/cc_mvdan_sh_v3/LICENSE": {
+            "classification": "unmodified",
+            "reason": "Third-party license text supplied by the reviewed source notice inventory",
+            "sha256": "40a4fedd004f3a7ae376f05a1483953d36d05c0c06a66b93077de508dcb89604"
+        },
         "third_party/com_github_ctreminiom_go_atlassian_v2": {
             "classification": "nvidia-authored",
             "reason": "NVIDIA-authored Bazel module-override patches, build wiring, and documentation; upstream-derived patch payloads are attributed by the projected-source notice inventory"

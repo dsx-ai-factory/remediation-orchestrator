@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
@@ -144,6 +143,21 @@ func TestShellRunsCommandsAsBash(t *testing.T) {
 			name: "words with spaces or quotes are quoted", command: `tool reason='two words' "it's" plain '' 'a"b\$c'`,
 			commands: []string{`tool reason="two words" "it's" plain  "a\"b\\\$c"`},
 		},
+		{
+			name: "return leaves a function the trap calls", command: `f() { for i in 1 2; do return 0; done; echo unreached; }; trap 'f; echo after' EXIT`,
+			stdout: "after\n",
+		},
+		{name: "exit in an EXIT trap sets the status", command: `trap 'echo a; exit 3; echo b' EXIT; exit 0`, stdout: "a\n", exit: 3},
+		{name: "an EXIT trap that does not exit keeps the status", command: `trap 'echo t' EXIT; exit 4`, stdout: "t\n", exit: 4},
+		{
+			name: "exit in an ERR trap ends the shell", command: `trap 'exit 5' ERR; probe; echo after`,
+			answers: map[string]mcs.CommandResponse{"probe": failure},
+			exit:    5, commands: []string{"probe"},
+		},
+		{
+			name: "traps on signals do nothing", command: `trap 'exit 129' HUP; trap '' INT TERM || echo rejected; trap -- 'echo done' EXIT SIGINT`,
+			stdout: "done\n",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node := &fakeNode{answers: tc.answers}
@@ -177,25 +191,35 @@ func TestShellWritesNoHostFile(t *testing.T) {
 	}
 }
 
-// a process substitution no command opens is released when the command ends
-func TestShellReleasesUnopenedProcessSubstitution(t *testing.T) {
-	node := &fakeNode{}
-	result := node.run(t, "tool <(printf x)", nil)
-	if result.ExitCode != 0 || len(node.commands) != 1 {
-		t.Fatalf("result = %+v, commands = %q", result, node.commands)
-	}
-	fifo, ok := strings.CutPrefix(node.commands[0], "tool ")
-	if !ok || !strings.HasPrefix(filepath.Base(fifo), "sh-interp-") {
-		t.Fatalf("command = %q, want tool given a substitution path", node.commands[0])
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Lstat(fifo); errors.Is(err, fs.ErrNotExist) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("substitution FIFO %s still exists, so its writer is blocked", fifo)
-		}
-		time.Sleep(10 * time.Millisecond)
+// a process substitution no command opens runs to its end before the command
+// returns, as bash runs it
+func TestShellRunsUnopenedProcessSubstitution(t *testing.T) {
+	for _, command := range []string{"tool <(probe)", "tool >(probe)", "tool <(printf x) >(probe) <(probe)"} {
+		t.Run(command, func(t *testing.T) {
+			node := &fakeNode{}
+			if result := node.run(t, command, nil); result.ExitCode != 0 {
+				t.Fatalf("result = %+v", result)
+			}
+			node.mu.Lock()
+			commands := slices.Clone(node.commands)
+			node.mu.Unlock()
+			var fifos []string
+			probes := 0
+			for _, ran := range commands {
+				if ran == "probe" {
+					probes++
+				} else if paths, ok := strings.CutPrefix(ran, "tool "); ok {
+					fifos = strings.Fields(paths)
+				}
+			}
+			if want := strings.Count(command, "probe"); probes != want || len(fifos) != strings.Count(command, "(") {
+				t.Fatalf("cluster commands = %q, want tool given each substitution path and %d probe", commands, want)
+			}
+			for _, fifo := range fifos {
+				if _, err := os.Lstat(fifo); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("substitution FIFO %s: stat = %v, want removed", fifo, err)
+				}
+			}
+		})
 	}
 }

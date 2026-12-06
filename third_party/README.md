@@ -43,6 +43,16 @@ Projected paths:
 
 - `third_party/dex/*.patch`
 
+## mvdan/sh v3.14.1
+
+Upstream: [mvdan/sh](https://github.com/mvdan/sh)  
+License: **BSD-3-Clause**
+
+Projected paths:
+
+- `third_party/cc_mvdan_sh_v3/*.patch`
+- `third_party/cc_mvdan_sh_v3/LICENSE`
+
 ## google/starlark-go v0.0.0-20250603171236
 
 Upstream: [google/starlark-go](https://github.com/google/starlark-go)  

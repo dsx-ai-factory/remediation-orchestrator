@@ -664,14 +664,14 @@ commands_any = ["adv"]
 	}
 	secondDone := make(chan *simcore.CommandResult, 1)
 	go func() {
-		secondDone <- harness.handleRenderCommand("node-1", "adv", second)
+		secondDone <- harness.handleRenderCommand("node-1", "adv", nil, second)
 	}()
 	select {
 	case <-waitContext.observed:
 	case <-ctx.Done():
 		t.Fatal("successor never reached its predecessor wait")
 	}
-	firstResult := harness.handleRenderCommand("node-1", "advance", first)
+	firstResult := harness.handleRenderCommand("node-1", "advance", nil, first)
 	secondResult := <-secondDone
 	if firstResult.ExitCode != 0 || secondResult.ExitCode != 0 {
 		t.Fatalf("command results = %#v, %#v; want success", firstResult, secondResult)
@@ -821,7 +821,7 @@ func TestRenderRouteCancellationUnblocksSuccessors(t *testing.T) {
 			started := make(chan struct{})
 			go func() {
 				close(started)
-				result <- harness.handleRenderCommand("node-1", "probe", invocation)
+				result <- harness.handleRenderCommand("node-1", "probe", nil, invocation)
 			}()
 			<-started
 			cancel()

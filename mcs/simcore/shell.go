@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
@@ -128,11 +129,13 @@ func exitCode(err error, stderr io.Writer) int {
 
 // call renames the builtins whose answer depends on the node, so they reach
 // the cluster: cd, type, command -v and -V, and test or [ with a file test.
-// Every other builtin runs in interp.
+// Every other builtin runs in interp, trap with only the signals it handles.
 func (s *shellRun) call(_ context.Context, args []string) ([]string, error) {
 	s.noteFIFOs(args)
 	rename := false
 	switch args[0] {
+	case "trap":
+		return trapArgs(args), nil
 	case "cd", "type":
 		rename = true
 	case "command":
@@ -278,6 +281,38 @@ func commandText(args []string) string {
 	return strings.Join(words, " ")
 }
 
+// trapArgs keeps only the EXIT and ERR signals of a trap that sets or resets
+// them, the signals interp handles. No other signal reaches a simulated shell,
+// so a trap on them does nothing, where interp would reject them.
+func trapArgs(args []string) []string {
+	words := args[1:]
+	if len(words) > 0 && words[0] == "--" {
+		words = words[1:]
+	}
+	if len(words) == 0 || len(words[0]) > 1 && strings.HasPrefix(words[0], "-") {
+		return args
+	}
+	kept := []string{"trap"}
+	signals := words
+	if len(words) > 1 {
+		kept = append(kept, words[0])
+		signals = words[1:]
+	}
+	handled := false
+	for _, signal := range signals {
+		switch strings.TrimPrefix(strings.ToUpper(signal), "SIG") {
+		case "EXIT", "0":
+			kept, handled = append(kept, "EXIT"), true
+		case "ERR":
+			kept, handled = append(kept, "ERR"), true
+		}
+	}
+	if !handled {
+		return []string{":"}
+	}
+	return kept
+}
+
 // noteFIFOs records the process substitution paths among args. Only a word
 // can name one, and every word passes the call handler.
 func (s *shellRun) noteFIFOs(args []string) {
@@ -291,20 +326,49 @@ func (s *shellRun) noteFIFOs(args []string) {
 	}
 }
 
-// releaseFIFOs opens and closes each process substitution FIFO that no
-// command opened, so the substitution blocked opening its end returns and
-// removes it. interp waits for no substitution.
+// releaseFIFOs runs each process substitution that no command opened to its
+// end, as bash would. interp waits for none, and each blocks opening its end
+// of the FIFO until the other end opens, then removes the FIFO when it is
+// done. A held read end lets a <(...) open, and is drained of what it writes.
+// A write end held across each pause lets a waiting >(...) open, and closing
+// it ends that input.
 func (s *shellRun) releaseFIFOs() {
 	s.mu.Lock()
 	fifos := s.fifos
 	s.mu.Unlock()
+	readEnds := make(map[string]int)
 	for _, fifo := range fifos {
 		info, err := os.Lstat(fifo)
 		if err != nil || info.Mode()&fs.ModeNamedPipe == 0 {
 			continue
 		}
-		if f, err := os.OpenFile(fifo, os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
-			f.Close()
+		// Without O_NONBLOCK, opening a read end waits for a writer
+		if fd, err := syscall.Open(fifo, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0); err == nil {
+			readEnds[fifo] = fd
+		}
+	}
+	buf := make([]byte, 32<<10)
+	for len(readEnds) > 0 {
+		var writeEnds []int
+		for fifo, fd := range readEnds {
+			if w, err := syscall.Open(fifo, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0); err == nil {
+				writeEnds = append(writeEnds, w)
+			}
+			for {
+				if n, err := syscall.Read(fd, buf); n <= 0 || err != nil {
+					break
+				}
+			}
+		}
+		time.Sleep(time.Millisecond)
+		for _, w := range writeEnds {
+			syscall.Close(w)
+		}
+		for fifo, fd := range readEnds {
+			if _, err := os.Lstat(fifo); err != nil {
+				syscall.Close(fd)
+				delete(readEnds, fifo)
+			}
 		}
 	}
 }

@@ -87,6 +87,10 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "MST modules loaded\n/dev/mst/mt4129_pciconf0\n"}, true, nil
 	case strings.Contains(lower, "sudo nvme list"):
 		return mcs.CommandResponse{Stdout: "Node                  Model               Serial\n/dev/nvme0n1          SIM NVMe            SIMNVME0\n"}, true, nil
+	case strings.Contains(lower, "lsof ") || strings.Contains(lower, "fuser "):
+		// No process holds a file on a simulated node, which both report by
+		// printing nothing and exiting 1
+		return mcs.CommandResponse{ExitCode: 1}, true, nil
 	case strings.Contains(lower, "lsmod"):
 		return mcs.CommandResponse{Stdout: "Module Size Used by\nnvidia_uvm 1937408 0\nnvidia 89128960 1 nvidia_uvm\nipmi_si 65536 0\nipmi_devintf 20480 0\n"}, true, nil
 	case strings.Contains(lower, "sudo ipmitool sensor list"):

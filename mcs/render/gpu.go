@@ -38,6 +38,9 @@ func nvidiaSMI(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: strings.Join(lines, "\n") + "\n"}, true, nil
 	case strings.Contains(lower, "nvlink") && strings.Contains(lower, "-s"):
 		return mcs.CommandResponse{Stdout: renderNVLinkStatus(ctx.Node)}, true, nil
+	case strings.Contains(lower, "--query-compute-apps"):
+		// No process runs on a simulated GPU
+		return mcs.CommandResponse{}, true, nil
 	case strings.Contains(lower, "-q"):
 		return mcs.CommandResponse{Stdout: renderNvidiaSMIQuery(ctx.Node)}, true, nil
 	default:

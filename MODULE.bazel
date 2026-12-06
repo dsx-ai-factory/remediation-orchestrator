@@ -305,6 +305,13 @@ go_deps_root.module_override(
     ],
     path = "github.com/dexidp/dex",
 )
+go_deps_root.module_override(
+    patch_strip = 1,
+    patches = [
+        "//third_party/cc_mvdan_sh_v3:interp-trap-return-exit.patch",
+    ],
+    path = "mvdan.cc/sh/v3",
+)
 
 # Test Image Base Layers
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
