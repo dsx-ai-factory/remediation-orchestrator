@@ -282,7 +282,7 @@ func setupWfrun(
 		return fmt.Errorf("artifactory user is empty")
 	}
 
-	setupCmd := `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+	setupCmd := `run() { "$1" setup --artifactory-user="$2" --artifactory-token="$ARTIFACTORY_TOKEN" --nvcr-token="$NVCR_TOKEN"; }; run`
 	setupArgs := []string{wfrunLocation, artifactoryUser}
 	env := map[string]string{
 		"ARTIFACTORY_TOKEN": "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}",
@@ -293,7 +293,7 @@ func setupWfrun(
 		if newArtifactoryUser == "" {
 			return fmt.Errorf("new artifactory user is empty")
 		}
-		setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --new-artifactory-user="$3" --new-artifactory-token=$NEW_ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+		setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token="$ARTIFACTORY_TOKEN" --new-artifactory-user="$3" --new-artifactory-token="$NEW_ARTIFACTORY_TOKEN" --nvcr-token="$NVCR_TOKEN"; }; run`
 		setupArgs = append(setupArgs, newArtifactoryUser)
 		env["NEW_ARTIFACTORY_TOKEN"] = "{secret:RUNBOOKS_NEW_ARTIFACTORY_TOKEN}"
 	}

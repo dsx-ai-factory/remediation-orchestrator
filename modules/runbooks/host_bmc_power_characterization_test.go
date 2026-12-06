@@ -82,8 +82,8 @@ func TestHostBMCPowerPasswordStrictSequence(t *testing.T) {
 			calls := 0
 			sentinel := errors.New("transport")
 			want := []command.ExecuteCommandArgs{
-				{NodeID: "node-1", Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run`, Args: []string{"operator"}},
-				{NodeID: "node-1", Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" $REDFISH_PASSWORD; }; run`, Args: []string{"7"}, Environment: map[string]string{"REDFISH_PASSWORD": "{secret:RUNBOOKS_REDFISH_PASSWORD}"}},
+				{NodeID: "node-1", Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run`, Args: []string{"operator"}},
+				{NodeID: "node-1", Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" "$REDFISH_PASSWORD"; }; run`, Args: []string{"7"}, Environment: map[string]string{"REDFISH_PASSWORD": "{secret:RUNBOOKS_REDFISH_PASSWORD}"}},
 				{NodeID: "node-1", Command: "sudo", Args: []string{"ipmitool", "-L", "OPERATOR", "user", "enable", "7"}},
 			}
 			e := &mockCommandModule{waitForResponseFunc: unexpectedWaitForResponse, executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {

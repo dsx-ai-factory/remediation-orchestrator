@@ -22,7 +22,7 @@ type bmcPasswordResetResult struct{}
 func bmcPasswordResetProdRunbook(ctx workflow.Context, m *Module, args *bmcPasswordResetArgs) (*bmcPasswordResetResult, error) {
 	userResult, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		NodeID:  string(args.nodeID),
-		Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run`,
+		Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run`,
 		Args:    []string{args.config.BmcRedfishUser},
 	})
 	if err != nil {
@@ -36,7 +36,7 @@ func bmcPasswordResetProdRunbook(ctx workflow.Context, m *Module, args *bmcPassw
 
 	reset, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
 		NodeID:  string(args.nodeID),
-		Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" $REDFISH_PASSWORD; }; run`,
+		Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" "$REDFISH_PASSWORD"; }; run`,
 		Args:    []string{bmcUserNum},
 		Environment: map[string]string{
 			"REDFISH_PASSWORD": "{secret:RUNBOOKS_REDFISH_PASSWORD}",

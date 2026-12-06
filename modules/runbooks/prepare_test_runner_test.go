@@ -814,11 +814,11 @@ func TestSetupWfrun(t *testing.T) {
 				"NVCR_TOKEN":        "{secret:RUNBOOKS_NVCR_TOKEN}",
 			}
 			if wfrunSupportsNewArtifactoryToken(tt.wfrunVersion) {
-				setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --new-artifactory-user="$3" --new-artifactory-token=$NEW_ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+				setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token="$ARTIFACTORY_TOKEN" --new-artifactory-user="$3" --new-artifactory-token="$NEW_ARTIFACTORY_TOKEN" --nvcr-token="$NVCR_TOKEN"; }; run`
 				setupArgv = []string{wfrunLocation, tt.artifactoryUser, tt.newArtifactoryUser}
 				setupEnv["NEW_ARTIFACTORY_TOKEN"] = "{secret:RUNBOOKS_NEW_ARTIFACTORY_TOKEN}"
 			} else {
-				setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run`
+				setupCmd = `run() { "$1" setup --artifactory-user="$2" --artifactory-token="$ARTIFACTORY_TOKEN" --nvcr-token="$NVCR_TOKEN"; }; run`
 				setupArgv = []string{wfrunLocation, tt.artifactoryUser}
 			}
 			setupArgs := command.ExecuteCommandArgs{
@@ -948,7 +948,7 @@ func TestPrepareTestRunnerProdRunbook(t *testing.T) {
 					return &command.ExecuteCommandResult{}, nil
 				case tempPath != "" && a.Command == wfrunVersionScript && slices.Equal(a.Args, []string{tempPath}):
 					return &command.ExecuteCommandResult{ExitCode: tt.downloadWfrunExitCode}, nil
-				case a.Command == `run() { "$1" setup --artifactory-user="$2" --artifactory-token=$ARTIFACTORY_TOKEN --nvcr-token=$NVCR_TOKEN; }; run` && slices.Equal(a.Args, []string{"/opt/bin/wfrun", "test-user"}):
+				case a.Command == `run() { "$1" setup --artifactory-user="$2" --artifactory-token="$ARTIFACTORY_TOKEN" --nvcr-token="$NVCR_TOKEN"; }; run` && slices.Equal(a.Args, []string{"/opt/bin/wfrun", "test-user"}):
 					return &command.ExecuteCommandResult{}, nil
 				case a.Command == `run() { "$1" version || echo "wfrun version precedes versioning"; }; run` && slices.Equal(a.Args, []string{"/opt/bin/wfrun"}):
 					return &command.ExecuteCommandResult{}, nil

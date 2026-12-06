@@ -33,7 +33,7 @@ func TestBmcPasswordReset(t *testing.T) {
 			commandResults: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run`,
 					Args:    []string{"admin"},
 				}): {
 					Result: &command.ExecuteCommandResult{
@@ -56,7 +56,7 @@ func TestBmcPasswordReset(t *testing.T) {
 			commandResults: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run`,
 					Args:    []string{"admin"},
 				}): {
 					Result: &command.ExecuteCommandResult{
@@ -66,7 +66,7 @@ func TestBmcPasswordReset(t *testing.T) {
 				},
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" $REDFISH_PASSWORD; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" "$REDFISH_PASSWORD"; }; run`,
 					Args:    []string{"1"},
 					Environment: map[string]string{
 						"REDFISH_PASSWORD": "{secret:RUNBOOKS_REDFISH_PASSWORD}",
@@ -91,7 +91,7 @@ func TestBmcPasswordReset(t *testing.T) {
 			commandResults: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run`,
 					Args:    []string{"admin"},
 				}): {
 					Result: &command.ExecuteCommandResult{
@@ -101,7 +101,7 @@ func TestBmcPasswordReset(t *testing.T) {
 				},
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" $REDFISH_PASSWORD; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" "$REDFISH_PASSWORD"; }; run`,
 					Args:    []string{"1"},
 					Environment: map[string]string{
 						"REDFISH_PASSWORD": "{secret:RUNBOOKS_REDFISH_PASSWORD}",
@@ -135,7 +135,7 @@ func TestBmcPasswordReset(t *testing.T) {
 			commandResults: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk '{print $1 " " $2}' | grep "$1" | awk '{print $1}'; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user list 1 | awk -v u="$1" '$2 == u {print $1}'; }; run`,
 					Args:    []string{"admin"},
 				}): {
 					Result: &command.ExecuteCommandResult{
@@ -145,7 +145,7 @@ func TestBmcPasswordReset(t *testing.T) {
 				},
 				commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 					NodeID:  "node",
-					Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" $REDFISH_PASSWORD; }; run`,
+					Command: `run() { sudo ipmitool -L OPERATOR user set password "$1" "$REDFISH_PASSWORD"; }; run`,
 					Args:    []string{"1"},
 					Environment: map[string]string{
 						"REDFISH_PASSWORD": "{secret:RUNBOOKS_REDFISH_PASSWORD}",
