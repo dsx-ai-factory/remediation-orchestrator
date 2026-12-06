@@ -56,6 +56,9 @@ func (p *Parser) Parse(ctx context.Context, data []byte, runID string) (*parser.
 	if err != nil {
 		return nil, err
 	}
+	if err = raw.Metadata.Validate(); err != nil {
+		return nil, err
+	}
 
 	rows := make([]*parser.ParsedTest, 0, len(flat))
 	for _, f := range flat {

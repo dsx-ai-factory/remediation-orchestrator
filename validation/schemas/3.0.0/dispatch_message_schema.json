@@ -13,6 +13,9 @@
         "sent_at"
     ],
     "properties": {
+        "metadata": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/metadata.json"
+        },
         "schema_version": {
             "description": "Version of the dispatch contract.",
             "type": "string",

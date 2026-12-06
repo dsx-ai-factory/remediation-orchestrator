@@ -40,7 +40,7 @@ const distinctTagKeysLookback = 30 * 24 * time.Hour
 
 // Insert inserts a single node history record.
 func (mod *Module) Insert(ctx context.Context, rec *NodeHistory) (err error) {
-	return mod.insert(ctx, mod.pool, rec)
+	return mod.insert(ctx, mod.pool, rec, nil)
 }
 
 // BatchInsert inserts a list of node history record in a transaction.
@@ -54,7 +54,7 @@ func (mod *Module) BatchInsert(ctx context.Context, records []*NodeHistory) (err
 	}
 	defer tx.Rollback(ctx)
 	for _, rec := range records {
-		err = mod.insert(ctx, tx, rec)
+		err = mod.insert(ctx, tx, rec, nil)
 		if err != nil {
 			return fmt.Errorf("failed to insert history for node %s: %w", rec.Hostname, err)
 		}
@@ -189,7 +189,9 @@ func (mod *Module) SetClusterID(ctx context.Context, id int, clusterID string) (
 	return err
 }
 
-// CloseTicket records a record history to close the tickets associated with the event history record.
+// CloseTicket appends a resolution associated with the opening assignment's episode.
+// A review opened after an episode exited can close without changing that exit.
+// Concurrent retries of the same opening assignment append at most one resolution.
 func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time, reason string) (err error) {
 	if occurredAt.IsZero() {
 		occurredAt = time.Now()
@@ -197,11 +199,14 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	if reason == "" {
 		reason = "Ticket closed" // Default reason
 	}
-	_, records, err := mod.Query(ctx, QueryConditions{
-		ID:        id,
-		SortBy:    "occurred_at",
-		SortOrder: "ASC",
-	})
+	tx, err := mod.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin ticket resolution: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	// Lock the opening assignment so overlapping activity attempts cannot append
+	// competing resolutions after reading the same unresolved state.
+	records, err := mod.query(ctx, tx, QueryConditions{ID: id}, true)
 	if err != nil {
 		return err
 	}
@@ -218,25 +223,33 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	if recordToClose.Tags["resolved"] == "true" {
 		return nil // Already closed
 	}
-	_, records, err = mod.Query(ctx, QueryConditions{
+	records, err = mod.query(ctx, tx, QueryConditions{
 		BreakfixID: recordToClose.BreakfixID,
 		EventTypes: []string{recordToClose.EventType, EXITED_BREAKFIX},
 		SortBy:     "occurred_at",
 		SortOrder:  "ASC",
-	})
+	}, false)
 	if err != nil {
 		return err
 	}
+	// A previous attempt may already have committed its resolution after an exit.
+	// Check that receipt before rejecting the requested close time against the exit.
+	for _, rec := range records {
+		if rec.IsAssignmentEvent() && rec.Tags["ticket"] == recordToClose.Tags["ticket"] &&
+			rec.Tags["resolved"] == "true" &&
+			(rec.OccurredAt.After(recordToClose.OccurredAt) ||
+				(rec.OccurredAt.Equal(recordToClose.OccurredAt) && rec.ID > recordToClose.ID)) {
+			return nil
+		}
+	}
 	for _, rec := range records {
 		if rec.EventType == EXITED_BREAKFIX {
-			if occurredAt.After(rec.OccurredAt) {
+			openedAfterExit := recordToClose.OccurredAt.After(rec.OccurredAt) ||
+				(recordToClose.OccurredAt.Equal(rec.OccurredAt) && recordToClose.ID > rec.ID)
+			if occurredAt.After(rec.OccurredAt) && !openedAfterExit {
 				return fmt.Errorf("ticket can't be closed after %v because that is when the breakfix was closed", rec.OccurredAt)
 			}
 		} else if rec.Tags["ticket"] == recordToClose.Tags["ticket"] {
-			// Only consider records that happened AFTER the record we're trying to close
-			if rec.OccurredAt.After(recordToClose.OccurredAt) && rec.Tags["resolved"] == "true" {
-				return nil // Already closed by a later record
-			}
 			if occurredAt.Before(rec.OccurredAt) {
 				return fmt.Errorf("ticket can't be closed before %v because that is when it was opened", rec.OccurredAt)
 			}
@@ -244,13 +257,21 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	}
 	closeTicketEvent := *recordToClose
 	closeTicketEvent.ID = 0
+	closeTicketEvent.CreatedAt = time.Time{}
 	closeTicketEvent.Tags["status"] = "CLOSED"
 	closeTicketEvent.Tags["resolved"] = "true"
 	closeTicketEvent.Tags["reason"] = reason
 	closeTicketEvent.OccurredAt = occurredAt
 
-	err = mod.Insert(ctx, &closeTicketEvent)
-	return err
+	// Only ticket closure pins the episode; ordinary inserts still derive it.
+	var breakfixID *int
+	if recordToClose.BreakfixID > 0 {
+		breakfixID = &recordToClose.BreakfixID
+	}
+	if err := mod.insert(ctx, tx, &closeTicketEvent, breakfixID); err != nil {
+		return fmt.Errorf("append ticket resolution: %w", err)
+	}
+	return tx.Commit(ctx)
 }
 
 // CloseBreakfix records events to close all tickets associated with the breakfix, and an exit event.
@@ -325,7 +346,7 @@ func (mod *Module) CloseBreakfix(ctx context.Context, breakfixID int, occurredAt
 	return err
 }
 
-func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHistory) (err error) {
+func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHistory, breakfixID *int) (err error) {
 	tags := rec.Tags
 	if tags == nil {
 		tags = map[string]string{}
@@ -373,6 +394,7 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 				COALESCE(@created_at, now()),
 				COALESCE(@occurred_at, now()),
 				COALESCE(
+					@breakfix_id,
 					(SELECT breakfix_id FROM node_history
 					 WHERE hostname=@hostname AND tenant_uuid=@tenant_uuid AND event_type=@entered_breakfix
 					   AND occurred_at<=COALESCE(@occurred_at, now())
@@ -385,6 +407,7 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 				@tenant_uuid
 			)`,
 			pgx.NamedArgs{
+				"breakfix_id":      breakfixID,
 				"hostname":         rec.Hostname,
 				"workflow_id":      rec.WorkflowID,
 				"run_id":           rec.RunID,
@@ -400,6 +423,27 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 	return err
 }
 
+func (mod *Module) query(ctx context.Context, pg postgresOperator, filter QueryConditions, lock bool) ([]*NodeHistory, error) {
+	if err := filter.Validate(); err != nil {
+		return nil, err
+	}
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	selectClause, whereClause, orderByClause, limitClause, args := filter.prepareSQL(tenantUUID)
+	statement := selectClause + " FROM node_history " + whereClause + orderByClause + limitClause
+	if lock {
+		statement += " FOR UPDATE"
+	}
+	rows, err := pg.Query(ctx, statement, args)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute query: %w", err)
+	}
+	records, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
+	if err != nil {
+		return nil, fmt.Errorf("failed to collect query results: %w", err)
+	}
+	return records, nil
+}
+
 // Query returns all node history records that match a set of query conditions.
 // The number of records returned is limited by the query conditions.
 // The total count of all matching records is returned separately.
@@ -408,7 +452,7 @@ func (mod *Module) Query(ctx context.Context, filter QueryConditions) (totalCoun
 	if err := filter.Validate(); err != nil {
 		return 0, nil, err
 	}
-	selectClause, whereClause, orderByClause, limitClause, queryArgs := filter.prepareSQL(tenantUUID)
+	_, whereClause, _, _, queryArgs := filter.prepareSQL(tenantUUID)
 
 	// Execute the count and actual queries in parallel
 	var wg sync.WaitGroup
@@ -416,15 +460,10 @@ func (mod *Module) Query(ctx context.Context, filter QueryConditions) (totalCoun
 	errs := make(chan error, 2)
 	go func() {
 		defer wg.Done()
-		query := selectClause + ` FROM node_history ` + whereClause + orderByClause + limitClause
-		rows, queryErr := mod.pool.Query(ctx, query, queryArgs)
+		var queryErr error
+		records, queryErr = mod.query(ctx, mod.pool, filter, false)
 		if queryErr != nil {
-			errs <- fmt.Errorf("failed to execute query: %w", queryErr)
-			return
-		}
-		records, queryErr = pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
-		if queryErr != nil {
-			errs <- fmt.Errorf("failed to collect query results: %w", queryErr)
+			errs <- queryErr
 		}
 	}()
 	go func() {

@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -296,9 +297,15 @@ func (sta *screentestActivities) sendCompletionNotificationV2(ctx context.Contex
 }
 
 func (sta *screentestActivities) sendPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs) (*sendPipelineNotificationResult, error) {
-	// Pipeline notifications are deliberately single-attempt best effort. Logging
-	// and returning success prevents Slack delivery from delaying or failing the caller workflow.
-	if err := sta.module.sendPipelineNotification(ctx, args); err != nil && sta.module.logger != nil {
+	// A failed pipeline name read fails the attempt so Temporal retries it:
+	// nothing was claimed or posted yet, and an unkeyed notification has no
+	// dedup state a later tick could resend from. Any other failure is
+	// logged-not-raised so Slack delivery never delays or fails the caller
+	pipelineName, err := sta.module.notificationPipelineName(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	if err := sta.module.sendNamedPipelineNotification(ctx, args, pipelineName); err != nil && sta.module.logger != nil {
 		sta.module.logger.Warn("failed to send screentest pipeline notification",
 			"channel", args.Channel,
 			"pipeline_run_id", args.PipelineRunID,
@@ -319,9 +326,17 @@ func (sta *screentestActivities) listRaisedPipelineNotifications(ctx context.Con
 }
 
 func (sta *screentestActivities) sendPipelineNotifications(ctx context.Context, args sendPipelineNotificationsArgs) (*sendPipelineNotificationsResult, error) {
+	// one read for the batch, before any send: the scope is the batch's, and a
+	// failure retried after some notices posted would post the unkeyed ones twice
+	pipelineName, err := sta.module.notificationPipelineName(ctx, sendPipelineNotificationArgs{
+		ScriptName: args.ScriptName, EntrypointName: args.EntrypointName,
+	})
+	if err != nil {
+		return nil, err
+	}
 	processPipelineNotificationsConcurrently(ctx, args.Notifications, func(notification pipelineNotificationArgs) {
 		notificationArgs := batchedNotificationArgs(args, notification)
-		if err := sta.module.sendPipelineNotification(ctx, notificationArgs); err != nil && sta.module.logger != nil {
+		if err := sta.module.sendNamedPipelineNotification(ctx, notificationArgs, pipelineName); err != nil && sta.module.logger != nil {
 			sta.module.logger.Warn("failed to send batched screentest pipeline notification",
 				"channel", args.Channel,
 				"pipeline_run_id", args.PipelineRunID,
@@ -554,6 +569,16 @@ func (sta *screentestActivities) executeScreenTestCanLaunchFn(ctx context.Contex
 		return nil, temporal.NewNonRetryableApplicationError("failed to get entrypoint", "InvalidArgument", err, nil)
 	}
 
+	launchableHostnames, err := sta.runCanLaunchFn(ctx, logger, entrypoint, args.Hostnames)
+	if err != nil {
+		return nil, err
+	}
+	return &executeScreenTestCanLaunchFnResult{Hostnames: launchableHostnames}, nil
+}
+
+// runCanLaunchFn is the can_launch gate over an already-loaded entrypoint, so
+// a batch launch loads each test once and gates every request against it
+func (sta *screentestActivities) runCanLaunchFn(ctx context.Context, logger log.Logger, entrypoint *scriptrt.Entrypoint, hostnames []string, threadModifiers ...scriptrt.ThreadModifier) ([]string, error) {
 	logger.Info("extracting can launch fn from entrypoint")
 	canLaunchFn, err := scriptrt.GetOptionalEntrypointOpt[*starlark.Function](entrypoint, ScreenTestCanLaunchOptionsKey)
 	if err != nil {
@@ -563,12 +588,12 @@ func (sta *screentestActivities) executeScreenTestCanLaunchFn(ctx context.Contex
 
 	if *canLaunchFn == nil {
 		logger.Info("can launch fn is nil, assuming true")
-		return &executeScreenTestCanLaunchFnResult{Hostnames: args.Hostnames}, nil
+		return hostnames, nil
 	}
 
 	handle, err := sta.module.wfOps.ExecuteFn(ctx, *canLaunchFn, map[string]any{
-		"hostnames": args.Hostnames,
-	})
+		"hostnames": hostnames,
+	}, threadModifiers...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute can launch fn: %w", err)
 	}
@@ -586,7 +611,7 @@ func (sta *screentestActivities) executeScreenTestCanLaunchFn(ctx context.Contex
 			launchableHostnames = append(launchableHostnames, hostname)
 		}
 	}
-	return &executeScreenTestCanLaunchFnResult{Hostnames: launchableHostnames}, nil
+	return launchableHostnames, nil
 }
 
 // nodeSelectionPageSize is the maximum number of candidate nodes a selection may

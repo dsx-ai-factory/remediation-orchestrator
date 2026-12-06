@@ -6,6 +6,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -478,5 +479,75 @@ func TestActivitiesApplyTransitionRecordsEmptyInputIsANoOp(t *testing.T) {
 	res, err = acts.ApplyTransitionRecords(ctx, ApplyTransitionRecordsArgs{Records: []BatchApplyNodeTransitionArgs{{}}})
 	if err != nil || len(res.Records) != 1 || len(res.Records[0].FailedNodes) != 0 {
 		t.Errorf("node-less record: res = %+v, err = %v, want one empty result", res, err)
+	}
+}
+
+// get_pipeline resolves a name through the same listing list_pipelines
+// returns, so both are checked against one tenant's registrations
+func TestActivitiesListAndGetPipeline(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	burnIn := PipelineScope{ScriptName: "burn_in.star", EntrypointName: "burn_in"}
+	soak := PipelineScope{ScriptName: "soak.star", EntrypointName: "soak"}
+	burnInPhases := []SpecPhase{
+		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain},
+	}
+	tests := []struct {
+		name       string
+		get        string
+		dropSpecs  bool
+		wantPhases []SpecPhase
+		wantErr    string
+	}{
+		{name: "registered pipeline reads its spec phases", get: "burn_in", wantPhases: burnInPhases},
+		{name: "unknown name names the registered pipelines", get: "nightly", wantErr: `unknown pipeline "nightly"; registered pipelines: [burn_in, soak]`},
+		{name: "registered pipeline without a recorded spec reads no phases", get: "burn_in", dropSpecs: true},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tenantUUID := uuid.New()
+			ctx := ctxWithTenant(t, tenantUUID)
+			// soak registers first so the listing's order comes from the name
+			registerTestPipeline(t, ctx, pool, soak, nil)
+			registerTestPipeline(t, ctx, pool, burnIn, burnInPhases)
+			if tt.dropSpecs {
+				if _, err := pool.Exec(ctx, `
+					DELETE FROM screentest_pipeline_specs WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name`,
+					pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": burnIn.ScriptName}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			acts := NewActivities(pool, nil, nil)
+
+			listed, err := acts.ListPipelines(ctx, ListPipelinesArgs{})
+			if err != nil {
+				t.Fatalf("ListPipelines: %v", err)
+			}
+			wantListed := []PipelineRegistration{{Name: "burn_in", Scope: burnIn}, {Name: "soak", Scope: soak}}
+			if !slices.Equal(listed.Pipelines, wantListed) {
+				t.Errorf("ListPipelines = %+v, want %+v", listed.Pipelines, wantListed)
+			}
+
+			got, err := acts.GetPipeline(ctx, GetPipelineArgs{Name: tt.get})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("GetPipeline(%q) error = %v, want %q", tt.get, err, tt.wantErr)
+				}
+				assertNonRetryable(t, err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetPipeline(%q): %v", tt.get, err)
+			}
+			if got.Pipeline != (PipelineRegistration{Name: "burn_in", Scope: burnIn}) {
+				t.Errorf("GetPipeline(%q).Pipeline = %+v, want burn_in", tt.get, got.Pipeline)
+			}
+			if !slices.Equal(got.Phases, tt.wantPhases) {
+				t.Errorf("GetPipeline(%q).Phases = %+v, want %+v", tt.get, got.Phases, tt.wantPhases)
+			}
+		})
 	}
 }

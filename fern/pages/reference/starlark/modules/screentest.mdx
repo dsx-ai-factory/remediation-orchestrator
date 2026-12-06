@@ -63,6 +63,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [get_node_failure_history_by_summary](#get_node_failure_history_by_summary)
 - [get_node_lock_status](#get_node_lock_status)
 - [get_or_create_pipeline_run](#get_or_create_pipeline_run)
+- [get_pipeline](#get_pipeline)
 - [get_screen_test_process_status](#get_screen_test_process_status)
 - [get_similar_past_failures](#get_similar_past_failures)
 - [get_status](#get_status)
@@ -70,6 +71,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [get_topology_context](#get_topology_context)
 - [get_validator](#get_validator)
 - [list_claimed_nodes](#list_claimed_nodes)
+- [list_pipelines](#list_pipelines)
 - [mark_e2e_domain_threshold_overrides_used](#mark_e2e_domain_threshold_overrides_used)
 - [mark_node_processed](#mark_node_processed)
 - [mark_node_state](#mark_node_state)
@@ -440,6 +442,21 @@ Get or create a pipeline run entry in the database
 
 </StarlarkMember>
 
+## get_pipeline
+
+<StarlarkMember signature="screentest.get_pipeline(name)">
+Read one registered pipeline and its phases, so a pipeline's phases can be looked up without searching script files. Example: \[(p.name, p.scope\_level) for p in screentest.get\_pipeline("burn\_in").phases\]
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="name" type="string">Registered pipeline name, as screentest.list\_pipelines() returns it. An unknown name is an error naming the registered pipelines.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="pipeline" type="screentest.RegisteredPipelineDetail">The pipeline's name, script\_name and entrypoint\_name, plus phases: each phase's name and scope\_level in spec order.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## get_screen_test_process_status
 
 <StarlarkMember signature="screentest.get_screen_test_process_status(hostnames, wait_for_noderegistry_update?)">
@@ -553,6 +570,17 @@ List the validated claimed nodes screening may use: Ready instances with the ext
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="result" type="screentest.ListClaimedNodesResult">ListClaimedNodesResult with the validated claimed nodes.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list_pipelines
+
+<StarlarkMember signature="screentest.list_pipelines()">
+List the tenant's registered pipelines by name, so a pipeline can be found without searching script files. Example: \[p.name for p in screentest.list\_pipelines()\]
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="pipelines" type="list[screentest.RegisteredPipeline]">Registered pipelines ordered by name, each with name, script\_name and entrypoint\_name.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
