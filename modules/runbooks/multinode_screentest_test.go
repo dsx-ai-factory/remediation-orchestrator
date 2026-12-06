@@ -220,7 +220,7 @@ func mnstHarnessArgv(t *testing.T, run func(workflow.Context, *Module) error) []
 	var options *WfrunOptions
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		m := &Module{mnstConfig: &MNSTConfig{}, artifactoryRegistryHost: "registry.example.test", artifactoryRegistryLogin: "operator", nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}}}
+		m := &Module{mnstConfig: &MNSTConfig{}, imageRegistryHost: "registry.example.test", imageRegistryLogin: "operator", nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}}}
 		m.command = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 			if a.Command == "echo $SLURM_CONF" {
 				return &command.ExecuteCommandResult{Stdout: "/operator/slurm.conf\n"}, nil
@@ -447,7 +447,7 @@ func TestMNSTDeployImageCommandOrder(t *testing.T) {
 			var path string
 			var gotErr error
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				m := &Module{artifactoryRegistryHost: "artifactory.example.test", artifactoryRegistryLogin: "operator", nvcrRegistryHost: "nvcr.example.test", nvcrRegistryLogin: "$oauthtoken", command: &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				m := &Module{imageRegistryHost: "registry.example.test", imageRegistryLogin: "operator", nvcrRegistryHost: "nvcr.example.test", nvcrRegistryLogin: "$oauthtoken", command: &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 					calls = append(calls, a)
 					if len(calls)-1 == failAt {
 						return nil, cause
@@ -463,7 +463,7 @@ func TestMNSTDeployImageCommandOrder(t *testing.T) {
 			var want []command.ExecuteCommandArgs
 			for _, n := range hosts {
 				want = append(want,
-					command.ExecuteCommandArgs{NodeID: n.DatacenterNodeID, Command: `run() { mkdir -p /tmp/breakfix-image-sqfs &&install --mode=600 <(printf 'machine %s login %s password %s\n' "$1" "$2" "$ARTIFACTORY_TOKEN"; printf 'machine %s login %s password %s\n' "$3" "$4" "$NVCR_TOKEN") /tmp/breakfix-image-sqfs/.credentials; }; run`, Args: []string{"artifactory.example.test", "operator", "nvcr.example.test", "$oauthtoken"}, Environment: map[string]string{"ARTIFACTORY_TOKEN": "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}", "NVCR_TOKEN": "{secret:RUNBOOKS_NVCR_TOKEN}"}, Timeout: time.Minute},
+					command.ExecuteCommandArgs{NodeID: n.DatacenterNodeID, Command: `run() { mkdir -p /tmp/breakfix-image-sqfs &&install --mode=600 <(printf 'machine %s login %s password %s\n' "$1" "$2" "$ARTIFACTORY_TOKEN"; printf 'machine %s login %s password %s\n' "$3" "$4" "$NVCR_TOKEN") /tmp/breakfix-image-sqfs/.credentials; }; run`, Args: []string{"registry.example.test", "operator", "nvcr.example.test", "$oauthtoken"}, Environment: map[string]string{"ARTIFACTORY_TOKEN": "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}", "NVCR_TOKEN": "{secret:RUNBOOKS_NVCR_TOKEN}"}, Timeout: time.Minute},
 					command.ExecuteCommandArgs{NodeID: n.DatacenterNodeID, Environment: map[string]string{"ENROOT_CONFIG_PATH": "/tmp/breakfix-image-sqfs"}, Command: `run() { rm -f "$1" &&enroot import --output "$1" "$2"; }; run`, Args: []string{"/tmp/breakfix-image-sqfs/image:tag.sqfs", "docker://registry.example.test/sample/image:tag"}, Timeout: 15 * time.Minute})
 			}
 			if failAt >= 0 {
@@ -490,10 +490,10 @@ func TestMNSTRegistryCredentials(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:   "artifactory only",
-			module: Module{artifactoryRegistryHost: "artifactory.example.test", artifactoryRegistryLogin: "operator"},
+			name:   "image registry only",
+			module: Module{imageRegistryHost: "registry.example.test", imageRegistryLogin: "operator"},
 			want: &command.ExecuteCommandArgs{
-				NodeID: "node-a", Command: strings.Replace(credentials, "TOKEN_VARIABLE", "ARTIFACTORY_TOKEN", 1), Args: []string{"artifactory.example.test", "operator"},
+				NodeID: "node-a", Command: strings.Replace(credentials, "TOKEN_VARIABLE", "ARTIFACTORY_TOKEN", 1), Args: []string{"registry.example.test", "operator"},
 				Environment: map[string]string{"ARTIFACTORY_TOKEN": "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}"}, Timeout: time.Minute,
 			},
 		},
@@ -510,19 +510,19 @@ func TestMNSTRegistryCredentials(t *testing.T) {
 			wantErr: "registry credentials are not configured",
 		},
 		{
-			name:    "artifactory host without a login",
-			module:  Module{artifactoryRegistryHost: "artifactory.example.test", nvcrRegistryHost: "nvcr.example.test", nvcrRegistryLogin: "$oauthtoken"},
-			wantErr: "artifactory_registry_host and artifactory_registry_login must be set together",
+			name:    "image registry host without a login",
+			module:  Module{imageRegistryHost: "registry.example.test", nvcrRegistryHost: "nvcr.example.test", nvcrRegistryLogin: "$oauthtoken"},
+			wantErr: "image_registry_host and image_registry_login must be set together",
 		},
 		{
 			name:    "nvcr login without a host",
-			module:  Module{artifactoryRegistryHost: "artifactory.example.test", artifactoryRegistryLogin: "operator", nvcrRegistryLogin: "$oauthtoken"},
+			module:  Module{imageRegistryHost: "registry.example.test", imageRegistryLogin: "operator", nvcrRegistryLogin: "$oauthtoken"},
 			wantErr: "nvcr_registry_host and nvcr_registry_login must be set together",
 		},
 		{
-			name:    "artifactory host with a space",
-			module:  Module{artifactoryRegistryHost: "artifactory.example.test ", artifactoryRegistryLogin: "operator"},
-			wantErr: "artifactory_registry_host and artifactory_registry_login must not contain whitespace",
+			name:    "image registry host with a space",
+			module:  Module{imageRegistryHost: "registry.example.test ", imageRegistryLogin: "operator"},
+			wantErr: "image_registry_host and image_registry_login must not contain whitespace",
 		},
 		{
 			name:    "nvcr login with a newline",
@@ -683,7 +683,7 @@ func TestMNSTIperfOrdering(t *testing.T) {
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				ctx, cancel := workflow.WithCancel(ctx)
 				defer cancel()
-				m := &Module{mnstConfig: &MNSTConfig{}, artifactoryRegistryHost: "registry.example.test", artifactoryRegistryLogin: "operator", nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}}}
+				m := &Module{mnstConfig: &MNSTConfig{}, imageRegistryHost: "registry.example.test", imageRegistryLogin: "operator", nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}}}
 				m.command = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 					if strings.Contains(a.Command, "mkdir -p") || strings.Contains(a.Command, "rm -f") {
 						stage := "credentials:"
@@ -803,7 +803,7 @@ func TestMNSTOperatorInputs(t *testing.T) {
 				if iperf.Tests != want || nvlink.NCCLTests != want || megatron.EnvVars != want {
 					t.Errorf("defaults=%+v %+v %+v", iperf, nvlink, megatron)
 				}
-				got, err := deployImageSqfs(ctx, &Module{artifactoryRegistryHost: "registry.example.test", artifactoryRegistryLogin: "operator", command: &mockCommandModule{executeCommandFunc: func(workflow.Context, command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				got, err := deployImageSqfs(ctx, &Module{imageRegistryHost: "registry.example.test", imageRegistryLogin: "operator", command: &mockCommandModule{executeCommandFunc: func(workflow.Context, command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
 					t.Error("empty hosts executed a command")
 					return nil, nil
 				}}}, nil, "docker://registry.example.test/image:tag")

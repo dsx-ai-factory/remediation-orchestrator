@@ -62,8 +62,8 @@ variable only when the TOML value is empty:
 - nvssvt_profile: RUNBOOKS_NVSSVT_PROFILE
 - snst_prolog_script: RUNBOOKS_SNST_PROLOG_SCRIPT
 - snst_llmb_nemotron_script: RUNBOOKS_SNST_LLMB_NEMOTRON_SCRIPT
-- artifactory_registry_host: RUNBOOKS_ARTIFACTORY_REGISTRY_HOST
-- artifactory_registry_login: RUNBOOKS_ARTIFACTORY_REGISTRY_LOGIN
+- image_registry_host: RUNBOOKS_IMAGE_REGISTRY_HOST
+- image_registry_login: RUNBOOKS_IMAGE_REGISTRY_LOGIN
 - nvcr_registry_host: RUNBOOKS_NVCR_REGISTRY_HOST
 - nvcr_registry_login: RUNBOOKS_NVCR_REGISTRY_LOGIN
 
@@ -77,7 +77,7 @@ credential values are resolved at the activity boundary, not embedded in workflo
 configuration. Each registry host gets a netrc line with its login and the
 matching token secret (RUNBOOKS_ARTIFACTORY_TOKEN or RUNBOOKS_NVCR_TOKEN). A
 registry's host and login are set together or both left empty, and a registry
-left empty gets no line. Multi-node screen tests fail when no registry is set, or
+left empty gets no line. The MNST iperf test fails when no registry is set, or
 when a host or login contains whitespace.
 
 command, noderegistry and featureflags are required dependencies. Direct host/DCGM

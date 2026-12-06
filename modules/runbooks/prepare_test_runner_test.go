@@ -1010,8 +1010,8 @@ func TestValidationDefaultsCapturedByConstructor(t *testing.T) {
 	t.Setenv("RUNBOOKS_NVSSVT_PROFILE", "process-nvssvt_profile")
 	t.Setenv("RUNBOOKS_SNST_PROLOG_SCRIPT", "process-snst_prolog_script")
 	t.Setenv("RUNBOOKS_SNST_LLMB_NEMOTRON_SCRIPT", "process-snst_llmb_nemotron_script")
-	t.Setenv("RUNBOOKS_ARTIFACTORY_REGISTRY_HOST", "process-artifactory_registry_host")
-	t.Setenv("RUNBOOKS_ARTIFACTORY_REGISTRY_LOGIN", "process-artifactory_registry_login")
+	t.Setenv("RUNBOOKS_IMAGE_REGISTRY_HOST", "process-image_registry_host")
+	t.Setenv("RUNBOOKS_IMAGE_REGISTRY_LOGIN", "process-image_registry_login")
 	t.Setenv("RUNBOOKS_NVCR_REGISTRY_HOST", "process-nvcr_registry_host")
 	t.Setenv("RUNBOOKS_NVCR_REGISTRY_LOGIN", "process-nvcr_registry_login")
 
@@ -1020,8 +1020,8 @@ gpu_field_diag_source = ""
 nvssvt_profile = ""
 snst_prolog_script = ""
 snst_llmb_nemotron_script = ""
-artifactory_registry_host = ""
-artifactory_registry_login = ""
+image_registry_host = ""
+image_registry_login = ""
 nvcr_registry_host = ""
 nvcr_registry_login = ""`} {
 		var cfg ModuleConfig
@@ -1047,11 +1047,11 @@ nvcr_registry_login = ""`} {
 		if m.snstLlmbNemotronScript != "process-snst_llmb_nemotron_script" {
 			t.Fatalf("snst_llmb_nemotron_script process fallback: %q", m.snstLlmbNemotronScript)
 		}
-		if m.artifactoryRegistryHost != "process-artifactory_registry_host" {
-			t.Fatalf("artifactory_registry_host process fallback: %q", m.artifactoryRegistryHost)
+		if m.imageRegistryHost != "process-image_registry_host" {
+			t.Fatalf("image_registry_host process fallback: %q", m.imageRegistryHost)
 		}
-		if m.artifactoryRegistryLogin != "process-artifactory_registry_login" {
-			t.Fatalf("artifactory_registry_login process fallback: %q", m.artifactoryRegistryLogin)
+		if m.imageRegistryLogin != "process-image_registry_login" {
+			t.Fatalf("image_registry_login process fallback: %q", m.imageRegistryLogin)
 		}
 		if m.nvcrRegistryHost != "process-nvcr_registry_host" {
 			t.Fatalf("nvcr_registry_host process fallback: %q", m.nvcrRegistryHost)
@@ -1066,8 +1066,8 @@ nvcr_registry_login = ""`} {
 	cfg.NVSSVTProfile = "explicit-nvssvt_profile"
 	cfg.SnstPrologScript = "explicit-snst_prolog_script"
 	cfg.SnstLlmbNemotronScript = "explicit-snst_llmb_nemotron_script"
-	cfg.ArtifactoryRegistryHost = "explicit-artifactory_registry_host"
-	cfg.ArtifactoryRegistryLogin = "explicit-artifactory_registry_login"
+	cfg.ImageRegistryHost = "explicit-image_registry_host"
+	cfg.ImageRegistryLogin = "explicit-image_registry_login"
 	cfg.NVCRRegistryHost = "explicit-nvcr_registry_host"
 	cfg.NVCRRegistryLogin = "explicit-nvcr_registry_login"
 	m, err := NewModule(&cfg, commandtest.NewMockCommandExecutor(t, nil), &noderegistry.MockNodeRegistry{}, &featureflags.Module{}, nil, nil, nil, "synthetic", worker.NewMockWorker())
@@ -1094,13 +1094,13 @@ nvcr_registry_login = ""`} {
 	if m.snstLlmbNemotronScript != "explicit-snst_llmb_nemotron_script" {
 		t.Fatalf("snst_llmb_nemotron_script explicit/capture: %q", m.snstLlmbNemotronScript)
 	}
-	t.Setenv("RUNBOOKS_ARTIFACTORY_REGISTRY_HOST", "changed")
-	if m.artifactoryRegistryHost != "explicit-artifactory_registry_host" {
-		t.Fatalf("artifactory_registry_host explicit/capture: %q", m.artifactoryRegistryHost)
+	t.Setenv("RUNBOOKS_IMAGE_REGISTRY_HOST", "changed")
+	if m.imageRegistryHost != "explicit-image_registry_host" {
+		t.Fatalf("image_registry_host explicit/capture: %q", m.imageRegistryHost)
 	}
-	t.Setenv("RUNBOOKS_ARTIFACTORY_REGISTRY_LOGIN", "changed")
-	if m.artifactoryRegistryLogin != "explicit-artifactory_registry_login" {
-		t.Fatalf("artifactory_registry_login explicit/capture: %q", m.artifactoryRegistryLogin)
+	t.Setenv("RUNBOOKS_IMAGE_REGISTRY_LOGIN", "changed")
+	if m.imageRegistryLogin != "explicit-image_registry_login" {
+		t.Fatalf("image_registry_login explicit/capture: %q", m.imageRegistryLogin)
 	}
 	t.Setenv("RUNBOOKS_NVCR_REGISTRY_HOST", "changed")
 	if m.nvcrRegistryHost != "explicit-nvcr_registry_host" {

@@ -168,7 +168,7 @@ func validationBoundaryReplayWorkflow(t testing.TB, scenario string, expected []
 		node.Sync.Status = noderegistry.SyncStatusCurrent
 		m := &Module{
 			nvssvtProfile: os.Getenv("RUNBOOKS_NVSSVT_PROFILE"), snstPrologScript: os.Getenv("RUNBOOKS_SNST_PROLOG_SCRIPT"), snstLlmbNemotronScript: os.Getenv("RUNBOOKS_SNST_LLMB_NEMOTRON_SCRIPT"),
-			artifactoryRegistryHost: os.Getenv("RUNBOOKS_ARTIFACTORY_REGISTRY_HOST"), artifactoryRegistryLogin: os.Getenv("RUNBOOKS_ARTIFACTORY_REGISTRY_LOGIN"),
+			imageRegistryHost: os.Getenv("RUNBOOKS_IMAGE_REGISTRY_HOST"), imageRegistryLogin: os.Getenv("RUNBOOKS_IMAGE_REGISTRY_LOGIN"),
 			nvcrRegistryHost: os.Getenv("RUNBOOKS_NVCR_REGISTRY_HOST"), nvcrRegistryLogin: os.Getenv("RUNBOOKS_NVCR_REGISTRY_LOGIN"), ssh: e, command: e, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}},
 		}
 		m.wfrunExecImpl = func(ctx workflow.Context, _ *Module, a *wfrunExecArgs) (*wfrunExecResult, error) {

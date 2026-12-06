@@ -109,7 +109,7 @@ func deployImageSqfs(ctx workflow.Context, m *Module, hosts []*noderegistry.Data
 // carries, which holds only the configured registries' secrets.
 func registryCredentialsCommand(m *Module, tmpDir string) (string, []string, map[string]string, error) {
 	registries := []struct{ name, host, login, tokenVariable, secret string }{
-		{"artifactory_registry", m.artifactoryRegistryHost, m.artifactoryRegistryLogin, "ARTIFACTORY_TOKEN", "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}"},
+		{"image_registry", m.imageRegistryHost, m.imageRegistryLogin, "ARTIFACTORY_TOKEN", "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}"},
 		{"nvcr_registry", m.nvcrRegistryHost, m.nvcrRegistryLogin, "NVCR_TOKEN", "{secret:RUNBOOKS_NVCR_TOKEN}"},
 	}
 	var lines []string
