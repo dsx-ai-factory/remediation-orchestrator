@@ -65,22 +65,22 @@ func TestGroupedRendererFallbackMatchesDefault(t *testing.T) {
 	}{
 		{
 			name: "ping gate and two successful groups", script: success,
-			stdout: "group node-01 exit=0\ngroup node-02 exit=0\n", renderCalls: 9,
+			stdout: "group node-01 exit=0\ngroup node-02 exit=0\n", renderCalls: 10,
 			nodeReservations: [2][]string{{"destination"}, {"destination"}},
 		},
 		{
 			name: "failed group leaves next group runnable", script: failedAdd,
-			stdout: "add failed\ngroup node-01 exit=3\ngroup node-02 exit=0\n", renderCalls: 7,
+			stdout: "add failed\ngroup node-01 exit=3\ngroup node-02 exit=0\n", renderCalls: 8,
 			nodeReservations: [2][]string{nil, {"destination"}},
 		},
 		{
 			name: "failure cleanup executes before group exit", script: cleanup,
-			stdout: "cleanup applied\ngroup node-01 exit=3\ngroup node-02 exit=0\n", renderCalls: 8,
+			stdout: "cleanup applied\ngroup node-01 exit=3\ngroup node-02 exit=0\n", renderCalls: 9,
 			nodeReservations: [2][]string{{"source"}, {"destination"}},
 		},
 		{
 			name: "failed ping gate prevents both groups", script: success, controllersDown: true,
-			stdout: "controller unavailable\n", exitCode: 99, renderCalls: 1,
+			stdout: "controller unavailable\n", exitCode: 99, renderCalls: 2,
 			nodeReservations: [2][]string{{"source"}, {"source"}},
 		},
 	} {
@@ -94,7 +94,7 @@ func TestGroupedRendererFallbackMatchesDefault(t *testing.T) {
 			renderer := func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 				commands = append(commands, ctx.Event.Command)
 				if strings.Contains(ctx.Event.Command, "\n") || strings.Contains(ctx.Event.Command, "||") {
-					t.Errorf("renderer saw an unparsed script: %q", ctx.Event.Command)
+					t.Errorf("renderer saw shell syntax: %q", ctx.Event.Command)
 				}
 				return mcs.CommandResponse{}, false, nil
 			}
@@ -131,12 +131,12 @@ func TestGroupedRendererFallbackMatchesDefault(t *testing.T) {
 	}
 }
 
-func TestGroupedRendererUnsupportedScriptFailsBeforeExecution(t *testing.T) {
+func TestSyntaxErrorRunsNothing(t *testing.T) {
 	for _, tail := range []string{
-		"scontrol show node | grep node-01\n)\n",
-		"hostname && hostname\n)\n",
 		"hostname\n",
-		")\necho \"$HOME\"\n",
+		"hostname &&\n)\n",
+		")\n)\n",
+		"echo 'unterminated\n)\n",
 	} {
 		t.Run(tail, func(t *testing.T) {
 			cluster, handler := rendererScriptCluster(t)
@@ -151,11 +151,11 @@ func TestGroupedRendererUnsupportedScriptFailsBeforeExecution(t *testing.T) {
 				func(string) (mcs.RendererFunc, []string) {
 					return renderer, nil
 				})
-			if result.ExitCode != 2 || !strings.Contains(result.Stderr, "unsupported script") {
-				t.Errorf("result = %+v, want unsupported-script failure", result)
+			if result.ExitCode != 2 || result.Stdout != "" || !strings.HasPrefix(result.Stderr, "mcs: syntax error: ") {
+				t.Errorf("result = %+v, want a syntax error", result)
 			}
 			if calls != 0 || !reflect.DeepEqual(before, sortedRendererNodes(cluster)) {
-				t.Error("unsupported script invoked its renderer or changed state")
+				t.Error("a script that does not parse invoked its renderer or changed state")
 			}
 		})
 	}
@@ -189,8 +189,8 @@ func TestGroupedRendererUsesPrimitiveResultsForControlFlow(t *testing.T) {
 	if result.Stdout != "custom output\nprobe failed\ngroup exit=7\n" || result.Stderr != "custom error\n" || result.ExitCode != 0 {
 		t.Fatalf("result = %+v", result)
 	}
-	if len(commands) != 3 {
-		t.Errorf("rendered commands = %v, want ping, drain, probe only", commands)
+	if len(commands) != 4 {
+		t.Errorf("rendered commands = %v, want which, ping, drain, probe only", commands)
 	}
 	if !reflect.DeepEqual(selectedCommands, commands) {
 		t.Errorf("selected commands = %v, want only executed primitives %v", selectedCommands, commands)
@@ -218,25 +218,25 @@ func TestPrimitiveRendererOverridesDefault(t *testing.T) {
 	}
 }
 
-func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
+func TestGroupedRendererFallbackSeesCommandText(t *testing.T) {
 	cluster, handler := rendererScriptCluster(t)
-	const original = "scontrol update state='DRAIN' nodename='node-01' reason='moving'"
-	const canonical = "scontrol update state=DRAIN nodename=node-01 reason=moving"
+	const typed = "scontrol update state='DRAIN' nodename=\"node-01\" reason='moving \"it\" $5'"
+	const text = `scontrol update state=DRAIN nodename=node-01 reason="moving \"it\" \$5"`
 	selectorCalls, callbackCalls, defaultCalls := 0, 0, 0
 	cluster.RegisterRenderer(mcs.ActionSlurmDrain, func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		defaultCalls++
-		if ctx.Event.Command != canonical {
-			t.Errorf("default renderer command = %q, want canonical %q", ctx.Event.Command, canonical)
+		if ctx.Event.Command != text {
+			t.Errorf("default renderer command = %q, want %q", ctx.Event.Command, text)
 		}
 		if len(ctx.Nodes()) != 3 {
 			t.Error("custom snapshot scope restricted the default renderer's nodes")
 		}
-		return mcs.CommandResponse{Stdout: "canonical response\n"}, true, nil
+		return mcs.CommandResponse{Stdout: "default response\n"}, true, nil
 	})
-	result := handler.HandleCommandWithRendererSelector("node-01", "(\n"+original+"\n)\n", func(command string) (mcs.RendererFunc, []string) {
+	result := handler.HandleCommandWithRendererSelector("node-01", "(\n"+typed+"\n)\n", func(command string) (mcs.RendererFunc, []string) {
 		selectorCalls++
-		if command != original {
-			t.Errorf("selector command = %q, want original spelling %q", command, original)
+		if command != text {
+			t.Errorf("selector command = %q, want %q", command, text)
 		}
 		node, _ := cluster.GetNode("node-01")
 		if node.SlurmFlags[mcs.SlurmFlagDrain] {
@@ -244,8 +244,8 @@ func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
 		}
 		return func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 			callbackCalls++
-			if ctx.Event.Command != original || ctx.Event.Kind != mcs.ActionSlurmDrain {
-				t.Errorf("callback command/kind = %q/%q, want original spelling and canonical classification", ctx.Event.Command, ctx.Event.Kind)
+			if ctx.Event.Command != text || ctx.Event.Kind != mcs.ActionSlurmDrain {
+				t.Errorf("callback command/kind = %q/%q, want %q/%q", ctx.Event.Command, ctx.Event.Kind, text, mcs.ActionSlurmDrain)
 			}
 			if len(ctx.Nodes()) != 0 || !ctx.Node.SlurmFlags[mcs.SlurmFlagDrain] {
 				t.Errorf("callback did not receive the requested post-action snapshot: %+v", ctx)
@@ -253,12 +253,12 @@ func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
 			return mcs.CommandResponse{}, false, nil
 		}, []string{}
 	})
-	if result.Stdout != "canonical response\n" || result.ExitCode != 0 || selectorCalls != 1 || callbackCalls != 1 || defaultCalls != 1 {
+	if result.Stdout != "default response\n" || result.ExitCode != 0 || selectorCalls != 1 || callbackCalls != 1 || defaultCalls != 1 {
 		t.Fatalf("result = %+v, selector calls = %d, callback calls = %d, default calls = %d", result, selectorCalls, callbackCalls, defaultCalls)
 	}
 	node, _ := cluster.GetNode("node-01")
-	if !node.SlurmFlags[mcs.SlurmFlagDrain] || node.DrainReason != "moving" {
-		t.Errorf("canonical state update did not execute: %+v", node)
+	if !node.SlurmFlags[mcs.SlurmFlagDrain] || node.DrainReason != `moving "it" $5` {
+		t.Errorf("drain did not record the whole reason: %+v", node)
 	}
 }
 

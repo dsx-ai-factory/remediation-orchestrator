@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -301,14 +302,22 @@ func unmatchedCommandResponse(ctx RenderContext) CommandResponse {
 	switch policy {
 	case UnmatchedCommandFail:
 		return CommandResponse{
-			Stderr:   fmt.Sprintf("unmatched simulator command: %s\n", ctx.Event.Command),
+			Stderr:   fmt.Sprintf("unmatched simulator command: %s\n", commandName(ctx.Event.Command)),
 			ExitCode: 127,
 		}
 	case UnmatchedCommandWarn:
 		return CommandResponse{
-			Stderr: fmt.Sprintf("warning: unmatched simulator command: %s\n", ctx.Event.Command),
+			Stderr: fmt.Sprintf("warning: unmatched simulator command: %s\n", commandName(ctx.Event.Command)),
 		}
 	default:
 		return CommandResponse{}
 	}
+}
+
+// commandName is the program a command runs, its first word. The policy names
+// only the program because the rest can hold values a caller exported, such
+// as a password.
+func commandName(command string) string {
+	name, _, _ := strings.Cut(strings.TrimSpace(command), " ")
+	return name
 }

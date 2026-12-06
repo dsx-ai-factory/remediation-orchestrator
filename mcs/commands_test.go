@@ -478,3 +478,28 @@ func TestResolveEventWithRendererFallbackKeepsOrdinaryContext(t *testing.T) {
 		})
 	}
 }
+
+func TestUnmatchedCommandStderrNamesOnlyTheProgram(t *testing.T) {
+	for _, tc := range []struct {
+		policy mcs.UnmatchedCommandPolicy
+		stderr string
+		exit   int
+	}{
+		{mcs.UnmatchedCommandFail, "unmatched simulator command: curl\n", 127},
+		{mcs.UnmatchedCommandWarn, "warning: unmatched simulator command: curl\n", 0},
+	} {
+		t.Run(string(tc.policy), func(t *testing.T) {
+			cluster := mcs.NewClusterState("node-1")
+			if err := cluster.InjectScenario("node-1", &mcs.Scenario{ID: "unmatched", InitialState: "idle", UnmatchedCommand: tc.policy}); err != nil {
+				t.Fatal(err)
+			}
+			response, err := cluster.ResolveCommand("node-1", "curl -u admin:secret https://bmc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.Stderr != tc.stderr || response.ExitCode != tc.exit {
+				t.Errorf("response = %+v, want stderr %q and exit %d", response, tc.stderr, tc.exit)
+			}
+		})
+	}
+}

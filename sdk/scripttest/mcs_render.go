@@ -48,7 +48,7 @@ func checkRenderOperation(thread *starlark.Thread, operation string) error {
 	return nil
 }
 
-func (c *mcsCluster) handleRenderCommand(target, command string, invocation *commandRenderInvocation) *simcore.CommandResult {
+func (c *mcsCluster) handleRenderCommand(target, command string, env []string, invocation *commandRenderInvocation) *simcore.CommandResult {
 	defer close(invocation.done)
 	for _, route := range invocation.routes {
 		select {
@@ -60,7 +60,7 @@ func (c *mcsCluster) handleRenderCommand(target, command string, invocation *com
 	if err := c.test.ctx.Err(); err != nil {
 		return &simcore.CommandResult{Stderr: err.Error() + "\n", ExitCode: 1}
 	}
-	return c.handler.HandleCommandWithRendererSelector(target, command, func(primitive string) (mcs.RendererFunc, []string) {
+	return c.handler.HandleShellCommand(target, command, env, func(primitive string) (mcs.RendererFunc, []string) {
 		return c.selectCommandRenderer(target, primitive, invocation.routes)
 	})
 }

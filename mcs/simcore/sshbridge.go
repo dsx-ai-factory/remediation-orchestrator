@@ -6,7 +6,6 @@ package simcore
 import (
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
 	"encoding/base64"
@@ -47,6 +46,10 @@ const (
 	// and unknownTargetNode that of a managed command that names none.
 	defaultTargetNode = "default"
 	unknownTargetNode = "unknown"
+
+	// defaultBridgeUser is the SSH user, and the shell's user, when none is
+	// configured.
+	defaultBridgeUser = "testuser"
 )
 
 // CommandResult is the output of a simulated command execution.
@@ -65,9 +68,19 @@ type CommandHandler interface {
 	HandleCommand(nodeID, command string) *CommandResult
 }
 
+// EnvironmentCommandHandler is a CommandHandler that also takes the shell
+// environment a command runs with. The bridge passes the SSH user's login
+// environment and the variables a managed command exports.
+type EnvironmentCommandHandler interface {
+	CommandHandler
+	HandleCommandWithEnvironment(nodeID, command string, env []string) *CommandResult
+}
+
 type userInvocation struct {
 	command    string
 	targetNode string
+	// environment is the NAME=VALUE pairs the managed command exports
+	environment []string
 }
 
 type managementPhase uint8
@@ -129,7 +142,7 @@ func NewSSHBridge(cfg SSHBridgeConfig) *SSHBridge {
 	}
 	user := cfg.User
 	if user == "" {
-		user = "testuser"
+		user = defaultBridgeUser
 	}
 	password := cfg.Password
 	if password == "" {
@@ -396,7 +409,7 @@ func (b *SSHBridge) handlePhase1(request managementRequest) *CommandResult {
 
 	b.logger.Debug("phase 1", "node", request.invocation.targetNode, "command", request.invocation.command)
 
-	resp := b.handler.HandleCommand(request.invocation.targetNode, request.invocation.command)
+	resp := b.runCommand(request.invocation.targetNode, request.invocation.command, request.invocation.environment)
 	if resp.Disconnect {
 		return resp
 	}
@@ -435,44 +448,16 @@ func (b *SSHBridge) handlePhase2(request managementRequest) *CommandResult {
 }
 
 func (b *SSHBridge) handleDirectCommand(targetNode, command string) *CommandResult {
-	command = strings.TrimSpace(command)
-	command, compressOutput := unwrapGzipPipeline(command)
-	resp := b.handler.HandleCommand(targetNode, command)
-	if !compressOutput || resp.Disconnect {
-		return resp
-	}
-
-	var stdout bytes.Buffer
-	writer := gzip.NewWriter(&stdout)
-	if _, err := writer.Write([]byte(resp.Stdout)); err != nil {
-		return &CommandResult{Stderr: fmt.Sprintf("compressing command output: %v", err), ExitCode: 1}
-	}
-	if err := writer.Close(); err != nil {
-		return &CommandResult{Stderr: fmt.Sprintf("compressing command output: %v", err), ExitCode: 1}
-	}
-
-	return &CommandResult{
-		Stdout:   stdout.String(),
-		Stderr:   resp.Stderr,
-		ExitCode: resp.ExitCode,
-	}
+	return b.runCommand(targetNode, command, nil)
 }
 
-func unwrapGzipPipeline(command string) (string, bool) {
-	const (
-		prefix = "bash -o pipefail -c '"
-		suffix = " | gzip -c'"
-	)
-	if !strings.HasPrefix(command, prefix) || !strings.HasSuffix(command, suffix) {
-		return command, false
+// runCommand runs command with the SSH user's login environment and exports
+// set on top, when the handler takes an environment.
+func (b *SSHBridge) runCommand(targetNode, command string, exports []string) *CommandResult {
+	if handler, ok := b.handler.(EnvironmentCommandHandler); ok {
+		return handler.HandleCommandWithEnvironment(targetNode, command, shellEnvironment(b.user, exports))
 	}
-
-	inner := strings.TrimSuffix(strings.TrimPrefix(command, prefix), suffix)
-	if inner == "" {
-		return command, false
-	}
-	// Bash removes this outer quote escaping before interpreting the command.
-	return strings.ReplaceAll(inner, `'\''`, "'"), true
+	return b.handler.HandleCommand(targetNode, command)
 }
 
 func readManagementRequestWithTimeout(r io.Reader, timeout time.Duration) (managementRequest, error) {
@@ -590,6 +575,7 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 	}
 
 	var candidates []targetCandidate
+	var values [][]byte
 	for {
 		if err := p.skipEmptyLines(); err != nil {
 			return userInvocation{}, err
@@ -602,11 +588,12 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 			break
 		}
 
-		candidate, err := p.readEncodedEnvironmentValue()
+		candidate, value, err := p.readEncodedEnvironmentValue()
 		if err != nil {
 			return userInvocation{}, err
 		}
 		candidates = append(candidates, candidate)
+		values = append(values, value)
 		for _, line := range []string{
 			"\tunset _maestro_environment_decoded",
 			"\tset --",
@@ -632,6 +619,7 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 	}
 
 	targetValueIndex := -1
+	var environment []string
 	seenNames := make(map[string]struct{}, len(candidates))
 	exportCount := 0
 	for {
@@ -661,6 +649,9 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 		if match[1] == "MAESTRO_TARGET_NODE" {
 			targetValueIndex = valueIndex - 1
 		}
+		if valueIndex <= len(values) {
+			environment = append(environment, match[1]+"="+string(values[valueIndex-1]))
+		}
 		exportCount++
 	}
 	if exportCount != len(candidates) {
@@ -682,24 +673,27 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 			targetNode = string(candidate.value)
 		}
 	}
-	return userInvocation{command: command, targetNode: targetNode}, nil
+	return userInvocation{command: command, targetNode: targetNode, environment: environment}, nil
 }
 
-func (p *managementScriptParser) readEncodedEnvironmentValue() (targetCandidate, error) {
+// readEncodedEnvironmentValue returns one decoded value, whole and as a
+// bounded target node candidate.
+func (p *managementScriptParser) readEncodedEnvironmentValue() (targetCandidate, []byte, error) {
 	if err := p.consumeExact(encodedEnvironmentDecoderStart); err != nil {
-		return targetCandidate{}, fmt.Errorf("malformed encoded environment decoder: %w", err)
+		return targetCandidate{}, nil, fmt.Errorf("malformed encoded environment decoder: %w", err)
 	}
 
 	token := &quotedTokenReader{reader: p.reader}
 	sink := targetCandidateSink{}
+	var value bytes.Buffer
 	decoder := base64.NewDecoder(base64.StdEncoding, token)
-	if _, err := io.Copy(&sink, decoder); err != nil {
-		return targetCandidate{}, fmt.Errorf("malformed encoded environment value: %w", err)
+	if _, err := io.Copy(io.MultiWriter(&sink, &value), decoder); err != nil {
+		return targetCandidate{}, nil, fmt.Errorf("malformed encoded environment value: %w", err)
 	}
 	if err := p.consumeExact(encodedEnvironmentDecoderEnd); err != nil {
-		return targetCandidate{}, fmt.Errorf("malformed encoded environment decoder: %w", err)
+		return targetCandidate{}, nil, fmt.Errorf("malformed encoded environment decoder: %w", err)
 	}
-	return sink.candidate, nil
+	return sink.candidate, value.Bytes(), nil
 }
 
 type quotedTokenReader struct {
@@ -878,16 +872,14 @@ func (p *managementScriptParser) readUserCommand() (string, error) {
 		if line == inlinedCommandTerminator {
 			break
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
+		// Pass the command as sent: a heredoc body or a quoted string keeps
+		// its indentation and blank lines
 		if command.Len() > 0 {
 			command.WriteByte('\n')
 		}
 		command.WriteString(line)
 	}
-	if command.Len() == 0 {
+	if strings.TrimSpace(command.String()) == "" {
 		return "", fmt.Errorf("command is empty")
 	}
 	return command.String(), nil

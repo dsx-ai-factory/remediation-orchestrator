@@ -243,8 +243,8 @@ A cluster serves one environment. Its methods:
 - `cluster.on_command(node, substring, responses)` answers matching commands
   from a list of dicts with `stdout`, `stderr`, `exit_code` and `disconnect`.
   Responses bypass MCS state changes, serve in order and repeat the last.
-  Static routes match the complete SSH input before execution, including grouped
-  scripts. `{"disconnect": True}` drops the session; SSH retries consume the
+  Static routes match the complete SSH input before any of it runs, whatever
+  shell syntax it holds. `{"disconnect": True}` drops the session; SSH retries consume the
   next response, and repeated disconnects fail the workflow call.
 - `cluster.on_render(node, substring, handler, nodes=None)` calls `handler(call)`
   after MCS applies the command's state changes. Return `None` to try the next
@@ -271,20 +271,23 @@ A cluster serves one environment. Its methods:
   to avoid copying the whole cluster. These values reflect state after the
   command, and editing them does not change MCS.
 
-  Each executed primitive independently matches render routes, longest substring
+  Each simple command the shell runs independently matches render routes, longest substring
   first, then lexicographically for equal lengths. The first response wins; if
   every matching handler returns `None`, normal Go rendering runs. Errors stop
   the chain. Trying another handler never reapplies command effects.
 
-  `command` preserves original quoting. Within a grouped script, callbacks for
-  the same route share a `sequence` value; sequence numbers may have gaps.
+  `command` is the simple command as bash would run it: its words after
+  expansion and quote removal, joined by spaces, with a word that holds
+  whitespace or a quote double quoted after any `name=`. Within one SSH input,
+  callbacks for the same route share a `sequence` value; sequence numbers may
+  have gaps.
   Each handler sees only its configured `nodes`, without restricting command
   execution or Go rendering.
 
-  Commands rejected before rendering, such as an invalid target or unsupported
-  script syntax, do not call a handler. Grouped-script primitive matching omits
-  shell redirection such as `>/dev/null` and error-handler syntax. A standalone
-  command retains its original text for matching.
+  Commands rejected before rendering, such as an invalid target or input bash
+  cannot parse, do not call a handler. Shell builtins such as `echo` never reach
+  a handler, and a text filter such as `grep` or `head` that names no file runs
+  on the host over the handler's output.
 
   For `mcs-scontrol`, `node` is the bridge's first node by ID, not necessarily
   the updated node. Use explicit command targets and `nodes` for cross-node
@@ -320,7 +323,7 @@ A cluster serves one environment. Its methods:
 
 The initial whole-input choice across both route types uses the longest
 substring, then lexicographically first; an exact tie favors `on_command`.
-If a render route wins, execution uses the per-primitive renderer chain above.
+If a render route wins, execution uses the per-command renderer chain above.
 Unregistered commands keep normal MCS
 rendering. Use `"mcs-scontrol"` for the `slurm` module's `scontrol update`;
 Slurm sync's `scontrol show` cannot be overridden. `cluster.command` bypasses

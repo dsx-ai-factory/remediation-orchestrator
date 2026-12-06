@@ -14,6 +14,19 @@ import (
 // BMCRoute is the BMC network route in the control node's route table.
 const BMCRoute = "198.51.100.0/24"
 
+// ipLinkShow is `ip link show` on a node with loopback and four links up.
+const ipLinkShow = `1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN mode DEFAULT group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+2: enp1s0f0np0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP mode DEFAULT group default qlen 1000
+    link/ether 02:00:00:00:00:01 brd ff:ff:ff:ff:ff:ff
+3: enp1s0f1np1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP mode DEFAULT group default qlen 1000
+    link/ether 02:00:00:00:00:02 brd ff:ff:ff:ff:ff:ff
+4: enp2s0f0np0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP mode DEFAULT group default qlen 1000
+    link/ether 02:00:00:00:00:03 brd ff:ff:ff:ff:ff:ff
+5: enp2s0f1np1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP mode DEFAULT group default qlen 1000
+    link/ether 02:00:00:00:00:04 brd ff:ff:ff:ff:ff:ff
+`
+
 // uptimeWithoutPowerCycle is the uptime of a node that has not been power
 // cycled, matching the "up 7 days" the uptime renders report.
 const uptimeWithoutPowerCycle = 7 * 24 * time.Hour
@@ -44,10 +57,6 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: stdout + "\n"}, true, nil
 
 	// Basic system identity and hardware probes.
-	case strings.Contains(lower, "uname -a") && strings.Contains(lower, "uptime"):
-		return mcs.CommandResponse{Stdout: fmt.Sprintf("Linux %s 6.8.0-sim #1 SMP x86_64 GNU/Linux\n 00:00:00 up 7 days, 0 users, load average: 0.01, 0.02, 0.03\n", ctx.Node.ID)}, true, nil
-	case strings.Contains(lower, "free -h") && strings.Contains(lower, "df -h /") && strings.Contains(lower, "uptime"):
-		return mcs.CommandResponse{Stdout: "               total        used        free\nMem:           1.0Ti        8Gi       900Gi\nFilesystem      Size  Used Avail Use% Mounted on\n/dev/root       100G   20G   80G  20% /\n 00:00:00 up 7 days, 0 users, load average: 0.01, 0.02, 0.03\n"}, true, nil
 	case strings.TrimSpace(lower) == "hostname":
 		return mcs.CommandResponse{Stdout: ctx.Node.ID + "\n"}, true, nil
 	case strings.Contains(lower, "uname"):
@@ -66,12 +75,6 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "Architecture: x86_64\nCPU(s): 128\nModel name: AMD EPYC simulated CPU\n"}, true, nil
 	case strings.Contains(lower, "ibstat"):
 		return mcs.CommandResponse{Stdout: "CA 'mlx5_0'\n\tState: Active\n\tPhysical state: LinkUp\n\tRate: 400\n"}, true, nil
-	case strings.TrimSpace(lower) == "echo test":
-		return mcs.CommandResponse{Stdout: "test\n"}, true, nil
-	case strings.Contains(lower, "echo 'testing ssh connection'"):
-		return mcs.CommandResponse{Stdout: "Testing SSH connection\n"}, true, nil
-	case strings.Contains(lower, "echo $slurm_conf"):
-		return mcs.CommandResponse{Stdout: "/etc/slurm/slurm.conf\n"}, true, nil
 
 	// GPU and host hardware triage commands.
 	case strings.Contains(lower, "lshw -c display"):
@@ -84,12 +87,8 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "MST modules loaded\n/dev/mst/mt4129_pciconf0\n"}, true, nil
 	case strings.Contains(lower, "sudo nvme list"):
 		return mcs.CommandResponse{Stdout: "Node                  Model               Serial\n/dev/nvme0n1          SIM NVMe            SIMNVME0\n"}, true, nil
-	case strings.Contains(lower, "dmesg | grep nvrm"):
-		return mcs.CommandResponse{}, true, nil
-	case strings.Contains(lower, "dmesg | grep -i ipmi"):
-		return mcs.CommandResponse{}, true, nil
-	case strings.Contains(lower, "lsmod | grep ipmi"):
-		return mcs.CommandResponse{Stdout: "ipmi_si 65536 0\nipmi_devintf 20480 0\n"}, true, nil
+	case strings.Contains(lower, "lsmod"):
+		return mcs.CommandResponse{Stdout: "Module Size Used by\nnvidia_uvm 1937408 0\nnvidia 89128960 1 nvidia_uvm\nipmi_si 65536 0\nipmi_devintf 20480 0\n"}, true, nil
 	case strings.Contains(lower, "sudo ipmitool sensor list"):
 		return mcs.CommandResponse{Stdout: "Pwr Consumption | 500 Watts | ok\nTemp | 35 degrees C | ok\n"}, true, nil
 	case strings.Contains(lower, "sudo ipmitool fru print"):
@@ -100,16 +99,16 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "2\n"}, true, nil
 	case strings.Contains(lower, "ipmitool") && strings.Contains(lower, "chassis bootparam get 5"):
 		return mcs.CommandResponse{Stdout: "Boot parameter version: 1\nBoot Flags : valid\n"}, true, nil
-	case strings.Contains(lower, "lsblk -d -o name,type") && strings.Contains(lower, "grep -c disk"):
-		return mcs.CommandResponse{Stdout: "4\n"}, true, nil
+	case strings.Contains(lower, "lsblk"):
+		return mcs.CommandResponse{Stdout: "NAME TYPE\nnvme0n1 disk\nnvme1n1 disk\nnvme2n1 disk\nnvme3n1 disk\n"}, true, nil
 	case strings.Contains(lower, "ls -la /dev/tpm"):
 		return mcs.CommandResponse{Stdout: "NO_TPM\n"}, true, nil
 
 	// Network and resource checks.
 	case strings.Contains(lower, "ip --json route"):
 		return mcs.CommandResponse{Stdout: `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","flags":[]},{"dst":"` + BMCRoute + `","gateway":"192.0.2.1","dev":"eth0","flags":[]}]` + "\n"}, true, nil
-	case strings.Contains(lower, "ping -c 3 8.8.8.8") && strings.Contains(lower, "nvcr.io"):
-		return mcs.CommandResponse{Stdout: "3 packets transmitted, 3 received, 0% packet loss\n3 packets transmitted, 3 received, 0% packet loss\n"}, true, nil
+	case strings.Contains(lower, "ping -c"):
+		return mcs.CommandResponse{Stdout: "3 packets transmitted, 3 received, 0% packet loss\n"}, true, nil
 	case strings.Contains(lower, "curl -i") || strings.Contains(lower, "curl -l") || strings.Contains(lower, "curl "):
 		if strings.Contains(lower, "-i") {
 			return mcs.CommandResponse{Stdout: "HTTP/1.1 200 OK\n\n"}, true, nil
@@ -119,8 +118,8 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "Filesystem      Size  Used Avail Use% Mounted on\n/dev/root       100G   20G   80G  20% /\n"}, true, nil
 	case strings.Contains(lower, "free -h"):
 		return mcs.CommandResponse{Stdout: "               total        used        free\nMem:           1.0Ti        8Gi       900Gi\n"}, true, nil
-	case strings.Contains(lower, "ip link show") && strings.Contains(lower, "state up"):
-		return mcs.CommandResponse{Stdout: "4\n"}, true, nil
+	case strings.Contains(lower, "ip link show"):
+		return mcs.CommandResponse{Stdout: ipLinkShow}, true, nil
 
 	// Wfrun runner setup.
 	case strings.Contains(lower, "wfrun version"):
@@ -139,8 +138,6 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{}, true, nil
 	case strings.Contains(lower, "ls /cm/shared"):
 		return mcs.CommandResponse{Stdout: "hobbits\n"}, true, nil
-	case strings.Contains(lower, "cat $(ls -t") && strings.Contains(lower, "specializediag"):
-		return mcs.CommandResponse{Stdout: "No summary log found\n"}, true, nil
 	case strings.HasPrefix(strings.TrimSpace(lower), "cat "):
 		return mcs.CommandResponse{Stdout: "{}\n"}, true, nil
 	case strings.Contains(lower, "kill -sigterm"):

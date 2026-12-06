@@ -8,22 +8,34 @@ go_library(
     name = "simcore",
     srcs = [
         "cluster_handler.go",
+        "shell.go",
         "sshbridge.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore",
     visibility = ["//visibility:public"],
     deps = [
         "//mcs",
+        "@cc_mvdan_sh_v3//expand",
+        "@cc_mvdan_sh_v3//interp",
+        "@cc_mvdan_sh_v3//syntax",
         "@org_golang_x_crypto//ssh",
     ],
 )
 
 go_test(
     name = "simcore_test",
-    srcs = ["renderer_test.go"],
+    srcs = [
+        "cluster_handler_test.go",
+        "renderer_test.go",
+        "scale_soak_test.go",
+        "script_test.go",
+        "shell_test.go",
+        "sshbridge_test.go",
+    ],
+    embed = [":simcore"],
     deps = [
-        ":simcore",
         "//mcs",
         "//mcs/render",
+        "@org_golang_x_crypto//ssh",
     ],
 )

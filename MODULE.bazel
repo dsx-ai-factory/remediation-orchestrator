@@ -97,6 +97,7 @@ go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
 use_repo(
     go_deps,
+    "cc_mvdan_sh_v3",
     "co_honnef_go_tools",
     "com_github_alecthomas_chroma_v2",
     "com_github_araddon_dateparse",

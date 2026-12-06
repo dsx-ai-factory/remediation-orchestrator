@@ -161,17 +161,25 @@ func (c *mcsCluster) sync(thread *starlark.Thread) error {
 	return c.test.waiting(thread, "synchronize MCS", func() error { return mcsenv.Sync(c.env.Context(), c.env.TemporalService.GetClient()) })
 }
 
-// HandleCommand preserves whole-command static overrides. Render routes compose
-// after each primitive's effects so scripts can use independent adapters.
+// HandleCommand runs command as the bridge's default user; see
+// HandleCommandWithEnvironment.
 func (c *mcsCluster) HandleCommand(target, command string) *simcore.CommandResult {
+	return c.HandleCommandWithEnvironment(target, command, nil)
+}
+
+// HandleCommandWithEnvironment preserves whole-command static overrides: a
+// static route answers the complete SSH input before any of it runs. Render
+// routes compose after each simple command's effects so scripts can use
+// independent adapters.
+func (c *mcsCluster) HandleCommandWithEnvironment(target, command string, env []string) *simcore.CommandResult {
 	result, invocation, ok := c.commandRoute(c.nodeKey(target), command)
 	if !ok {
-		return c.handler.HandleCommand(target, command)
+		return c.handler.HandleShellCommand(target, command, env, nil)
 	}
 	if invocation == nil {
 		return &result
 	}
-	return c.handleRenderCommand(target, command, invocation)
+	return c.handleRenderCommand(target, command, env, invocation)
 }
 
 // nodeKey names a command target by its node ID, or keeps a target that is no

@@ -16,8 +16,6 @@ import (
 func nvidiaSMI(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 	lower := strings.ToLower(ctx.Event.Command)
 	switch {
-	case strings.Contains(lower, "-l") && strings.Contains(lower, "wc -l"):
-		return mcs.CommandResponse{Stdout: fmt.Sprintf("%d\n", ctx.Node.GPUCount)}, true, nil
 	case strings.Contains(lower, "-l"):
 		var lines []string
 		for gpu := 0; gpu < ctx.Node.GPUCount; gpu++ {
