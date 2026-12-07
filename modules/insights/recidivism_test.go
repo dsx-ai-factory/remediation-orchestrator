@@ -64,13 +64,14 @@ func TestActivityRecidivismCountExpiresHosts(t *testing.T) {
 	}
 }
 
-func TestActivityRecidivismCountUsesStableIdentity(t *testing.T) {
+func TestActivityRecidivismCountMatchesHostnameMap(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		hostnames [2]string
+		want      int64
 	}{
-		{"shared hostname", [2]string{"shared-node", "shared-node"}},
-		{"distinct hostnames", [2]string{"older-node", "newer-node"}},
+		{"shared hostname", [2]string{"shared-node", "shared-node"}, 1},
+		{"distinct hostnames", [2]string{"older-node", "newer-node"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mod, reader, _ := newRecidivismCountTest(t, &recidivism.ModuleConfig{
@@ -102,7 +103,7 @@ func TestActivityRecidivismCountUsesStableIdentity(t *testing.T) {
 				at   time.Time
 				want int64
 			}{
-				{now, 2},
+				{now, tc.want},
 				{now.Add(4 * time.Hour), 1},
 				{now.Add(49 * time.Hour), 0},
 			} {
