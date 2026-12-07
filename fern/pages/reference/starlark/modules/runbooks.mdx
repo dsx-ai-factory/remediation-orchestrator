@@ -128,7 +128,7 @@ Construct a cluster configuration.
 <StarlarkParam name="bmc_operation_wait" type="string" optional>Time to wait between BMC operations like power off/on (e.g., '5m').</StarlarkParam>
 <StarlarkParam name="gpu_driver_unload_wait" type="string" optional>Time to wait between GPU driver unload attempts (e.g., '100ms').</StarlarkParam>
 <StarlarkParam name="reboot_poll_interval" type="string" optional>Time to wait between reboot polling attempts (e.g., '1m').</StarlarkParam>
-<StarlarkParam name="reboot_poll_count" type="int" optional>Number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for workflow runs started before the default was shortened.</StarlarkParam>
+<StarlarkParam name="reboot_poll_count" type="int" optional>Number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for a workflow run that had already reached reboot polling before the default was shortened.</StarlarkParam>
 <StarlarkParam name="eud_cleanup_wait" type="string" optional>Time to wait after EUD cleanup and GPU stabilization (default: '120s').</StarlarkParam>
 <StarlarkParam name="health_image" type="runbooks.ImageConfig" optional>The health image.</StarlarkParam>
 <StarlarkParam name="screen_test_image" type="runbooks.ImageConfig" optional>The screen test image.</StarlarkParam>

@@ -247,7 +247,7 @@ The provider log URL.
 ## reboot_poll_count
 
 <StarlarkMember signature="runbooks.ClusterConfig.reboot_poll_count" type="int">
-Configured number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for workflow runs started before the default was shortened.
+Configured number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for a workflow run that had already reached reboot polling before the default was shortened.
 </StarlarkMember>
 
 ## reboot_poll_interval

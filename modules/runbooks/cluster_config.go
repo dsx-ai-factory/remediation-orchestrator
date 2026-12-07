@@ -208,7 +208,7 @@ func (c *ClusterConfig) Attrs() scriptrt.StarDict {
 		"bmc_operation_wait":     scriptrt.MakeStarValue("Time to wait between BMC operations like power off/on (e.g., '5m').", c.BmcOperationWait),
 		"gpu_driver_unload_wait": scriptrt.MakeStarValue("Time to wait between GPU driver unload attempts (e.g., '100ms').", c.GpuDriverUnloadWait),
 		"reboot_poll_interval":   scriptrt.MakeStarValue("Time to wait between reboot polling attempts (e.g., '1m').", c.RebootPollInterval),
-		"reboot_poll_count":      scriptrt.MakeStarValue("Configured number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for workflow runs started before the default was shortened.", c.RebootPollCount),
+		"reboot_poll_count":      scriptrt.MakeStarValue("Configured number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for a workflow run that had already reached reboot polling before the default was shortened.", c.RebootPollCount),
 		"eud_cleanup_wait":       scriptrt.MakeStarValue("Wait duration after EUD test completion to allow cleanup and GPU stabilization.", c.EudCleanupWait),
 
 		// Host selections
@@ -323,8 +323,10 @@ func (c *ClusterConfig) GetEudCleanupWait() time.Duration {
 
 // GetRebootPollCount returns the number of polling attempts before timing out.
 // A positive configured value is returned as is. Otherwise the effective
-// default is 15, or 60 for workflow runs recorded before the
-// shorten_reboot_poll_count version marker.
+// default is 15, or 60 for a run whose history passed this call before the
+// shorten_reboot_poll_count version marker existed. A run that started
+// earlier but first reaches this call afterwards records the marker and
+// gets 15.
 func (c *ClusterConfig) GetRebootPollCount(ctx workflow.Context) int {
 	// If a positive value is set, return it regardless of ctx
 	if c.RebootPollCount > 0 {
