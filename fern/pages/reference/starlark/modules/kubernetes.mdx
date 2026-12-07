@@ -401,7 +401,7 @@ Fetch a CR and return it as a dict. Can only be called from within a Temporal wo
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="cr_name" type="string">The name of the CR to read.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="namespace" type="string" optional>The CR namespace. Empty for cluster-scoped CRs.</StarlarkParam>
 <StarlarkParam name="expected_uid" type="string" optional>The request UID from the callback. If supplied, a different UID fails the read.</StarlarkParam>
 </StarlarkParams>
@@ -473,7 +473,7 @@ List all custom resources of a given type in a cluster. Can only be called from 
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR type (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR type (created via kubernetes.gvr()).</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -575,7 +575,7 @@ Mark a CR as complete by setting completionTime on it. Can only be called from w
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="cr_name" type="string">The name of the CR to mark complete.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="expected_uid" type="string" optional>The original CR UID captured when selecting the request. When supplied, mutations reject a different UID; omission retains legacy name-based behavior.</StarlarkParam>
 </StarlarkParams>
 
@@ -604,7 +604,7 @@ Trigger one workflow per CR. Receives cr\_name, node\_name, cluster\_name, gvr\_
 <StarlarkParam name="name" type="string">A name for this on\_cr\_created entrypoint. This will be used in the workflow ID.</StarlarkParam>
 <StarlarkParam name="workflow" type="workflows.Workflow">The workflow object. Callbacks that declare cr\_uid receive the original request UID and can pass it as expected\_uid to CR mutation APIs.</StarlarkParam>
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR to watch (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR to watch (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="args" type="dict[string:any]" optional>Additional arguments to pass to the workflow.</StarlarkParam>
 </StarlarkParams>
 
@@ -740,7 +740,7 @@ Set Kubernetes status conditions and optional status fields in one update. Upser
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="cr_name" type="string">The name of the CR to update.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="type" type="string">The condition type (e.g. 'ActionComplete').</StarlarkParam>
 <StarlarkParam name="status" type="string">The condition status: 'True', 'False', or 'Unknown'.</StarlarkParam>
 <StarlarkParam name="reason" type="string">Machine-readable reason (e.g. 'ActionFinished').</StarlarkParam>
@@ -821,7 +821,7 @@ Update metadata on a CR (finalizers, labels, annotations). Can only be called fr
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="cr_name" type="string">The name of the CR.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="add_finalizers" type="list[string]" optional>List of finalizers to add.</StarlarkParam>
 <StarlarkParam name="remove_finalizers" type="list[string]" optional>List of finalizers to remove.</StarlarkParam>
 <StarlarkParam name="labels" type="dict[string:string]" optional>Labels to add or update.</StarlarkParam>
@@ -839,7 +839,7 @@ Update a field in a CR's status subresource. Can only be called from within a Te
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="cr_name" type="string">The name of the CR to update.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="field" type="string">The status field name to update (e.g. 'phase', 'trackingId').</StarlarkParam>
 <StarlarkParam name="value" type="string">The string value to set.</StarlarkParam>
 <StarlarkParam name="expected_uid" type="string" optional>The original CR UID captured when selecting the request. When supplied, mutations reject a different UID; omission retains legacy name-based behavior.</StarlarkParam>
@@ -855,7 +855,7 @@ Wait for a CR status field to reach a specific value. Blocks until the condition
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="cr_name" type="string">The name of the CR to watch.</StarlarkParam>
-<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via k8s.gvr()).</StarlarkParam>
+<StarlarkParam name="gvr" type="kubernetes.GVR">The GroupVersionResource of the CR (created via kubernetes.gvr()).</StarlarkParam>
 <StarlarkParam name="field" type="string">The status field to watch (e.g. 'phase').</StarlarkParam>
 <StarlarkParam name="value" type="string">The value to wait for (e.g. 'READY').</StarlarkParam>
 <StarlarkParam name="timeout" type="string" optional>Timeout as a duration string (e.g. '168h' for 7 days). Defaults to 7 days.</StarlarkParam>

@@ -506,3 +506,69 @@ func TestDocGeneratorMultiInstanceTypeNames(t *testing.T) {
 		}
 	}
 }
+
+// A nil exemplar carries no Go type, so the field is dynamically typed and the
+// reference must not present it as always None.
+func TestDocGenerators_NilExemplarIsDocumentedAsAny(t *testing.T) {
+	rt := NewRuntime(slogt.New(t))
+	var unset any
+	rt.LoadModules(NewModules(WithModule("testmod", ModuleFunc("test module", func(s *Session, l *slog.Logger) StarDict {
+		return StarDict{
+			"DYNAMIC": MakeStarValue("Any value, or None when unset.", unset),
+			"NOTHING": MakeStarValue("Always None.", starlark.None),
+		}
+	}))))
+
+	for name, generator := range map[string]DocGenerator{
+		"json":               JSONDocGenerator(),
+		"json with location": JSONDocWithLocationGenerator(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs, err := GenerateModuleDocs(rt, generator)
+			if err != nil {
+				t.Fatalf("failed to generate docs: %v", err)
+			}
+			var parsed StarDocs
+			if err := json.Unmarshal([]byte(docs), &parsed); err != nil {
+				t.Fatalf("failed to parse docs JSON: %v", err)
+			}
+			got := map[string]string{}
+			for _, mod := range parsed {
+				if mod.Name != "testmod" {
+					continue
+				}
+				for _, c := range mod.Constants {
+					got[c.Name] = c.Type
+				}
+			}
+			if got["DYNAMIC"] != "any" {
+				t.Errorf("DYNAMIC type = %q, want any", got["DYNAMIC"])
+			}
+			if got["NOTHING"] != "none" {
+				t.Errorf("NOTHING type = %q, want none", got["NOTHING"])
+			}
+		})
+	}
+
+	t.Run("markdown", func(t *testing.T) {
+		docs, err := GenerateModuleDocs(rt, MarkdownDocGenerator())
+		if err != nil {
+			t.Fatalf("failed to generate docs: %v", err)
+		}
+		if !strings.Contains(docs, "`testmod.DYNAMIC` (any)") {
+			t.Error("expected DYNAMIC to be documented as any")
+		}
+		if !strings.Contains(docs, "`testmod.NOTHING` (none)") {
+			t.Error("expected NOTHING to be documented as none")
+		}
+	})
+
+	// The runtime type is unchanged: only the documentation label differs.
+	starType, err := MakeStarValue("", unset).StarType(rt)
+	if err != nil {
+		t.Fatalf("StarType() failed: %v", err)
+	}
+	if starType != "none" {
+		t.Errorf("StarType() = %q, want none", starType)
+	}
+}
