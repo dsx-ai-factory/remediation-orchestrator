@@ -492,6 +492,49 @@ func TestInsights_IrregularHosts(t *testing.T) {
 	}
 }
 
+func TestInsights_WorkflowIDDoesNotSetIrregularity(t *testing.T) {
+	now := time.Now()
+	mod := &Module{cfg: &ModuleConfig{}}
+	nodes := []*slurm.Node{
+		{ClusterID: "cluster-001", NodeID: "node-broken", ScontrolState: []string{"DOWN"}, Partitions: []string{"batch"}, LastBusyAt: now.Add(-time.Minute)},
+		{ClusterID: "cluster-001", NodeID: "node-exited", ScontrolState: []string{"IDLE"}, Partitions: []string{"batch"}, LastBusyAt: now.Add(-time.Minute)},
+	}
+	recentBreakfixes := map[int][]*history.NodeHistory{
+		1: {{
+			CreatedAt:  now.Add(-time.Hour),
+			OccurredAt: now.Add(-time.Hour),
+			Hostname:   "node-broken",
+			ClusterID:  "cluster-001",
+			EventType:  history.ENTERED_BREAKFIX,
+			WorkflowID: `__test:BOGUS"><img src=x onerror=alert(1)>`,
+		}},
+		2: {
+			{
+				CreatedAt:  now.Add(-2 * time.Hour),
+				OccurredAt: now.Add(-2 * time.Hour),
+				Hostname:   "node-exited",
+				ClusterID:  "cluster-001",
+				EventType:  history.ENTERED_BREAKFIX,
+				WorkflowID: "__test:BOGUS",
+			},
+			{
+				CreatedAt:  now.Add(-time.Hour),
+				OccurredAt: now.Add(-time.Hour),
+				Hostname:   "node-exited",
+				ClusterID:  "cluster-001",
+				EventType:  history.EXITED_BREAKFIX,
+				WorkflowID: "__test:BOGUS",
+			},
+		},
+	}
+
+	for _, irr := range mod.checkAllHostsForIrregularities(t.Context(), nodes, recentBreakfixes, nil) {
+		if !irregularitySet[irr.Irregularity] {
+			t.Errorf("%s: workflow ID set unknown irregularity %q (path %q)", irr.Hostname, irr.Irregularity, irr.ClassificationPath)
+		}
+	}
+}
+
 func TestInsights_SkipNoWorkflow(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
