@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -391,6 +393,56 @@ func (a *Activities) RegisterPipeline(ctx context.Context, args RegisterPipeline
 		return nil, err
 	}
 	return &RegisterPipelineResult{}, nil
+}
+
+type ListPipelinesArgs struct{}
+
+type ListPipelinesResult struct {
+	Pipelines []PipelineRegistration
+}
+
+// ListPipelines lists the tenant's registered pipelines, so a user can find
+// one without searching script files
+func (a *Activities) ListPipelines(ctx context.Context, _ ListPipelinesArgs) (*ListPipelinesResult, error) {
+	pipelines, err := ListPipelineRegistrations(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	return &ListPipelinesResult{Pipelines: pipelines}, nil
+}
+
+type GetPipelineArgs struct {
+	Name string
+}
+
+type GetPipelineResult struct {
+	Pipeline PipelineRegistration
+	Phases   []SpecPhase
+}
+
+// GetPipeline reads a registered pipeline and the phases the store validates
+// against, so a user can see what a pipeline runs without searching script
+// files. A name no tick has registered stays unknown on retry, so the refusal
+// is not retried
+func (a *Activities) GetPipeline(ctx context.Context, args GetPipelineArgs) (*GetPipelineResult, error) {
+	pipelines, err := ListPipelineRegistrations(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(pipelines, func(p PipelineRegistration) bool { return p.Name == args.Name })
+	if i < 0 {
+		names := make([]string, len(pipelines))
+		for j, p := range pipelines {
+			names[j] = p.Name
+		}
+		unknown := fmt.Errorf("unknown pipeline %q; registered pipelines: [%s]", args.Name, strings.Join(names, ", "))
+		return nil, temporal.NewNonRetryableApplicationError(unknown.Error(), "InvalidArgument", unknown)
+	}
+	phases, err := RegisteredSpecPhases(ctx, a.pool, pipelines[i].Scope)
+	if err != nil {
+		return nil, err
+	}
+	return &GetPipelineResult{Pipeline: pipelines[i], Phases: phases}, nil
 }
 
 type GetOrCreatePipelineRunActivityArgs struct {

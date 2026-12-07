@@ -264,7 +264,7 @@ func upsertScriptBucketRule(f *rule.File, name string, bucket *testBucket, testT
 		r.DelAttr("flaky")
 	}
 
-	if size := maxStringAttr(bucket.tests, "size", sizeRank); size != "" {
+	if size := bucketSize(bucket.tests); size != "" {
 		r.SetAttr("size", size)
 	} else {
 		r.DelAttr("size")

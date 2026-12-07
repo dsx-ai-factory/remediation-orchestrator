@@ -23,7 +23,7 @@ func TestJiraDynamicTenantScope_SharedServerProjectScopedWorkflow(t *testing.T) 
 
 	env := NewTestEnvironment(t,
 		WithDynamicModuleLoading(),
-		WithAdditionalDynamicModuleSpec(tenantNameModuleSpec()),
+		WithAdditionalDynamicModuleSpec(TenantNameModuleSpec()),
 		WithSimulator("jirasim_test", sim),
 	)
 

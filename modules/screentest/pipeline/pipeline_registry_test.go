@@ -124,6 +124,7 @@ func TestPipelineRegistry(t *testing.T) {
 		"name index refuses a second pipeline":               testPipelineNameIndexRefusesASecondPipeline,
 		"two tenants register one name independently":        testRegisterPipelineTwoTenantsRegisterOneNameIndependently,
 		"spec phases read the active script's spec":          testSpecPhasesReadsTheActiveScriptsSpec,
+		"spec phases of an unregistered scope are nil":       testRegisteredSpecPhasesOfAnUnregisteredScopeAreNil,
 		"failed registry read is not a validation error":     testFailedRegistryReadIsNotAValidationError,
 		"threshold override phases come from the spec":       testThresholdOverridePhasesComeFromTheSpec,
 		"threshold override dangles against the active spec": testThresholdOverrideDanglesAgainstTheActiveSpec,
@@ -362,6 +363,17 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	f.script(t, registryScope.ScriptName)
 	if got := f.specPhases(t); !slices.Equal(got, olderPhases) {
 		t.Fatalf("phases = %+v, want the newest spec's %+v while the active script has none", got, olderPhases)
+	}
+}
+
+// a scope no tick has registered has no spec yet, which callers read as no
+// phases rather than as a failed read
+func testRegisteredSpecPhasesOfAnUnregisteredScopeAreNil(t *testing.T, f *registryFixture) {
+	f.registerPhases(t, f.script(t, registryScope.ScriptName), []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain}})
+	unregistered := PipelineScope{ScriptName: "unregistered.star", EntrypointName: registryScope.EntrypointName}
+	phases, err := RegisteredSpecPhases(f.ctx, f.pool, unregistered)
+	if err != nil || phases != nil {
+		t.Fatalf("RegisteredSpecPhases(%+v) = %+v, %v, want nil, nil", unregistered, phases, err)
 	}
 }
 

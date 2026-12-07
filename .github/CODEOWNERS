@@ -18,3 +18,7 @@
 
 /modules/screentest/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
 /validation/schemas/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+
+# Dependencies have legal implications. Dependencies that do not pass the
+# Dependency license check job must be cleared separately before allowlisting.
+/tools/license_check/allowlist.json @dsx-ai-factory/remediation-orchestrator-admins

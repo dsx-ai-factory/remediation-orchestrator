@@ -166,7 +166,7 @@ func upsertStableIntegrationBucketRule(f *rule.File, name string, bucket *testBu
 	} else {
 		r.DelAttr("timeout")
 	}
-	if size := maxStringAttr(bucket.tests, "size", sizeRank); size != "" {
+	if size := bucketSize(bucket.tests); size != "" {
 		r.SetAttr("size", size)
 	} else {
 		r.DelAttr("size")

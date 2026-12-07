@@ -5,11 +5,14 @@ package integration
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 )
@@ -341,6 +344,14 @@ def test_multiple_attempts():
     Returns:
         list: List of results from each claim attempt
     """
+    if claim.up_to(0, pool="non_positive") or claim.up_to(-1, pool="non_positive"):
+        fail("non-positive limits must not grant a claim")
+    if not claim.up_to(1, pool="non_positive"):
+        fail("non-positive attempts consumed the available claim")
+    if claim.up_to(1, pool="non_positive"):
+        fail("counter claims must not be reentrant")
+    if not claim.up_to(2, pool="non_positive"):
+        fail("a higher pool capacity must admit the second claim")
     results = []
     
     # Try to claim 3 times with limit of 2
@@ -394,7 +405,19 @@ def short_claim():
     """
     return claim.up_to(1, pool="cleanup_test")
 
+def failing_claim():
+    if not claim.up_to(1, pool="cleanup_test"):
+        fail("claim was not available")
+    fail("intentional failure after claiming")
+
+def waiting_claim():
+    if not claim.up_to(1, pool="cleanup_test"):
+        fail("claim was not available")
+    sleep("1m")
+
 register_workflow(short_claim)
+register_workflow(failing_claim)
+register_workflow(waiting_claim)
 `
 
 		env := NewTestEnvironment(t,
@@ -434,7 +457,46 @@ register_workflow(short_claim)
 
 		// This test is more about documenting expected behavior than strict enforcement
 		// since cleanup might be asynchronous
-		t.Logf("First claim: %v, Second claim: %v", result1, result2)
+		if !result2 {
+			t.Fatal("completed workflow kept its claim; the next claimant was refused")
+		}
+		failure := env.RunWorkflow("test_cleanup.star", "failing_claim", nil)
+		if err := failure.Get(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "intentional failure after claiming") {
+			t.Fatalf("claim holder failed for the wrong reason: %v", err)
+		}
+		afterFailure := env.RunWorkflow("test_cleanup.star", "short_claim", nil)
+		if err := afterFailure.Get(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		var reclaimed bool
+		if err := env.QueryWorkflow(afterFailure.GetID(), afterFailure.GetRunID(), "short_claim", &reclaimed); err != nil {
+			t.Fatal(err)
+		}
+		if !reclaimed {
+			t.Fatal("failed workflow retained its claim")
+		}
+
+		waiting := env.RunWorkflow("test_cleanup.star", "waiting_claim", nil)
+		if err := temporaltest.WaitForTimerStarted(t.Context(), env.TemporalService.GetClient(), waiting); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.TemporalService.GetClient().CancelWorkflow(t.Context(), waiting.GetID(), waiting.GetRunID()); err != nil {
+			t.Fatal(err)
+		}
+		var canceled *temporal.CanceledError
+		if err := waiting.Get(t.Context(), nil); !errors.As(err, &canceled) {
+			t.Fatalf("holder did not cancel: %v", err)
+		}
+		afterCancel := env.RunWorkflow("test_cleanup.star", "short_claim", nil)
+		if err := afterCancel.Get(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.QueryWorkflow(afterCancel.GetID(), afterCancel.GetRunID(), "short_claim", &reclaimed); err != nil {
+			t.Fatal(err)
+		}
+		if !reclaimed {
+			t.Fatal("canceled workflow retained its claim")
+		}
 	})
 
 	// Test 6: Scheduled cleanup workflow
@@ -442,6 +504,12 @@ register_workflow(short_claim)
 		env := NewTestEnvironment(t,
 			WithModuleConfig("claim", ""),
 		)
+
+		// Keep the cron from racing the explicit before/after cleanup observations.
+		schedule := env.TemporalService.GetClient().ScheduleClient().GetHandle(t.Context(), "schedule_claim_cleanup")
+		if err := schedule.Pause(t.Context(), client.SchedulePauseOptions{Note: "explicit cleanup test"}); err != nil {
+			t.Fatal(err)
+		}
 
 		// Directly insert orphaned claims into the database (simulating terminated workflows)
 		orphanedWorkflows := []struct {
@@ -478,7 +546,13 @@ def hold_claim():
         return True
     return False
 
+def terminated_claim():
+    if not claim.up_to(1, pool="terminated_pool"):
+        fail("terminated holder could not claim")
+    sleep("1m")
+
 register_workflow(hold_claim)
+register_workflow(terminated_claim)
 `
 		if err := env.AddScript("test_cleanup_schedule.star", script); err != nil {
 			t.Fatalf("Failed to add script: %v", err)
@@ -500,14 +574,32 @@ register_workflow(hold_claim)
 			t.Fatalf("Valid workflow should have made 1 claim, but found %d", validClaimCount)
 		}
 
-		// Verify we have 4 total claims (3 orphaned + 1 valid)
+		terminated := env.RunWorkflow("test_cleanup_schedule.star", "terminated_claim", nil)
+		if err := temporaltest.WaitForTimerStarted(t.Context(), env.TemporalService.GetClient(), terminated); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.TemporalService.GetClient().TerminateWorkflow(t.Context(), terminated.GetID(), terminated.GetRunID(), "cleanup test"); err != nil {
+			t.Fatal(err)
+		}
+		if err := terminated.Get(t.Context(), nil); err == nil {
+			t.Fatal("terminated holder completed successfully")
+		}
+		var held int
+		if err := env.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM allocations WHERE workflow_id = $1 AND run_id = $2", terminated.GetID(), terminated.GetRunID()).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		if held != 1 {
+			t.Fatal("terminated holder lost its claim before scheduled cleanup")
+		}
+
+		// Three synthetic orphans, the real terminated holder and one live holder.
 		var countBefore int
 		if err := env.Pool.QueryRow(ctx,
 			"SELECT COUNT(*) FROM allocations").Scan(&countBefore); err != nil {
 			t.Fatalf("Failed to count allocations: %v", err)
 		}
-		if countBefore != 4 {
-			t.Errorf("Expected 4 allocations before cleanup, got %d", countBefore)
+		if countBefore != 5 {
+			t.Errorf("Expected 5 allocations before cleanup, got %d", countBefore)
 		}
 
 		// Manually trigger the scheduled cleanup workflow

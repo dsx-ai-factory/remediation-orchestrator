@@ -60,6 +60,26 @@ def test_archive_module():
     extracted = ar1.extract_file("file1.txt")
     content = testing.read_file_content(extracted)
     testing.assert("This is test file 1", content)
+    testing.assert(file1.size, extracted.size)
+    testing.assert("basic.tar.gz", ac1.to_file().name)
+    testing.assert(files, archive.open(ac1.to_file()).list_files())
+
+    # Replacing an archive member must preserve one entry with the latest bytes.
+    replace_archive = archive.new()
+    replace_archive.add(file1, path="same.txt")
+    replace_archive.add(file2, path="same.txt")
+    replaced = replace_archive.to_file()
+    testing.assert("archive.tar.gz", replaced.name)
+    replaced_reader = archive.open(replaced)
+    testing.assert(["same.txt"], replaced_reader.list_files())
+    testing.assert("This is test file 2", testing.read_file_content(replaced_reader.extract_file("same.txt")))
+
+    # Archive members remain usable as sources for another archive.
+    outer = archive.new(name="outer.tar.gz")
+    outer.add(archive_file1, path="nested/basic.tar.gz")
+    inner_file = archive.open(outer.to_file()).extract_file("nested/basic.tar.gz")
+    testing.assert("basic.tar.gz", inner_file.name)
+    testing.assert(files, archive.open(inner_file).list_files())
     
     # Test Case 2: Complex Directory Structure
     print("Test Case 2: Complex Directory Structure")
@@ -82,6 +102,9 @@ def test_archive_module():
     # Test pattern-based extraction
     dir1_files = ar2.extract_files("dir1/*.txt")
     testing.assert(2, len(dir1_files))
+    testing.assert([], ar2.extract_files("*.absent"))
+    testing.assert(["data.json"], [f.name for f in ar2.extract_files("*.json")])
+    testing.assert(["nested1.txt", "nested2.txt"], sorted([f.name for f in ar2.extract_files("dir1/*.txt")]))
     
     # Verify the content of extracted files
     for file in dir1_files:

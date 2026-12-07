@@ -1613,3 +1613,123 @@ func TestLaunchScreenTestRefusesUnusableTags(t *testing.T) {
 		t.Errorf("err = %v, want the malformed tag named before the gate", err)
 	}
 }
+
+func TestListAndGetPipelineStarlarkHelpers(t *testing.T) {
+	t.Parallel()
+	burnIn := pipeline.PipelineRegistration{Name: "burn_in", Scope: pipeline.PipelineScope{ScriptName: "burn_in.star", EntrypointName: "main"}}
+	soak := pipeline.PipelineRegistration{Name: "soak", Scope: pipeline.PipelineScope{ScriptName: "soak.star", EntrypointName: "main"}}
+	unknown := errors.New(`unknown pipeline "nightly"; registered pipelines: [burn_in, soak]`)
+	tests := []struct {
+		name      string
+		getName   string
+		getResult *pipeline.GetPipelineResult
+		getErr    error
+		script    string
+		wantErr   string
+	}{
+		{
+			name:    "lists pipelines and reads one with its phases",
+			getName: "burn_in",
+			getResult: &pipeline.GetPipelineResult{Pipeline: burnIn, Phases: []pipeline.SpecPhase{
+				{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
+				{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+			}},
+			script: `
+def main():
+    listed = [(p.name, p.script_name, p.entrypoint_name) for p in screentest.list_pipelines()]
+    if listed != [("burn_in", "burn_in.star", "main"), ("soak", "soak.star", "main")]:
+        fail("unexpected list: {}".format(listed))
+    p = screentest.get_pipeline("burn_in")
+    if (p.name, p.script_name, p.entrypoint_name) != ("burn_in", "burn_in.star", "main"):
+        fail("unexpected pipeline: {} {} {}".format(p.name, p.script_name, p.entrypoint_name))
+    phases = [(phase.name, phase.scope_level) for phase in p.phases]
+    if phases != [("FAST_IN_RACK", "rack"), ("WLST", "domain")]:
+        fail("unexpected phases: {}".format(phases))
+`,
+		},
+		{
+			name:    "unknown name fails with the registered names",
+			getName: "nightly",
+			getErr:  temporal.NewNonRetryableApplicationError(unknown.Error(), "InvalidArgument", unknown),
+			script: `
+def main():
+    screentest.get_pipeline("nightly")
+`,
+			wantErr: unknown.Error(),
+		},
+		{
+			name:      "no recorded spec reads as an empty phase list",
+			getName:   "burn_in",
+			getResult: &pipeline.GetPipelineResult{Pipeline: burnIn},
+			script: `
+def main():
+    p = screentest.get_pipeline("burn_in")
+    if p.phases != []:
+        fail("unexpected phases: {}".format(p.phases))
+`,
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			testSuite := &testsuite.WorkflowTestSuite{}
+			env := testSuite.NewTestWorkflowEnvironment()
+
+			listActivity := func(_ context.Context, _ pipeline.ListPipelinesArgs) (*pipeline.ListPipelinesResult, error) {
+				return &pipeline.ListPipelinesResult{Pipelines: []pipeline.PipelineRegistration{burnIn, soak}}, nil
+			}
+			var gotGetArgs pipeline.GetPipelineArgs
+			getActivity := func(_ context.Context, args pipeline.GetPipelineArgs) (*pipeline.GetPipelineResult, error) {
+				gotGetArgs = args
+				return tt.getResult, tt.getErr
+			}
+			m := &Module{config: &ModuleConfig{}}
+			m.listPipelinesFn = temporalutil.NewExecuteActivityFunc("screentest", "list_pipelines", listActivity, temporalutil.DefaultFastTimeout)
+			m.getPipelineFn = temporalutil.NewExecuteActivityFunc("screentest", "get_pipeline", getActivity, temporalutil.DefaultFastTimeout)
+			env.RegisterActivityWithOptions(listActivity, activity.RegisterOptions{Name: "screentest/list_pipelines"})
+			env.RegisterActivityWithOptions(getActivity, activity.RegisterOptions{Name: "screentest/get_pipeline"})
+
+			modules := scriptrt.NewModules(
+				scriptrt.WithBuiltin(workflows.NewModule(nil)),
+				scriptrt.WithModule("screentest", scriptrt.ModuleFunc(
+					m.Doc(),
+					func(s *scriptrt.Session, logger *slog.Logger) scriptrt.StarDict {
+						return m.ToStarDict(s, logger)
+					},
+					m.StarTypes()...,
+				)),
+			)
+			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), modules)
+			session, err := rt.LoadScript(&scriptrt.Script{Name: "test.star", Contents: tt.script})
+			if err != nil {
+				t.Fatalf("load script: %v", err)
+			}
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				mainValue, getErr := session.GetGlobal("main")
+				if getErr != nil {
+					return getErr
+				}
+				mainFn, ok := mainValue.(*starlark.Function)
+				if !ok {
+					return errors.New("main is not a Starlark function")
+				}
+				_, executeErr := scriptrt.ExecuteFn(ctx, rt, mainFn, nil)
+				return executeErr
+			})
+
+			err = env.GetWorkflowError()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("workflow error = %v, want %q", err, tt.wantErr)
+				}
+			} else if err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			if gotGetArgs.Name != tt.getName {
+				t.Errorf("get_pipeline activity name = %q, want %q", gotGetArgs.Name, tt.getName)
+			}
+		})
+	}
+}
