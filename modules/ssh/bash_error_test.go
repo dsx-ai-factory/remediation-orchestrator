@@ -15,13 +15,13 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
-	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/rocs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/rocs/simcore"
 )
 
 func TestBashActivityRejectsInvalidCommandConfiguration(t *testing.T) {
 	bridge := simcore.NewSSHBridge(simcore.SSHBridgeConfig{
-		Handler: simcore.NewClusterCommandHandler(mcs.NewClusterState("node-1")),
+		Handler: simcore.NewClusterCommandHandler(rocs.NewClusterState("node-1")),
 		User:    "test-user", Password: "test-password", Logger: slogt.New(t),
 	})
 	host, err := bridge.Start()

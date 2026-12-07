@@ -2021,7 +2021,7 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args command.ExecuteComman
 	}, nil
 }
 
-// MCS maps many logical nodes to loopback SSH endpoints, or to one dial
+// ROCS maps many logical nodes to loopback SSH endpoints, or to one dial
 // address, so the command must retain the canonical node identity after
 // transport resolution. With a dial address, a call without a node ID names
 // its host unless the script named the node itself, as it does without one.

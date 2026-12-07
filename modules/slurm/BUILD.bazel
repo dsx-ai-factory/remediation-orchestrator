@@ -100,7 +100,6 @@ go_test(
         "no-remote-exec",
     ],
     deps = [
-        "//mcs",
         "//modules",
         "//modules/command",
         "//modules/history",
@@ -110,6 +109,7 @@ go_test(
         "//modules/slurm/slurmutil",
         "//modules/ssh",
         "//modules/workflows",
+        "//rocs",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
         "//sdk/auth/token",

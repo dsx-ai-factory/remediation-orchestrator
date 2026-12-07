@@ -29,8 +29,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
-	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/mcsenv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/postgres"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/rocsenv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
@@ -49,7 +49,7 @@ func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, ar
 	var grpcFakes *starlark.Dict
 	// None leaves an argument unset, so a helper can pass its own through.
 	kwargs = slices.DeleteFunc(slices.Clone(kwargs), func(kwarg starlark.Tuple) bool { return kwarg[1] == starlark.None })
-	if err := starlark.UnpackArgs("test.environment", args, kwargs, "manifest?", &manifest, "scripts?", &scripts, "config?", &configValue, "mock_db?", &mockDB, "mcs?", &clusterValue,
+	if err := starlark.UnpackArgs("test.environment", args, kwargs, "manifest?", &manifest, "scripts?", &scripts, "config?", &configValue, "mock_db?", &mockDB, "rocs?", &clusterValue,
 		"template_config?", &templateConfig, "forwards?", &forwardValues, "skip_sleep?", &skipSleep, "grpc_fakes?", &grpcFakes, "jira?", &jiraValue); err != nil {
 		return nil, err
 	}
@@ -75,17 +75,17 @@ func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, ar
 	if len(configs) > 0 {
 		config, overrides = configs[0], configs[1:]
 	}
-	var cluster *mcsCluster
+	var cluster *rocsCluster
 	if clusterValue != nil {
 		var ok bool
-		if cluster, ok = clusterValue.(*mcsCluster); !ok {
-			return nil, fmt.Errorf("mcs must come from test.mcs, got %s", clusterValue.Type())
+		if cluster, ok = clusterValue.(*rocsCluster); !ok {
+			return nil, fmt.Errorf("rocs must come from test.rocs, got %s", clusterValue.Type())
 		}
 		if mockDB {
-			return nil, errors.New("mcs needs PostgreSQL for the node registry; remove mock_db")
+			return nil, errors.New("rocs needs PostgreSQL for the node registry; remove mock_db")
 		}
 		if cluster.env != nil {
-			return nil, errors.New("this MCS cluster already serves an environment")
+			return nil, errors.New("this ROCS cluster already serves an environment")
 		}
 	}
 	forwards := map[string]string{}
@@ -219,17 +219,17 @@ func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, ar
 		Simulators:        simulators,
 	}
 	if cluster != nil || len(forwards) > 0 {
-		bridge := &mcsenv.Bridge{Forwards: forwards, Logger: e.logger}
+		bridge := &rocsenv.Bridge{Forwards: forwards, Logger: e.logger}
 		if cluster != nil {
 			bridge.Handler = cluster
 		}
 		envConfig.Simulators["ssh"] = bridge
 	}
 	if cluster != nil {
-		simulator := &mcsenv.Cluster{State: cluster.cluster, SyncInterval: cluster.syncInterval}
-		envConfig.Simulators["mcs"] = simulator
+		simulator := &rocsenv.Cluster{State: cluster.cluster, SyncInterval: cluster.syncInterval}
+		envConfig.Simulators["rocs"] = simulator
 		envConfig.SetupEnvBeforeWorkerStartHook = simulator.SeedRegistry
-		envConfig.ActivityHook = mcsenv.SyncOnWait(callbacks.hook)
+		envConfig.ActivityHook = rocsenv.SyncOnWait(callbacks.hook)
 	}
 	env, err := testenv.New(e.ctx, e.logger, envConfig)
 	if err != nil {

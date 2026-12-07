@@ -17,9 +17,9 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/rocs"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/commandtest"
 )
 
@@ -150,18 +150,18 @@ func TestScontrolCommandPreservesSimulatorReason(t *testing.T) {
 			var commandLine string
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				name, args, err := sm.scontrolCommand(ctx, "update", "state=DRAIN", "nodename=node-1", "reason="+reason)
-				commandLine = mcs.CommandLine(name, args)
+				commandLine = rocs.CommandLine(name, args)
 				return err
 			})
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
 			}
-			cluster := mcs.NewClusterState("node-1")
+			cluster := rocs.NewClusterState("node-1")
 			if _, err := cluster.ApplySSHCommand("node-1", commandLine); err != nil {
 				t.Fatal(err)
 			}
 			node, ok := cluster.GetNode("node-1")
-			if !ok || node.SlurmState != mcs.SlurmDrained || node.DrainReason != reason {
+			if !ok || node.SlurmState != rocs.SlurmDrained || node.DrainReason != reason {
 				t.Fatalf("simulator node = %+v, want drained with reason %q", node, reason)
 			}
 		})
