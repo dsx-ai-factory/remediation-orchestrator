@@ -4,13 +4,17 @@
 package screentest
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -45,7 +49,7 @@ func TestTouchlessLogSQL_HostnameFilterMatchesAny(t *testing.T) {
 
 	parts, err := touchlessLogSQL(ctx, htmlutil.TableRequest{
 		Filters: map[string]string{"hostname": "host-a, host-b"},
-	}, &Module{pool: pool})
+	}, &Module{pool: pool}, pipeline.TouchlessPipelineScope())
 	if err != nil {
 		t.Fatalf("touchlessLogSQL: %v", err)
 	}
@@ -70,7 +74,7 @@ func TestTouchlessLogSQL_LatestOnlyOverridesOrder(t *testing.T) {
 	parts, err := touchlessLogSQL(ctx, htmlutil.TableRequest{
 		SortColumn: "phase",
 		GroupBy:    "domain_name",
-	}, &Module{pool: pool})
+	}, &Module{pool: pool}, pipeline.TouchlessPipelineScope())
 	if err != nil {
 		t.Fatalf("touchlessLogSQL: %v", err)
 	}
@@ -90,6 +94,7 @@ func TestTouchlessLogGetData_LatestOnlyCollapsesToOneRowPerHostname(t *testing.T
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, nil)
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 
 	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-many", "many-transitions-host",
@@ -143,6 +148,7 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, nil)
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 
 	registerNode := func(datacenterNodeID, hostname string) {
@@ -226,4 +232,186 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 			t.Fatalf("hostname = %v, want stale-host", row["hostname"])
 		}
 	})
+}
+
+// the log shows the transitions of the pipeline the request names, landing on
+// the first registered pipeline as the results views do, and none in the
+// manual view since only a pipeline records transitions
+func TestTouchlessLogHonoursPipeline(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, nil)
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, nil)
+	touchlessRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
+	specRun := createPipelineRunForUITest(t, ctx, pool, tenantUUID, pipeline.TouchlessPipelineSpecScope())
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, touchlessRun.ID, "dcn-touchless", "touchless-host",
+		pipeline.NodeTransitionPhaseStarted, pipeline.PhaseSNST, pipeline.PhaseStatusInProgress, pipeline.PhaseSNST)
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, specRun.ID, "dcn-spec", "spec-host",
+		pipeline.NodeTransitionPhaseStarted, pipeline.PhaseSNST, pipeline.PhaseStatusInProgress, pipeline.PhaseSNST)
+	module := &Module{logger: slogt.New(t), pool: pool}
+	provider := &touchlessLogProvider{module: module}
+
+	tests := []struct {
+		name          string
+		pipeline      string
+		wantHostnames []string
+	}{
+		// e2e_touchless_pipeline sorts ahead of e2e_touchless_spec_pipeline
+		{name: "omitted lands on the first registered", pipeline: "", wantHostnames: []string{"touchless-host"}},
+		{name: "named pipeline", pipeline: pipeline.E2ETouchlessSpecPipelineTag, wantHostnames: []string{"spec-host"}},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{screenTestPipelineQueryParam: tt.pipeline}}
+			data, err := provider.GetData(ctx, req)
+			if err != nil {
+				t.Fatalf("GetData: %v", err)
+			}
+			gotHostnames := []string{}
+			for _, row := range data.Rows {
+				gotHostnames = append(gotHostnames, row.(map[string]any)["hostname"].(string))
+			}
+			if data.TotalItems != len(tt.wantHostnames) || !reflect.DeepEqual(gotHostnames, tt.wantHostnames) {
+				t.Errorf("rows = %v (total %d), want %v", gotHostnames, data.TotalItems, tt.wantHostnames)
+			}
+
+			req.GroupBy = "domain_name"
+			grouped, err := provider.GetGroupedData(ctx, req)
+			if err != nil {
+				t.Fatalf("GetGroupedData: %v", err)
+			}
+			if len(grouped.Rows) != len(tt.wantHostnames) {
+				t.Errorf("grouped rows = %d, want %d", len(grouped.Rows), len(tt.wantHostnames))
+			}
+		})
+	}
+
+	t.Run("unknown or contradicting view is refused", func(t *testing.T) {
+		t.Parallel()
+		for _, query := range []string{
+			"?pipeline=unknown",
+			// none names no registered pipeline here and is not the manual view
+			"?pipeline=none",
+			"?pipeline=" + pipeline.E2ETouchlessSpecPipelineTag + "&view=others",
+			"?view=none",
+		} {
+			rec := httptest.NewRecorder()
+			module.handleTouchlessPipelineLog(rec, httptest.NewRequest(http.MethodGet, touchlessLogBasePath+query, nil).WithContext(ctx))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: status = %d, want 400: %s", query, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	// an empty manual view under a selector naming a pipeline would read as
+	// that pipeline having no transitions
+	t.Run("manual view is refused on the page and its table requests", func(t *testing.T) {
+		t.Parallel()
+		for _, tableRequest := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, touchlessLogBasePath+"?view=others&page=1", nil).WithContext(ctx)
+			if tableRequest {
+				req.Header.Set("HX-Request", "true")
+			}
+			rec := httptest.NewRecorder()
+			module.handleTouchlessPipelineLog(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("table request %v: status = %d, want 400: %s", tableRequest, rec.Code, rec.Body.String())
+			}
+			if want := "has no view=others view"; !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("table request %v: body = %q, want it to contain %q", tableRequest, rec.Body.String(), want)
+			}
+		}
+	})
+}
+
+func TestTouchlessLogPageOffersRegisteredPipelines(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, nil)
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, nil)
+	module := &Module{logger: slogt.New(t), pool: pool}
+
+	rec := httptest.NewRecorder()
+	module.handleTouchlessPipelineLog(rec, httptest.NewRequest(http.MethodGet, touchlessLogBasePath+"?pipeline="+pipeline.E2ETouchlessSpecPipelineTag+"&latest_only=true&hostname=host-a&page=2", nil).WithContext(ctx))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	body := strings.Join(strings.Fields(rec.Body.String()), " ")
+	for _, want := range []string{
+		`aria-label="ScreenTest results view"`,
+		`value="` + touchlessLogBasePath + `?hostname=host-a&amp;latest_only=true&amp;pipeline=` + pipeline.E2ETouchlessPipelineTag + `" >`,
+		`value="` + touchlessLogBasePath + `?hostname=host-a&amp;latest_only=true&amp;pipeline=` + pipeline.E2ETouchlessSpecPipelineTag + `" selected`,
+		"Showing " + pipeline.E2ETouchlessSpecPipelineTag + " pipeline transitions.",
+		`hx-get="` + touchlessLogBasePath + `?hostname=host-a&amp;latest_only=true"`,
+	} {
+		if count := strings.Count(body, want); count != 1 {
+			t.Errorf("page contains %q %d times, want once", want, count)
+		}
+	}
+	// the selector and its help only, so unrelated page text cannot match
+	_, selector, _ := strings.Cut(body, `data-testid="screen-test-results-view"`)
+	selector, _, _ = strings.Cut(selector, "</section>")
+	for _, unwanted := range []string{"view=others", "Manual / Other", "runs", "resets"} {
+		if strings.Contains(selector, unwanted) {
+			t.Errorf("selector contains %q, want no manual view or run wording", unwanted)
+		}
+	}
+}
+
+// a tenant no tick has registered a pipeline for has no transitions to show,
+// which is an empty log rather than a failed request, on both the flat and the
+// grouped table
+func TestTouchlessLogWithoutPipelinesIsEmpty(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+	provider := &touchlessLogProvider{module: &Module{logger: slogt.New(t), pool: pool}}
+	req := htmlutil.TableRequest{Page: 1, PageSize: 50, Filters: map[string]string{}}
+
+	data, err := provider.GetData(ctx, req)
+	if err != nil {
+		t.Fatalf("GetData: %v", err)
+	}
+	if data.TotalItems != 0 || len(data.Rows) != 0 {
+		t.Errorf("GetData = %d total, %d rows, want an empty log", data.TotalItems, len(data.Rows))
+	}
+
+	req.GroupBy = "phase"
+	grouped, err := provider.GetGroupedData(ctx, req)
+	if err != nil {
+		t.Fatalf("GetGroupedData: %v", err)
+	}
+	if len(grouped.GroupSummaries) != 0 || len(grouped.Rows) != 0 {
+		t.Errorf("GetGroupedData = %d groups, %d rows, want an empty log", len(grouped.GroupSummaries), len(grouped.Rows))
+	}
+}
+
+// the page explains why a tenant without pipelines has an empty log even
+// though there is no pipeline to offer in the selector
+func TestTouchlessLogPageWithoutPipelinesExplainsEmptyLog(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+	module := &Module{logger: slogt.New(t), pool: pool}
+
+	rec := httptest.NewRecorder()
+	module.handleTouchlessPipelineLog(rec, httptest.NewRequest(http.MethodGet, touchlessLogBasePath, nil).WithContext(ctx))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "No pipeline is registered for this tenant") {
+		t.Error("page is missing the no-pipelines explanation")
+	}
+	// the selector would carry view=others, which this page refuses
+	for _, unwanted := range []string{`aria-label="ScreenTest results view"`, "view=others", `value="others"`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("page contains %q, want no selector without a pipeline", unwanted)
+		}
+	}
 }

@@ -618,6 +618,15 @@ navigation:
               - page: "screentest.PipelineResetResult"
                 slug: "screentest.pipelineresetresult"
                 path: ./pages/reference/starlark/types/screentest.pipelineresetresult.mdx
+              - page: "screentest.RegisteredPipeline"
+                slug: "screentest.registeredpipeline"
+                path: ./pages/reference/starlark/types/screentest.registeredpipeline.mdx
+              - page: "screentest.RegisteredPipelineDetail"
+                slug: "screentest.registeredpipelinedetail"
+                path: ./pages/reference/starlark/types/screentest.registeredpipelinedetail.mdx
+              - page: "screentest.RegisteredPipelinePhase"
+                slug: "screentest.registeredpipelinephase"
+                path: ./pages/reference/starlark/types/screentest.registeredpipelinephase.mdx
               - page: "screentest.ScreenTestFailureMessage"
                 slug: "screentest.screentestfailuremessage"
                 path: ./pages/reference/starlark/types/screentest.screentestfailuremessage.mdx

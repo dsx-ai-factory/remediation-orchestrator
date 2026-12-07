@@ -171,7 +171,10 @@ def register_inline(root_class, root, defs):
     counts = Counter(prop for _, prop, _ in found)
     ordered = []
     for parent, prop, target in found:
-        name = prop if counts[prop] == 1 else f"{parent}_{prop}"
+        name = prop
+        if counts[prop] > 1:
+            prefix = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", parent).lower()
+            name = f"{prefix}_{prop}"
         INLINE[id(target)] = name
         ordered.append((name, target))
     return ordered

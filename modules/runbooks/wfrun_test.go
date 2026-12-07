@@ -9,6 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -609,8 +613,8 @@ func TestWfrunExecUnaffectedByUploadRemoval(t *testing.T) {
 				NodeID:  "synthetic-node",
 				Command: "/opt/bin/wfrun",
 				Args: []string{
-					"exec", "-platform=local", "-image=registry.example.test/tool:v1",
-					"-timeout=30s", "-command=diagnose", "-retry-attempts=3", "-retry-backoff=30s",
+					"exec", "-platform='local'", "-image='registry.example.test/tool:v1'",
+					"-timeout=30s", "-command='diagnose'", "-retry-attempts=3", "-retry-backoff=30s",
 				},
 				Timeout: 30 * time.Second,
 			}
@@ -1205,58 +1209,60 @@ more lines
 	return stdout
 }
 
-func TestShouldQuote(t *testing.T) {
-	cases := []struct {
-		name     string
-		input    string
-		expected bool
-	}{
-		{name: "bareword", input: "foo", expected: false},
-		{
-			name:     "spaces",
-			input:    "foo bar",
-			expected: true,
-		},
-		{
-			name:     "tabs",
-			input:    "foo\tbar",
-			expected: true,
-		},
-		{
-			name:     "newlines",
-			input:    "foo\nbar",
-			expected: true,
-		},
-		{
-			name:     "double quotes",
-			input:    `foo "bar"`,
-			expected: true,
-		},
-		{
-			name:     "single quotes",
-			input:    `foo 'bar'`,
-			expected: true,
-		},
-		{
-			name:     "string with quotes and spaces",
-			input:    `foo "bar" baz`,
-			expected: true,
-		},
-		{
-			name:     "slashes but not spaces",
-			input:    `/foo/bar`,
-			expected: false,
-		},
-		{
-			name:     "plain url",
-			input:    "https://example.com/foo/bar",
-			expected: false,
-		},
+// deliverToHost runs args through bash the way the ssh module does, joining
+// them with spaces into one `bash -s` script, and returns the words that
+// arrive.
+func deliverToHost(t *testing.T, args []string) []string {
+	t.Helper()
+	host := exec.Command("bash", "-s")
+	host.Stdin = strings.NewReader(`printf '%s\0' ` + strings.Join(args, " "))
+	out, err := host.Output()
+	if err != nil {
+		t.Fatalf("host shell failed: %v", err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := shouldQuote(c.input); got != c.expected {
-				t.Errorf("shouldQuote(%q) = %v, want %v", c.input, got, c.expected)
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+}
+
+// TestToArgsDeliversValuesLiterally checks each ToArgs value arrives through
+// the host shell as its own bytes, with nothing run on the host.
+func TestToArgsDeliversValuesLiterally(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string // MARKER becomes a path the host shell must never create
+	}{
+		{name: "command substitution", value: "$(touch MARKER)"},
+		{name: "backticks", value: "`touch MARKER`"},
+		{name: "variable", value: "$HOME"},
+		{name: "backslash", value: `a\b`},
+		{name: "single quote", value: "it's"},
+		{name: "double quote", value: `say "hi"`},
+		{name: "newline", value: "two\nlines"},
+		{name: "spaces", value: "two  words"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "marker")
+			value := strings.ReplaceAll(tt.value, "MARKER", marker)
+			options := WfrunOptions{
+				Image:          "registry.example.test/tool:" + value,
+				Command:        "run " + value,
+				Mounts:         []string{"/src/" + value + ":/dst"},
+				OutputPath:     "/out/" + value,
+				AdditionalArgs: []string{value},
+			}
+			got := deliverToHost(t, options.ToArgs())
+			want := []string{
+				"-image=registry.example.test/tool:" + value,
+				"-command=run " + value,
+				"-mount=/src/" + value + ":/dst",
+				"-output-path=/out/" + value,
+				value,
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("delivered words =\n  %q\nwant\n  %q", got, want)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the host shell ran part of a value: stat %s: %v", marker, err)
 			}
 		})
 	}

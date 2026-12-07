@@ -289,7 +289,7 @@ func (o *WfrunOptions) ToArgs() []string {
 			}
 			// Convert each element to string
 			for j := 0; j < fieldValue.Len(); j++ {
-				args = append(args, fmt.Sprintf("-%s=%v", tag, fieldValue.Index(j).Interface()))
+				args = append(args, fmt.Sprintf("-%s=%s", tag, command.ShellQuote(fieldValue.Index(j).String())))
 			}
 		} else {
 			fieldValue := reflect.ValueOf(*o).Field(i)
@@ -299,13 +299,7 @@ func (o *WfrunOptions) ToArgs() []string {
 
 			var value any
 			if field.Type.Kind() == reflect.String {
-				strVal := fieldValue.String()
-				if shouldQuote(strVal) {
-					// escape any quotes and wrap in quotes
-					strVal = strings.ReplaceAll(strVal, `"`, `\"`)
-					strVal = `"` + strVal + `"`
-				}
-				value = strVal
+				value = command.ShellQuote(fieldValue.String())
 			} else {
 				value = fieldValue.Interface()
 			}
@@ -314,19 +308,10 @@ func (o *WfrunOptions) ToArgs() []string {
 	}
 
 	// add any additional arguments
-	args = append(args, o.AdditionalArgs...)
-	return args
-}
-
-// shouldQuote returns true if the string should be quoted when passed to wfrun
-// as an argument value
-func shouldQuote(str string) bool {
-	for _, char := range str {
-		if unicode.IsSpace(char) || unicode.In(char, unicode.Quotation_Mark) {
-			return true
-		}
+	for _, arg := range o.AdditionalArgs {
+		args = append(args, command.ShellQuote(arg))
 	}
-	return false
+	return args
 }
 
 type wfrunExecArgs struct {

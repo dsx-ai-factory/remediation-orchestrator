@@ -5,7 +5,10 @@ package validator
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,6 +230,91 @@ func TestSchemaErrors_EmptyData(t *testing.T) {
 	}
 }
 
+// inlineSchemaLoader serves one schema for every version.
+type inlineSchemaLoader []byte
+
+func (l inlineSchemaLoader) LoadSchema(string) ([]byte, map[string][]byte, error) {
+	return l, nil, nil
+}
+
+// TestSchemaErrors_OrderedByPath checks that errors come back in path order. The library
+// visits an object's members in map order, so without sorting, a document that fails in
+// many places would list its errors in a different order on each call.
+func TestSchemaErrors_OrderedByPath(t *testing.T) {
+	properties := map[string]any{}
+	nestedProperties := map[string]any{}
+	document := map[string]any{}
+	nestedDocument := map[string]any{}
+	var want []string
+	for i := range 5 {
+		name := fmt.Sprintf("q%02d", i)
+		nestedProperties[name] = map[string]any{"type": "string"}
+		nestedDocument[name] = i
+		want = append(want, "invalid_type@/nested/"+name)
+	}
+	for i := range 20 {
+		name := fmt.Sprintf("p%02d", i)
+		properties[name] = map[string]any{"type": "string"}
+		document[name] = i
+		want = append(want, "invalid_type@/"+name)
+	}
+	properties["nested"] = map[string]any{"type": "object", "properties": nestedProperties}
+	document["nested"] = nestedDocument
+	want = append(want, "required@/r")
+
+	schema, err := json.Marshal(map[string]any{
+		"$schema":    "http://json-schema.org/draft-07/schema#",
+		"type":       "object",
+		"required":   []string{"r"},
+		"properties": properties,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v := NewValidator(inlineSchemaLoader(schema))
+	// Map order changes between calls, so a single lucky call does not pass the test.
+	for range 20 {
+		errs, err := v.SchemaErrors(data, "test")
+		if err != nil {
+			t.Fatalf("SchemaErrors() error = %v", err)
+		}
+		var got []string
+		for _, e := range errs {
+			got = append(got, e.Type+"@"+e.Path)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("SchemaErrors() = %v, want %v", got, want)
+		}
+	}
+}
+
+// TestSchemaErrors_RefusesExternalReferences checks that a reference leaving the schema
+// fails compilation instead of reading a file or fetching a URL. The working directory
+// holds a file the relative reference would match, so the test fails if it is read.
+func TestSchemaErrors_RefusesExternalReferences(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "other.json"), []byte(`{"type": "string"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	for _, ref := range []string{"other.json", "file://" + filepath.Join(dir, "other.json"), "https://example.com/other.json"} {
+		t.Run(ref, func(t *testing.T) {
+			schema := fmt.Sprintf(`{"$schema": "http://json-schema.org/draft-07/schema#", "$ref": %q}`, ref)
+			v := NewValidator(inlineSchemaLoader(schema))
+			errs, err := v.SchemaErrors([]byte(`"a string"`), "test")
+			if err == nil || !strings.Contains(err.Error(), "external schema references are not allowed") {
+				t.Errorf("SchemaErrors() = %+v, %v; want a refused external reference", errs, err)
+			}
+		})
+	}
+}
+
 func TestSchemaErrors_NotJSON(t *testing.T) {
 	v := NewValidator(NewEmbeddedSchemaLoader())
 	errs, err := v.SchemaErrors([]byte(`this string is definitely not JSON yo`), "3.0.0")
@@ -249,10 +337,55 @@ func TestDefinitionErrors(t *testing.T) {
 			"an identifier type the schema does not define", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "hostname"}]}`,
 			[]string{"enum@/target_identifiers/0/target_id_type"},
 		},
+		{
+			"firmware for the target and per GPU", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [
+				{"component": "BIOS", "version": "1.4.2"},
+				{"component": "GPU_VBIOS", "version": "96.00.89.00.01", "component_identifier": {"target_id": "0000:1b:00.0", "target_id_type": "PCI_BUS_ID"}},
+				{"component": "GPU_VBIOS", "version": "96.00.89.00.02", "component_identifier": {"target_id": "0000:1c:00.0", "target_id_type": "PCI_BUS_ID"}}]}`,
+			nil,
+		},
+		{
+			"a multi-instance component with no identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "GPU_VBIOS", "version": "96.00.89.00.01"}]}`,
+			[]string{"required@/firmware/0/component_identifier"},
+		},
+		{
+			"a blank component identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "GPU_VBIOS", "version": "1", "component_identifier": {"target_id": "", "target_id_type": "PCI_BUS_ID"}}]}`,
+			[]string{"min_length@/firmware/0/component_identifier/target_id", "pattern@/firmware/0/component_identifier/target_id"},
+		},
+		{
+			"a whitespace-only component identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "GPU_VBIOS", "version": "1", "component_identifier": {"target_id": " ", "target_id_type": "PCI_BUS_ID"}}]}`,
+			[]string{"pattern@/firmware/0/component_identifier/target_id"},
+		},
+		{
+			"drive firmware per NVMe controller", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [
+				{"component": "NVME", "version": "G77YG106", "component_identifier": {"target_id": "0002:06:00.0", "target_id_type": "PCI_BUS_ID"}},
+				{"component": "NVME", "version": "G77YG106", "component_identifier": {"target_id": "0003:06:00.0", "target_id_type": "PCI_BUS_ID"}}]}`,
+			nil,
+		},
+		{
+			"an NVMe drive with no identifier", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "NVME", "version": "G77YG106"}]}`,
+			[]string{"required@/firmware/0/component_identifier"},
+		},
+		{
+			"an unknown firmware component", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "bios", "version": "1"}]}`,
+			[]string{"enum@/firmware/0/component"},
+		},
+		{
+			"a blank firmware version", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": [{"component": "BMC", "version": " "}]}`,
+			[]string{"pattern@/firmware/0/version"},
+		},
+		{
+			"an empty firmware list", `{"target":{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}]}, "firmware": []}`,
+			[]string{"min_items@/firmware"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			errs, err := v.DefinitionErrors([]byte(tc.data), "3.0.0", "target")
+			definition := "target"
+			if strings.HasPrefix(tc.data, `{"target":`) {
+				definition = "target_metadata"
+			}
+			errs, err := v.DefinitionErrors([]byte(tc.data), "3.0.0", definition)
 			if err != nil {
 				t.Fatalf("DefinitionErrors() error = %v", err)
 			}
@@ -514,5 +647,72 @@ func TestFitnessPolicyLoader_IsNotTheResultsSchema(t *testing.T) {
 func TestDispatchLoader_UnknownVersion(t *testing.T) {
 	if _, _, err := NewEmbeddedDispatchSchemaLoader().LoadSchema("2.1.0"); err == nil {
 		t.Error("LoadSchema(2.1.0) succeeded; the dispatch contract starts at 3.0.0")
+	}
+}
+
+func TestSchemaErrors_RuleTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name, schema, data, wantType, wantPath string
+	}{
+		{"enum", `{"enum":["ok"]}`, `"other"`, "enum", ""},
+		{"required escaped key", `{"required":["a~/b"]}`, `{}`, "required", "/a~0~1b"},
+		{"type", `{"type":"string"}`, `42`, "invalid_type", ""},
+		{"additional property", `{"additionalProperties":false}`, `{"extra":1}`, "additional_property_not_allowed", ""},
+		{"unique", `{"uniqueItems":true}`, `[1,1]`, "unique", ""},
+		{"format", `{"format":"date-time"}`, `"invalid"`, "format", ""},
+		{"minimum length", `{"minLength":3}`, `"a"`, "min_length", ""},
+		{"allOf", `{"allOf":[{"type":"string"}]}`, `42`, "invalid_type", ""},
+		{"anyOf", `{"anyOf":[{"type":"string"},{"type":"boolean"}]}`, `42`, "any_of", ""},
+		{"oneOf", `{"oneOf":[{"type":"number"},{"type":"integer"}]}`, `42`, "one_of", ""},
+		{"dependency", `{"$schema":"http://json-schema.org/draft-07/schema#","dependencies":{"b":["a"]}}`, `{"b":1}`, "dependency", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := NewValidator(inlineSchemaLoader(tc.schema))
+			errs, err := v.SchemaErrors([]byte(tc.data), "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(errs) != 1 || errs[0].Type != tc.wantType || errs[0].Path != tc.wantPath {
+				t.Fatalf("SchemaErrors() = %+v, want one %s violation at %q", errs, tc.wantType, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestSchemaErrors_PreservesLargeIntegers(t *testing.T) {
+	v := NewValidator(inlineSchemaLoader(`{"const":9007199254740993}`))
+	for _, data := range []string{"9007199254740993", "9007199254740992"} {
+		errs, err := v.SchemaErrors([]byte(data), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if valid := len(errs) == 0; valid != (data == "9007199254740993") {
+			t.Errorf("SchemaErrors(%s) = %+v", data, errs)
+		}
+	}
+}
+
+func TestMetadataSnapshots(t *testing.T) {
+	v := NewValidator(NewEmbeddedSchemaLoader())
+	for _, tc := range []struct {
+		name, data string
+		valid      bool
+	}{
+		{"missing snapshots", `{}`, false},
+		{"empty list", `{"snapshots":[]}`, false},
+		{"undated snapshot", `{"snapshots":[{}]}`, false},
+		{"invalid time", `{"snapshots":[{"collected_at":"yesterday"}]}`, false},
+		{"dated snapshot", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00-07:00"}]}`, true},
+		{"named collector", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","collector":{"name":"inventory"}}]}`, true},
+		{"collector missing name", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","collector":{"description":"Read firmware."}}]}`, false},
+		{"blank collector name", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","collector":{"name":" "}}]}`, false},
+		{"item override", `{"snapshots":[{"collected_at":"2026-09-04T10:00:00Z","execution":{"software":[{"name":"runner","version":"1","collected_at":"2026-09-03T10:00:00Z"}]}}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errs, err := v.DefinitionErrors([]byte(tc.data), "3.0.0", "metadata")
+			if err != nil || (len(errs) == 0) != tc.valid {
+				t.Fatalf("errors=%v, err=%v", errs, err)
+			}
+		})
 	}
 }

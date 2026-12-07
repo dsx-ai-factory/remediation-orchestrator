@@ -22,7 +22,7 @@ import (
 const DispatchContractLaunchArg = "dispatch_contract"
 
 // DispatchNode is one dispatch target by both of its names, so results can be
-// matched back whether a framework reports the hostname or the registry ID
+// matched back whether a framework reports the hostname or the registry ID.
 type DispatchNode struct {
 	Hostname         string
 	DatacenterNodeID string
@@ -38,6 +38,7 @@ type DispatchInvocation struct {
 // plain data so the contract is a pure function of it: a replay that supplies
 // the same input sends the same bytes
 type DispatchContractInput struct {
+	Metadata       *v3.Metadata
 	RunID          string
 	LaunchSequence uint64
 	SentAt         time.Time
@@ -69,6 +70,11 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		return "", fmt.Errorf("build dispatch ids for suite %s: %w", input.SuiteName, err)
 	}
 
+	if input.Metadata != nil {
+		if err = input.Metadata.Validate(); err != nil {
+			return "", fmt.Errorf("build dispatch metadata for suite %s: %w", input.SuiteName, err)
+		}
+	}
 	targets := DispatchTargets(input.Nodes)
 	invocations := make([]v3.Invocation, 0, len(input.Invocations))
 	for i, spec := range input.Invocations {
@@ -81,6 +87,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 	}
 
 	messageJSON, err := json.Marshal(v3.TestInvocationMessage{
+		Metadata:      input.Metadata,
 		SchemaVersion: v3.SchemaVersion300,
 		MessageID:     uuid.NewSHA1(launchNamespace, []byte("message")).String(),
 		CorrelationID: uuid.NewSHA1(launchNamespace, []byte("correlation")).String(),
@@ -149,13 +156,14 @@ func DispatchTargets(nodes []DispatchNode) []v3.Target {
 
 	targets := make([]v3.Target, 0, len(nodes))
 	for _, node := range nodes {
-		targets = append(targets, v3.Target{
+		target := v3.Target{
 			TargetIdentifiers: []v3.TargetIdentifier{
 				{TargetID: node.Hostname, TargetIDType: v3.TargetIDTypeHostname},
 				{TargetID: node.DatacenterNodeID, TargetIDType: v3.TargetIDTypeRegistryID},
 			},
 			TargetType: v3.TargetTypeNode,
-		})
+		}
+		targets = append(targets, target)
 	}
 	return targets
 }

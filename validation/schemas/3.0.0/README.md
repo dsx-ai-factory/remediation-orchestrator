@@ -160,6 +160,30 @@ typed by `target_id_type`, so a consumer matches a unit on whichever identifier
 it already holds, be it a hostname or a serial number. A framework should echo
 the identifiers it was dispatched with, which lets a requester match on its own.
 
+Dispatches and results may include `metadata.snapshots`. Each snapshot represents
+one collection and requires its own RFC 3339 `collected_at`. All observations
+in that snapshot share this time. Producers can append partial observations
+from separate tools, including repeated observations of the same component.
+Array order does not establish freshness or precedence.
+
+An optional `collector` identifies the tool that gathered the snapshot. Supply
+a stable `name` and, if useful, a `description` of how it gathered the data.
+
+Within a snapshot, `execution.software` describes the execution environment.
+Each entry in `targets` identifies a unit with `target` and can list its
+installed `software` as name/version pairs.
+
+Each target entry may list the `firmware` its unit runs, one entry per component,
+with a `component_identifier` naming the instance for components a node carries
+several of, such as `GPU_VBIOS`. A requester supplies it in a dispatch from its
+own inventory. A framework may report firmware it found, but it does not need to
+collect firmware or echo the dispatched list, because the dispatch is published
+alongside the record. For platform firmware reported by class, use `FW_CLASS`
+with the reported class GUID. For GPU GSP and InfoROM versions, use the
+specific firmware component and identify the GPU by its PCI bus ID or serial.
+A component instance appears at most once per target in a snapshot;
+validators enforce that outside the schema.
+
 ## Reading a policy
 
 A unit is anything with identifiers, such as a node, a rack or a domain. Target,
