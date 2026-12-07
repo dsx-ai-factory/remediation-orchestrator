@@ -507,8 +507,22 @@ func TestDocGeneratorMultiInstanceTypeNames(t *testing.T) {
 	}
 }
 
+// docHolder is a custom type with one attribute bound to a nil exemplar and
+// one bound to an explicit None.
+type docHolder struct {
+	Dynamic any
+}
+
+func (h *docHolder) Attrs() StarDict {
+	return StarDict{
+		"dynamic": MakeStarValue("Any value, or None when unset.", h.Dynamic),
+		"nothing": MakeStarValue("Always None.", starlark.None),
+	}
+}
+
 // A nil exemplar carries no Go type, so the field is dynamically typed and the
-// reference must not present it as always None.
+// reference must not present it as always None. Module constants and type
+// attributes are both covered, since the generators document them separately.
 func TestDocGenerators_NilExemplarIsDocumentedAsAny(t *testing.T) {
 	rt := NewRuntime(slogt.New(t))
 	var unset any
@@ -517,7 +531,7 @@ func TestDocGenerators_NilExemplarIsDocumentedAsAny(t *testing.T) {
 			"DYNAMIC": MakeStarValue("Any value, or None when unset.", unset),
 			"NOTHING": MakeStarValue("Always None.", starlark.None),
 		}
-	}))))
+	}, MakeStarType("A holder.", &docHolder{})))))
 
 	for name, generator := range map[string]DocGenerator{
 		"json":               JSONDocGenerator(),
@@ -540,12 +554,21 @@ func TestDocGenerators_NilExemplarIsDocumentedAsAny(t *testing.T) {
 				for _, c := range mod.Constants {
 					got[c.Name] = c.Type
 				}
+				for _, typ := range mod.Types {
+					for _, attr := range typ.Attributes {
+						got[typ.Name+"."+attr.Name] = attr.Type
+					}
+				}
 			}
-			if got["DYNAMIC"] != "any" {
-				t.Errorf("DYNAMIC type = %q, want any", got["DYNAMIC"])
-			}
-			if got["NOTHING"] != "none" {
-				t.Errorf("NOTHING type = %q, want none", got["NOTHING"])
+			for name, want := range map[string]string{
+				"DYNAMIC":                   "any",
+				"NOTHING":                   "none",
+				"testmod.DocHolder.dynamic": "any",
+				"testmod.DocHolder.nothing": "none",
+			} {
+				if got[name] != want {
+					t.Errorf("%s type = %q, want %q", name, got[name], want)
+				}
 			}
 		})
 	}
@@ -555,11 +578,15 @@ func TestDocGenerators_NilExemplarIsDocumentedAsAny(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to generate docs: %v", err)
 		}
-		if !strings.Contains(docs, "`testmod.DYNAMIC` (any)") {
-			t.Error("expected DYNAMIC to be documented as any")
-		}
-		if !strings.Contains(docs, "`testmod.NOTHING` (none)") {
-			t.Error("expected NOTHING to be documented as none")
+		for _, want := range []string{
+			"`testmod.DYNAMIC` (any)",
+			"`testmod.NOTHING` (none)",
+			"`testmod.DocHolder.dynamic` (any)",
+			"`testmod.DocHolder.nothing` (none)",
+		} {
+			if !strings.Contains(docs, want) {
+				t.Errorf("expected the docs to contain %q", want)
+			}
 		}
 	})
 
