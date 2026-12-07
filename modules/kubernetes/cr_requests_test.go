@@ -106,6 +106,54 @@ func TestGetPendingNativeRequests(t *testing.T) {
 	}
 }
 
+func TestListCRsNodeName(t *testing.T) {
+	maintenance := DefaultMaintenanceRequestGVR()
+	custom := &GVR{GroupVersionResource: schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "maintenancerequests"}}
+	event := map[string]any{"nodeName": "worker-1"}
+	for _, tt := range []struct {
+		name string
+		gvr  *GVR
+		spec map[string]any
+		want string
+	}{
+		{"maintenance", maintenance, map[string]any{"healthEvent": event}, "worker-1"},
+		{"maintenance with conflicting top-level name", maintenance, map[string]any{"healthEvent": event, "nodeName": "wrong"}, "worker-1"},
+		{"missing maintenance node", maintenance, map[string]any{}, ""},
+		{"malformed maintenance node", maintenance, map[string]any{"healthEvent": map[string]any{"nodeName": 42}, "nodeName": "wrong"}, ""},
+		{"custom resource with same plural", custom, map[string]any{"healthEvent": event, "nodeName": "worker-2"}, "worker-2"},
+		{"custom resource without a node", custom, map[string]any{}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/apis/"+tt.gvr.Group+"/"+tt.gvr.Version+"/"+tt.gvr.Resource {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				list := &unstructured.UnstructuredList{
+					Object: map[string]any{"apiVersion": tt.gvr.Group + "/" + tt.gvr.Version, "kind": "List"},
+					Items:  []unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "request"}, "spec": tt.spec}}},
+				}
+				if err := json.NewEncoder(w).Encode(list); err != nil {
+					t.Errorf("encode CR list: %v", err)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			a := NewActivities(writeTestKubeconfig(t, server.URL))
+			got, err := a.listCRs(t.Context(), listCRsArgs{ClusterName: "test", GVR: tt.gvr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.CRs) != 1 {
+				t.Fatalf("got %d CRs, want 1", len(got.CRs))
+			}
+			if name := got.CRs[0].NodeName; name != tt.want {
+				t.Errorf("node_name = %q, want %q", name, tt.want)
+			}
+		})
+	}
+}
+
 func TestCRNamespaceReadAndGuardedConditionWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name, namespace, expectedUID, change string
