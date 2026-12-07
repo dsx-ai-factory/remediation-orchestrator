@@ -6,6 +6,7 @@ package scriptrt
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,20 @@ type Script struct {
 	ArchivedBy     string     `json:"archived_by,omitempty"` // User who archived/deleted the script (empty if unknown)
 	TenantUUID     uuid.UUID  `json:"tenant_uuid"`           // Tenant that owns this script
 } //@name Script
+
+// UnmarshalJSON decodes a script as the default decoder does, then shares its
+// Contents with earlier decodes of the same text for the same tenant. Workflow
+// runs get their scripts as decoded activity results, so the cached runs of one
+// script hold one copy of its text. The wire format does not change, and each
+// decode keeps its own Script and metadata.
+func (s *Script) UnmarshalJSON(data []byte) error {
+	type plainScript Script
+	if err := json.Unmarshal(data, (*plainScript)(s)); err != nil {
+		return err
+	}
+	s.Contents = sharedSources.intern(s.TenantUUID, s.Contents)
+	return nil
+}
 
 func ContentsToHash(contents string) string {
 	hasher := sha256.New()
