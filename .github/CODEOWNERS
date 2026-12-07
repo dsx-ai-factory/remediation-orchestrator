@@ -4,6 +4,11 @@
 # One approval from any owner on the last matching line is enough.
 * @dsx-ai-factory/remediation-orchestrator-contributors @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
 
+# Workflows on main can request the candidate signing environment.
+/.github/workflows/ @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/.github/scripts/release.py @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/.github/CODEOWNERS @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+
 /sdk/ @dsx-ai-factory/remediation-orchestrator-orchestration @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
 /sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-contributors @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
 /modules/slurm/ @dsx-ai-factory/remediation-orchestrator-orchestration @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
