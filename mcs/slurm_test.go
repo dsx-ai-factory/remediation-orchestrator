@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package mcs_test
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
+)
+
+func numberedNodes(prefix string, start, end int) []string {
+	names := make([]string, 0, end-start+1)
+	for i := start; i <= end; i++ {
+		names = append(names, fmt.Sprintf("%s%d", prefix, i))
+	}
+	return names
+}
+
+func TestExpandSlurmHostlistCapsTotalNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		hostlist string
+		want     []string
+	}{
+		{
+			name:     "small ranges expand",
+			hostlist: "n[1-3,7],m5",
+			want:     []string{"n1", "n2", "n3", "n7", "m5"},
+		},
+		{
+			name:     "range larger than the cap stays literal",
+			hostlist: "n[1-100000]",
+			want:     []string{"n1-100000"},
+		},
+		{
+			name:     "range that would pass the cap within one bracket stays literal",
+			hostlist: "n[1-60000,1-60000]",
+			want:     append(numberedNodes("n", 1, 60000), "n1-60000"),
+		},
+		{
+			name:     "range that would pass the cap across parts stays literal",
+			hostlist: "a[1-60000],b[1-60000]",
+			want:     append(numberedNodes("a", 1, 60000), "b1-60000"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mcs.ExpandSlurmHostlist(tt.hostlist)
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("ExpandSlurmHostlist(%q) returned %d names, want %d; first %v, last %v",
+					tt.hostlist, len(got), len(tt.want), firstNames(got), lastNames(got))
+			}
+		})
+	}
+}
+
+func firstNames(names []string) []string { return names[:min(len(names), 3)] }
+
+func lastNames(names []string) []string { return names[max(len(names)-3, 0):] }
