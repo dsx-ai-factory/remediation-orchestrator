@@ -370,6 +370,11 @@ func parseSlurmState(value string) SlurmState {
 	}
 }
 
+// maxHostlistNames bounds the names one hostlist expansion can produce. Slurm
+// treats a range of more than MAX_SLURM_NODES (65536) hosts as an error; one
+// hostlist can hold many ranges, so the bound applies to the total.
+const maxHostlistNames = 65536
+
 func expandSlurmHostlist(value string) []string {
 	value = strings.Trim(strings.TrimSpace(value), `"'`)
 	if value == "" {
@@ -377,7 +382,7 @@ func expandSlurmHostlist(value string) []string {
 	}
 	var out []string
 	for _, part := range splitHostlistParts(value) {
-		out = append(out, expandHostlistPart(part)...)
+		out = append(out, expandHostlistPart(part, maxHostlistNames-len(out))...)
 	}
 	return out
 }
@@ -410,7 +415,9 @@ func splitHostlistParts(value string) []string {
 	return parts
 }
 
-func expandHostlistPart(part string) []string {
+// expandHostlistPart expands one hostlist part. A range that would take the
+// part past limit names stays literal, like a range that does not parse.
+func expandHostlistPart(part string, limit int) []string {
 	open := strings.Index(part, "[")
 	close := strings.Index(part, "]")
 	if open < 0 || close < open {
@@ -432,7 +439,7 @@ func expandHostlistPart(part string) []string {
 		bounds := strings.SplitN(item, "-", 2)
 		start, startErr := strconv.Atoi(bounds[0])
 		end, endErr := strconv.Atoi(bounds[1])
-		if startErr != nil || endErr != nil || start > end {
+		if startErr != nil || endErr != nil || start > end || end-start >= limit-len(out) {
 			out = append(out, prefix+item+suffix)
 			continue
 		}

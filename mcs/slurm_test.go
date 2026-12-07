@@ -45,6 +45,11 @@ func TestExpandSlurmHostlistCapsTotalNames(t *testing.T) {
 			hostlist: "a[1-60000],b[1-60000]",
 			want:     append(numberedNodes("a", 1, 60000), "b1-60000"),
 		},
+		{
+			name:     "range at the largest integer stays literal",
+			hostlist: "n[0-9223372036854775807]",
+			want:     []string{"n0-9223372036854775807"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
