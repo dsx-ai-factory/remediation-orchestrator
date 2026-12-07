@@ -10,10 +10,25 @@ import (
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 )
 
+const (
+	subscriptionLifetime = 30 * time.Second
+	maxPendingMessages   = 1024
+	maxPendingBytes      = 8 << 20
+)
+
+type connectionMessage struct {
+	pahomqtt.Message
+	connection uint64
+	sequence   uint64
+}
+
+func (m *connectionMessage) size() int { return len(m.Topic()) + len(m.Payload()) }
+
 type subscriptionAttempt struct {
 	done       chan struct{}
 	cancel     chan struct{}
 	generation uint64
+	expiry     *time.Timer
 	err        error
 }
 
@@ -39,7 +54,7 @@ func (r *topicRegistry) resetSubscriptionsLocked() {
 func (r *topicRegistry) subscribeLocked(topic string) error {
 	attempt := r.attempts[topic]
 	if attempt == nil {
-		attempt = &subscriptionAttempt{done: make(chan struct{}), cancel: make(chan struct{}), generation: r.generation}
+		attempt = &subscriptionAttempt{done: make(chan struct{}), cancel: make(chan struct{}), generation: r.generation, expiry: time.NewTimer(subscriptionLifetime)}
 		r.attempts[topic] = attempt
 		delete(r.rejectedTopics, topic)
 		go r.completeSubscription(r.client, topic, attempt)
@@ -67,6 +82,7 @@ func (r *topicRegistry) subscribeLocked(topic string) error {
 }
 
 func (r *topicRegistry) completeSubscription(c pahomqtt.Client, topic string, attempt *subscriptionAttempt) {
+	defer attempt.expiry.Stop()
 	// A single default handler prevents duplicate delivery for overlapping filters.
 	token := c.Subscribe(topic, 1, nil)
 	var err error
@@ -75,6 +91,8 @@ func (r *topicRegistry) completeSubscription(c pahomqtt.Client, topic string, at
 		err = fmt.Errorf("mqtt subscribe to %q: subscription superseded", topic)
 	case <-token.Done():
 		err = subscriptionResult(topic, token)
+	case <-attempt.expiry.C:
+		err = fmt.Errorf("mqtt subscribe to %q: no SUBACK within %s", topic, subscriptionLifetime)
 	}
 	r.mu.Lock()
 	if r.client != c || r.generation != attempt.generation || r.attempts[topic] != attempt || r.topicSubscriptionCountLocked(topic) == 0 {
@@ -91,22 +109,47 @@ func (r *topicRegistry) completeSubscription(c pahomqtt.Client, topic string, at
 	}
 	attempt.err = err
 	close(attempt.done)
-	var ready []pahomqtt.Message
-	if !r.drainingMessages {
-		ready = r.readyMessagesLocked()
-		r.drainingMessages = len(ready) > 0
-	}
+	ready := r.startDrainLocked()
 	r.mu.Unlock()
-	// A single drainer keeps queued messages ahead of later arrivals without blocking Paho callbacks.
+	r.drainMessages(ready)
+}
+
+func (r *topicRegistry) startDrainLocked() []pahomqtt.Message {
+	if r.drainingMessages {
+		return nil
+	}
+	ready := r.readyMessagesLocked()
+	r.drainingMessages = len(ready) > 0
+	return ready
+}
+
+func (r *topicRegistry) drainMessages(ready []pahomqtt.Message) {
+	// One drainer preserves receive order across all filters, including PUBACK order.
 	for len(ready) > 0 {
-		for _, msg := range ready {
-			r.deliverMessage(msg, true)
-		}
+		r.deliverMessage(ready[0], true)
 		r.mu.Lock()
 		ready = r.readyMessagesLocked()
 		r.drainingMessages = len(ready) > 0
 		r.mu.Unlock()
 	}
+}
+
+// beginConnection runs synchronously before dialing, before Paho can deliver queued publishes.
+func (r *topicRegistry) beginConnection() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.beginConnectionLocked()
+}
+
+func (r *topicRegistry) beginConnectionLocked() {
+	r.connection++
+	r.nextMessage = 0
+	r.ackBarrier = 0
+	r.resetSubscriptionsLocked()
+	// The persistent broker session owns unacknowledged QoS 1 messages and will replay them.
+	clear(r.pendingMessages)
+	r.pendingMessages = nil
+	r.pendingBytes = 0
 }
 
 func subscriptionResult(topic string, token pahomqtt.Token) error {
@@ -143,16 +186,16 @@ func (r *topicRegistry) messagePendingLocked(topic string) bool {
 }
 
 func (r *topicRegistry) readyMessagesLocked() []pahomqtt.Message {
-	var ready []pahomqtt.Message
-	pending := r.pendingMessages[:0]
-	for _, msg := range r.pendingMessages {
-		if r.messagePendingLocked(msg.Topic()) {
-			pending = append(pending, msg)
-		} else {
-			ready = append(ready, msg)
-		}
+	if len(r.pendingMessages) == 0 {
+		return nil
 	}
-	clear(r.pendingMessages[len(pending):])
-	r.pendingMessages = pending
-	return ready
+	msg := r.pendingMessages[0]
+	message := msg.(*connectionMessage)
+	if message.connection == r.connection && (r.ackBarrier == 0 || message.sequence < r.ackBarrier) && r.messagePendingLocked(msg.Topic()) {
+		return nil
+	}
+	r.pendingMessages[0] = nil
+	r.pendingMessages = r.pendingMessages[1:]
+	r.pendingBytes -= msg.(*connectionMessage).size()
+	return []pahomqtt.Message{msg}
 }

@@ -122,12 +122,12 @@ func TestLateSUBACK(t *testing.T) {
 				r.setClient(newMockMQTTClient())
 			case "new acceptance":
 				r.setClient(newMockMQTTClient())
+				msg = &mockMessage{topic: topic, payload: []byte("broker replay"), ackDone: make(chan struct{})}
+				r.messageHandler(nil, msg)
 				r.subscriptionWait = subscribeTimeout
 				r.subscribePending()
 			case "reconnected":
-				r.mu.Lock()
-				r.resetSubscriptionsLocked()
-				r.mu.Unlock()
+				r.beginConnection()
 			case "removed":
 				r.deregister("signal")
 			}

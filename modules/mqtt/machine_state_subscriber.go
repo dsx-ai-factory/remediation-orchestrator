@@ -152,8 +152,13 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.refreshGeneration++
+	generation := r.refreshGeneration
 
 	for key, sub := range wanted {
+		if generation != r.refreshGeneration {
+			return errors.New("machine-state subscription refresh superseded")
+		}
 		current, exists := r.machineStateSubs[key]
 		if exists && current.topic != sub.topic {
 			delete(r.machineStateSubs, key)
@@ -163,7 +168,11 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 		}
 		r.machineStateSubs[key] = sub
 		if r.client != nil && !r.activeTopics[sub.topic] {
-			if err := r.subscribeLocked(sub.topic); err != nil {
+			err := r.subscribeLocked(sub.topic)
+			if generation != r.refreshGeneration {
+				return errors.New("machine-state subscription refresh superseded")
+			}
+			if err != nil {
 				errs = append(errs, err)
 				if (!exists || current.topic != sub.topic) && r.machineStateSubs[key].entrypoint == sub.entrypoint && r.machineStateSubs[key].topic == sub.topic {
 					delete(r.machineStateSubs, key)
@@ -176,6 +185,9 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 		}
 	}
 
+	if generation != r.refreshGeneration {
+		return errors.New("machine-state subscription refresh superseded")
+	}
 	for key, current := range r.machineStateSubs {
 		if _, ok := wanted[key]; ok {
 			continue

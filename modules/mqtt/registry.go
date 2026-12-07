@@ -51,6 +51,11 @@ type topicRegistry struct {
 	pendingMessages              []pahomqtt.Message
 	drainingMessages             bool
 	subscriptionWait             time.Duration
+	connection                   uint64
+	nextMessage                  uint64
+	ackBarrier                   uint64
+	pendingBytes                 int
+	refreshGeneration            uint64
 	machineStateSubs             map[string]machineStateSubscription
 	client                       pahomqtt.Client
 	tc                           client.Client
@@ -266,7 +271,11 @@ func (r *topicRegistry) setClient(c pahomqtt.Client) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.client != c {
-		r.resetSubscriptionsLocked()
+		if r.client != nil {
+			r.beginConnectionLocked()
+		} else {
+			r.resetSubscriptionsLocked()
+		}
 	}
 	r.client = c
 }
@@ -337,18 +346,36 @@ func mqttTopicMatch(pattern, topic string) bool {
 }
 
 func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) {
-	r.deliverMessage(msg, false)
+	r.mu.Lock()
+	r.nextMessage++
+	message := &connectionMessage{Message: msg, connection: r.connection, sequence: r.nextMessage}
+	r.mu.Unlock()
+	r.deliverMessage(message, false)
 }
 
 func (r *topicRegistry) deliverMessage(msg pahomqtt.Message, fromBuffer bool) {
 	topic := msg.Topic()
-	payload := string(msg.Payload())
 
 	r.mu.Lock()
-	// Persistent sessions can publish before SUBACK. Keep the message unacknowledged until validation settles.
-	if (!fromBuffer && r.drainingMessages) || r.messagePendingLocked(msg.Topic()) {
-		r.pendingMessages = append(r.pendingMessages, msg)
+	message := msg.(*connectionMessage)
+	if message.connection != r.connection || (r.ackBarrier != 0 && message.sequence >= r.ackBarrier) {
 		r.mu.Unlock()
+		return
+	}
+	// A later PUBACK must never pass a publish still waiting for subscription validation.
+	if (!fromBuffer && (r.drainingMessages || len(r.pendingMessages) > 0)) || r.messagePendingLocked(msg.Topic()) {
+		if len(r.pendingMessages) >= maxPendingMessages || r.pendingBytes+message.size() > maxPendingBytes {
+			// The broker retains this QoS 1 message. Stop accepting later messages on this connection too.
+			r.ackBarrier = message.sequence
+			r.logger.Error("MQTT pending message buffer full; delivery requires reconnect", "limit_messages", maxPendingMessages, "limit_bytes", maxPendingBytes)
+			r.mu.Unlock()
+			return
+		}
+		r.pendingMessages = append(r.pendingMessages, msg)
+		r.pendingBytes += message.size()
+		ready := r.startDrainLocked()
+		r.mu.Unlock()
+		r.drainMessages(ready)
 		return
 	}
 	var subs []subscription
@@ -365,6 +392,7 @@ func (r *topicRegistry) deliverMessage(msg pahomqtt.Message, fromBuffer bool) {
 	}
 	r.mu.Unlock()
 
+	payload := string(msg.Payload())
 	for _, s := range subs {
 		ctx, cancel := context.WithTimeout(context.Background(), signalWorkflowTimeout)
 		err := r.tc.SignalWorkflow(ctx, s.workflowID, s.runID, s.signalName, payload)
@@ -434,6 +462,13 @@ func (r *topicRegistry) deliverMessage(msg pahomqtt.Message, fromBuffer bool) {
 		}
 	}
 
+	r.mu.Lock()
+	current := message.connection == r.connection
+	if current && !ackMessage && (r.ackBarrier == 0 || message.sequence < r.ackBarrier) {
+		r.ackBarrier = message.sequence
+	}
+	ackMessage = ackMessage && current && (r.ackBarrier == 0 || message.sequence < r.ackBarrier)
+	r.mu.Unlock()
 	if ackMessage {
 		msg.Ack()
 	}

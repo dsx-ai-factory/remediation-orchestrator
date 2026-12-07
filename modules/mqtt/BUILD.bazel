@@ -54,6 +54,7 @@ go_test(
     srcs = [
         "activities_test.go",
         "config_test.go",
+        "connection_lifecycle_test.go",
         "consumer_health_test.go",
         "init_test.go",
         "machine_state_test.go",
@@ -62,6 +63,7 @@ go_test(
         "registry_test.go",
         "runtime_manager_test.go",
         "runtime_test.go",
+        "subscriptions_lifecycle_test.go",
         "subscriptions_test.go",
         "tls_test.go",
     ],
