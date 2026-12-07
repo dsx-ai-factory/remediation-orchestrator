@@ -140,13 +140,26 @@ loads.
 - `name`: the pipeline's identity and the one tag its runs carry (see
   Scope), so it must be a legal phase name of at most 128 characters, the
   run-tag length limit.
-- `suites`: each named suite is one validator test (`script_name`,
+- `suites`: each named suite is one validator test dict (`script_name`,
   `workflow_name`, and optionally `advisory_on_failure`, `tags`,
-  `invocations`); a phase runs several validators by listing several suite
-  names. Every suite must be used by a phase. A suite's tests are still told
-  apart by `script_name`/`workflow_name`, so one validator workflow cannot back
-  two suites. The older list-of-tests form still loads but is deprecated: it
-  stays only until every deployed spec is republished in the single-dict form.
+  `invocations`). A phase's `suites` lists exactly one suite name, and every
+  declared suite must be listed by a phase; no suite runs at two phases.
+  Several tests on one validator are one dispatch suite's `invocations`, and
+  different validators are separate phases. Suite keys and the phases'
+  references to them are trimmed and upper-cased like phase names, so
+  `"snst"` and `"SNST"` name the same suite and two keys that normalise
+  alike are refused. A dispatch suite (one with `invocations`) must be keyed
+  by its phase's name: its normalised key must equal the phase's normalised
+  `name`, and its runs record that key as their phase name, so status reads
+  and manual runs name the phase. A suite without `invocations` may take any
+  key, but its validator (`script_name`/`workflow_name`) must back no other
+  suite, since its evidence reads cannot tell suites apart; dispatch suites
+  may share a validator.
+- `advisory_on_failure`: a phase whose only suite is advisory is a trial
+  phase. It launches its test once per node, and any recorded outcome
+  (passed, failed or canceled) passes the node, so it records results
+  without ever gating graduation; a node with no recorded run yet waits for
+  its launch.
 - `bindings.role_bindings`: the placement each role maps to (see Bindings). A
   testing role such as `screening` takes no `role_intake_policy` entry.
 - `bindings.role_intake_policy`: the intake state each destination role

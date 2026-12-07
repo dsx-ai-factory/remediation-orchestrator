@@ -115,7 +115,8 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 }
 
 // parseSuites reads the declared suites, each resolved to its one test
-// entry, keys stored trimmed
+// entry, keys normalised like phase names, since a dispatch suite's runs
+// record its key as their phase name
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func parseSuites(name string, raw map[string]any) (map[string]suite, error) {
@@ -139,20 +140,22 @@ func parseSuites(name string, raw map[string]any) (map[string]suite, error) {
 	}
 	slices.Sort(suiteNames)
 	for _, suiteName := range suiteNames {
-		// stored trimmed, like the trimmed references and test names: a padded
-		// key would otherwise declare a suite no phase reference can resolve
+		// stored normalised, like the phase references: a padded or
+		// differently cased key would otherwise declare a suite no reference resolves
 		trimmed := strings.TrimSpace(suiteName)
 		if trimmed == "" {
 			return nil, fmt.Errorf("pipeline spec %s declares a suite with an empty name", name)
-		}
-		if _, taken := suitesByName[trimmed]; taken {
-			return nil, fmt.Errorf("pipeline spec %s declares suite %q twice", name, trimmed)
 		}
 		test, err := parseSuite(name, trimmed, rawSuites[suiteName])
 		if err != nil {
 			return nil, err
 		}
-		suitesByName[trimmed] = test
+		key := string(pipeline.NormalizePhaseToken(trimmed))
+		test.SuiteName = key
+		if _, taken := suitesByName[key]; taken {
+			return nil, fmt.Errorf("pipeline spec %s declares suite %q twice", name, key)
+		}
+		suitesByName[key] = test
 	}
 	return suitesByName, nil
 }
@@ -189,8 +192,9 @@ func parsePhases(name string, raw map[string]any) ([]phaseSpec, [][]string, erro
 
 // validateSuiteCoverage cross-checks the phases' suite references
 // (phaseSuiteNames, parallel to phases) against the declared suites: every
-// reference resolves, no suite runs at two phases, a non-dispatch suite has
-// its validator to itself, and no declared suite goes unconsumed
+// reference resolves, no suite runs at two phases, a dispatch suite is keyed
+// by its phase's name, a non-dispatch suite has its validator to itself, and
+// no declared suite goes unconsumed
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) error {
@@ -217,6 +221,12 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 			}
 			consumed[suiteName] = phase.Name
 			dispatch := len(s.Invocations) > 0
+			// a dispatch run records its suite key as its phase name, so the
+			// normalised key must be the phase name for status reads and manual
+			// runs to name the phase
+			if dispatch && suiteName != string(phase.Name) {
+				return fmt.Errorf("phase %s runs dispatch suite %q; a dispatch suite must be keyed by its phase name", phase.Name, suiteName)
+			}
 			validator := s.validatorName()
 			if use, taken := validatorUses[validator]; taken && (!use.dispatch || !dispatch) {
 				return fmt.Errorf("suites %q and %q both run validator %s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator)
@@ -347,6 +357,13 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 	if len(suites) == 0 {
 		return spec, nil, fmt.Errorf("phase %q declares no suites", spec.Name)
 	}
+	// several tests on one validator are dispatch invocations and different
+	// validators are separate phases, so a run's phase name is the phase's own
+	if len(suites) > 1 {
+		return spec, nil, fmt.Errorf("phase %q declares %d suites %v; a phase runs exactly one suite", spec.Name, len(suites), suites)
+	}
+	// normalised like the suite keys, so the reference resolves in any case
+	suites[0] = string(pipeline.NormalizePhaseToken(suites[0]))
 	if spec.MinNodes, err = intOr(raw, "min_nodes", 1, spec.Name); err != nil {
 		return spec, nil, err
 	}

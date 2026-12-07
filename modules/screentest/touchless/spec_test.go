@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
@@ -428,14 +429,13 @@ func rootDict() map[string]any {
 		"name":     pipeline.E2ETouchlessPipelineTag,
 		"bindings": rootBindingsDict(),
 		"suites": map[string]any{
-			"snst":          map[string]any{"script_name": "st", "workflow_name": "snst"},
-			"snst_advisory": map[string]any{"script_name": "st", "workflow_name": "snst_advisory", "advisory_on_failure": true},
-			"mnst":          map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst", "snst_advisory"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
+				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 			},
 			map[string]any{
@@ -475,11 +475,8 @@ func TestParsePipelineSpecResolvesTheWhole(t *testing.T) {
 		t.Errorf("prerequisite = (%+v, %v), want the phase MNST is owed", prerequisite, prereqErr)
 	}
 	tests := snst.Suites
-	if len(tests) != 2 {
-		t.Fatalf("tests = %+v, want one test per listed suite", tests)
-	}
-	if tests[0].name() != "st/snst" || tests[1].name() != "st/snst_advisory" || !tests[1].AdvisoryOnFailure {
-		t.Errorf("tests = %+v, want declaration order with the advisory flag carried", tests)
+	if len(tests) != 1 || tests[0].name() != "st/snst" {
+		t.Errorf("tests = %+v, want the phase's one suite resolved", tests)
 	}
 }
 
@@ -550,6 +547,164 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 	}
 }
 
+// a phase runs exactly one suite, and a dispatch suite is keyed by its
+// phase's name in any case, stored normalised like the phase name, so a
+// dispatch run's recorded phase name is the phase's own
+func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
+	t.Parallel()
+	dispatchSuite := func() map[string]any {
+		return map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+			map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}},
+			map[string]any{"test_entry_point": map[string]any{"reference": "diag:extended", "test_type": "SNST"}},
+		}}
+	}
+	// SNST runs the dispatch suite under key; MNST keeps its plain suite
+	withSNSTDispatch := func(phaseName, key string) map[string]any {
+		raw := rootDict()
+		suites := raw["suites"].(map[string]any)
+		delete(suites, "snst")
+		suites[key] = dispatchSuite()
+		snst := raw["phases"].([]any)[0].(map[string]any)
+		snst["name"] = phaseName
+		snst["suites"] = []any{strings.TrimSpace(key)}
+		return raw
+	}
+	refusals := []struct {
+		name string
+		raw  map[string]any
+		want string
+	}{
+		{"zero suites", func() map[string]any {
+			raw := rootDict()
+			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{}
+			return raw
+		}(), `phase "SNST" declares no suites`},
+		{"two suites", func() map[string]any {
+			raw := rootDict()
+			raw["suites"].(map[string]any)["snst_second"] = map[string]any{"script_name": "st", "workflow_name": "snst_second"}
+			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst_second"}
+			return raw
+		}(), `phase "SNST" declares 2 suites`},
+		{"dispatch suite keyed apart from its phase", withSNSTDispatch("SNST", "burn_in"), `phase SNST runs dispatch suite "BURN_IN"`},
+		{"two dispatch keys normalising alike", func() map[string]any {
+			raw := withSNSTDispatch("SNST", "snst")
+			raw["suites"].(map[string]any)["SNST"] = dispatchSuite()
+			return raw
+		}(), `declares suite "SNST" twice`},
+		{"two plain keys normalising alike", func() map[string]any {
+			raw := rootDict()
+			raw["suites"].(map[string]any)["SNST"] = map[string]any{"script_name": "st", "workflow_name": "other"}
+			return raw
+		}(), `declares suite "SNST" twice`},
+		{"dispatch key normalising onto a plain key", func() map[string]any {
+			raw := withSNSTDispatch("SNST", "snst")
+			raw["suites"].(map[string]any)["SNST"] = map[string]any{"script_name": "st", "workflow_name": "other"}
+			return raw
+		}(), `declares suite "SNST" twice`},
+	}
+	for _, tt := range refusals {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := parseTestSpec(tt.raw); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+
+	accepted := []struct {
+		name      string
+		phaseName string
+		key       string
+	}{
+		{"dispatch suite keyed by its phase", "SNST", "SNST"},
+		{"lower-case key under an upper-case phase", "SNST", "snst"},
+		{"phase name and key both normalised", " snst ", " Snst "},
+	}
+	for _, tt := range accepted {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			spec, err := parseTestSpec(withSNSTDispatch(tt.phaseName, tt.key))
+			if err != nil {
+				t.Fatalf("parsePipelineSpec: %v", err)
+			}
+			snst, err := spec.phaseByName("SNST")
+			if err != nil {
+				t.Fatalf("phaseByName: %v", err)
+			}
+			if len(snst.Suites) != 1 || len(snst.Suites[0].Invocations) != 2 ||
+				snst.Suites[0].SuiteName != "SNST" || snst.Suites[0].evidencePhaseName() != "SNST" {
+				t.Errorf("suites = %+v, want one dispatch suite with both invocations recording phase SNST", snst.Suites)
+			}
+		})
+	}
+
+	t.Run("non-dispatch suite keeps a free-form key, referenced in any case", func(t *testing.T) {
+		t.Parallel()
+		raw := rootDict()
+		suites := raw["suites"].(map[string]any)
+		suites["burn-in lane"] = suites["mnst"]
+		delete(suites, "mnst")
+		raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"Burn-In Lane"}
+		spec, err := parseTestSpec(raw)
+		if err != nil {
+			t.Fatalf("parsePipelineSpec: %v", err)
+		}
+		mnst, err := spec.phaseByName("MNST")
+		if err != nil {
+			t.Fatalf("phaseByName: %v", err)
+		}
+		if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "BURN-IN LANE" || mnst.Suites[0].evidencePhaseName() != "" {
+			t.Errorf("suites = %+v, want the free-form suite, normalised and recording no phase name", mnst.Suites)
+		}
+	})
+}
+
+// a trial phase, whose only suite is advisory, launches once and passes
+// every node on any recorded outcome: it records results without gating
+func TestAdvisorySoleSuiteIsATrialPhase(t *testing.T) {
+	t.Parallel()
+	raw := rootDict()
+	raw["suites"].(map[string]any)["mnst"] = map[string]any{"script_name": "st", "workflow_name": "mnst", "advisory_on_failure": true}
+	spec, err := parseTestSpec(raw)
+	if err != nil {
+		t.Fatalf("parsePipelineSpec: %v", err)
+	}
+	mnst, err := spec.phaseByName("MNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	if len(mnst.Suites) != 1 || !mnst.Suites[0].AdvisoryOnFailure {
+		t.Fatalf("suites = %+v, want the one advisory suite", mnst.Suites)
+	}
+	trial := mnst.Suites[0]
+	cohort := []NodeRef{{Hostname: "n1", DatacenterNodeID: "d-n1"}}
+	if !testNeedsRun(trial, nil, cohort, mnst.MaxTestRuns) {
+		t.Error("an unrun trial must launch")
+	}
+	failed := map[string]nodeTestStatus{"d-n1": {LatestEvent: EventFailed, NumberOfRuns: 1}}
+	if testNeedsRun(trial, failed, cohort, mnst.MaxTestRuns) {
+		t.Error("a trial with a recorded failure must not launch again")
+	}
+	fold := func(event history.EventType, runs int) history.EventType {
+		t.Helper()
+		verdict, _, _, _, err := foldPhaseEvidence([]testEvidence{{TestName: trial.name(), LatestEvent: event, NumberOfRuns: runs, AdvisoryOnFailure: true}}, mnst.MaxTestRuns, false)
+		if err != nil {
+			t.Fatalf("foldPhaseEvidence(%s): %v", event, err)
+		}
+		return verdict
+	}
+	if got := fold(EventNone, 0); got != EventNone {
+		t.Errorf("unrun trial verdict = %s, want the phase held open until it runs", got)
+	}
+	for _, event := range []history.EventType{EventFailed, EventCanceled, EventPassed} {
+		if got := fold(event, 1); got != EventPassed {
+			t.Errorf("trial %s verdict = %s, want a pass: a trial never gates", event, got)
+		}
+	}
+}
+
 // a merge is legal graph vocabulary the readiness gate cannot judge yet, so
 // the load refuses it instead of silently judging one arm
 func TestParsePipelineSpecRefusesMerges(t *testing.T) {
@@ -598,8 +753,8 @@ func coveredPolicy() map[string]any {
 	}
 }
 
-// a suite map key is spec data like the references to it: stored trimmed, so
-// a padded key resolves against a trimmed reference instead of false-refusing
+// a suite map key is spec data like the references to it: stored normalised,
+// so a padded key resolves against a normalised reference instead of false-refusing
 func TestParsePipelineSpecTrimsSuiteKeys(t *testing.T) {
 	raw := rootDict()
 	suites := raw["suites"].(map[string]any)
@@ -613,11 +768,11 @@ func TestParsePipelineSpecTrimsSuiteKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("phaseByName: %v", err)
 	}
-	if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "mnst" {
-		t.Errorf("MNST tests = %+v, want the padded key resolved trimmed", mnst.Suites)
+	if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "MNST" {
+		t.Errorf("MNST tests = %+v, want the padded key resolved normalised", mnst.Suites)
 	}
 
-	// two keys landing on one trimmed name would silently keep one suite
+	// two keys landing on one normalised name would silently keep one suite
 	dup := rootDict()
 	dup["suites"].(map[string]any)[" mnst "] = map[string]any{"script_name": "st", "workflow_name": "other"}
 	if _, err := parseTestSpec(dup); err == nil || !strings.Contains(err.Error(), "twice") {

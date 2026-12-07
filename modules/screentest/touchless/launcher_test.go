@@ -206,11 +206,13 @@ func TestLauncherResolvesEachTestOncePerTick(t *testing.T) {
 	mnst := suite{ScriptName: "screen_test", WorkflowName: "mnst"}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		if err := launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{snst, mnst}); err != nil {
+		if err := launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{snst}); err != nil {
 			return err
 		}
-		if err := launcher.ResolveTests(ctx, pipeline.PhaseMNST, []suite{mnst}); err != nil {
-			return err
+		for range 2 {
+			if err := launcher.ResolveTests(ctx, pipeline.PhaseMNST, []suite{mnst}); err != nil {
+				return err
+			}
 		}
 		for range 3 {
 			if _, err := launcher.Launch(ctx, liveScope(t), launchRequest()); err != nil {
@@ -347,45 +349,54 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 // hostnames to the store under the engine's identity, and scopes a dispatch
 // suite's cutoff to the suite name its history records
 func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
-	fake := &fakeScreentest{}
-	launcher := newScreentestLauncher(fake, validBindings())
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	var resetErr error
-	wf := func(ctx workflow.Context) error {
-		resetErr = launcher.ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
-			Phase: pipeline.PhaseSNST, Tests: []suite{
-				{ScriptName: "st", WorkflowName: "snst"},
-				{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
-			},
-			Nodes: []NodeRef{
-				{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1", Rack: "r1"},
-				{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1", Rack: "r1"},
-			},
-			DomainName: "dom1", RackName: "r1",
+	for _, tc := range []struct {
+		name  string
+		phase pipeline.PhaseType
+		test  suite
+		want  pipeline.ResetTest
+	}{
+		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.ResetTest{ScriptName: "st", WorkflowName: "snst"}},
+		{
+			"dispatch suite", pipeline.PhaseMNST,
+			suite{SuiteName: "MNST", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
+			pipeline.ResetTest{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeScreentest{}
+			launcher := newScreentestLauncher(fake, validBindings())
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var resetErr error
+			wf := func(ctx workflow.Context) error {
+				resetErr = launcher.ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
+					Phase: tc.phase, Tests: []suite{tc.test},
+					Nodes: []NodeRef{
+						{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1", Rack: "r1"},
+						{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1", Rack: "r1"},
+					},
+					DomainName: "dom1", RackName: "r1",
+				})
+				return nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if err := env.GetWorkflowError(); err != nil || resetErr != nil {
+				t.Fatalf("reset: %v / %v", err, resetErr)
+			}
+			if len(fake.storeResetCalls) != 1 {
+				t.Fatalf("resets = %+v, want one", fake.storeResetCalls)
+			}
+			got := fake.storeResetCalls[0]
+			if got.DomainName != "dom1" || got.RackName != "r1" || got.CreatedBy != touchlessEngineIdentity {
+				t.Errorf("reset = %+v, want domain dom1 rack r1 under the engine's identity", got)
+			}
+			if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
+				t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
+			}
+			if wantTests := []pipeline.ResetTest{tc.want}; !slices.Equal(got.Tests, wantTests) {
+				t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
+			}
 		})
-		return nil
-	}
-	env.RegisterWorkflow(wf)
-	env.ExecuteWorkflow(wf)
-	if err := env.GetWorkflowError(); err != nil || resetErr != nil {
-		t.Fatalf("reset: %v / %v", err, resetErr)
-	}
-	if len(fake.storeResetCalls) != 1 {
-		t.Fatalf("resets = %+v, want one", fake.storeResetCalls)
-	}
-	got := fake.storeResetCalls[0]
-	if got.DomainName != "dom1" || got.RackName != "r1" || got.CreatedBy != touchlessEngineIdentity {
-		t.Errorf("reset = %+v, want domain dom1 rack r1 under the engine's identity", got)
-	}
-	if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
-		t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
-	}
-	wantTests := []pipeline.ResetTest{
-		{ScriptName: "st", WorkflowName: "snst"},
-		{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "burn"},
-	}
-	if !slices.Equal(got.Tests, wantTests) {
-		t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
 	}
 }
 
