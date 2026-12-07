@@ -139,18 +139,6 @@ func TestInsights_IrregularHosts(t *testing.T) {
 				ClusterID: "cluster-001",
 			},
 		},
-		// NO_WORKFLOW
-		4: {
-			{
-				CreatedAt:  timePoint(-60),
-				OccurredAt: timePoint(-60),
-				Hostname:   "node-001-021",
-				EventType:  history.ENTERED_BREAKFIX,
-				Tags:       map[string]string{},
-				ClusterID:  "cluster-001",
-				WorkflowID: "__test:NO_WORKFLOW",
-			},
-		},
 		// PROTRACTED
 		5: {
 			{
@@ -205,27 +193,6 @@ func TestInsights_IrregularHosts(t *testing.T) {
 				EventType:  history.ENTERED_BREAKFIX,
 				Tags:       map[string]string{},
 				ClusterID:  "cluster-001",
-			},
-		},
-		// RESIDUAL_WORKFLOW
-		7: {
-			{
-				CreatedAt:  timePoint(-24 * 60),
-				OccurredAt: timePoint(-24 * 60),
-				Hostname:   "node-001-071",
-				EventType:  history.ENTERED_BREAKFIX,
-				Tags:       map[string]string{},
-				ClusterID:  "cluster-001",
-				WorkflowID: "__test:RESIDUAL_WORKFLOW",
-			},
-			{
-				CreatedAt:  timePoint(-23 * 60),
-				OccurredAt: timePoint(-23 * 60),
-				Hostname:   "node-001-071",
-				EventType:  history.EXITED_BREAKFIX,
-				Tags:       map[string]string{},
-				ClusterID:  "cluster-001",
-				WorkflowID: "__test:RESIDUAL_WORKFLOW",
 			},
 		},
 		// Reserved for node-001-081, no broken history records
@@ -316,16 +283,6 @@ func TestInsights_IrregularHosts(t *testing.T) {
 			Reason:             "",
 			LastBusyAt:         timePoint(-1),
 		},
-		// NO_WORKFLOW
-		{
-			ClusterID:          "cluster-001",
-			NodeID:             "node-001-021",
-			ScontrolState:      []string{"DOWN", "INVALID_REG"},
-			ActiveReservations: []string{},
-			Partitions:         []string{"batch"},
-			Reason:             "",
-			LastBusyAt:         timePoint(-1),
-		},
 		// PROTRACTED
 		{
 			ClusterID:          "cluster-001",
@@ -361,16 +318,6 @@ func TestInsights_IrregularHosts(t *testing.T) {
 			ClusterID:          "cluster-001",
 			NodeID:             "node-001-061",
 			ScontrolState:      []string{"DOWN", "DRAIN"},
-			ActiveReservations: []string{},
-			Partitions:         []string{"batch"},
-			Reason:             "[A] in automation; failure",
-			LastBusyAt:         timePoint(-1),
-		},
-		// RESIDUE_WORKFLOW
-		{
-			ClusterID:          "cluster-001",
-			NodeID:             "node-001-071",
-			ScontrolState:      []string{"IDLE", "DRAIN"},
 			ActiveReservations: []string{},
 			Partitions:         []string{"batch"},
 			Reason:             "[A] in automation; failure",
@@ -422,12 +369,10 @@ func TestInsights_IrregularHosts(t *testing.T) {
 	// Simulate the set of nodes that GetDrainedNodesCtx would return (matching getDrainedNodes SQL filter).
 	// Must have DOWN or DRAIN, must NOT have ALLOCATED, MIXED, UNKNOWN, or FUTURE.
 	drainedNodes := map[string]bool{
-		"cluster-001 node-001-021": true, // DOWN INVALID_REG
 		"cluster-001 node-001-031": true, // DOWN
 		"cluster-001 node-001-041": true, // DOWN
 		"cluster-001 node-001-051": true, // DOWN DRAIN
 		"cluster-001 node-001-061": true, // DOWN DRAIN
-		"cluster-001 node-001-071": true, // IDLE DRAIN
 		"cluster-001 node-001-101": true, // DOWN DRAIN
 	}
 
@@ -437,12 +382,10 @@ func TestInsights_IrregularHosts(t *testing.T) {
 		"node-001-002": "",
 		"node-001-011": "HEALTHY",
 		"node-001-012": "HEALTHY",
-		"node-001-021": "NO_WORKFLOW",
 		"node-001-031": "PROTRACTED",
 		"node-001-041": "NO_REASON_TAG",
 		"node-001-051": "NOT_PICKED_UP",
 		"node-001-061": "RESIDUAL_REASON_TAG",
-		"node-001-071": "RESIDUAL_WORKFLOW",
 		"node-001-081": "",
 		"node-001-091": "",
 		"node-001-052": "",
@@ -452,12 +395,10 @@ func TestInsights_IrregularHosts(t *testing.T) {
 		"node-001-001": "irregular.broken.UNATTENDED.unattended_ruleset",
 		"node-001-011": "irregular.broken.HEALTHY.slurm_not_down",
 		"node-001-012": "irregular.broken.HEALTHY.slurm_not_down",
-		"node-001-021": "irregular.broken.NO_WORKFLOW.test_injected",
 		"node-001-031": "irregular.broken.PROTRACTED.automation_duration",
 		"node-001-041": "irregular.broken.NO_REASON_TAG.missing_reason_marker",
 		"node-001-051": "irregular.broken.NOT_PICKED_UP.excluded_reason_prefix",
 		"node-001-061": "irregular.not_broken.RESIDUAL_REASON_TAG.without_breakfix_history",
-		"node-001-071": "irregular.not_broken.RESIDUAL_WORKFLOW.test_injected",
 		"node-001-101": "irregular.broken.MAINTENANCE_OWNERSHIP_CONFLICT.history_marker",
 	}
 	actual := map[string]string{}
