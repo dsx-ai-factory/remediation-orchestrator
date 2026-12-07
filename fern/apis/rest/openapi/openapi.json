@@ -3864,7 +3864,7 @@
         "consumes": [
           "application/json"
         ],
-        "description": "Pausing fences every workflow configured with pause_on_maintenance=true against new trigger launches and individual enable, and returns the workflows the pause disabled. Runs that a temporal.schedule entrypoint starts are not checked. Workflows an operator already disabled are fenced but not listed. Resuming lifts every fence, including on workflows that opted out during the pause. It returns the workflows it re-enables. Workflows an operator disabled before or during the pause stay disabled, with one upgrade exception: if the previous version recorded the operator disable and the pause in the same PostgreSQL transaction, resuming after the upgrade can re-enable that workflow. When set_maintenance_mode=true, the maintenance_mode feature flag is set to the same value as pause_workflows (enabled when pausing, disabled when unpausing).",
+        "description": "Pausing fences every workflow configured with pause_on_maintenance=true against new trigger launches and individual enable, and returns the workflows the pause disabled. Runs that a temporal.schedule entrypoint starts are not checked. Workflows an operator already disabled are fenced but not listed. Resuming lifts every fence, including on workflows that opted out during the pause. It returns the workflows it re-enables. Workflows an operator disabled before or during the pause stay disabled. When set_maintenance_mode=true, the maintenance_mode feature flag is set to the same value as pause_workflows (enabled when pausing, disabled when unpausing).",
         "parameters": [
           {
             "description": "Pause request",
@@ -3910,7 +3910,7 @@
         "consumes": [
           "application/x-www-form-urlencoded"
         ],
-        "description": "Marks a workflow as disabled so new trigger events (drain/reserve callbacks, on_stage, etc.) drop with ErrEntrypointDisabled before launching. Runs that a temporal.schedule entrypoint starts are not checked. In-flight workflow executions are unaffected. Separate from the circuit breaker.",
+        "description": "Marks a workflow as disabled so new trigger events (drain/reserve callbacks, on_stage, etc.) drop with ErrEntrypointDisabled before launching. Runs that a temporal.schedule entrypoint starts are not checked. In-flight workflow executions are unaffected. Separate from the circuit breaker. Disabling a workflow that a maintenance pause holds keeps it disabled after resume.",
         "parameters": [
           {
             "description": "Script name (e.g. breakfix.star)",
@@ -3965,7 +3965,7 @@
         "consumes": [
           "application/x-www-form-urlencoded"
         ],
-        "description": "Clears the disabled flag on a workflow so new trigger events launch again. No effect on in-flight executions. Separate from the circuit breaker. Returns 409 while a maintenance pause fences the workflow, including a workflow an operator disabled before the pause.",
+        "description": "Clears the disabled flag on a workflow so new trigger events launch again. No effect on in-flight executions. Separate from the circuit breaker. Returns 409 while a maintenance pause fences the workflow, including a workflow an operator disabled before or during the pause. Resume re-enables a workflow the pause disabled; a workflow an operator disabled stays disabled and needs a separate enable after resume.",
         "parameters": [
           {
             "description": "Script name (e.g. breakfix.star)",

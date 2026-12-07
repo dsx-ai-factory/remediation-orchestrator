@@ -95,7 +95,7 @@ func (s *Server) RegisterRoutes(m *authz.AuthorizedMux) {
 }
 
 // @Summary Disable Workflow
-// @Description Marks a workflow as disabled so new trigger events (drain/reserve callbacks, on_stage, etc.) drop with ErrEntrypointDisabled before launching. Runs that a temporal.schedule entrypoint starts are not checked. In-flight workflow executions are unaffected. Separate from the circuit breaker.
+// @Description Marks a workflow as disabled so new trigger events (drain/reserve callbacks, on_stage, etc.) drop with ErrEntrypointDisabled before launching. Runs that a temporal.schedule entrypoint starts are not checked. In-flight workflow executions are unaffected. Separate from the circuit breaker. Disabling a workflow that a maintenance pause holds keeps it disabled after resume.
 // @Tags workflows
 // @Accept x-www-form-urlencoded
 // @Param script_name path string true "Script name (e.g. breakfix.star)"
@@ -136,7 +136,7 @@ func (s *Server) disableWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary Enable Workflow
-// @Description Clears the disabled flag on a workflow so new trigger events launch again. No effect on in-flight executions. Separate from the circuit breaker. Returns 409 while a maintenance pause fences the workflow, including a workflow an operator disabled before the pause.
+// @Description Clears the disabled flag on a workflow so new trigger events launch again. No effect on in-flight executions. Separate from the circuit breaker. Returns 409 while a maintenance pause fences the workflow, including a workflow an operator disabled before or during the pause. Resume re-enables a workflow the pause disabled; a workflow an operator disabled stays disabled and needs a separate enable after resume.
 // @Tags workflows
 // @Accept x-www-form-urlencoded
 // @Param script_name path string true "Script name (e.g. breakfix.star)"
@@ -176,7 +176,7 @@ func (s *Server) enableWorkflow(w http.ResponseWriter, r *http.Request) {
 
 	err := s.store.EnableWorkflow(r.Context(), scriptName, workflowName)
 	if errors.Is(err, store.ErrMaintenancePaused) {
-		http.Error(w, "Cannot enable a workflow that is paused for maintenance; use the maintenance resume action instead", http.StatusConflict)
+		http.Error(w, "Cannot enable a workflow that a maintenance pause holds. Resume maintenance first. If an operator disabled this workflow, enable it after resume.", http.StatusConflict)
 		return
 	}
 	if err != nil {
@@ -244,7 +244,7 @@ type workflowPauseResponse struct {
 }
 
 // @Summary Set Workflow Pause for Maintenance
-// @Description Pausing fences every workflow configured with pause_on_maintenance=true against new trigger launches and individual enable, and returns the workflows the pause disabled. Runs that a temporal.schedule entrypoint starts are not checked. Workflows an operator already disabled are fenced but not listed. Resuming lifts every fence, including on workflows that opted out during the pause. It returns the workflows it re-enables. Workflows an operator disabled before or during the pause stay disabled, with one upgrade exception: if the previous version recorded the operator disable and the pause in the same PostgreSQL transaction, resuming after the upgrade can re-enable that workflow. When set_maintenance_mode=true, the maintenance_mode feature flag is set to the same value as pause_workflows (enabled when pausing, disabled when unpausing).
+// @Description Pausing fences every workflow configured with pause_on_maintenance=true against new trigger launches and individual enable, and returns the workflows the pause disabled. Runs that a temporal.schedule entrypoint starts are not checked. Workflows an operator already disabled are fenced but not listed. Resuming lifts every fence, including on workflows that opted out during the pause. It returns the workflows it re-enables. Workflows an operator disabled before or during the pause stay disabled. When set_maintenance_mode=true, the maintenance_mode feature flag is set to the same value as pause_workflows (enabled when pausing, disabled when unpausing).
 // @Tags workflows
 // @Accept json
 // @Produce json
@@ -314,7 +314,17 @@ func (s *Server) setWorkflowPause(w http.ResponseWriter, r *http.Request) {
 type maintenanceWorkflowStatus struct {
 	ScriptName   string `json:"script_name"`
 	WorkflowName string `json:"workflow_name"`
-	Status       string `json:"status"`
+	// Status is "running"; "disabled" when the pause holds the workflow and
+	// resume re-enables it; "fenced_manually_disabled" when an operator disabled
+	// it and the pause also holds it, so resume lifts the fence and keeps the
+	// disable; or "manually_disabled" when an operator disabled it outside a pause.
+	Status string `json:"status"`
+}
+
+// fencedManualDisable reports whether a maintenance pause fences a workflow
+// that an operator disabled, which resume keeps disabled.
+func fencedManualDisable(disabledAt, maintenanceDisabledAt *time.Time) bool {
+	return maintenanceDisabledAt != nil && !store.MaintenanceOwnsDisable(disabledAt, maintenanceDisabledAt)
 }
 
 type maintenanceStatusResponse struct {
@@ -360,9 +370,9 @@ func (s *Server) getMaintenanceStatus(w http.ResponseWriter, r *http.Request) {
 		if wf.MaintenanceDisabledAt != nil {
 			maintenancePausedCount++
 			effectivelyDownCount++
-			status = "manually_disabled"
-			if store.MaintenanceOwnsDisable(wf.DisabledAt, wf.MaintenanceDisabledAt) {
-				status = "disabled"
+			status = "disabled"
+			if fencedManualDisable(wf.DisabledAt, wf.MaintenanceDisabledAt) {
+				status = "fenced_manually_disabled"
 			}
 		} else if wf.DisabledAt != nil {
 			status = "manually_disabled"

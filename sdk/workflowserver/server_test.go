@@ -1090,6 +1090,9 @@ func TestEnableWorkflow_BlockedDuringMaintenancePause(t *testing.T) {
 	if w.Code != http.StatusConflict {
 		t.Errorf("expected 409 Conflict when enabling maintenance-paused workflow, got %d: %s", w.Code, w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), "Resume maintenance first. If an operator disabled this workflow, enable it after resume.") {
+		t.Errorf("409 should point to resume and to the later enable an operator disable needs, got: %s", w.Body.String())
+	}
 }
 
 func TestEnableWorkflow_AllowedWhenNotMaintenancePaused(t *testing.T) {
@@ -1134,6 +1137,9 @@ func TestEnableWorkflow_BlockedForManualDisableDuringMaintenancePause(t *testing
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict for a manually disabled workflow during a pause, got %d: %s", w.Code, w.Body.String())
 	}
+	if !strings.Contains(w.Body.String(), "If an operator disabled this workflow, enable it after resume.") {
+		t.Errorf("409 for an operator disable should say to enable it after resume, got: %s", w.Body.String())
+	}
 	wf, err := ms.GetWorkflow(ctx, "s", "w-manual")
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -1142,16 +1148,9 @@ func TestEnableWorkflow_BlockedForManualDisableDuringMaintenancePause(t *testing
 		t.Fatal("rejected enable cleared the disable")
 	}
 
-	status := sendMaintenanceStatusRequest(sm)
-	var resp maintenanceStatusResponse
-	if err := json.NewDecoder(status.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	for _, item := range resp.Workflows {
-		want := map[string]string{"w-manual": "manually_disabled", "w-peer": "disabled"}[item.WorkflowName]
-		if item.Status != want {
-			t.Errorf("%s status = %q, want %q", item.WorkflowName, item.Status, want)
-		}
+	want := map[string]string{"w-manual": "fenced_manually_disabled", "w-peer": "disabled"}
+	if got := maintenanceStatuses(t, sm); !maps.Equal(got, want) {
+		t.Errorf("statuses = %v, want %v", got, want)
 	}
 }
 
@@ -1189,7 +1188,7 @@ func TestMaintenancePause_OptedOutWorkflowsStayPausedUntilResume(t *testing.T) {
 		}
 	}
 
-	wantStatuses := map[string]string{"w-opted-out": "disabled", "w-manual": "manually_disabled"}
+	wantStatuses := map[string]string{"w-opted-out": "disabled", "w-manual": "fenced_manually_disabled"}
 	if got := maintenanceStatuses(t, sm); !maps.Equal(got, wantStatuses) {
 		t.Fatalf("statuses during pause = %v, want %v", got, wantStatuses)
 	}
@@ -1275,4 +1274,203 @@ func renderMaintenancePage(t *testing.T, sm http.Handler) (button string, status
 	}
 	visit(doc)
 	return button, statuses
+}
+
+// TestMaintenancePause_AdminDisableKeepsHeldWorkflowDisabled checks that a
+// workflow admin, and only an admin, can turn the pause's hold into an operator
+// disable that resume keeps, and that each kind of disable is reported and
+// guided as such.
+func TestMaintenancePause_AdminDisableKeepsHeldWorkflowDisabled(t *testing.T) {
+	ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+	server := NewServer(ms, nil, slogt.New(t), nil)
+	ctx := context.Background()
+	az := authz.NewRBACAuthorizer()
+	sm := router.WithRouteTags(http.NewServeMux())
+	server.RegisterRoutes(authz.NewAuthorizedMux(sm, az))
+	admin := withRole(az, sm, rbac.RoleMaintainer)
+	viewer := withRole(az, sm, rbac.RoleViewer)
+
+	for _, name := range []string{"w-held", "w-manual"} {
+		if err := ms.UpsertWorkflow(ctx, "s", name, nil); err != nil {
+			t.Fatalf("upsert %s: %v", name, err)
+		}
+		if err := ms.SetWorkflowPauseOnMaintenance(ctx, "s", name, true); err != nil {
+			t.Fatalf("set pause on maintenance %s: %v", name, err)
+		}
+	}
+	if err := ms.DisableWorkflow(ctx, "s", "w-manual"); err != nil {
+		t.Fatalf("manual disable: %v", err)
+	}
+	if w := sendWorkflowPauseRequest(admin, workflowPauseRequest{PauseWorkflows: true}); w.Code != http.StatusOK {
+		t.Fatalf("pause: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	// w-plain opts in after the pause started, so an operator disable leaves it unfenced.
+	if err := ms.UpsertWorkflow(ctx, "s", "w-plain", nil); err != nil {
+		t.Fatalf("upsert w-plain: %v", err)
+	}
+	if err := ms.SetWorkflowPauseOnMaintenance(ctx, "s", "w-plain", true); err != nil {
+		t.Fatalf("set pause on maintenance w-plain: %v", err)
+	}
+	if err := ms.DisableWorkflow(ctx, "s", "w-plain"); err != nil {
+		t.Fatalf("plain disable: %v", err)
+	}
+
+	wantStatuses := map[string]string{"w-held": "disabled", "w-manual": "fenced_manually_disabled", "w-plain": "manually_disabled"}
+	if got := maintenanceStatuses(t, admin); !maps.Equal(got, wantStatuses) {
+		t.Fatalf("statuses during pause = %v, want %v", got, wantStatuses)
+	}
+	adminCells := renderWorkflowStatusCells(t, admin)
+	wantActions := map[string]string{"w-held": "disable:s/w-held", "w-manual": "", "w-plain": "enable:s/w-plain"}
+	wantTooltips := map[string]string{"w-held": "Resuming re-enables this workflow", "w-manual": "resuming keeps it disabled", "w-plain": "Enable Workflow"}
+	for name, cell := range adminCells {
+		if cell.actions != wantActions[name] || !strings.Contains(cell.tooltips, wantTooltips[name]) {
+			t.Errorf("admin %s status cell has actions %q and tooltips %q, want actions %q and a tooltip with %q", name, cell.actions, cell.tooltips, wantActions[name], wantTooltips[name])
+		}
+	}
+	if len(adminCells) != len(wantActions) {
+		t.Errorf("admin table rows = %v, want %v", adminCells, wantActions)
+	}
+	viewerCells := renderWorkflowStatusCells(t, viewer)
+	for name, cell := range viewerCells {
+		if cell.actions != "" || cell.tooltips != "" {
+			t.Errorf("viewer %s status cell has actions %q and tooltips %q, want none", name, cell.actions, cell.tooltips)
+		}
+	}
+	if len(viewerCells) != len(wantActions) {
+		t.Errorf("viewer table rows = %v, want %v", viewerCells, wantActions)
+	}
+
+	if w := sendDisableWorkflowRequest(viewer, "s", "w-held", "keep it off after maintenance"); w.Code != http.StatusForbidden {
+		t.Fatalf("viewer disable: expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := maintenanceStatuses(t, admin)["w-held"]; got != "disabled" {
+		t.Fatalf("w-held status after rejected viewer disable = %q, want disabled", got)
+	}
+	if w := sendDisableWorkflowRequest(admin, "s", "w-held", "keep it off after maintenance"); w.Code != http.StatusOK {
+		t.Fatalf("admin disable: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	wantStatuses["w-held"] = "fenced_manually_disabled"
+	if got := maintenanceStatuses(t, admin); !maps.Equal(got, wantStatuses) {
+		t.Fatalf("statuses after admin disable = %v, want %v", got, wantStatuses)
+	}
+	if w := sendEnableWorkflowRequest(admin, "s", "w-held", "enable during maintenance"); w.Code != http.StatusConflict {
+		t.Fatalf("enable w-held during pause: expected 409, got %d: %s", w.Code, w.Body.String())
+	}
+
+	w := sendWorkflowPauseRequest(admin, workflowPauseRequest{PauseWorkflows: false})
+	var resumed workflowPauseResponse
+	if err := json.NewDecoder(w.Body).Decode(&resumed); err != nil {
+		t.Fatalf("decode resume: %v", err)
+	}
+	if len(resumed.AffectedWorkflows) != 0 {
+		t.Fatalf("resume re-enabled %v, want none", resumed.AffectedWorkflows)
+	}
+	statusResp := sendMaintenanceStatusRequest(admin)
+	var resp maintenanceStatusResponse
+	if err := json.NewDecoder(statusResp.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if resp.Status != "running" {
+		t.Errorf("overall status after resume = %q, want running", resp.Status)
+	}
+	wantStatuses = map[string]string{"w-held": "manually_disabled", "w-manual": "manually_disabled", "w-plain": "manually_disabled"}
+	if got := maintenanceStatuses(t, admin); !maps.Equal(got, wantStatuses) {
+		t.Fatalf("statuses after resume = %v, want %v", got, wantStatuses)
+	}
+	for name, cell := range renderWorkflowStatusCells(t, admin) {
+		if want := "enable:s/" + name; cell.actions != want {
+			t.Errorf("admin %s status cell after resume has actions %q, want %q", name, cell.actions, want)
+		}
+	}
+}
+
+// withRole serves requests as a signed-in caller with role, through the same
+// authorizer the routes enforce, so rendered controls follow the role.
+func withRole(az authz.Authorizer, sm http.Handler, role rbac.Role) http.Handler {
+	next := authz.WithAuthorizer(az, sm)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := token.ContextWithClaims(r.Context(), &token.Claims{Email: "tester@example.com"})
+		next.ServeHTTP(w, r.WithContext(rbac.ContextWithRole(ctx, role)))
+	})
+}
+
+func sendDisableWorkflowRequest(sm http.Handler, scriptName, workflowName, reason string) *httptest.ResponseRecorder {
+	form := url.Values{}
+	form.Set("reason", reason)
+	r := httptest.NewRequest("POST", "/workflows/"+scriptName+"/"+workflowName+"/disable", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	sm.ServeHTTP(w, r)
+	return w
+}
+
+type workflowStatusCell struct {
+	actions  string // space-separated action:script/workflow of enabled buttons
+	tooltips string // newline-separated tooltip texts
+}
+
+// renderWorkflowStatusCells renders the workflows table and returns the
+// actions and tooltips of each workflow's status cell.
+func renderWorkflowStatusCells(t *testing.T, sm http.Handler) map[string]workflowStatusCell {
+	t.Helper()
+	w := httptest.NewRecorder()
+	sm.ServeHTTP(w, httptest.NewRequest("GET", "/workflows/refresh?tenant=default", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("workflows table: expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	doc, err := html.Parse(w.Body)
+	if err != nil {
+		t.Fatalf("parse workflows table: %v", err)
+	}
+	cells := map[string]workflowStatusCell{}
+	var workflow string
+	var collect func(*html.Node, *workflowStatusCell)
+	collect = func(n *html.Node, cell *workflowStatusCell) {
+		if n.Type == html.ElementNode {
+			for _, a := range n.Attr {
+				switch a.Key {
+				case "data-action":
+					// The page script posts to the button's script and workflow.
+					if !hasAttr(n, "disabled", "") {
+						cell.actions = strings.TrimSpace(cell.actions + " " + a.Val + ":" + attr(n, "data-script-name") + "/" + attr(n, "data-workflow-name"))
+					}
+				case "data-tooltip-content":
+					cell.tooltips = strings.TrimSpace(cell.tooltips + "\n" + a.Val)
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			collect(c, cell)
+		}
+	}
+	// The workflow cell precedes the status cell in each row.
+	var visit func(*html.Node)
+	visit = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "nve-grid-cell" {
+			switch {
+			case hasAttr(n, "data-col-id", "workflow"):
+				workflow = strings.TrimSpace(nodeText(n))
+				return
+			case hasAttr(n, "data-col-id", "status"):
+				var cell workflowStatusCell
+				collect(n, &cell)
+				cells[workflow] = cell
+				return
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			visit(c)
+		}
+	}
+	visit(doc)
+	return cells
+}
+
+func attr(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
 }

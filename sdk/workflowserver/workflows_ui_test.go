@@ -164,7 +164,7 @@ func TestFormatStatusWithActions_MaintenanceDisabledWorkflow(t *testing.T) {
 	if !strings.Contains(html, "disabled") {
 		t.Errorf("enable button should be disabled during maintenance pause, got: %s", html)
 	}
-	if !strings.Contains(html, "Cannot enable while paused for maintenance") {
+	if !strings.Contains(html, "Cannot enable while paused for maintenance. Resuming re-enables this workflow.") {
 		t.Errorf("disabled enable button should explain why, got: %s", html)
 	}
 }

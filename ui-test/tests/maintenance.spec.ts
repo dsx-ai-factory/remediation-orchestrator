@@ -89,7 +89,7 @@ test.describe('site configuration page', () => {
             await expect
                 .soft(alert)
                 .toContainText(
-                    'SSH commands on breakfix nodes are blocked. Resume them from Break/Fix > Maintenance.'
+                    'SSH commands on breakfix nodes are blocked. Resume from Break/Fix > Maintenance to end it.'
                 )
         })
     })

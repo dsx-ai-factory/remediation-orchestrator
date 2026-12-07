@@ -25,6 +25,14 @@ The affected workflows stop launching new runs. When at least one workflow is pa
 
 If the **Workflows** table is empty and **Enable maintenance mode for running workflows** is left unchecked, confirming **Pause** changes no state. The button remains **Pause**. Configure a workflow's **Pause on Maintenance** setting before pausing workflows.
 
+## Keep a paused workflow disabled after resume
+
+A workflow that shows **Paused for maintenance** is enabled again when you resume. To keep it disabled, open **Workflow Management** and select the workflow's **Disable** action. Its status changes to **Disabled**, and resuming keeps it disabled. You need permission to administer workflows.
+
+If a pause holds a workflow an operator disabled, resume first, then enable the workflow in **Workflow Management**. If the pause does not hold it, you can enable it immediately.
+
+`GET /api/v1/workflows/maintenance_status` lists the workflows configured with **Pause on Maintenance**, and any workflow a pause still holds after it opted out. Name the tenant with the `X-Tenant-UUID` header; a request that names no tenant fails with status 400. Each workflow's `status` is `running` when it is enabled, `disabled` when the pause holds it and resuming re-enables it, `fenced_manually_disabled` when an operator disabled it and the pause also holds it, or `manually_disabled` when an operator disabled it outside the pause.
+
 ## Resume workflows
 
 1. Open **Break/Fix** > **Maintenance**.
