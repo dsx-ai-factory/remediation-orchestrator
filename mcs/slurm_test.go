@@ -11,10 +11,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
 
-func numberedNodes(prefix string, start, end int) []string {
+// numberedNodes pads to width digits, as the expansion pads to its wider bound.
+func numberedNodes(prefix string, start, end, width int) []string {
 	names := make([]string, 0, end-start+1)
 	for i := start; i <= end; i++ {
-		names = append(names, fmt.Sprintf("%s%d", prefix, i))
+		names = append(names, fmt.Sprintf("%s%0*d", prefix, width, i))
 	}
 	return names
 }
@@ -38,12 +39,12 @@ func TestExpandSlurmHostlistCapsTotalNames(t *testing.T) {
 		{
 			name:     "range that would pass the cap within one bracket stays literal",
 			hostlist: "n[1-60000,1-60000]",
-			want:     append(numberedNodes("n", 1, 60000), "n1-60000"),
+			want:     append(numberedNodes("n", 1, 60000, 5), "n1-60000"),
 		},
 		{
 			name:     "range that would pass the cap across parts stays literal",
 			hostlist: "a[1-60000],b[1-60000]",
-			want:     append(numberedNodes("a", 1, 60000), "b1-60000"),
+			want:     append(numberedNodes("a", 1, 60000, 5), "b1-60000"),
 		},
 		{
 			name:     "range at the largest integer stays literal",
