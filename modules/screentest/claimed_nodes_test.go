@@ -220,17 +220,16 @@ func TestClaimedNodesDropsEveryAmbiguousRegistryIdentity(t *testing.T) {
 }
 
 // A registry row with no hostname cannot be launched by name, so its claim is
-// dropped on its own and is not reported as sharing a name.
+// dropped. One such claim is used so the duplicate hostname check cannot be
+// what drops it.
 func TestClaimedNodesDropsRegistryRowsWithoutHostname(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithIdentifier("", "S1", "m-S1", nil)
-	registry.AddNodeWithIdentifier("", "S2", "m-S2", nil)
 	registry.AddNodeWithCategories("node-3", "S3", nil)
 	claims := &mockNicoProvider{
 		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]*nico.Instance{"dh1": {
 			claimedInstance("S1", "node-1"),
-			claimedInstance("S2", "node-2"),
 			claimedInstance("S3", "node-3"),
 		}},
 	}
