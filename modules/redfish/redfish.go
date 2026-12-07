@@ -62,9 +62,23 @@ func (mc ModuleConfig) Validate() error {
 	return nil
 }
 
+// tunnelCreator opens SSH tunnels to BMCs. *ssh.Module implements it.
+type tunnelCreator interface {
+	CreateTunnel(ctx context.Context, args ssh.TunnelArgs) (*ssh.Tunnel, error)
+}
+
+// closeTunnel tears down a tunnel. The tunnel outlives the activity that
+// opened it, so callers defer this as soon as the tunnel exists. Deferring it
+// before the Redfish client exists makes the client's logout run first.
+func closeTunnel(tunnel *ssh.Tunnel) {
+	if tunnel != nil && tunnel.Cancel != nil {
+		tunnel.Cancel()
+	}
+}
+
 type Module struct {
 	config                   ModuleConfig
-	ssh                      *ssh.Module
+	ssh                      tunnelCreator
 	credentials              CredentialProvider
 	getConsoleTextFn         temporalutil.ExecuteActivityFunc[getConsoleTextActivityArgs, getConsoleTextActivityResult]
 	getRedfishAvailabilityFn temporalutil.ExecuteActivityFunc[getRedfishAvailabilityActivityArgs, getRedfishAvailabilityActivityResult]
@@ -555,6 +569,7 @@ func redfishRequest(ctx context.Context, redfishModule *Module, target, username
 		if err != nil {
 			return nil, fmt.Errorf("failed to create tunnel: %w", err)
 		}
+		defer closeTunnel(tunnel)
 	}
 
 	var listener net.Listener
@@ -566,15 +581,10 @@ func redfishRequest(ctx context.Context, redfishModule *Module, target, username
 
 	client, err = makeClient(clientTarget, username, password, listener)
 	if err != nil {
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return nil, fmt.Errorf("failed to create Redfish client: %w", err)
 	}
+	// Registered after closeTunnel so the logout runs while the tunnel is up.
 	defer client.Logout()
-	if tunnel != nil && tunnel.Cancel != nil {
-		defer tunnel.Cancel()
-	}
 
 	var payload any
 	if body != "" {
@@ -632,6 +642,7 @@ func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, 
 		if err != nil {
 			return false, fmt.Errorf("failed to create tunnel: %w", err)
 		}
+		defer closeTunnel(tunnel)
 	}
 
 	// Connect to BMC through the tunnel or directly
@@ -646,36 +657,20 @@ func getRedfishAvailability(ctx context.Context, redfishModule *Module, target, 
 	}
 	client, err = makeClient(clientTarget, username, password, listener)
 	if err != nil {
-		// Clean up tunnel if client creation fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return false, fmt.Errorf("failed to create Redfish client: %w", err)
 	}
+	// Registered after closeTunnel so the logout runs while the tunnel is up.
 	defer client.Logout()
 
 	// Try to get the service root to confirm the API is responding
 	service := client.Service
 	if service == nil {
-		// Clean up tunnel if service check fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return false, fmt.Errorf("redfish service is not available")
 	}
 
 	// Check if we can access basic service information
 	if service.ID == "" {
-		// Clean up tunnel if service ID check fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return false, fmt.Errorf("redfish service ID is empty")
-	}
-
-	// Clean up tunnel on successful completion
-	if tunnel != nil && tunnel.Cancel != nil {
-		tunnel.Cancel()
 	}
 
 	return true, nil
@@ -705,6 +700,7 @@ func getLastResetTimestamp(ctx context.Context, redfishModule *Module, target, u
 		if err != nil {
 			return "", fmt.Errorf("failed to create tunnel: %w", err)
 		}
+		defer closeTunnel(tunnel)
 	}
 
 	// Connect to BMC through the tunnel or directly
@@ -719,58 +715,33 @@ func getLastResetTimestamp(ctx context.Context, redfishModule *Module, target, u
 	}
 	client, err = makeClient(clientTarget, username, password, listener)
 	if err != nil {
-		// Clean up tunnel if client creation fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return "", fmt.Errorf("failed to create Redfish client: %w", err)
 	}
+	// Registered after closeTunnel so the logout runs while the tunnel is up.
 	defer client.Logout()
 
 	// Get the service root
 	service := client.Service
 	if service == nil {
-		// Clean up tunnel if service check fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return "", fmt.Errorf("redfish service is not available")
 	}
 
 	// Get the managers collection
 	managers, err := service.Managers()
 	if err != nil {
-		// Clean up tunnel if managers access fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return "", fmt.Errorf("failed to get managers: %w", err)
 	}
 
 	if len(managers) == 0 {
-		// Clean up tunnel if no managers found
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return "", fmt.Errorf("no managers found")
 	}
 
 	targetManager := selectManagerForLastReset(managers)
 	if targetManager == nil {
-		// Clean up tunnel if target manager not found
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return "", fmt.Errorf("no suitable manager found for last reset timestamp")
 	}
 
 	lastResetTimestamp := targetManager.LastResetTime
-
-	// Clean up tunnel on successful completion
-	if tunnel != nil && tunnel.Cancel != nil {
-		tunnel.Cancel()
-	}
-
 	if lastResetTimestamp == "" {
 		return "", fmt.Errorf("no last reset timestamp available")
 	}
@@ -847,6 +818,7 @@ func getConsoleText(ctx context.Context, redfishModule *Module, target, username
 		if err != nil {
 			return nil, fmt.Errorf("failed to create tunnel: %w", err)
 		}
+		defer closeTunnel(tunnel)
 	}
 
 	// Connect to BMC through the tunnel or directly
@@ -861,12 +833,9 @@ func getConsoleText(ctx context.Context, redfishModule *Module, target, username
 	}
 	client, err = makeClient(clientTarget, username, password, listener)
 	if err != nil {
-		// Clean up tunnel if client creation fails
-		if tunnel != nil && tunnel.Cancel != nil {
-			tunnel.Cancel()
-		}
 		return nil, fmt.Errorf("failed to create Redfish client: %w", err)
 	}
+	// Registered after closeTunnel so the logout runs while the tunnel is up.
 	defer client.Logout()
 
 	// URL for the OEM DumpService.  Same used for both creating and downloading
@@ -931,6 +900,7 @@ func getConsoleText(ctx context.Context, redfishModule *Module, target, username
 	}
 
 	// Schedule the temporary image file to be closed and deleted
+	defer os.Remove(tmpImgFile.Name())
 	defer tmpImgFile.Close()
 
 	// Copy the response body to the temporary image file
@@ -972,18 +942,19 @@ func getConsoleText(ctx context.Context, redfishModule *Module, target, username
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
-	// Run tesseract command
-	if err = cmd.Run(); err != nil {
-		return nil, fmt.Errorf("tesseract execution failed: %w, stderr: %s", err, stderr.String())
-	}
-
 	// This is the name of the text file that tesseract creates.  We pass in
 	// the same name for both input and output, so it will create a .txt file
 	// with the same name as the input image file.
 	tmpTextFileName := tmpImgFile.Name() + ".txt"
 
-	// Schedule the temporary text file to be deleted
+	// Schedule the temporary text file to be deleted, including any partial
+	// output left by a failed run.
 	defer os.Remove(tmpTextFileName) // Clean up text file
+
+	// Run tesseract command
+	if err = cmd.Run(); err != nil {
+		return nil, fmt.Errorf("tesseract execution failed: %w, stderr: %s", err, stderr.String())
+	}
 
 	// Read the OCR result from the output file
 	resultBytes, err := os.ReadFile(tmpTextFileName)
@@ -993,11 +964,6 @@ func getConsoleText(ctx context.Context, redfishModule *Module, target, username
 
 	// Convert bytes to string and trim whitespace
 	text := strings.TrimSpace(string(resultBytes))
-
-	// Clean up tunnel if it was created
-	if tunnel != nil && tunnel.Cancel != nil {
-		tunnel.Cancel()
-	}
 
 	return &text, nil
 }
