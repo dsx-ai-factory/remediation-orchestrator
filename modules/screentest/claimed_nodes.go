@@ -176,8 +176,7 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 // registry is the only identity source. A machine ID with no current row is
 // dropped with a warning. Two current rows carrying one machine ID make that
 // machine's identity ambiguous, so its claims are dropped with a warning and
-// the rest of the listing survives, matching dropDuplicateClaims. The listing
-// fails only when a second read still returns fewer rows than it matched.
+// the rest of the listing survives, matching dropDuplicateClaims.
 func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []ClaimedNode) ([]ClaimedNode, error) {
 	if m.nodeRegistryProvider == nil {
 		return nil, invalidNodeSelectionError("claimed-node selection requires the node registry, which is not available in this deployment")
@@ -194,68 +193,72 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 		machineIDSet[claim.MachineID] = struct{}{}
 		machineIDs = append(machineIDs, claim.MachineID)
 	}
-	listRows := func(pageSize int) (*noderegistry.ListNodesWithFiltersResult, error) {
-		return m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
+	// The populators record one nico identifier per machine, so one page
+	// normally holds every row. A machine with a second row makes the match
+	// larger than the page. Keep reading pages until every matched row is in
+	// hand, so each duplicate is seen and dropped below.
+	var registryNodes []*noderegistry.DatacenterNode
+	for page := 1; ; page++ {
+		result, err := m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
 			SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
 				SystemName:         nicoIdentifierSystemName,
 				ExactSystemNodeIDs: machineIDs,
 			},
 			SyncStatus: noderegistry.SyncStatusCurrent,
-			Page:       1,
-			PageSize:   pageSize,
+			Page:       page,
+			PageSize:   len(machineIDs),
 		})
-	}
-	// The populators record one nico identifier per machine, so one row per
-	// machine ID is the normal case. Total counts every matched row. When it
-	// is larger than the page, some machine has a second row, so read again
-	// with room for all of them. Every duplicate must be seen to drop it.
-	result, err := listRows(len(machineIDs))
-	if err == nil && result.Total > len(result.Nodes) {
-		result, err = listRows(result.Total)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("resolve claimed-node identity from the node registry: %w", err)
-	}
-	if result.Total > len(result.Nodes) {
-		return nil, fmt.Errorf("node registry matched %d current rows but returned %d; refusing to resolve identity from a partial read", result.Total, len(result.Nodes))
-	}
-	rowByMachineID := make(map[string]*noderegistry.DatacenterNode, len(result.Nodes))
-	ambiguous := make(map[string]struct{})
-	for _, row := range result.Nodes {
-		identifier := row.Identifiers[nicoIdentifierSystemName]
-		if identifier == nil {
-			// Unreachable with a correct store filter; refuse rather than
-			// guess which machine the row describes.
-			return nil, fmt.Errorf("node registry row %q matched the nico identifier filter without a nico identifier", row.DatacenterNodeID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve claimed-node identity from the node registry: %w", err)
 		}
-		if other, ok := rowByMachineID[identifier.SystemNodeID]; ok {
-			m.logger.Warn("screentest: node registry rows share one NICo machine ID; dropping its claims as ambiguous",
-				"machine_id", identifier.SystemNodeID, "datacenter_node_id", row.DatacenterNodeID, "other_datacenter_node_id", other.DatacenterNodeID)
-			ambiguous[identifier.SystemNodeID] = struct{}{}
+		registryNodes = append(registryNodes, result.Nodes...)
+		if len(result.Nodes) == 0 || len(registryNodes) >= result.Total {
+			break
+		}
+	}
+	registryNodeByMachineID := make(map[string]*noderegistry.DatacenterNode, len(registryNodes))
+	machineIDsOnTwoNodes := make(map[string]struct{})
+	for _, registryNode := range registryNodes {
+		nicoIdentifier := registryNode.Identifiers[nicoIdentifierSystemName]
+		if nicoIdentifier == nil {
+			// Unreachable with a correct store filter; refuse rather than
+			// guess which machine the node is.
+			return nil, fmt.Errorf("node registry row %q matched the nico identifier filter without a nico identifier", registryNode.DatacenterNodeID)
+		}
+		machineID := nicoIdentifier.SystemNodeID
+		if firstNode, alreadyMapped := registryNodeByMachineID[machineID]; alreadyMapped {
+			// Two different nodes with one machine ID is a clash. The same
+			// node twice is not. Each page is its own read, so one node can
+			// come back on two pages.
+			if firstNode.DatacenterNodeID != registryNode.DatacenterNodeID {
+				m.logger.Warn("screentest: node registry rows share one NICo machine ID; dropping its claims as ambiguous",
+					"machine_id", machineID, "datacenter_node_id", registryNode.DatacenterNodeID, "other_datacenter_node_id", firstNode.DatacenterNodeID)
+				machineIDsOnTwoNodes[machineID] = struct{}{}
+			}
 			continue
 		}
-		rowByMachineID[identifier.SystemNodeID] = row
+		registryNodeByMachineID[machineID] = registryNode
 	}
 	resolved := make([]ClaimedNode, 0, len(claims))
 	for _, claim := range claims {
-		if _, ok := ambiguous[claim.MachineID]; ok {
+		if _, onTwoNodes := machineIDsOnTwoNodes[claim.MachineID]; onTwoNodes {
 			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID maps to two current node registry rows",
 				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
 			continue
 		}
-		row, ok := rowByMachineID[claim.MachineID]
-		if !ok {
+		registryNode, found := registryNodeByMachineID[claim.MachineID]
+		if !found {
 			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID has no current node registry row",
 				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
 			continue
 		}
-		if row.Hostname == "" {
+		if registryNode.Hostname == "" {
 			m.logger.Warn("screentest: skipped a claimed instance whose node registry row has no hostname",
 				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
 			continue
 		}
-		claim.Hostname = row.Hostname
-		claim.Serial = row.DatacenterNodeID
+		claim.Hostname = registryNode.Hostname
+		claim.Serial = registryNode.DatacenterNodeID
 		resolved = append(resolved, claim)
 	}
 	return resolved, nil
