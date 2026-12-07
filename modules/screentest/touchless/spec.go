@@ -192,15 +192,14 @@ func parsePhases(name string, raw map[string]any) ([]phaseSpec, [][]string, erro
 
 // validateSuiteCoverage cross-checks the phases' suite references
 // (phaseSuiteNames, parallel to phases) against the declared suites: every
-// reference resolves, no suite runs at two phases, a dispatch suite is keyed
-// by its phase's name, a non-dispatch suite has its validator to itself, and
-// no declared suite goes unconsumed
+// reference resolves, no suite runs at two phases, a non-dispatch suite has
+// its validator to itself, and no declared suite goes unconsumed
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) error {
 	consumed := map[string]pipeline.PhaseType{}
-	// A dispatch suite's runs record the suite as their phase name, so dispatch
-	// suites sharing a validator read apart. A non-dispatch suite reads its
+	// A dispatch suite's runs record its phase's name, so dispatch suites
+	// sharing a validator read apart. A non-dispatch suite reads its
 	// validator with no phase filter, so any other suite on that validator,
 	// dispatch or not, would leak into its evidence.
 	type validatorUse struct {
@@ -221,12 +220,6 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 			}
 			consumed[suiteName] = phase.Name
 			dispatch := len(s.Invocations) > 0
-			// a dispatch run records its suite key as its phase name, so the
-			// normalised key must be the phase name for status reads and manual
-			// runs to name the phase
-			if dispatch && suiteName != string(phase.Name) {
-				return fmt.Errorf("phase %s runs dispatch suite %q; a dispatch suite must be keyed by its phase name", phase.Name, suiteName)
-			}
 			validator := s.validatorName()
 			if use, taken := validatorUses[validator]; taken && (!use.dispatch || !dispatch) {
 				return fmt.Errorf("suites %q and %q both run validator %s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator)
@@ -357,8 +350,8 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 	if len(suites) == 0 {
 		return spec, nil, fmt.Errorf("phase %q declares no suites", spec.Name)
 	}
-	// several tests on one validator are dispatch invocations and different
-	// validators are separate phases, so a run's phase name is the phase's own
+	// several tests on one validator are one dispatch suite's invocations and
+	// different validators are separate phases, so a phase never needs a second suite
 	if len(suites) > 1 {
 		return spec, nil, fmt.Errorf("phase %q declares %d suites %v; a phase runs exactly one suite", spec.Name, len(suites), suites)
 	}

@@ -547,9 +547,9 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 	}
 }
 
-// a phase runs exactly one suite, and a dispatch suite is keyed by its
-// phase's name in any case, stored normalised like the phase name, so a
-// dispatch run's recorded phase name is the phase's own
+// a phase runs exactly one suite, and suite keys are matched in any case,
+// stored normalised like phase names; a dispatch run records its phase's
+// name, whatever the suite is called
 func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 	t.Parallel()
 	dispatchSuite := func() map[string]any {
@@ -585,7 +585,6 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst_second"}
 			return raw
 		}(), `phase "SNST" declares 2 suites`},
-		{"dispatch suite keyed apart from its phase", withSNSTDispatch("SNST", "burn_in"), `phase SNST runs dispatch suite "BURN_IN"`},
 		{"two dispatch keys normalising alike", func() map[string]any {
 			raw := withSNSTDispatch("SNST", "snst")
 			raw["suites"].(map[string]any)["SNST"] = dispatchSuite()
@@ -616,10 +615,13 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		name      string
 		phaseName string
 		key       string
+		recorded  string // the phase name a dispatch run records; the suite key is a label
 	}{
-		{"dispatch suite keyed by its phase", "SNST", "SNST"},
-		{"lower-case key under an upper-case phase", "SNST", "snst"},
-		{"phase name and key both normalised", " snst ", " Snst "},
+		{"dispatch suite keyed by its phase", "SNST", "SNST", "SNST"},
+		{"lower-case key under an upper-case phase", "SNST", "snst", "SNST"},
+		{"phase name and key both normalised", " snst ", " Snst ", "SNST"},
+		// recording follows the phase, never the suite key
+		{"dispatch suite keyed apart from its phase", "SNST", "SNST_DISPATCH", "SNST"},
 	}
 	for _, tt := range accepted {
 		tt := tt
@@ -634,8 +636,8 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 				t.Fatalf("phaseByName: %v", err)
 			}
 			if len(snst.Suites) != 1 || len(snst.Suites[0].Invocations) != 2 ||
-				snst.Suites[0].SuiteName != "SNST" || snst.Suites[0].evidencePhaseName() != "SNST" {
-				t.Errorf("suites = %+v, want one dispatch suite with both invocations recording phase SNST", snst.Suites)
+				snst.Suites[0].SuiteName != string(pipeline.NormalizePhaseToken(tt.key)) || snst.Suites[0].evidencePhaseName() != tt.recorded {
+				t.Errorf("suites = %+v, want one dispatch suite with both invocations recording phase name %s", snst.Suites, tt.recorded)
 			}
 		})
 	}
@@ -937,7 +939,7 @@ func TestParseSuiteTags(t *testing.T) {
 // Catalog entries share one dispatch-suite identity; individual invocations
 // do not split the suite's verdict or its retry budget.
 func TestParseSuiteInvocations(t *testing.T) {
-	dispatch, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+	dispatch, err := parseSuite("e2e", "burn", map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
 		map[string]any{"test_entry_point": map[string]any{"reference": " fast-nccl:single_node ", "test_type": " SNST "}},
 		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
 		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
@@ -958,29 +960,13 @@ func TestParseSuiteInvocations(t *testing.T) {
 	if !reflect.DeepEqual(dispatch.Invocations, want) {
 		t.Errorf("invocations = %+v, want %+v", dispatch.Invocations, want)
 	}
-	if dispatch.name() != `st/dispatch[phase="snst"]` {
+	// load sets the phase that runs the suite; the identity names it, not the suite key
+	dispatch.Phase = pipeline.PhaseSNST
+	if dispatch.name() != `st/dispatch[phase="SNST"]` {
 		t.Errorf("name() = %q, want the dispatch suite's scoped identity", dispatch.name())
 	}
 	if len(plain.Invocations) != 0 {
 		t.Errorf("invocations = %+v, want none for a test that declares none", plain.Invocations)
-	}
-}
-
-func TestDispatchSuiteNamesNeedNoTagTransformation(t *testing.T) {
-	for _, suiteName := range []string{"SMOKE", "two words", "x:y", "...", strings.Repeat("x", 123)} {
-		t.Run(suiteName, func(t *testing.T) {
-			entry := map[string]any{
-				"script_name": "st", "workflow_name": "dispatch", "tags": []any{"suite:diagnostic"},
-				"invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "smoke"}}},
-			}
-			test, err := parseSuite("pipe", suiteName, entry)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if test.evidencePhaseName() != suiteName {
-				t.Fatalf("suite = %+v, want unchanged suite %q", test, suiteName)
-			}
-		})
 	}
 }
 

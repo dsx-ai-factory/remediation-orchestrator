@@ -347,7 +347,7 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 
 // the launcher hands the request's domain and rack and its nodes' ids and
 // hostnames to the store under the engine's identity, and scopes a dispatch
-// suite's cutoff to the suite name its history records
+// suite's cutoff to the phase name its history records
 func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -358,7 +358,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.ResetTest{ScriptName: "st", WorkflowName: "snst"}},
 		{
 			"dispatch suite", pipeline.PhaseMNST,
-			suite{SuiteName: "MNST", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
+			suite{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}, Phase: pipeline.PhaseMNST},
 			pipeline.ResetTest{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
 		},
 	} {
@@ -469,8 +469,10 @@ func TestLauncherLaunchAllBuildsTheBatchCall(t *testing.T) {
 			if req.MaxParallelTests != defaultMaxParallelTests || !slices.Equal(req.Tags, []string{liveScope(t).RunSelectionTag(), string(pipeline.PhaseSNST), "d001", "tick-tag"}) {
 				t.Errorf("request = %+v, want the parallelism and tags the serial launch carries", req)
 			}
-			if req.Dispatch == nil || req.PhaseName == "" || req.Dispatch.InvocationsKey != req.PhaseName || !slices.Equal(req.Dispatch.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) {
-				t.Errorf("request = %+v, want a dispatch naming its suite and node IDs", req)
+			// the run records its phase's name; the suite key only joins the request to its invocations
+			if req.Dispatch == nil || req.PhaseName != string(req.Phase) || len(call.DispatchInvocations[req.Dispatch.InvocationsKey]) == 0 ||
+				!slices.Equal(req.Dispatch.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) {
+				t.Errorf("request = %+v, want a dispatch recording its phase and naming its suite's invocations and node IDs", req)
 				continue
 			}
 			sequences = append(sequences, req.Dispatch.LaunchSequence)

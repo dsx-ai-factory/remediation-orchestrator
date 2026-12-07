@@ -116,7 +116,7 @@ func TestDispatchEvidenceSelectsPhaseForStatusesAndParticipants(t *testing.T) {
 			reader := newPipelineEvidence(fake, fakeHistoryModule{}, locateByName)
 			test := suite{
 				SuiteName: suiteName, ScriptName: "dispatch.star", WorkflowName: "dispatch",
-				Invocations: []specInvocation{{}}, Tags: []string{"diagnostic"},
+				Invocations: []specInvocation{{}}, Tags: []string{"diagnostic"}, Phase: pipeline.PhaseType(strings.ToUpper(suiteName)),
 			}
 			if _, err := reader.ReadTestStatuses(nil, liveScope(t), test, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}); err != nil {
 				t.Fatalf("ReadTestStatuses: %v", err)
@@ -124,7 +124,7 @@ func TestDispatchEvidenceSelectsPhaseForStatusesAndParticipants(t *testing.T) {
 			if _, err := reader.RunParticipants(nil, liveScope(t), test); err != nil {
 				t.Fatalf("RunParticipants: %v", err)
 			}
-			want := suiteName
+			want := strings.ToUpper(suiteName)
 			if len(fake.statusCalls) != 1 || fake.statusCalls[0].PhaseName != want || !reflect.DeepEqual(fake.statusCalls[0].Tags, []string{liveScope(t).RunSelectionTag()}) {
 				t.Errorf("status calls = %+v, want required %v alongside pipeline tags", fake.statusCalls, want)
 			}

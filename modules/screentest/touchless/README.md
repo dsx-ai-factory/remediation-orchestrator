@@ -148,10 +148,9 @@ loads.
   different validators are separate phases. Suite keys and the phases'
   references to them are trimmed and upper-cased like phase names, so
   `"snst"` and `"SNST"` name the same suite and two keys that normalise
-  alike are refused. A dispatch suite (one with `invocations`) must be keyed
-  by its phase's name: its normalised key must equal the phase's normalised
-  `name`, and its runs record that key as their phase name, so status reads
-  and manual runs name the phase. A suite without `invocations` may take any
+  alike are refused. A dispatch run (a suite with `invocations`) records its
+  phase's name as its `phase_name`, which one suite per phase makes unique;
+  the suite key is only a label. A suite without `invocations` may take any
   key, but its validator (`script_name`/`workflow_name`) must back no other
   suite, since its evidence reads cannot tell suites apart; dispatch suites
   may share a validator.

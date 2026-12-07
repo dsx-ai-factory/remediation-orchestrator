@@ -110,7 +110,7 @@ func (l *screentestLauncher) Launch(ctx workflow.Context, scope pipeline.Resolve
 	var launchArgsFor pipeline.LaunchArgsFor
 	var phaseName, workflowIDPipelineName string
 	if len(req.Invocations) > 0 {
-		phaseName = req.SuiteName
+		phaseName = string(req.Phase)
 		l.dispatchLaunchSequence++
 		launchSequence := l.dispatchLaunchSequence
 		if workflow.GetVersion(ctx, dispatchWorkflowNamingChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
@@ -210,7 +210,7 @@ func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.Reso
 		}
 		if len(req.Invocations) > 0 {
 			l.dispatchLaunchSequence++
-			request.PhaseName = req.SuiteName
+			request.PhaseName = string(req.Phase)
 			request.Dispatch = &pipeline.LaunchScreenTestDispatch{
 				LaunchSequence:    l.dispatchLaunchSequence,
 				DatacenterNodeIDs: idsOf(req.Nodes),

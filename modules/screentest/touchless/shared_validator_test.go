@@ -18,7 +18,7 @@ import (
 func sharedValidatorTest(suiteName string) suite {
 	return suite{
 		SuiteName: suiteName, ScriptName: "example.star", WorkflowName: "dispatch",
-		Invocations: validDispatchBuildInput().Invocations,
+		Invocations: validDispatchBuildInput().Invocations, Phase: pipeline.PhaseType(suiteName),
 	}
 }
 
@@ -144,9 +144,9 @@ func TestDispatchWorkflowNamingUsesSuiteAndPreservesRecordedNames(t *testing.T) 
 	}
 }
 
-// suites sharing a validator are unique by (script, workflow, suite) under
-// dispatch, which records the suite as the run's phase name, and by
-// (script, workflow) otherwise, whose runs record no suite to read apart by;
+// suites sharing a validator are unique by (script, workflow, phase) under
+// dispatch, which records the phase as the run's phase name, and by
+// (script, workflow) otherwise, whose runs record no phase to read apart by;
 // one validator never serves both kinds
 func TestSharedValidatorUniquenessFollowsEvidenceIdentity(t *testing.T) {
 	plain := func(suiteName string) suite {

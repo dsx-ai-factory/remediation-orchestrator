@@ -27,9 +27,12 @@ type suite struct {
 	// Caller tags describe launches but cannot change which evidence counts;
 	// only the pipeline's identity and recorded phase name scope the reads.
 	Tags []string
-	// Dispatch launches select their suite name on phase-scoped evidence reads; otherwise
+	// Dispatch launches select their phase name on phase-scoped evidence reads; otherwise
 	// another suite using the same validator could satisfy this test.
 	Invocations []specInvocation
+	// Phase is the one phase that runs the suite, set at load. A dispatch run
+	// records it as its phase name: one suite per phase makes it the suite's identity
+	Phase pipeline.PhaseType
 }
 
 // evidencePhaseName isolates dispatch suites sharing a validator without changing legacy reads.
@@ -37,7 +40,7 @@ func (t suite) evidencePhaseName() string {
 	if len(t.Invocations) == 0 {
 		return ""
 	}
-	return t.SuiteName
+	return string(t.Phase)
 }
 
 // specInvocation is the part of a 3.0.0 dispatch invocation a spec can

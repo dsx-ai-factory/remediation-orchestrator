@@ -151,7 +151,9 @@ func resolveSuites(phases []phaseSpec, phaseSuiteNames [][]string, suitesByName 
 	for i, phase := range phases {
 		suites := make([]suite, 0, len(phaseSuiteNames[i]))
 		for _, suiteName := range phaseSuiteNames[i] {
-			suites = append(suites, suitesByName[suiteName])
+			s := suitesByName[suiteName]
+			s.Phase = phase.Name
+			suites = append(suites, s)
 		}
 		phase.Suites = suites
 		resolved = append(resolved, phase)
