@@ -5,8 +5,11 @@ package scriptrt
 
 import (
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/google/uuid"
@@ -15,7 +18,7 @@ import (
 
 func TestScriptDecodeSharesContents(t *testing.T) {
 	dataConverter := converter.GetDefaultDataConverter()
-	text := strings.Repeat("# decoded from history\n", 512)
+	text := "# " + uuid.NewString() + "\n" + strings.Repeat("# decoded from history\n", 512)
 	decode := func(tenant uuid.UUID) Script {
 		payload, err := dataConverter.ToPayload(Script{Name: "same.star", Contents: text, TenantUUID: tenant, Tags: []string{"first"}})
 		if err != nil {
@@ -35,19 +38,46 @@ func TestScriptDecodeSharesContents(t *testing.T) {
 	if b.Tags[0] != "first" {
 		t.Fatal("decodes share mutable metadata")
 	}
+}
 
-	if err := json.Unmarshal([]byte(`{"name":"new.star"}`), &b); err != nil || b.Contents != text || b.Name != "new.star" {
-		t.Fatalf("decoding a partial object changed fields it does not name: %v", err)
+func TestScriptDecodeMatchesDefault(t *testing.T) {
+	archivedAt := time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)
+	want := Script{
+		ID:             uuid.New(),
+		CreatedAt:      time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC),
+		Name:           "match.star",
+		Contents:       "print('match')\n",
+		ContentsSHA256: ContentsToHash("print('match')\n"),
+		Tags:           []string{"a", "b"},
+		ArchivedAt:     &archivedAt,
+		CreatedBy:      "creator",
+		ArchivedBy:     "archiver",
+		TenantUUID:     uuid.New(),
 	}
-	if err := json.Unmarshal([]byte(`null`), &b); err != nil || b.Name != "new.star" {
-		t.Fatalf("decoding null changed the script: %v", err)
+	encoded, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(`{"contents":42}`), &b); err == nil {
-		t.Fatal("a non-string contents was accepted")
+	var got Script
+	if err = json.Unmarshal(encoded, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("round trip gave %+v, %v", got, err)
+	}
+
+	want.Name = "new.star"
+	if err = json.Unmarshal([]byte(`{"name":"new.star"}`), &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoding a partial object gave %+v, %v", got, err)
+	}
+	if err = json.Unmarshal([]byte(`null`), &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoding null gave %+v, %v", got, err)
+	}
+
+	var typeErr *json.UnmarshalTypeError
+	if err = json.Unmarshal([]byte(`{"contents":42}`), &got); !errors.As(err, &typeErr) || typeErr.Field != "contents" {
+		t.Fatalf("a non-string contents gave %v", err)
 	}
 	strict := json.NewDecoder(strings.NewReader(`{"contnets":"x"}`))
 	strict.DisallowUnknownFields()
-	if err := strict.Decode(&Script{}); err == nil {
+	if err = strict.Decode(&Script{}); err == nil {
 		t.Fatal("a strict decoder accepted an unknown field")
 	}
 }
@@ -68,18 +98,24 @@ func TestTextPoolEvictsLeastRecentlyUsedWithinBounds(t *testing.T) {
 	}
 
 	byBytes := newTextPool(64, 100)
-	dropped := byBytes.intern(strings.Repeat("a", 32))
-	byBytes.intern(strings.Repeat("b", 32))
-	byBytes.intern("c")
-	if _, kept := byBytes.entries[dropped]; kept || len(byBytes.entries) != 2 || byBytes.bytes != 33 {
+	for _, c := range "abcd" {
+		byBytes.intern(strings.Repeat(string(c), 16))
+	}
+	byBytes.intern(strings.Repeat("e", 40))
+	if _, kept := byBytes.entries[strings.Repeat("d", 16)]; !kept || len(byBytes.entries) != 2 || byBytes.bytes != 56 {
 		t.Fatalf("the byte bound left %d bytes in %d entries", byBytes.bytes, len(byBytes.entries))
 	}
 
-	oversized := strings.Repeat("d", 65)
-	if got := byBytes.intern(oversized); unsafe.StringData(got) != unsafe.StringData(oversized) || byBytes.bytes != 33 {
+	oversized := strings.Repeat("f", 65)
+	if got := byBytes.intern(oversized); unsafe.StringData(got) != unsafe.StringData(oversized) || byBytes.bytes != 56 {
 		t.Fatal("a text over the byte bound was pooled")
 	}
 	if byBytes.intern(""); len(byBytes.entries) != 2 {
 		t.Fatal("an empty text was pooled")
+	}
+
+	substring := strings.Repeat("g", 1<<20)[:8]
+	if got := byBytes.intern(substring); unsafe.StringData(got) == unsafe.StringData(substring) {
+		t.Fatal("the pool kept a substring that holds a larger string alive")
 	}
 }

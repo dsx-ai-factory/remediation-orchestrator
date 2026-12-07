@@ -27,12 +27,14 @@ type Script struct {
 	TenantUUID     uuid.UUID  `json:"tenant_uuid"`           // Tenant that owns this script
 } //@name Script
 
-// UnmarshalJSONFrom decodes a script as the default decoder does, then shares
-// its Contents with earlier decodes of the same text. Workflow runs get their
-// scripts as decoded activity results, so this is where each cached run would
-// otherwise get its own copy of the text. It decodes from the caller's decoder
-// so the caller's options, such as rejecting unknown fields, and its error
-// paths still apply.
+// UnmarshalJSONFrom decodes a script with the caller's decoder, so options
+// such as rejecting unknown fields still apply, then shares its Contents with
+// earlier decodes of the same text. Workflow runs get their scripts as decoded
+// activity results, so this is where each cached run would otherwise get its
+// own copy of the text. Decoding differs from the default in three ways:
+// errors name plainScript as their root type, plain encoding/json validates
+// each Script once more, and a struct that embeds Script decodes only the
+// fields of Script.
 func (s *Script) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	type plainScript Script
 	if err := jsonv2.UnmarshalDecode(dec, (*plainScript)(s)); err != nil {
