@@ -155,10 +155,11 @@ loads.
   suite, since its evidence reads cannot tell suites apart; dispatch suites
   may share a validator.
 - `advisory_on_failure`: a phase whose only suite is advisory is a trial
-  phase. It launches its test once per node, and any recorded outcome
-  (passed, failed or canceled) passes the node, so it records results
-  without ever gating graduation; a node with no recorded run yet waits for
-  its launch.
+  phase. Any recorded outcome (passed, failed or canceled) passes the node,
+  so it records results without ever gating graduation; a node with no
+  recorded run yet waits for its launch. A launch covers its whole cohort,
+  so a node that already has an outcome runs again when its group launches
+  for an unrun member; that later outcome passes it the same way.
 - `bindings.role_bindings`: the placement each role maps to (see Bindings). A
   testing role such as `screening` takes no `role_intake_policy` entry.
 - `bindings.role_intake_policy`: the intake state each destination role
