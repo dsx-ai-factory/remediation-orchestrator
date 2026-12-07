@@ -232,7 +232,7 @@ type PlannedAction struct {
 func (a PlannedAction) testName() string {
 	return suite{
 		ScriptName: a.TestScriptName, WorkflowName: a.TestWorkflowName,
-		SuiteName: a.SuiteName, Invocations: a.Invocations, Phase: a.Phase,
+		SuiteName: a.SuiteName, Invocations: a.Invocations,
 	}.name()
 }
 

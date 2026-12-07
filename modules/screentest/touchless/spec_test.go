@@ -636,7 +636,7 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 				t.Fatalf("phaseByName: %v", err)
 			}
 			if len(snst.Suites) != 1 || len(snst.Suites[0].Invocations) != 2 ||
-				snst.Suites[0].SuiteName != string(pipeline.NormalizePhaseToken(tt.key)) || snst.Suites[0].evidencePhaseName() != tt.recorded {
+				snst.Suites[0].SuiteName != string(pipeline.NormalizePhaseToken(tt.key)) || recordedPhaseName(snst.Name, snst.Suites[0]) != tt.recorded {
 				t.Errorf("suites = %+v, want one dispatch suite with both invocations recording phase name %s", snst.Suites, tt.recorded)
 			}
 		})
@@ -657,7 +657,7 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		if err != nil {
 			t.Fatalf("phaseByName: %v", err)
 		}
-		if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "BURN-IN LANE" || mnst.Suites[0].evidencePhaseName() != "" {
+		if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "BURN-IN LANE" || recordedPhaseName(mnst.Name, mnst.Suites[0]) != "" {
 			t.Errorf("suites = %+v, want the free-form suite, normalised and recording no phase name", mnst.Suites)
 		}
 	})
@@ -960,9 +960,8 @@ func TestParseSuiteInvocations(t *testing.T) {
 	if !reflect.DeepEqual(dispatch.Invocations, want) {
 		t.Errorf("invocations = %+v, want %+v", dispatch.Invocations, want)
 	}
-	// load sets the phase that runs the suite; the identity names it, not the suite key
-	dispatch.Phase = pipeline.PhaseSNST
-	if dispatch.name() != `st/dispatch[phase="SNST"]` {
+	// the in-tick identity names the suite key; the recorded phase name is the phase's
+	if dispatch.name() != `st/dispatch[phase="burn"]` {
 		t.Errorf("name() = %q, want the dispatch suite's scoped identity", dispatch.name())
 	}
 	if len(plain.Invocations) != 0 {

@@ -18,7 +18,7 @@ import (
 func sharedValidatorTest(suiteName string) suite {
 	return suite{
 		SuiteName: suiteName, ScriptName: "example.star", WorkflowName: "dispatch",
-		Invocations: validDispatchBuildInput().Invocations, Phase: pipeline.PhaseType(suiteName),
+		Invocations: validDispatchBuildInput().Invocations,
 	}
 }
 
@@ -60,7 +60,7 @@ func TestDispatchSuitesKeepIndependentTickSnapshots(t *testing.T) {
 	}
 	read := func(tick *TickContext, test suite) testRead {
 		t.Helper()
-		reads, err := module.phaseEvidenceRaw(nil, tick, []suite{test}, nodes)
+		reads, err := module.phaseEvidenceRaw(nil, tick, pipeline.PhaseType(test.SuiteName), []suite{test}, nodes)
 		if err != nil || len(reads) != 1 {
 			t.Fatalf("read %s = %+v, error = %v", test.SuiteName, reads, err)
 		}
@@ -186,6 +186,19 @@ func TestDispatchLaunchRequiresSuiteIdentity(t *testing.T) {
 		req.SuiteName, req.Invocations = suiteName, sharedValidatorTest("smoke").Invocations
 		if err := validateLaunchRequest(req); err == nil || !strings.Contains(err.Error(), "names no suite") {
 			t.Errorf("suite %q: error = %v, want an unscoped dispatch refused", suiteName, err)
+		}
+	}
+}
+
+// a planned launch's identity is its suite's evidence identity, or paired
+// planning would dispatch a different suite from the one whose evidence is due
+func TestPlannedLaunchIdentityMatchesItsSuite(t *testing.T) {
+	t.Parallel()
+	for _, test := range []suite{sharedValidatorTest("BURN"), {SuiteName: "SNST", ScriptName: "st", WorkflowName: "snst"}} {
+		action := newLaunchAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d-n1"}},
+			test.ScriptName, test.WorkflowName, test.SuiteName, "dom1", 1, 0, nil, nil, test.Invocations)
+		if action.testName() != test.name() {
+			t.Errorf("action identity = %q, want its suite's %q", action.testName(), test.name())
 		}
 	}
 }

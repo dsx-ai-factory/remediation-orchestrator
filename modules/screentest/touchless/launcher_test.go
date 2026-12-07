@@ -28,8 +28,9 @@ func launchInWorkflow(t *testing.T, l *screentestLauncher, req LaunchRequest) (*
 	var launchErr error
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		test := suite{SuiteName: req.SuiteName, ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName, Invocations: req.Invocations}
-		if err := l.ResolveTests(ctx, req.Phase, []suite{test}); err != nil {
+		// a dispatch launch mints its contract ids from the run id
+		workflow.GetInfo(ctx).WorkflowExecution.RunID = dispatchTestRunID
+		if err := l.ResolveTests(ctx, req.Phase, []suite{req.suite()}); err != nil {
 			return err
 		}
 		outcome, launchErr = l.Launch(ctx, liveScope(t), req)
@@ -358,7 +359,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.ResetTest{ScriptName: "st", WorkflowName: "snst"}},
 		{
 			"dispatch suite", pipeline.PhaseMNST,
-			suite{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}, Phase: pipeline.PhaseMNST},
+			suite{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
 			pipeline.ResetTest{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
 		},
 	} {
@@ -409,8 +410,7 @@ func launchAllInWorkflow(t *testing.T, l *screentestLauncher, batches ...[]Launc
 	testWf := func(ctx workflow.Context) error {
 		for _, reqs := range batches {
 			for _, req := range reqs {
-				test := suite{SuiteName: req.SuiteName, ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName, Invocations: req.Invocations}
-				if err := l.ResolveTests(ctx, req.Phase, []suite{test}); err != nil {
+				if err := l.ResolveTests(ctx, req.Phase, []suite{req.suite()}); err != nil {
 					return err
 				}
 			}
@@ -424,6 +424,72 @@ func launchAllInWorkflow(t *testing.T, l *screentestLauncher, batches ...[]Launc
 		t.Fatalf("test workflow: %v", err)
 	}
 	return answers
+}
+
+// every writer of a run's recorded phase name and every reader of it answer
+// through recordedPhaseName: both launch paths, the evidence reads and the
+// reset key agree, for a dispatch suite keyed apart from its phase and for a
+// plain suite
+func TestRecordedPhaseNameWritersMatchReaders(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		req  LaunchRequest
+		fake func() *fakeScreentest
+		want string
+	}{
+		{"dispatch suite keyed apart from its phase", dispatchRequest("BURN"), dispatchFake, string(pipeline.PhaseSNST)},
+		{"plain suite", launchRequest(), func() *fakeScreentest { return &fakeScreentest{} }, ""},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := recordedPhaseName(tc.req.Phase, tc.req.suite()); got != tc.want {
+				t.Fatalf("recordedPhaseName = %q, want %q", got, tc.want)
+			}
+			serial := tc.fake()
+			if _, err := launchInWorkflow(t, newScreentestLauncher(serial, validBindings()), tc.req); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			if len(serial.started) != 1 || serial.started[0].PhaseName != tc.want {
+				t.Errorf("serial launches = %+v, want phase name %q", serial.started, tc.want)
+			}
+			batch := tc.fake()
+			launchAllInWorkflow(t, newScreentestLauncher(batch, validBindings()), []LaunchRequest{tc.req})
+			if len(batch.batchCalls) != 1 || len(batch.batchCalls[0].Requests) != 1 || batch.batchCalls[0].Requests[0].PhaseName != tc.want {
+				t.Errorf("batch calls = %+v, want phase name %q", batch.batchCalls, tc.want)
+			}
+			reads := &fakeScreentest{}
+			reader := newPipelineEvidence(reads, fakeHistoryModule{}, locateByName)
+			if _, err := reader.ReadTestStatuses(nil, liveScope(t), tc.req.Phase, tc.req.suite(), tc.req.Nodes); err != nil {
+				t.Fatalf("ReadTestStatuses: %v", err)
+			}
+			if _, err := reader.RunParticipants(nil, liveScope(t), tc.req.Phase, tc.req.suite()); err != nil {
+				t.Fatalf("RunParticipants: %v", err)
+			}
+			if len(reads.statusCalls) != 1 || reads.statusCalls[0].PhaseName != tc.want ||
+				len(reads.participantCalls) != 1 || reads.participantCalls[0].PhaseName != tc.want {
+				t.Errorf("reads = %+v / %+v, want phase name %q", reads.statusCalls, reads.participantCalls, tc.want)
+			}
+			resets := &fakeScreentest{}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var resetErr error
+			wf := func(ctx workflow.Context) error {
+				resetErr = newScreentestLauncher(resets, validBindings()).ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
+					Phase: tc.req.Phase, Tests: []suite{tc.req.suite()}, Nodes: tc.req.Nodes, DomainName: "d001",
+				})
+				return nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if err := env.GetWorkflowError(); err != nil || resetErr != nil {
+				t.Fatalf("reset: %v / %v", err, resetErr)
+			}
+			if len(resets.storeResetCalls) != 1 || len(resets.storeResetCalls[0].Tests) != 1 || resets.storeResetCalls[0].Tests[0].SuiteName != tc.want {
+				t.Errorf("resets = %+v, want key %q", resets.storeResetCalls, tc.want)
+			}
+		})
+	}
 }
 
 func dispatchRequest(suiteName string) LaunchRequest {
