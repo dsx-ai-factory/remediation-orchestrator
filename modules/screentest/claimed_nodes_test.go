@@ -272,8 +272,7 @@ func TestClaimedNodesEmptyStatusKeepsEveryStatus(t *testing.T) {
 }
 
 // Two instances reporting one machine both resolve to one registry row, so
-// through the full listing the pair is dropped by the duplicate rules; the
-// rest survive.
+// they share a hostname and the pair is dropped. The rest survive.
 func TestClaimedNodesDropsInstancesSharingAMachine(t *testing.T) {
 	second := claimedInstance("S1", "node-1")
 	second.ID = "i-S1-second"
@@ -291,20 +290,6 @@ func TestClaimedNodesDropsInstancesSharingAMachine(t *testing.T) {
 	}
 	if len(claimed) != 1 || claimed[0].Serial != "S3" {
 		t.Fatalf("claimed = %+v, want only S3 with the shared-serial pair dropped", claimed)
-	}
-}
-
-// The machine-ID rule is a backstop for claims whose hostnames differ; the
-// registry join cannot produce that today, so it is exercised directly.
-func TestDropDuplicateClaimsDropsSharedMachineIDWithDistinctHostnames(t *testing.T) {
-	m := &Module{logger: slogt.New(t)}
-	kept := m.dropDuplicateClaims([]ClaimedNode{
-		{MachineID: "m-1", Hostname: "node-1", InstanceID: "i-1"},
-		{MachineID: "m-1", Hostname: "node-1b", InstanceID: "i-2"},
-		{MachineID: "m-3", Hostname: "node-3", InstanceID: "i-3"},
-	})
-	if len(kept) != 1 || kept[0].MachineID != "m-3" {
-		t.Fatalf("kept = %+v, want only m-3", kept)
 	}
 }
 

@@ -264,32 +264,22 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 	return resolved, nil
 }
 
-// dropDuplicateClaims removes every claim behind a hostname or machine ID that
-// two claims share, warning with all parties. Hostnames come from the
-// registry, so a shared hostname means the registry maps two current rows to
-// one name (e.g. around a hardware swap); a shared machine ID means NICo
-// reports two instances on one machine. Either way the identity is ambiguous
-// and launching by it could test, or record results against, the wrong
-// machine, so no consumer of the listing ever sees it.
+// dropDuplicateClaims removes every claim whose hostname another claim also
+// has. Launching by that name could test the wrong machine. Two instances on
+// one machine also land here, because both get the same registry hostname.
 func (m *Module) dropDuplicateClaims(claims []ClaimedNode) []ClaimedNode {
-	byHostname := make(map[string]int, len(claims))
-	byMachineID := make(map[string]int, len(claims))
+	claimsPerHostname := make(map[string]int, len(claims))
 	for _, claim := range claims {
-		byHostname[claim.Hostname]++
-		byMachineID[claim.MachineID]++
+		claimsPerHostname[claim.Hostname]++
 	}
 	unique := make([]ClaimedNode, 0, len(claims))
 	for _, claim := range claims {
-		switch {
-		case byHostname[claim.Hostname] > 1:
+		if claimsPerHostname[claim.Hostname] > 1 {
 			m.logger.Warn("screentest: dropped a claimed instance sharing its registry hostname with another; the name is ambiguous to launch by",
 				"hostname", claim.Hostname, "machine_id", claim.MachineID, "instance_id", claim.InstanceID)
-		case byMachineID[claim.MachineID] > 1:
-			m.logger.Warn("screentest: dropped a claimed instance sharing its NICo machine ID with another; one machine runs one claimed instance",
-				"hostname", claim.Hostname, "machine_id", claim.MachineID, "instance_id", claim.InstanceID)
-		default:
-			unique = append(unique, claim)
+			continue
 		}
+		unique = append(unique, claim)
 	}
 	return unique
 }

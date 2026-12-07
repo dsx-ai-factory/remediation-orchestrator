@@ -764,10 +764,9 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(nodes)}, nil
 }
 
-// keepRowsMatchingClaims keeps a registry row only when it is the row its
-// claim resolved to. The claimed-node listing checks every current row for a
-// machine ID before any category filter, and drops a machine with two rows.
-// A row with another hostname appeared after that check, so it is dropped.
+// keepRowsMatchingClaims drops a registry row whose hostname is not the one
+// its claim resolved to. That only happens when the registry changes between
+// the claimed-node listing and the category query.
 func (m *Module) keepRowsMatchingClaims(nodes []*noderegistry.DatacenterNode, claimedHostnameByMachineID map[string]string) []*noderegistry.DatacenterNode {
 	kept := make([]*noderegistry.DatacenterNode, 0, len(nodes))
 	for _, node := range nodes {
