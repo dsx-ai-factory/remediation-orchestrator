@@ -5,9 +5,11 @@
 """Release candidates and source publication for the projected GitHub repository."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import urllib.error
@@ -19,6 +21,14 @@ from pathlib import Path
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{VERSION}(?:-rc\.([1-9][0-9]*))?\Z")
 BRANCH = re.compile(rf"release/{VERSION}\Z")
+ARCHIVE = "nro-source.tar.gz"
+SBOM = "nro-source-sbom.cdx.json"
+PROVENANCE = "provenance.json"
+CHECKSUMS = "SHA256SUMS"
+SIGNATURE = "SHA256SUMS.sig"
+ASSETS = (ARCHIVE, SBOM, PROVENANCE, CHECKSUMS, SIGNATURE)
+SIGNER = "nro-release"
+SIGNATURE_NAMESPACE = "nro-source-release"
 
 
 def parse_tag(tag):
@@ -40,9 +50,9 @@ def ancestor(before, after):
 
 
 class GitHub:
-    def __init__(self):
+    def __init__(self, token=None):
         self.repo = os.environ["GITHUB_REPOSITORY"]
-        self.token = os.environ["GH_TOKEN"]
+        self.token = os.environ["GH_TOKEN"] if token is None else token
         if not self.token:
             raise ValueError("GH_TOKEN must be configured")
         self.url = f"{os.environ['GITHUB_API_URL']}/repos/{self.repo}"
@@ -92,6 +102,13 @@ class GitHub:
             if len(values) < 100:
                 return
         raise RuntimeError("GitHub pagination limit exceeded")
+
+    def download_asset(self, asset_id, output):
+        request = urllib.request.Request(f"{self.url}/releases/assets/{asset_id}")
+        request.add_header("Accept", "application/octet-stream")
+        request.add_unredirected_header("Authorization", f"Bearer {self.token}")
+        with urllib.request.urlopen(request, timeout=60) as response, output.open("wb") as contents:
+            shutil.copyfileobj(response, contents)
 
 
 def release_tags():
@@ -145,8 +162,12 @@ def prepare(api, tag):
     return {"tag": tag, "version": version, "sha": sha}
 
 
-def select_candidate(api, tag):
+def select_candidate(api, tag, expected_sha):
     version, sha = validate_candidate(api, tag)
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
+        raise ValueError("promotion requires the full QA-approved commit SHA")
+    if sha != expected_sha:
+        raise ValueError("candidate does not match the QA-approved commit")
     if any(r["tag_name"] == "v" + version and not r["draft"] for r in api.pages("/releases")):
         raise ValueError("this version has already been published")
     custom_notes(version, sha)
@@ -214,10 +235,8 @@ def catalog_reference(api, version, sha):
 
 def release_notes(api, tag, expected_sha, output):
     """Compose one complete body before stable-tag creation or publication."""
-    selected = select_candidate(api, tag)
+    selected = select_candidate(api, tag, expected_sha)
     version, sha = selected["version"], selected["sha"]
-    if not expected_sha or sha != expected_sha:
-        raise ValueError("candidate changed after it was selected for promotion")
     notes = custom_notes(version, sha)
     catalog_ref = catalog_reference(api, version, sha)
     lifecycle = (
@@ -230,11 +249,13 @@ def release_notes(api, tag, expected_sha, output):
         "A stable release tag does not promote Experimental modules to Stable."
     )
     run_url = f"{os.environ['GITHUB_SERVER_URL']}/{api.repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    guide = f"{os.environ['GITHUB_SERVER_URL']}/{api.repo}/blob/{git('rev-parse', 'HEAD')}/RELEASE.md"
     body = (
         f"{lifecycle}\n\n### Promotion\n\n"
         f"- Approved release candidate: `{tag}`\n"
         f"- Approved source revision: `{sha}`\n"
-        f"- Promotion run: {run_url}\n\n{notes}\n"
+        f"- Promotion run: {run_url}\n\n"
+        f"[Verify this source release]({guide}#verify-a-source-release).\n\n{notes}\n"
     )
     # The pinned publication action truncates JavaScript strings at this size.
     # Count UTF-16 code units so astral characters cannot truncate provenance.
@@ -246,16 +267,163 @@ def release_notes(api, tag, expected_sha, output):
 
 
 def promote(api, tag, expected_sha):
-    selected = select_candidate(api, tag)
+    selected = select_candidate(api, tag, expected_sha)
     version, sha = selected["version"], selected["sha"]
-    if not expected_sha or sha != expected_sha:
-        raise ValueError("candidate changed after it was selected for promotion")
     stable = "v" + version
     catalog_ref = catalog_reference(api, version, sha)
-    api.ensure_ref("tags/" + stable, sha)
+    sign_release(api, stable, sha, Path(os.environ["ASSET_DIR"]))
     result = prepare(api, stable)
     result["catalog_ref"] = catalog_ref
     return result
+
+
+def write_signers(path, public_key):
+    key = public_key.split()
+    if len(key) < 2:
+        raise ValueError("release signing requires a trusted SSH public key")
+    path.write_text(f'{SIGNER} namespaces="git,{SIGNATURE_NAMESPACE}" {key[0]} {key[1]}\n')
+
+
+def stable_tag_object(api, tag):
+    ref = api.request("GET", f"/git/ref/tags/{tag}", missing_ok=True)
+    if ref is None:
+        return None
+    obj = ref["object"]
+    if obj["type"] != "tag":
+        raise ValueError("existing stable tag must be signed and annotated")
+    return obj["sha"]
+
+
+def verify_tag(tag, sha, oid, signers):
+    header = git("cat-file", "tag", oid).splitlines()[:3]
+    if header != [f"object {sha}", "type commit", f"tag {tag}"]:
+        raise ValueError("stable tag has a different commit or tag name")
+    git(
+        "-c", "gpg.openpgp.program=false",
+        "-c", "gpg.x509.program=false",
+        "-c", f"gpg.ssh.allowedSignersFile={signers}",
+        "verify-tag", "--", oid,
+    )
+
+
+def sign_release(api, tag, sha, assets):
+    ref = f"refs/tags/{tag}"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        signers = root / "allowed_signers"
+        write_signers(signers, os.environ["RELEASE_SIGNING_PUBLIC_KEY"])
+        key = root / "release-key"
+        key.write_text(os.environ["RELEASE_SIGNING_KEY"].strip() + "\n")
+        key.chmod(0o600)
+        with (assets / CHECKSUMS).open("rb") as manifest, (assets / SIGNATURE).open("wb") as signature:
+            subprocess.run(
+                ["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", SIGNATURE_NAMESPACE],
+                stdin=manifest,
+                stdout=signature,
+                check=True,
+            )
+        verify_manifest_signature(assets, signers)
+        oid = stable_tag_object(api, tag)
+        if oid is not None:
+            git("fetch", "--no-tags", "origin", ref)
+            verify_tag(tag, sha, oid, signers)
+            if git("rev-parse", "FETCH_HEAD") != oid:
+                raise ValueError("stable tag changed during verification")
+            return
+
+        git(
+            "-c", "gpg.format=ssh",
+            "-c", f"user.signingkey={key}",
+            "-c", "user.name=NRO Release",
+            "-c", "user.email=nro-release@users.noreply.github.com",
+            "tag", "-s", "-m", f"Release {tag}", tag, sha,
+        )
+        oid = git("rev-parse", ref)
+        verify_tag(tag, sha, oid, signers)
+        subprocess.run(
+            ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+             "push", "origin", f"{ref}:{ref}"],
+            env={**os.environ, "GH_TOKEN": os.environ["RELEASE_TOKEN"], "GIT_TERMINAL_PROMPT": "0"},
+            check=True,
+        )
+        if stable_tag_object(api, tag) != oid:
+            raise ValueError("remote stable tag differs from the signed tag")
+
+
+def digest(path):
+    with path.open("rb") as contents:
+        return hashlib.file_digest(contents, "sha256").hexdigest()
+
+
+def checksums(assets):
+    return "".join(f"{digest(assets / name)}  {name}\n" for name in (ARCHIVE, SBOM, PROVENANCE))
+
+
+def verify_manifest_signature(assets, signers):
+    with (assets / CHECKSUMS).open("rb") as manifest:
+        subprocess.run(
+            ["ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", SIGNER,
+             "-n", SIGNATURE_NAMESPACE, "-s", str(assets / SIGNATURE)],
+            stdin=manifest,
+            check=True,
+        )
+
+
+def release_asset_ids(api, release_id):
+    assets = list(api.pages(f"/releases/{release_id}/assets"))
+    ids = {asset["name"]: asset["id"] for asset in assets if asset["state"] == "uploaded"}
+    if len(assets) != len(ASSETS) or ids.keys() != set(ASSETS):
+        raise ValueError("release does not have the expected uploaded assets")
+    return ids
+
+
+def require_immutable_releases(api):
+    if api.request("GET", "/immutable-releases").get("enabled") is not True:
+        raise ValueError("enable immutable releases before stable promotion")
+
+
+def publish(api, approved_tag, sha, release_id, assets, notes, release_account):
+    selected = select_candidate(api, approved_tag, sha)
+    tag = "v" + selected["version"]
+    path = f"/releases/{release_id}"
+    draft = api.request("GET", path)
+    if not draft["draft"] or draft["tag_name"] != tag:
+        raise ValueError("expected a draft release for the selected stable tag")
+    ids = release_asset_ids(api, release_id)
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        signers = root / "allowed_signers"
+        write_signers(signers, os.environ["RELEASE_SIGNING_PUBLIC_KEY"])
+        for name, asset_id in ids.items():
+            api.download_asset(asset_id, root / name)
+        verify_manifest_signature(root, signers)
+        manifest = (root / CHECKSUMS).read_text()
+        if manifest != (assets / CHECKSUMS).read_text() or manifest != checksums(root):
+            raise ValueError("uploaded assets differ from the signed release files")
+        oid = stable_tag_object(api, tag)
+        if oid is None:
+            raise ValueError("stable tag disappeared before publication")
+        verify_tag(tag, sha, oid, signers)
+
+    require_immutable_releases(release_account)
+    if release_asset_ids(api, release_id) != ids:
+        raise ValueError("release assets changed during verification")
+    published = api.request("PATCH", path, {
+        "tag_name": tag,
+        "name": f"Release {tag}",
+        "body": notes.read_bytes().decode("utf-8"),
+        "draft": False,
+        "prerelease": False,
+        "make_latest": "legacy",
+    })
+    if (
+        not published.get("immutable")
+        or published["draft"]
+        or published["tag_name"] != tag
+        or release_asset_ids(api, release_id) != ids
+        or stable_tag_object(api, tag) != oid
+    ):
+        raise ValueError("published release does not match the verified immutable release")
 
 
 def candidate(api, branch, sha):
@@ -286,21 +454,25 @@ def candidate(api, branch, sha):
     return {"tag": tag}
 
 
-def source_sbom(sha, tag, trivy, output):
+def source_assets(sha, tag, trivy, assets):
     """Inventory only the approved Git tree, independent of the working tree."""
     version, _ = parse_tag(tag)
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("SBOM generation requires the approved commit SHA")
-    output = Path(output).resolve()
+    assets.mkdir(parents=True, exist_ok=True)
+    archive = assets / ARCHIVE
+    with archive.open("wb") as contents:
+        subprocess.run(
+            ["git", "archive", "--format=tar.gz", f"--prefix=remediation-orchestrator-{version}/", sha],
+            stdout=contents,
+            check=True,
+        )
     trivy = str(Path(trivy).resolve())
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         source = root / "remediation-orchestrator"
         source.mkdir()
-        with (root / "source.tar").open("w+b") as archive:
-            subprocess.run(["git", "archive", "--format=tar", sha], stdout=archive, check=True)
-            archive.seek(0)
-            subprocess.run(["tar", "-xf", "-", "-C", str(source)], stdin=archive, check=True)
+        subprocess.run(["tar", "-xf", str(archive), "--strip-components=1", "-C", str(source)], check=True)
         raw = root / "sbom.cdx.json"
         subprocess.run(
             [
@@ -327,26 +499,49 @@ def source_sbom(sha, tag, trivy, output):
         component = sbom["metadata"]["component"]
         component.update({"type": "application", "name": "remediation-orchestrator", "version": version})
         component.setdefault("properties", []).append({"name": "nro:source:revision", "value": sha})
-        output.write_text(json.dumps(sbom, indent=2) + "\n")
-    return {"sbom": str(output)}
+        (assets / SBOM).write_text(json.dumps(sbom, indent=2) + "\n")
+    provenance = {
+        "repository": os.environ["GITHUB_REPOSITORY"],
+        "candidate": tag,
+        "tag": "v" + version,
+        "commit": sha,
+        "workflow": os.environ["GITHUB_WORKFLOW_REF"],
+        "workflow_commit": git("rev-parse", "HEAD"),
+        "run_id": os.environ["GITHUB_RUN_ID"],
+        "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+        "sha256": {name: digest(assets / name) for name in (ARCHIVE, SBOM)},
+    }
+    (assets / PROVENANCE).write_text(json.dumps(provenance, indent=2) + "\n")
+    (assets / CHECKSUMS).write_text(checksums(assets))
+    return {}
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "sbom", "notes"])
+    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "assets", "notes", "publish"])
     args = parser.parse_args()
-    api = None if args.command == "sbom" else GitHub()
+    api = None if args.command == "assets" else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
     if args.command == "check":
         result = check_candidate(api, tag)
     elif args.command == "select":
-        result = select_candidate(api, tag)
+        result = select_candidate(api, tag, os.environ["QA_APPROVED_SHA"])
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+            summary.write(f"Verify QA approval for `{tag}` at `{result['sha']}` before approving promotion.\n")
     elif args.command == "promote":
+        require_immutable_releases(GitHub(os.environ["RELEASE_TOKEN"]))
         result = promote(api, tag, os.environ.get("APPROVED_SHA", ""))
     elif args.command == "notes":
         result = release_notes(api, tag, os.environ.get("APPROVED_SHA", ""), os.environ["NOTES_OUTPUT"])
-    elif args.command == "sbom":
-        result = source_sbom(os.environ["APPROVED_SHA"], tag, os.environ["TRIVY_PATH"], os.environ["SBOM_OUTPUT"])
+    elif args.command == "assets":
+        result = source_assets(os.environ["APPROVED_SHA"], tag, os.environ["TRIVY_PATH"], Path(os.environ["ASSET_DIR"]))
+    elif args.command == "publish":
+        publish(
+            api, tag, os.environ["APPROVED_SHA"], int(os.environ["DRAFT_ID"]),
+            Path(os.environ["ASSET_DIR"]), Path(os.environ["NOTES_OUTPUT"]),
+            GitHub(os.environ["RELEASE_TOKEN"]),
+        )
+        result = {}
     else:
         result = candidate(api, os.environ["RELEASE_BRANCH"], os.environ["SOURCE_SHA"])
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
