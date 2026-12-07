@@ -40,8 +40,8 @@ external repositories. The scanner excludes `third_party` and generated-output
 directories using the dependency license-check configuration. Third-party
 notices remain available separately in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
-Generation and upload failures fail the release workflow. Publication occurs
-only after the SBOM has been attached to the draft release.
+The release workflow verifies the uploaded SBOM against the signed checksum
+manifest before publication. See [Verify a source release](RELEASE.md#verify-a-source-release).
 
 ## NVIDIA Product Security
 

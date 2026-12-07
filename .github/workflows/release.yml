@@ -18,6 +18,9 @@ on:
         description: Promote this release candidate to stable
         default: false
         type: boolean
+      approved_sha:
+        description: Full QA-approved commit SHA (required for promotion)
+        type: string
 
 permissions:
   contents: read
@@ -27,7 +30,7 @@ env:
 
 jobs:
   select:
-    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && inputs.promote
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && github.ref == 'refs/heads/main' && inputs.promote
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -36,13 +39,14 @@ jobs:
       - name: Check out trusted workflow helpers
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate selected candidate
         id: ref
         env:
           GH_TOKEN: ${{ github.token }}
+          QA_APPROVED_SHA: ${{ inputs.approved_sha }}
         run: python3 .github/scripts/release.py select
 
   check:
@@ -73,54 +77,63 @@ jobs:
     if: inputs.promote
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment: release-signing
     concurrency:
       group: release-automation
       cancel-in-progress: false
       queue: max
     permissions:
       contents: write
+    env:
+      APPROVED_SHA: ${{ needs.select.outputs.sha }}
     steps:
       - name: Check out trusted workflow helpers
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare approved release notes
         id: notes
         env:
           GH_TOKEN: ${{ github.token }}
-          APPROVED_SHA: ${{ needs.select.outputs.sha }}
           NOTES_OUTPUT: ${{ runner.temp }}/release-notes.md
         run: python3 .github/scripts/release.py notes
       - name: Install Trivy
         run: bash tools/license_check/install_trivy.sh
-      - name: Generate release source SBOM
-        id: sbom
+      - name: Package approved source and generate the SBOM
         env:
-          APPROVED_SHA: ${{ needs.select.outputs.sha }}
+          ASSET_DIR: ${{ runner.temp }}/release-assets
           TRIVY_PATH: ${{ runner.temp }}/trivy
-          SBOM_OUTPUT: ${{ runner.temp }}/nro-source-sbom.cdx.json
-        # Archive the approved commit before creating the stable tag. The current
-        # checkout supplies trusted helpers, not the source being inventoried.
-        run: python3 .github/scripts/release.py sbom
-      - name: Promote the selected candidate
+        run: python3 .github/scripts/release.py assets
+      - name: Sign the release and create the stable tag
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          APPROVED_SHA: ${{ needs.select.outputs.sha }}
+          ASSET_DIR: ${{ runner.temp }}/release-assets
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: python3 .github/scripts/release.py promote
-      - name: Publish stable GitHub release
-        # This action uploads assets to a draft before publishing the release.
+      - name: Upload signed source assets to a draft
+        id: draft
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.release.outputs.tag }}
-          target_commitish: ${{ steps.release.outputs.sha }}
           name: Release ${{ steps.release.outputs.tag }}
+          draft: true
           prerelease: false
-          files: ${{ steps.sbom.outputs.sbom }}
+          files: ${{ runner.temp }}/release-assets/*
           fail_on_unmatched_files: true
           body_path: ${{ steps.notes.outputs.body_path }}
           append_body: false
           generate_release_notes: false
-          make_latest: legacy
+      - name: Verify uploaded files and publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_DIR: ${{ runner.temp }}/release-assets
+          NOTES_OUTPUT: ${{ steps.notes.outputs.body_path }}
+          RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          DRAFT_ID: ${{ steps.draft.outputs.id }}
+        run: python3 .github/scripts/release.py publish
