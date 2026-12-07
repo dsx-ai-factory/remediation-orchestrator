@@ -127,17 +127,19 @@ into `main` first where applicable. These workflows do not open backport PRs.
 Maintainers decide which changes belong in the release, including features and
 breaking changes, and review compatibility and migration needs before promotion.
 
-After `rc.1` exists, **Release candidate** creates the next sequential RC tag for
-each new release-branch revision delivered by a push. Commit titles, PR metadata,
-and changed file paths do not determine eligibility. Documentation-only and
-test-only pushes also create candidates. A push containing several commits creates
-one candidate at its tip; retrying the same revision reuses its existing tag.
+After `rc.1` exists, **Release candidate** requests a signed RC tag for the commit
+that landed on the release branch. **Sign release candidate** runs on `main` and
+uses the original workflow run to identify that commit. Documentation and test
+changes qualify for a candidate. A push containing several commits creates one
+candidate at its tip. If a newer candidate already exists, the signer skips the
+superseded revision.
 
-Each generated tag starts candidate checks. For example, two changes merged
-separately can produce `v0.11.0-rc.2` and `v0.11.0-rc.3`. Maintainers may
-also push RC tags explicitly. Candidate checks require the preceding RC number
-to exist and be an ancestor. An invalid sequence fails the workflow after the
-tag is pushed.
+The signer publishes the next sequential RC tag and its companion
+`rc-signing/<tag>` ref together. Both refs point to the same signed tag object.
+Candidate checks for these tags start only after the workflow verifies the
+signature and confirms the published tag matches its companion ref. Maintainers
+can still push `rc.1` and other RC tags explicitly. Candidate checks require the
+preceding RC number to exist and be an ancestor.
 
 ### Candidate Checks
 
@@ -270,11 +272,30 @@ releases must continue from pre-conversion revisions with their original terms.
   token is required. Existing CI credentials are still needed.
 - Protect `main` and `release/**` with reviews and existing CI checks. Allow
   release-branch creation before checks have run on the new branch.
-- Protect release tags against updates/deletions. Creation rules must allow
-  maintainers to push RC tags and workflows to create release branches and tags.
+- Protect release tags and `rc-signing/**` refs against updates and deletion.
+  Verify that creation rules allow maintainers to push manual RC tags and allow
+  `GITHUB_TOKEN` to create both refs for each automated RC.
 
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
+
+#### Candidate signing setup
+
+Before the first automatic RC after rollout, a repository administrator must
+create the `rc-signing` Actions environment and allow deployments from the `main`
+branch only. Configure the environment with these settings:
+
+| Setting | Value |
+| --- | --- |
+| Secret `RC_TAG_SSH_KEY` | Dedicated SSH private signing key for the unattended signer. |
+| Variable `RC_TAG_SIGNER_EMAIL` | Email to record on the tag. |
+| Variable `RC_TAG_ALLOWED_SIGNERS` | Trusted SSH public key entry in the form `signer@example.com ssh-ed25519 <public-key>`. |
+
+The owner of the applicable `main` protection rule must require code-owner
+review. The release operator can verify setup after the first eligible push:
+the signed tag should point to the push commit, and the signer should report
+successful verification before dispatching candidate checks. Rerun **Sign release
+candidate** and confirm it reuses the same tag object.
 
 ### Retry and Recovery
 
@@ -283,12 +304,14 @@ allows one job at a time. Candidate selection and dispatched CI runs stay outsid
 that queue.
 
 - Run **Release** from the default branch with an existing RC `tag` and
-  `promote=false` to retry preparation and check dispatches. Matching refs are
-  reused; an advancing release branch is never reset. A retry may start additional
-  CI runs for the same tag.
+  `promote=false` to retry preparation and check dispatches. For an automatically
+  signed RC, **Release** sends the tag to the signer for verification. A retry
+  may start additional CI runs for the same tag.
 - Rerun **Release candidate** on its release branch to recover tag creation or
-  check dispatches. An existing RC tag at that commit is reused. Stale events
-  cannot number a candidate behind the latest RC.
+  rerun **Sign release candidate** to recover check dispatches. The signer uses
+  the original commit to find its signing record and verifies the same tag before
+  reuse. If verification fails, inspect the tag and its signing record before
+  retrying. Use **Release** to rerun checks for historical unsigned RC tags.
 - Retry manual promotion with the same RC if stable-tag creation succeeded but
   publication failed. The stable tag closes the candidate cycle and must keep
   pointing to that RC. Retries replace the draft body, including any manual edits.
