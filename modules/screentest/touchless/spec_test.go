@@ -435,12 +435,12 @@ func rootDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 			},
 			map[string]any{
 				"name": "MNST", "role": "screening",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 3,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 3,
 				"on_pass": map[string]any{"to_role": "screening"},
 			},
 		},
@@ -517,7 +517,7 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 			raw["phases"].([]any)[0].(map[string]any)["name"] = "snst-1"
 		}), `phase name "SNST-1"`},
 		{"phase names an undeclared suite", edit(func(raw map[string]any) {
-			raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"wlst"}
+			raw["phases"].([]any)[1].(map[string]any)["suite"] = "wlst"
 		}), "does not declare"},
 		{"declared suite no phase runs", edit(func(raw map[string]any) {
 			raw["suites"].(map[string]any)["wlst"] = map[string]any{"script_name": "st", "workflow_name": "wlst"}
@@ -566,7 +566,15 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		suites[key] = dispatchSuite()
 		snst := raw["phases"].([]any)[0].(map[string]any)
 		snst["name"] = phaseName
-		snst["suites"] = []any{strings.TrimSpace(key)}
+		snst["suite"] = key
+		return raw
+	}
+	// SNST names its suite with the older suites list instead of suite
+	withSuites := func(suites []any) map[string]any {
+		raw := rootDict()
+		snst := raw["phases"].([]any)[0].(map[string]any)
+		delete(snst, "suite")
+		snst["suites"] = suites
 		return raw
 	}
 	refusals := []struct {
@@ -574,17 +582,33 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		raw  map[string]any
 		want string
 	}{
-		{"zero suites", func() map[string]any {
-			raw := rootDict()
-			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{}
-			return raw
-		}(), `phase "SNST" declares no suites`},
+		// the older suites list still loads only with exactly one entry
+		{"zero suites", withSuites([]any{}), `phase "SNST" names no suite`},
 		{"two suites", func() map[string]any {
-			raw := rootDict()
+			raw := withSuites([]any{"snst", "snst_second"})
 			raw["suites"].(map[string]any)["snst_second"] = map[string]any{"script_name": "st", "workflow_name": "snst_second"}
-			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst_second"}
 			return raw
 		}(), `phase "SNST" declares 2 suites`},
+		{"both suite and suites", func() map[string]any {
+			raw := rootDict()
+			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst"}
+			return raw
+		}(), `phase "SNST" declares both suite and suites`},
+		{"neither suite nor suites", func() map[string]any {
+			raw := rootDict()
+			delete(raw["phases"].([]any)[0].(map[string]any), "suite")
+			return raw
+		}(), `phase "SNST" names no suite`},
+		{"empty suite", func() map[string]any {
+			raw := rootDict()
+			raw["phases"].([]any)[0].(map[string]any)["suite"] = "  "
+			return raw
+		}(), `phase "SNST": suite is empty`},
+		{"non-string suite", func() map[string]any {
+			raw := rootDict()
+			raw["phases"].([]any)[0].(map[string]any)["suite"] = []any{"snst"}
+			return raw
+		}(), `phase "SNST": suite must be a string`},
 		{"two dispatch keys normalising alike", func() map[string]any {
 			raw := withSNSTDispatch("SNST", "snst")
 			raw["suites"].(map[string]any)["SNST"] = dispatchSuite()
@@ -642,13 +666,39 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		})
 	}
 
+	for name, raw := range map[string]map[string]any{
+		"suite":              rootDict(),
+		"one-element suites": withSuites([]any{"snst"}),
+		"suite in any case": func() map[string]any {
+			r := rootDict()
+			r["phases"].([]any)[0].(map[string]any)["suite"] = " Snst "
+			return r
+		}(),
+	} {
+		raw := raw
+		t.Run(name+" loads", func(t *testing.T) {
+			t.Parallel()
+			spec, err := parseTestSpec(raw)
+			if err != nil {
+				t.Fatalf("parsePipelineSpec: %v", err)
+			}
+			snst, err := spec.phaseByName("SNST")
+			if err != nil {
+				t.Fatalf("phaseByName: %v", err)
+			}
+			if len(snst.Suites) != 1 || snst.Suites[0].SuiteName != "SNST" {
+				t.Errorf("suites = %+v, want the one suite SNST", snst.Suites)
+			}
+		})
+	}
+
 	t.Run("non-dispatch suite keeps a free-form key, referenced in any case", func(t *testing.T) {
 		t.Parallel()
 		raw := rootDict()
 		suites := raw["suites"].(map[string]any)
 		suites["burn-in lane"] = suites["mnst"]
 		delete(suites, "mnst")
-		raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"Burn-In Lane"}
+		raw["phases"].([]any)[1].(map[string]any)["suite"] = "Burn-In Lane"
 		spec, err := parseTestSpec(raw)
 		if err != nil {
 			t.Fatalf("parsePipelineSpec: %v", err)
@@ -726,7 +776,7 @@ func TestParsePipelineSpecRefusesMerges(t *testing.T) {
 // pipeline phase
 func TestParsePipelineSpecRefusesSuiteAtTwoPhases(t *testing.T) {
 	raw := rootDict()
-	raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"snst"}
+	raw["phases"].([]any)[1].(map[string]any)["suite"] = "snst"
 	_, err := parseTestSpec(raw)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell the phases apart") {
 		t.Errorf("err = %v, want the shared suite refused", err)
@@ -846,7 +896,7 @@ func TestEveryListedSpecKeyIsRead(t *testing.T) {
 func TestParsePipelineSpecRefusesSharedWorkflowAcrossPhases(t *testing.T) {
 	raw := rootDict()
 	raw["suites"].(map[string]any)["beta"] = map[string]any{"script_name": "st", "workflow_name": "snst"}
-	raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"beta"}
+	raw["phases"].([]any)[1].(map[string]any)["suite"] = "beta"
 	_, err := parseTestSpec(raw)
 	if err == nil || !strings.Contains(err.Error(), "needs its validator to itself") {
 		t.Errorf("err = %v, want the cross-phase shared workflow refused", err)

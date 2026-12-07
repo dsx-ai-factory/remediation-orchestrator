@@ -237,6 +237,47 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 	return nil
 }
 
+// phaseSuiteRef reads the one suite a phase runs, from suite or from the
+// older one-element suites list, normalised like the suite keys so the
+// reference resolves in any case
+func phaseSuiteRef(raw map[string]any, phase pipeline.PhaseType) (string, error) {
+	value, hasSuite := raw["suite"]
+	_, hasSuites := raw["suites"]
+	var name string
+	switch {
+	case hasSuite && hasSuites:
+		return "", fmt.Errorf("phase %q declares both suite and suites; name its suite with suite alone", phase)
+	case hasSuite:
+		text, ok := value.(string)
+		if !ok {
+			return "", fmt.Errorf("phase %q: suite must be a string, got %T", phase, value)
+		}
+		if name = strings.TrimSpace(text); name == "" {
+			return "", fmt.Errorf("phase %q: suite is empty; name the suite the phase runs", phase)
+		}
+	case hasSuites:
+		// TODO: delete the suites form once no deployed or registered spec uses it
+		suites, err := stringSlice(raw, "suites", fmt.Sprintf("phase %q", phase))
+		if err != nil {
+			return "", err
+		}
+		// several tests on one validator are one dispatch suite's invocations and
+		// different validators are separate phases, so a phase never needs a second suite
+		if len(suites) > 1 {
+			return "", fmt.Errorf("phase %q declares %d suites %v; a phase runs exactly one suite", phase, len(suites), suites)
+		}
+		if len(suites) == 1 {
+			name = suites[0]
+		}
+	}
+	// a phase exists to run its suite; without one, every tick would fail at
+	// the fold instead of the spec failing once at load
+	if name == "" {
+		return "", fmt.Errorf("phase %q names no suite", phase)
+	}
+	return string(pipeline.NormalizePhaseToken(name)), nil
+}
+
 // assignPrerequisites writes each phase's owed upstream phase from the
 // inverted edges. The readiness gate accounts exactly one prerequisite; a
 // merge is legal graph vocabulary that no gate can judge yet, so it is
@@ -258,7 +299,7 @@ func assignPrerequisites(phases []phaseSpec, prerequisites map[pipeline.PhaseTyp
 // reads must be listed here or rejectUnknownKeys refuses the spec
 var (
 	phaseSpecKeys = []string{
-		"name", "role", "suites", "grouping", "min_nodes", "max_test_runs",
+		"name", "role", "suite", "suites", "grouping", "min_nodes", "max_test_runs",
 		"launch", "stagger_seconds", "on_pass", "on_fail",
 	}
 	groupingKeys      = []string{"unit"}
@@ -341,22 +382,11 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 		return spec, nil, fmt.Errorf("phase %q: role is empty; name the role", spec.Name)
 	}
 
-	suites, err := stringSlice(raw, "suites", fmt.Sprintf("phase %q", spec.Name))
+	suiteName, err := phaseSuiteRef(raw, spec.Name)
 	if err != nil {
 		return spec, nil, err
 	}
-	// a phase exists to run its suites; without any, every tick would fail at
-	// the fold instead of the spec failing once at load
-	if len(suites) == 0 {
-		return spec, nil, fmt.Errorf("phase %q declares no suites", spec.Name)
-	}
-	// several tests on one validator are one dispatch suite's invocations and
-	// different validators are separate phases, so a phase never needs a second suite
-	if len(suites) > 1 {
-		return spec, nil, fmt.Errorf("phase %q declares %d suites %v; a phase runs exactly one suite", spec.Name, len(suites), suites)
-	}
-	// normalised like the suite keys, so the reference resolves in any case
-	suites[0] = string(pipeline.NormalizePhaseToken(suites[0]))
+	suites := []string{suiteName}
 	if spec.MinNodes, err = intOr(raw, "min_nodes", 1, spec.Name); err != nil {
 		return spec, nil, err
 	}

@@ -114,7 +114,7 @@ loads.
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -125,7 +125,7 @@ loads.
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 12,
@@ -140,18 +140,22 @@ loads.
 - `name`: the pipeline's identity and the one tag its runs carry (see
   Scope), so it must be a legal phase name of at most 128 characters, the
   run-tag length limit.
-- `suites`: each named suite is one validator test dict (`script_name`,
-  `workflow_name`, and optionally `advisory_on_failure`, `tags`,
-  `invocations`). A phase's `suites` lists exactly one suite name, and every
-  declared suite must be listed by a phase; no suite runs at two phases.
-  Several tests on one validator are one dispatch suite's `invocations`, and
-  different validators are separate phases. Suite keys and the phases'
-  references to them are trimmed and upper-cased like phase names, so
-  `"snst"` and `"SNST"` name the same suite and two keys that normalise
-  alike are refused. A dispatch run (a suite with `invocations`) records its
-  phase's name as its `phase_name`, which one suite per phase makes unique;
-  the suite key is only a label. A suite without `invocations` may take any
-  key, but its validator (`script_name`/`workflow_name`) must back no other
+- `suites` (top level): each named suite is one validator test dict
+  (`script_name`, `workflow_name`, and optionally `advisory_on_failure`,
+  `tags`, `invocations`). Every declared suite must be named by a phase, and
+  no suite runs at two phases.
+- `suite` (on a phase): the name of the one suite the phase runs, a
+  non-empty string. A phase may instead carry the older `suites` list, which
+  still loads for existing specs only with exactly one suite name; a phase
+  carrying both `suite` and `suites`, or neither, is refused. Several tests
+  on one validator are one dispatch suite's `invocations`, and different
+  validators are separate phases. Suite keys and the phases' references to
+  them are trimmed and upper-cased like phase names, so `"snst"` and
+  `"SNST"` name the same suite and two keys that normalise alike are
+  refused. A dispatch run (a suite with `invocations`) records its phase's
+  name as its `phase_name`, which one suite per phase makes unique; the
+  suite key is only a label. A suite without `invocations` may take any key,
+  but its validator (`script_name`/`workflow_name`) must back no other
   suite, since its evidence reads cannot tell suites apart; dispatch suites
   may share a validator.
 - `advisory_on_failure`: a phase whose only suite is advisory is a trial
@@ -326,7 +330,7 @@ which binds no value, so the release takes the label and the fence off.
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "node", "mode": "available"},
             "min_nodes": 1,
