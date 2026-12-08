@@ -179,7 +179,7 @@ Tools register only when their backing module is loaded, so `tools/list` reflect
 
 ## Observability
 
-Every `tools/call` that the SDK decodes and dispatches produces one log line and one measurement on each of two metrics. Other MCP methods, requests the transport rejects, and `tools/call` requests whose params do not decode leave neither.
+Every `tools/call` that the SDK decodes and dispatches produces one log line and one measurement on each of two metrics. Nothing is recorded for other MCP methods, requests the transport rejects, or `tools/call` requests whose params do not decode.
 
 The log line has the message `mcp tool call`. Its level is Info for a successful call and Warn for a failed one.
 
@@ -190,7 +190,7 @@ The log line has the message `mcp tool call`. Its level is Info for a successful
 | `caller` | Email, then subject, then client ID; `anonymous` without claims. The authz audit line has no client-ID step, so a token with neither email nor subject reads `anonymous` there |
 | `tenant_id`, `tenant_uuid` | Tenant of the session's `initialize` request; empty without a tenant |
 | `outcome` | `ok` or `error` |
-| `duration` | Time spent in argument validation and the tool handler |
+| `duration` | Time spent in argument validation and the tool handler; integer nanoseconds in JSON logs, a Go duration string in text logs |
 
 | Metric | Type | Attributes |
 |--------|------|------------|
