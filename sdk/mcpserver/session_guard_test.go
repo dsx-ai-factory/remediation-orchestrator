@@ -38,7 +38,7 @@ const (
 // replaying the session ID is rejected before the SDK sees the request, while
 // the owner keeps using it.
 func TestSessionGuardBindsSessionToCaller(t *testing.T) {
-	handler := NewStreamableHTTPHandler()
+	handler := mustStreamableHTTPHandler(t)
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, mcpRequestAs(t, "owner@example.com", sessionGuardInitBody, ""))
@@ -66,7 +66,7 @@ func TestSessionGuardBindsSessionToCaller(t *testing.T) {
 // An unknown session ID passes through to the SDK, which rejects it itself;
 // the guard only vetoes sessions it has bound to a different caller.
 func TestSessionGuardPassesUnknownSessionsThrough(t *testing.T) {
-	handler := NewStreamableHTTPHandler()
+	handler := mustStreamableHTTPHandler(t)
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, mcpRequestAs(t, "someone@example.com", sessionGuardListBody, "never-minted"))
@@ -82,7 +82,7 @@ func TestSessionGuardPassesUnknownSessionsThrough(t *testing.T) {
 // check ordering would let an attacker strip a live session's binding with
 // one rejected request and take the session over with the next.
 func TestSessionGuardRejectsNonOwnerDelete(t *testing.T) {
-	handler := NewStreamableHTTPHandler()
+	handler := mustStreamableHTTPHandler(t)
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, mcpRequestAs(t, "owner@example.com", sessionGuardInitBody, ""))

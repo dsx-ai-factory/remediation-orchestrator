@@ -421,7 +421,11 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	// and MCP sessions are isolated per tenant by construction, since the
 	// session table lives inside the handler. The static registration in main
 	// is skipped in dynamic mode so this route is not shadowed.
-	mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromMap(mods)).RegisterRoutes(authMux)
+	mcpServer, err := mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromMap(mods))
+	if err != nil {
+		return nil, fmt.Errorf("create tenant MCP server: %w", err)
+	}
+	mcpServer.RegisterRoutes(authMux)
 
 	setter, err := findMaintenanceModeSetter(slices.Collect(maps.Values(tenantRuntime.Features)))
 	if err != nil {

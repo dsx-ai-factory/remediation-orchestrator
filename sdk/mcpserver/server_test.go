@@ -69,10 +69,21 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 	return body, nil
 }
 
+// mustStreamableHTTPHandler builds the handler and fails the test when
+// construction returns an error.
+func mustStreamableHTTPHandler(t *testing.T, opts ...ServerOption) http.Handler {
+	t.Helper()
+	handler, err := NewStreamableHTTPHandlerWithOptions(opts...)
+	if err != nil {
+		t.Fatalf("NewStreamableHTTPHandlerWithOptions: %v", err)
+	}
+	return handler
+}
+
 func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	// Tools register only when their backend exists, so the full list needs
 	// both backends present.
-	handler := NewStreamableHTTPHandlerWithOptions(
+	handler := mustStreamableHTTPHandler(t,
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),
 	)
@@ -131,7 +142,10 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 func TestNewMcpServer_WithNilRegistry_RegisterRoutes(t *testing.T) {
 	httpMux := http.NewServeMux()
 	mux := authz.NewAuthorizedMux(router.WithRouteTags(httpMux), nil)
-	s := NewMcpServer(nil)
+	s, err := NewMcpServer(nil)
+	if err != nil {
+		t.Fatalf("NewMcpServer: %v", err)
+	}
 	s.RegisterRoutes(mux)
 
 	sessionID := streamableHTTPInitWithHandler(t, httpMux)
@@ -193,7 +207,7 @@ func streamableHTTPInitWithHandler(t *testing.T, handler http.Handler) string {
 }
 
 func TestStreamableHTTPHandler_ToolsCall_MissingIdentifier(t *testing.T) {
-	handler := NewStreamableHTTPHandler()
+	handler := mustStreamableHTTPHandler(t)
 	sessionID := streamableHTTPInit(t, handler)
 
 	body := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"recidivist_check","arguments":{}}}`
@@ -228,7 +242,7 @@ func TestStreamableHTTPHandler_ToolsCall_MissingIdentifier(t *testing.T) {
 
 func TestStreamableHTTPHandler_ToolsCall_NodeHistory(t *testing.T) {
 	t.Run("no adapter leaves the tool unregistered", func(t *testing.T) {
-		handler := NewStreamableHTTPHandler()
+		handler := mustStreamableHTTPHandler(t)
 		sessionID := streamableHTTPInit(t, handler)
 		body := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"node_history","arguments":{"identifier":"dgx-a100-001"}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
@@ -253,7 +267,7 @@ func TestStreamableHTTPHandler_ToolsCall_NodeHistory(t *testing.T) {
 
 	t.Run("with mock adapter returns success", func(t *testing.T) {
 		mock := &mockNodeHistoryAdapter{}
-		handler := NewStreamableHTTPHandlerWithOptions(WithNodeHistoryAdapter(mock))
+		handler := mustStreamableHTTPHandler(t, WithNodeHistoryAdapter(mock))
 		sessionID := streamableHTTPInit(t, handler)
 		body := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"node_history","arguments":{"identifier":"dgx-a100-001"}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
@@ -300,7 +314,7 @@ func TestStreamableHTTPHandler_ToolsCall_NodeHistory(t *testing.T) {
 
 func TestStreamableHTTPHandler_ToolsCall_NodeHistoryBatch(t *testing.T) {
 	t.Run("no adapter leaves the tool unregistered", func(t *testing.T) {
-		handler := NewStreamableHTTPHandler()
+		handler := mustStreamableHTTPHandler(t)
 		sessionID := streamableHTTPInit(t, handler)
 		body := `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"node_history_batch","arguments":{"identifiers":["node-001","node-002"]}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
@@ -325,7 +339,7 @@ func TestStreamableHTTPHandler_ToolsCall_NodeHistoryBatch(t *testing.T) {
 
 	t.Run("with mock adapter returns success", func(t *testing.T) {
 		mock := &mockNodeHistoryAdapter{}
-		handler := NewStreamableHTTPHandlerWithOptions(WithNodeHistoryAdapter(mock))
+		handler := mustStreamableHTTPHandler(t, WithNodeHistoryAdapter(mock))
 		sessionID := streamableHTTPInit(t, handler)
 		body := `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"node_history_batch","arguments":{"identifiers":["node-001","node-002"]}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
