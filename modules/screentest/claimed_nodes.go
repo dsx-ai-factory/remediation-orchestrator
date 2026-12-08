@@ -304,14 +304,10 @@ func (sta *screentestActivities) fetchCandidateNodesByDataHall(ctx context.Conte
 	return &fetchCandidateNodesResult{Nodes: hostnames}, nil
 }
 
-// resolveExplicitNodesFromClaims keeps the named hostnames that a claimed node
-// has. The claimed-node listing already took each hostname from the node
-// registry. A name with no claimed node fails the whole selection, so a
-// caller never tests fewer nodes than it asked for.
+// resolveExplicitNodesFromClaims matches named hostnames against the claimed
+// set across every hall. Any unclaimed name fails the whole selection rather
+// than silently testing a subset.
 func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
-	if len(nodeSelection.ExplicitNodes) == 0 {
-		return &fetchCandidateNodesResult{}, nil
-	}
 	claimed, err := sta.module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
 	if err != nil {
 		return nil, err
@@ -320,22 +316,22 @@ func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Cont
 	for _, claim := range claimed {
 		claimedHostnames[claim.Hostname] = struct{}{}
 	}
+	seen := make(map[string]struct{}, len(nodeSelection.ExplicitNodes))
 	hostnames := make([]string, 0, len(nodeSelection.ExplicitNodes))
-	alreadyRequested := make(map[string]struct{}, len(nodeSelection.ExplicitNodes))
 	var missing []string
 	for _, hostname := range nodeSelection.ExplicitNodes {
-		if _, repeated := alreadyRequested[hostname]; repeated {
+		if _, ok := seen[hostname]; ok {
 			continue
 		}
-		alreadyRequested[hostname] = struct{}{}
-		if _, isClaimed := claimedHostnames[hostname]; !isClaimed {
+		seen[hostname] = struct{}{}
+		if _, ok := claimedHostnames[hostname]; !ok {
 			missing = append(missing, hostname)
 			continue
 		}
 		hostnames = append(hostnames, hostname)
 	}
 	if len(missing) > 0 {
-		return nil, invalidNodeSelectionError("node selection contains nodes not in the validated claimed set for screening (unknown to the node registry, missing a NICo identifier, ambiguous, or never claimed; details in service warnings): %s", formatHostnameList(missing))
+		return nil, invalidNodeSelectionError("node selection contains nodes not in the validated claimed set for screening (never claimed, or dropped as invalid or ambiguous; details in service warnings): %s", formatHostnameList(missing))
 	}
 	sta.module.logger.Info("screentest: resolved explicit nodes from the claimed set",
 		"claimed", len(claimed), "selected", len(hostnames))
