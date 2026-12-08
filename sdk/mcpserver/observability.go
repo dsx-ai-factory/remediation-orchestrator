@@ -145,7 +145,7 @@ func (o *toolCallObserver) record(ctx context.Context, tool, requested, outcome 
 	if !logger.Enabled(ctx, level) {
 		return
 	}
-	caller := callerFromContext(ctx)
+	caller := callerIdentity(ctx)
 	if caller == "" {
 		caller = anonymousCaller
 	}
