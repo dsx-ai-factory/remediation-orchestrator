@@ -165,7 +165,7 @@ if err != nil {
 mcpServer.RegisterRoutes(authMux)
 ```
 
-This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped to `rbac.ScopeMCPRead`. For tests, `NewStreamableHTTPHandler()` returns the raw `http.Handler` without route registration. The constructors return an error when the tool-call metrics cannot be created.
+This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped to `rbac.ScopeMCPRead`. For tests, `NewStreamableHTTPHandlerWithOptions()` returns the raw `http.Handler` without route registration. Both constructors return an error when the tool-call metrics cannot be created.
 
 ## Dependency
 
@@ -179,7 +179,7 @@ Tools register only when their backing module is loaded, so `tools/list` reflect
 
 ## Observability
 
-Every `tools/call` that the SDK decodes and dispatches produces one log line and one measurement on each of two metrics. Requests rejected earlier leave neither: other MCP methods, requests the transport rejects, and `tools/call` requests whose params do not decode.
+Every `tools/call` that the SDK decodes and dispatches produces one log line and one measurement on each of two metrics. Other MCP methods, requests the transport rejects, and `tools/call` requests whose params do not decode leave neither.
 
 The log line has the message `mcp tool call`. Its level is Info for a successful call and Warn for a failed one.
 
@@ -187,10 +187,10 @@ The log line has the message `mcp tool call`. Its level is Info for a successful
 |-----|-------|
 | `tool` | Registered tool name, or `unknown` |
 | `requested_tool` | Present only when `tool` is `unknown`: the requested name, cut to 64 bytes |
-| `caller` | Email, then subject, then client ID; `anonymous` without claims |
+| `caller` | Email, then subject, then client ID; `anonymous` without claims. The authz audit line has no client-ID step, so a token with neither email nor subject reads `anonymous` there |
 | `tenant_id`, `tenant_uuid` | Tenant of the session's `initialize` request; empty without a tenant |
 | `outcome` | `ok` or `error` |
-| `duration_ms` | Time spent in argument validation and the tool handler |
+| `duration` | Time spent in argument validation and the tool handler |
 
 | Metric | Type | Attributes |
 |--------|------|------------|
