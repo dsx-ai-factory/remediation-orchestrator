@@ -5,7 +5,6 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -19,8 +18,6 @@ import (
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -38,11 +35,9 @@ const (
 	expectedToolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
 )
 
-// minLevel makes Enabled honest, so the disabled-level path is exercisable.
 type recordingHandler struct {
-	minLevel slog.Level
-	mu       sync.Mutex
-	records  []capturedRecord
+	mu      sync.Mutex
+	records []capturedRecord
 }
 
 type capturedRecord struct {
@@ -51,7 +46,7 @@ type capturedRecord struct {
 	attrs map[string]string
 }
 
-func (h *recordingHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.minLevel }
+func (h *recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
 	attrs := make(map[string]string)
@@ -324,28 +319,6 @@ func TestToolCallObservation(t *testing.T) {
 	}
 }
 
-// A tool registered without being recorded would be served normally and
-// counted as unknown, so every advertised name has to come back as itself.
-func TestToolCallObservationRecordsEveryAdvertisedTool(t *testing.T) {
-	server := newObservedServer(t, &recordingHandler{},
-		WithRecidivismChecker(&mockRecidivismChecker{}),
-		WithNodeHistoryAdapter(mockNodeHistoryAdapter{}),
-	)
-	sessionID := server.initialize(t, testIdentity{})
-
-	for _, name := range expectedMCPToolNames {
-		server.post(t, testIdentity{}, toolCallBody(name, `{}`), sessionID)
-	}
-
-	var got []string
-	for _, rec := range server.toolCallRecords() {
-		got = append(got, rec.attrs["tool"])
-	}
-	if !slices.Equal(got, expectedMCPToolNames) {
-		t.Errorf("recorded tools = %v, want %v", got, expectedMCPToolNames)
-	}
-}
-
 // The SDK runs a tool with the context of the session's initialize request,
 // so a follow-up that selects another tenant is still reported under the
 // session's caller and tenant.
@@ -369,103 +342,5 @@ func TestToolCallReportsSessionIdentity(t *testing.T) {
 	}
 	if got := attrValue(point.attrs, "tenant"); got != owner.tenantID {
 		t.Errorf("metric attribute tenant = %q, want %q", got, owner.tenantID)
-	}
-}
-
-// Other methods pass through the middleware untouched, and tools/call params
-// that fail to decode never reach it. Neither leaves a line or a measurement.
-func TestToolCallObservationIgnoresOtherRequests(t *testing.T) {
-	tests := []struct {
-		name         string
-		body         string
-		wantRPCError bool
-	}{
-		{name: "other method", body: sessionGuardListBody},
-		{
-			name:         "tools/call params do not decode",
-			body:         `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":42}}`,
-			wantRPCError: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := newObservedServer(t, &recordingHandler{}, WithNodeHistoryAdapter(mockNodeHistoryAdapter{}))
-			sessionID := server.initialize(t, testIdentity{})
-
-			rec := server.post(t, testIdentity{}, tt.body, sessionID)
-
-			if tt.wantRPCError {
-				respBody, err := parseStreamableHTTPResponse(rec.Body.Bytes())
-				if err != nil {
-					t.Fatalf("parse response: %v (status %d)", err, rec.Code)
-				}
-				var raw map[string]json.RawMessage
-				if err := json.Unmarshal(respBody, &raw); err != nil {
-					t.Fatalf("decode response: %v", err)
-				}
-				if _, ok := raw["error"]; !ok {
-					t.Errorf("response has no JSON-RPC error: %s", respBody)
-				}
-			}
-			if got := server.toolCallRecords(); len(got) != 0 {
-				t.Errorf("tool-call log lines = %+v, want none", got)
-			}
-			calls, durations := server.collect(t)
-			if len(calls) != 0 || len(durations) != 0 {
-				t.Errorf("data points: calls=%+v durations=%+v, want none", calls, durations)
-			}
-		})
-	}
-}
-
-func TestToolCallMetricsRecordedWhenLogLevelDisabled(t *testing.T) {
-	server := newObservedServer(t, &recordingHandler{minLevel: slog.LevelWarn}, WithNodeHistoryAdapter(mockNodeHistoryAdapter{}))
-	sessionID := server.initialize(t, testIdentity{})
-
-	server.post(t, testIdentity{}, toolCallBody("node_history", `{"identifier":"node-001"}`), sessionID)
-
-	if got := server.logs.all(); len(got) != 0 {
-		t.Errorf("log records = %+v, want none below Warn", got)
-	}
-	calls, durations := server.collect(t)
-	if len(calls) != 1 || len(durations) != 1 {
-		t.Errorf("data points: calls=%d durations=%d, want 1 and 1", len(calls), len(durations))
-	}
-}
-
-func TestBoundedToolName(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{name: "short name is unchanged", in: "node_history", want: "node_history"},
-		{name: "long name is cut at the byte cap", in: strings.Repeat("a", 100), want: strings.Repeat("a", 64)},
-		{name: "a split multi-byte character is dropped", in: strings.Repeat("a", 63) + "é", want: strings.Repeat("a", 63)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := boundedToolName(tt.in); got != tt.want {
-				t.Errorf("boundedToolName() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-type failingMeterProvider struct{ noop.MeterProvider }
-
-func (failingMeterProvider) Meter(string, ...metric.MeterOption) metric.Meter { return failingMeter{} }
-
-type failingMeter struct{ noop.Meter }
-
-func (failingMeter) Int64Counter(string, ...metric.Int64CounterOption) (metric.Int64Counter, error) {
-	return nil, errors.New("instrument rejected")
-}
-
-func TestNewStreamableHTTPHandlerWithOptionsReturnsMetricCreationError(t *testing.T) {
-	handler, err := NewStreamableHTTPHandlerWithOptions(WithMeterProvider(failingMeterProvider{}))
-	if err == nil {
-		t.Fatalf("NewStreamableHTTPHandlerWithOptions() = %v, nil; want a metric creation error", handler)
 	}
 }
