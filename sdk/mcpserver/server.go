@@ -157,6 +157,9 @@ func (s *McpServer) RegisterRoutes(m *authz.AuthorizedMux) {
 	m.HandleScoped("/api/v1/mcp/", rbac.ScopeMCPRead, s.handler)
 }
 
+// newStreamableHTTPHandler returns an http.Handler that serves the MCP server over Streamable HTTP (SSE/JSON-RPC).
+// Each MCP tool lives in its own file (e.g. recidivist_check_tool.go) and is registered here.
+// When adapters are non-nil, tools use real backends; otherwise recidivist and node_history tools return ErrRecidivistBackendNotConfigured / ErrNodeHistoryBackendNotConfigured.
 func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    serverName,
@@ -164,7 +167,10 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	}, nil)
 	var toolNames []string
 
-	// Advertise only tools this tenant can run.
+	// tools/list reflects the caller's module set: a tool without a backend is
+	// not advertised, since assistants pick tools off the list and a listed
+	// tool that can only error misleads them. On multitenant instances this
+	// makes the list per tenant.
 	if o.recidivismChecker != nil {
 		registerTool(server, &toolNames, recidivistCheckTool, handleRecidivistCheck(o.recidivismChecker))
 		registerTool(server, &toolNames, recidivistCheckBatchTool, handleRecidivistCheckBatch(o.recidivismChecker))

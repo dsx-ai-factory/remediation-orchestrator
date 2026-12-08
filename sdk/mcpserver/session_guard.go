@@ -59,7 +59,10 @@ func newSessionGuard(next http.Handler) *sessionGuard {
 	return &sessionGuard{next: next, now: time.Now, owners: make(map[string]sessionOwner)}
 }
 
-// In allow-all mode, callers without claims share the empty identity.
+// callerIdentity names the caller for session binding, in the same order the
+// audit log resolves identity: email, then subject, then the application
+// client ID for service tokens. Empty means an unauthenticated deployment
+// (allow-all), where every caller matches every session by design.
 func callerIdentity(ctx context.Context) string {
 	claims := token.ClaimsFromContext(ctx)
 	if claims == nil {

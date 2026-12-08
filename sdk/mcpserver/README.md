@@ -176,26 +176,27 @@ Tools register only when their backing module is loaded, so `tools/list` reflect
 
 ## Observability
 
-Every `tools/call` that the SDK decodes and dispatches produces one log line and one measurement on each of two metrics. Nothing is recorded for other MCP methods, requests the transport rejects, or `tools/call` requests whose params do not decode.
+For each `tools/call` request the MCP SDK dispatches, the server writes one `mcp tool call` log entry, increments a counter, and records the call duration. Other MCP methods and requests rejected before dispatch, such as malformed JSON, produce no tool-call telemetry. Logs and metrics omit tool arguments, results, and error text.
 
-The log line has the message `mcp tool call`. Its level is Info for a successful call and Warn for a failed one.
+### Tool-call logs
 
-| Key | Value |
-|-----|-------|
-| `tool` | Registered tool name, or `unknown` |
-| `requested_tool` | Present only when `tool` is `unknown`: the requested name, cut to 64 bytes |
-| `caller` | Email, then subject, then client ID; `anonymous` without claims. The authz audit line has no client-ID step, so a token with neither email nor subject reads `anonymous` there |
-| `tenant_id`, `tenant_uuid` | Tenant of the session's `initialize` request; empty without a tenant |
-| `outcome` | `ok` or `error` |
-| `duration` | Time spent in argument validation and the tool handler; integer nanoseconds in JSON logs, a Go duration string in text logs |
+Successful calls log at Info with `outcome=ok`. Unknown tools, invalid tool arguments, and tool errors log at Warn with `outcome=error`. The outcome covers the whole call. For example, a successful `node_history_batch` call logs `ok` even when individual lookups fail.
 
-| Metric | Type | Attributes |
-|--------|------|------------|
-| `maestro_mcp_tool_calls_total` | Counter | `tool`, `outcome` |
-| `maestro_mcp_tool_call_duration_seconds` | Histogram | `tool`, `outcome` |
+| Other log fields | Meaning |
+| --- | --- |
+| `tool` | Registered tool name, or `unknown`. |
+| `requested_tool` | For an unknown tool, the name the client sent (up to 64 bytes). Omitted when empty. |
+| `caller` | Email from the session's `initialize` request, falling back to subject, client ID, then `anonymous`. |
+| `tenant_id`, `tenant_uuid` | Tenant ID and primary tenant UUID from the same request. Each is empty when unavailable. |
+| `duration` | Elapsed time including tool lookup, argument validation, and execution. JSON logs use nanoseconds. Text logs use Go durations such as `25ms`. |
 
-The service's meter provider also adds its `tenant` attribute to both metrics.
+A caller identified only by client ID appears as `anonymous` in the authorization audit log.
 
-`outcome` is `error` when the SDK rejects the call (unknown tool, arguments that fail the input schema) and when the tool handler returns an error. A batch tool that reports per-identifier failures inside a successful result counts as `ok`.
+### Tool-call metrics
 
-The line and the metric attributes never contain tool arguments, results or error text. Caller and tenant are those of the session: the SDK runs a tool with the context of the request that opened the session, and the session guard binds a session to one caller.
+| Metric | What it measures |
+| --- | --- |
+| `maestro_mcp_tool_calls_total` | Number of completed calls. |
+| `maestro_mcp_tool_call_duration_seconds` | Histogram of call durations in seconds. |
+
+Both metrics use `tool` and `outcome` attributes. All unregistered names share `tool=unknown`. The service adds `tenant` when the session has a tenant.
