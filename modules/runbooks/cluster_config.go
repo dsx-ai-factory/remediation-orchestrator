@@ -105,7 +105,7 @@ type ClusterConfig struct {
 	BmcOperationWait    string // Time to wait between BMC operations like power off/on (default: "5m")
 	GpuDriverUnloadWait string // Time to wait between GPU driver unload attempts (default: "100ms")
 	RebootPollInterval  string // Time to wait between reboot polling attempts (default: "1m")
-	RebootPollCount     int    // Number of polling attempts before timing out; 0 or less selects the effective default (see GetRebootPollCount)
+	RebootPollCount     int    // Count that bounds reboot polling; 0 or less selects the effective default (see GetRebootPollCount)
 	EudCleanupWait      string // Duration to wait after EUD test for cleanup (e.g., "120s", "2m"); set to "0s" to disable (default: "120s")
 
 	// DEPRECATED: SafeHostSlurm* represents the conditions for a safe host. A host is
@@ -208,7 +208,7 @@ func (c *ClusterConfig) Attrs() scriptrt.StarDict {
 		"bmc_operation_wait":     scriptrt.MakeStarValue("Time to wait between BMC operations like power off/on (e.g., '5m').", c.BmcOperationWait),
 		"gpu_driver_unload_wait": scriptrt.MakeStarValue("Time to wait between GPU driver unload attempts (e.g., '100ms').", c.GpuDriverUnloadWait),
 		"reboot_poll_interval":   scriptrt.MakeStarValue("Time to wait between reboot polling attempts (e.g., '1m').", c.RebootPollInterval),
-		"reboot_poll_count":      scriptrt.MakeStarValue("Configured number of polling attempts before timing out (default: 0). A value of 0 or less uses 15, or 60 if the workflow had already polled for a reboot with a value of 0 or less before the default changed. Current workflows multiply the effective count by reboot_poll_interval to set the polling timeout. Legacy workflows use the count as the maximum number of attempts.", c.RebootPollCount),
+		"reboot_poll_count":      scriptrt.MakeStarValue("Configured count that bounds reboot polling (default: 0). A value of 0 or less uses 15, or 60 if the workflow had already polled for a reboot with a value of 0 or less before the default changed. Current workflows multiply the effective count by reboot_poll_interval to set the polling timeout, so the number of attempts depends on how long each probe takes. Legacy workflows use the count as the maximum number of attempts.", c.RebootPollCount),
 		"eud_cleanup_wait":       scriptrt.MakeStarValue("Wait duration after EUD test completion to allow cleanup and GPU stabilization.", c.EudCleanupWait),
 
 		// Host selections
@@ -321,7 +321,9 @@ func (c *ClusterConfig) GetEudCleanupWait() time.Duration {
 	return 120 * time.Second
 }
 
-// GetRebootPollCount returns the number of polling attempts before timing out.
+// GetRebootPollCount returns the count that bounds reboot polling. Current
+// workflows multiply it by the poll interval to set the polling timeout (see
+// GetRebootMaxDuration); legacy workflows use it as the maximum number of attempts.
 // A positive configured value is returned as is. Otherwise the effective
 // default is 15, or 60 for a run whose history passed the nonpositive branch
 // of this call before the shorten_reboot_poll_count version marker existed.
