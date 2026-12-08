@@ -72,7 +72,7 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	// Tools register only when their backend exists, so the full list needs
 	// both backends present.
-	handler := NewStreamableHTTPHandler(
+	handler := NewStreamableHTTPHandlerWithOptions(
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),
 	)
@@ -253,7 +253,7 @@ func TestStreamableHTTPHandler_ToolsCall_NodeHistory(t *testing.T) {
 
 	t.Run("with mock adapter returns success", func(t *testing.T) {
 		mock := &mockNodeHistoryAdapter{}
-		handler := NewStreamableHTTPHandler(WithNodeHistoryAdapter(mock))
+		handler := NewStreamableHTTPHandlerWithOptions(WithNodeHistoryAdapter(mock))
 		sessionID := streamableHTTPInit(t, handler)
 		body := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"node_history","arguments":{"identifier":"dgx-a100-001"}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
@@ -325,7 +325,7 @@ func TestStreamableHTTPHandler_ToolsCall_NodeHistoryBatch(t *testing.T) {
 
 	t.Run("with mock adapter returns success", func(t *testing.T) {
 		mock := &mockNodeHistoryAdapter{}
-		handler := NewStreamableHTTPHandler(WithNodeHistoryAdapter(mock))
+		handler := NewStreamableHTTPHandlerWithOptions(WithNodeHistoryAdapter(mock))
 		sessionID := streamableHTTPInit(t, handler)
 		body := `{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"node_history_batch","arguments":{"identifiers":["node-001","node-002"]}}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))

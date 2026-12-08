@@ -110,7 +110,7 @@ func newObservedServer(t *testing.T, logs *recordingHandler, backends ...ServerO
 		WithMeterProvider(telemetry.WithContextAttributes(provider, tenantcontext.MetricAttributesFromContext)),
 		WithLogger(slog.New(logs)),
 	})
-	return &observedServer{handler: NewStreamableHTTPHandler(opts...), logs: logs, reader: reader}
+	return &observedServer{handler: NewStreamableHTTPHandlerWithOptions(opts...), logs: logs, reader: reader}
 }
 
 func (s *observedServer) post(t *testing.T, id testIdentity, body, sessionID string) *httptest.ResponseRecorder {
