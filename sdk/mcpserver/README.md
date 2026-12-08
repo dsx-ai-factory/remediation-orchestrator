@@ -157,12 +157,15 @@ https://<maestro-host>/api/v1/mcp
 Create the server where other servers are constructed and call `RegisterRoutes` with the authorized mux:
 
 ```go
-mcpServer := mcpserver.NewMcpServer(reg)
+mcpServer, err := mcpserver.NewMcpServer(reg)
+if err != nil {
+	return err
+}
 // ...
 mcpServer.RegisterRoutes(authMux)
 ```
 
-This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped to `rbac.ScopeMCPRead`. For tests, `NewStreamableHTTPHandler()` returns the raw `http.Handler` without route registration.
+This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped to `rbac.ScopeMCPRead`. For tests, `NewStreamableHTTPHandler()` returns the raw `http.Handler` without route registration. The constructors return an error when the tool-call metrics cannot be created.
 
 ## Dependency
 
@@ -173,3 +176,29 @@ This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped 
 On multitenant instances each tenant's mux carries its own MCP handler, wired to that tenant's module instances (built in `moduleloader.BuildHTTPMuxFromTOML`, cached by tenant and config ref). Sessions are therefore tenant-isolated by construction, and the session guard additionally binds each session to the identity that initialized it, with an idle expiry that slides on use. A request naming no tenant resolves the default tenant at the boundary, so bare clients keep working. Single-tenant deployments register one boot-time server from the static module set, as before.
 
 Tools register only when their backing module is loaded, so `tools/list` reflects the tenant's module set; calling a tool the tenant does not have reports it as unknown. Because the handler is cached by tenant and config ref, editing a tenant's config builds a new handler with a new session table: in-flight MCP conversations on that tenant get "session not found" and must re-initialize. That is accepted behavior, matching how the tenant's HTTP routes rebuild on config change.
+
+## Observability
+
+Every `tools/call` that the SDK decodes and dispatches produces one log line and one measurement on each of two metrics. Requests rejected earlier leave neither: other MCP methods, requests the transport rejects, and `tools/call` requests whose params do not decode.
+
+The log line has the message `mcp tool call`. Its level is Info for a successful call and Warn for a failed one.
+
+| Key | Value |
+|-----|-------|
+| `tool` | Registered tool name, or `unknown` |
+| `requested_tool` | Present only when `tool` is `unknown`: the requested name, cut to 64 bytes |
+| `caller` | Email, then subject, then client ID; `anonymous` without claims |
+| `tenant_id`, `tenant_uuid` | Tenant of the session's `initialize` request; empty without a tenant |
+| `outcome` | `ok` or `error` |
+| `duration_ms` | Time spent in argument validation and the tool handler |
+
+| Metric | Type | Attributes |
+|--------|------|------------|
+| `maestro_mcp_tool_calls_total` | Counter | `tool`, `outcome` |
+| `maestro_mcp_tool_call_duration_seconds` | Histogram | `tool`, `outcome` |
+
+The service's meter provider also adds its `tenant` attribute to both metrics.
+
+`outcome` is `error` when the SDK rejects the call (unknown tool, arguments that fail the input schema) and when the tool handler returns an error. A batch tool that reports per-identifier failures inside a successful result counts as `ok`.
+
+The line and the metric attributes never contain tool arguments, results or error text. Caller and tenant are those of the session: the SDK runs a tool with the context of the request that opened the session, and the session guard binds a session to one caller.
