@@ -25,7 +25,6 @@ const (
 	toolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
 	toolCallLogMessage         = "mcp tool call"
 
-	// The SDK does not export its method-name constants.
 	methodToolsCall = "tools/call"
 
 	toolAttribute    = "tool"
@@ -33,9 +32,7 @@ const (
 	outcomeOK        = "ok"
 	outcomeError     = "error"
 
-	// unknownTool stands in for every name that is not registered. The client
-	// chooses the name, so recording it as a metric attribute would let a
-	// client create unbounded series.
+	// Unknown names share a label to limit the number of metric series.
 	unknownTool = "unknown"
 
 	anonymousCaller = "anonymous"
@@ -50,10 +47,7 @@ type toolCallObserver struct {
 	duration metric.Float64Histogram
 }
 
-// A metric that cannot be created must not stop the MCP endpoint from
-// serving. Creation errors go to OpenTelemetry's error handler, as its own
-// instrumentation does, and an instrument the provider did not return is
-// replaced by a no-op one so that recording stays safe.
+// Tool calls must still work if the meter provider cannot create an instrument.
 func newToolCallObserver(provider metric.MeterProvider, logger *slog.Logger, toolNames []string) *toolCallObserver {
 	meter := provider.Meter(toolCallMeterName)
 	calls, err := meter.Int64Counter(toolCallsMetricName,
@@ -81,9 +75,6 @@ func newToolCallObserver(provider metric.MeterProvider, logger *slog.Logger, too
 	return &toolCallObserver{tools: tools, logger: logger, calls: calls, duration: duration}
 }
 
-// middleware has to be installed as a receiving middleware: that position
-// wraps the SDK's tool lookup and argument validation, so unknown-tool and
-// invalid-argument rejections are recorded too.
 func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if method != methodToolsCall {
@@ -97,8 +88,6 @@ func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler 
 	}
 }
 
-// toolLabel returns the requested name separately so that it can be logged
-// without becoming a metric attribute.
 func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
@@ -110,11 +99,7 @@ func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
 	return unknownTool, boundedToolName(call.Params.Name)
 }
 
-// toolCallOutcome reports a failure for both shapes the SDK uses: protocol
-// failures such as an unknown tool or invalid arguments arrive as a Go error,
-// while an ordinary error returned by a tool handler arrives as a result with
-// IsError set. The pointer is nil-checked because a Result holding a typed
-// nil pointer is not a nil interface.
+// The SDK returns protocol errors directly and marks tool failures with IsError.
 func toolCallOutcome(res mcp.Result, err error) string {
 	if err != nil {
 		return outcomeError
@@ -125,15 +110,12 @@ func toolCallOutcome(res mcp.Result, err error) string {
 	return outcomeOK
 }
 
-// record never includes arguments, results or error text: SDK and handler
-// error messages can embed argument values.
+// Omit arguments, results, and error text because they can contain sensitive data.
 func (o *toolCallObserver) record(ctx context.Context, tool, requested, outcome string, elapsed time.Duration) {
 	attrs := metric.WithAttributes(attribute.String(toolAttribute, tool), attribute.String(outcomeAttribute, outcome))
 	o.calls.Add(ctx, 1, attrs)
 	o.duration.Record(ctx, elapsed.Seconds(), attrs)
 
-	// The default logger is resolved per call, as the session guard does, so
-	// a default installed after construction is honored.
 	logger := o.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -168,7 +150,7 @@ func boundedToolName(name string) string {
 	if len(name) <= maxRequestedToolBytes {
 		return name
 	}
-	// A byte cut can split a multi-byte character; drop the partial one.
+	// The byte limit can split a UTF-8 character.
 	return strings.ToValidUTF8(name[:maxRequestedToolBytes], "")
 }
 

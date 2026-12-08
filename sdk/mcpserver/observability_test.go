@@ -26,9 +26,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
-// The log message and metric names are spelled out here rather than read from
-// the package constants: dashboards and log queries depend on them, so a
-// rename has to fail a test.
+// Dashboards and log queries depend on these exact strings.
 const (
 	expectedToolCallLogMessage         = "mcp tool call"
 	expectedToolCallsMetricName        = "maestro_mcp_tool_calls_total"
@@ -105,8 +103,6 @@ func newObservedServer(t *testing.T, logs *recordingHandler, backends ...ServerO
 		}
 	})
 	opts := slices.Concat(backends, []ServerOption{
-		// The service wraps its provider the same way; the wrapper is what
-		// adds the tenant attribute.
 		WithMeterProvider(telemetry.WithContextAttributes(provider, tenantcontext.MetricAttributesFromContext)),
 		WithLogger(slog.New(logs)),
 	})
@@ -221,8 +217,6 @@ func toolCallBody(name, arguments string) string {
 }
 
 func TestToolCallObservation(t *testing.T) {
-	// The sentinel marks arguments, results and error text. None of them may
-	// reach the log line or a metric attribute.
 	const sentinel = "sentinel-7f3a"
 	tests := []struct {
 		name          string
@@ -319,9 +313,7 @@ func TestToolCallObservation(t *testing.T) {
 	}
 }
 
-// The SDK runs a tool with the context of the session's initialize request,
-// so a follow-up that selects another tenant is still reported under the
-// session's caller and tenant.
+// The SDK runs tools with the context of the request that opened the session.
 func TestToolCallReportsSessionIdentity(t *testing.T) {
 	server := newObservedServer(t, &recordingHandler{}, WithNodeHistoryAdapter(mockNodeHistoryAdapter{}))
 	owner := testIdentity{email: "owner@example.com", tenantID: "tenant-a", tenantUUID: uuid.New()}
