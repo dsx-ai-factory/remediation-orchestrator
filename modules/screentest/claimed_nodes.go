@@ -172,11 +172,10 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 }
 
 // resolveClaimedNodeIdentity joins each claim to the node registry by NICo
-// machine ID and fills Hostname and Serial from the registry row — the
+// machine ID and fills Hostname and Serial from the registry row. The
 // registry is the only identity source. A machine ID with no current row is
-// dropped with a warning. Two current rows carrying one machine ID make that
-// machine's identity ambiguous, so its claims are dropped with a warning and
-// the rest of the listing survives, matching dropDuplicateClaims.
+// dropped with a warning. Two current nodes with one machine ID is a broken
+// registry, so the listing fails.
 func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []ClaimedNode) ([]ClaimedNode, error) {
 	if m.nodeRegistryProvider == nil {
 		return nil, invalidNodeSelectionError("claimed-node selection requires the node registry, which is not available in this deployment")
@@ -217,7 +216,6 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 		}
 	}
 	registryNodeByMachineID := make(map[string]*noderegistry.DatacenterNode, len(registryNodes))
-	machineIDsOnTwoNodes := make(map[string]struct{})
 	for _, registryNode := range registryNodes {
 		nicoIdentifier := registryNode.Identifiers[nicoIdentifierSystemName]
 		if nicoIdentifier == nil {
@@ -227,13 +225,12 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 		}
 		machineID := nicoIdentifier.SystemNodeID
 		if firstNode, alreadyMapped := registryNodeByMachineID[machineID]; alreadyMapped {
-			// Two different nodes with one machine ID is a clash. The same
-			// node twice is not. Each page is its own read, so one node can
-			// come back on two pages.
+			// The same node twice is fine. Each page is its own read, so
+			// one node can come back on two pages. Two different nodes with
+			// one machine ID must never happen, so fail the listing.
 			if firstNode.DatacenterNodeID != registryNode.DatacenterNodeID {
-				m.logger.Warn("screentest: node registry rows share one NICo machine ID; dropping its claims as ambiguous",
-					"machine_id", machineID, "datacenter_node_id", registryNode.DatacenterNodeID, "other_datacenter_node_id", firstNode.DatacenterNodeID)
-				machineIDsOnTwoNodes[machineID] = struct{}{}
+				return nil, fmt.Errorf("node registry nodes %q and %q both carry NICo machine ID %q",
+					firstNode.DatacenterNodeID, registryNode.DatacenterNodeID, machineID)
 			}
 			continue
 		}
@@ -241,11 +238,6 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 	}
 	resolved := make([]ClaimedNode, 0, len(claims))
 	for _, claim := range claims {
-		if _, onTwoNodes := machineIDsOnTwoNodes[claim.MachineID]; onTwoNodes {
-			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID maps to two current node registry rows",
-				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
-			continue
-		}
 		registryNode, found := registryNodeByMachineID[claim.MachineID]
 		if !found {
 			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID has no current node registry row",

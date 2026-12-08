@@ -166,9 +166,9 @@ func TestClaimedNodesResolveIdentityFromRegistry(t *testing.T) {
 	}
 }
 
-// Two current registry rows carrying one NICo machine ID make that machine's
-// identity ambiguous, so its claims are dropped and the rest survive.
-func TestClaimedNodesDropsAmbiguousRegistryIdentity(t *testing.T) {
+// Two current registry nodes with one NICo machine ID must never happen, so
+// the listing fails.
+func TestClaimedNodesFailsWhenTwoRegistryNodesShareAMachineID(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithIdentifier("node-1", "S1", "m-S1", nil)
 	registry.AddNodeWithIdentifier("node-1-swapped", "S1B", "m-S1", nil)
@@ -183,39 +183,11 @@ func TestClaimedNodesDropsAmbiguousRegistryIdentity(t *testing.T) {
 	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
 
 	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
-	if err != nil {
-		t.Fatalf("claimedNodes returned error: %v", err)
+	if err == nil {
+		t.Fatalf("claimed = %+v, want an error for two nodes with one machine ID", claimed)
 	}
-	if len(claimed) != 1 || claimed[0].Hostname != "node-2" {
-		t.Fatalf("claimed = %+v, want only node-2; the ambiguous machine is dropped", claimed)
-	}
-}
-
-// Two machines that each have a second registry row are both dropped, the
-// same as one such machine, and the rest of the listing survives.
-func TestClaimedNodesDropsEveryAmbiguousRegistryIdentity(t *testing.T) {
-	registry := newMockNodeRegistryProvider()
-	registry.AddNodeWithIdentifier("node-1", "S1", "m-S1", nil)
-	registry.AddNodeWithIdentifier("node-1-swapped", "S1B", "m-S1", nil)
-	registry.AddNodeWithIdentifier("node-2", "S2", "m-S2", nil)
-	registry.AddNodeWithIdentifier("node-2-swapped", "S2B", "m-S2", nil)
-	registry.AddNodeWithCategories("node-3", "S3", nil)
-	claims := &mockNicoProvider{
-		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
-		nodes: map[string][]*nico.Instance{"dh1": {
-			claimedInstance("S1", "node-1"),
-			claimedInstance("S2", "node-2"),
-			claimedInstance("S3", "node-3"),
-		}},
-	}
-	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
-
-	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
-	if err != nil {
-		t.Fatalf("claimedNodes returned error: %v", err)
-	}
-	if len(claimed) != 1 || claimed[0].Hostname != "node-3" {
-		t.Fatalf("claimed = %+v, want only node-3; both ambiguous machines are dropped", claimed)
+	if !strings.Contains(err.Error(), `both carry NICo machine ID "m-S1"`) {
+		t.Fatalf("error = %v, want it to name machine ID m-S1", err)
 	}
 }
 
