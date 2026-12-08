@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "renderer",
+    srcs = [
+        "routing.go",
+        "value.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs/renderer",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//mcs",
+        "//mcs/simcore",
+        "//third_party/starlark-go/starlark",
+        "//third_party/starlark-go/starlarkstruct",
+    ],
+)
+
+go_test(
+    name = "renderer_test",
+    srcs = ["routing_test.go"],
+    embed = [":renderer"],
+    deps = [
+        "//mcs",
+        "//mcs/simcore",
+        "//third_party/starlark-go/starlark",
+        "//third_party/starlark-go/starlarkstruct",
+        "//third_party/starlark-go/syntax",
+    ],
+)

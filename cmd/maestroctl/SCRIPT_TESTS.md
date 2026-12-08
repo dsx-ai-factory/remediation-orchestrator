@@ -252,8 +252,14 @@ A cluster serves one environment. Its methods:
   `""`, `""`, `0`);
   `disconnect` is unsupported. Custom responses override samples too.
 
+  Bridge targets `""`, `"default"`, and `"unknown"` use the `mcs-scontrol` route
+  unless they name a real node. Other unknown targets do not acquire that route.
+
   `call` has `target`, `command`, per-route 1-based `sequence`, `mode`, `action`,
-  `node` and `nodes`. `action` has `matched`, `succeeded`, `outcome`, `name`,
+  `node`, `nodes` and `env`. `env` is a frozen dict of the current SSH command's
+  environment; absent variables are omitted. It never inherits the simulator's
+  process environment. Capture is limited to 1 MiB; managed command exports
+  override SSH session values. `action` has `matched`, `succeeded`, `outcome`, `name`,
   `kind`, `from_state`, `to_state` and `scenario_id`.
 
   `node` has `id`, `serial`, `state`, sorted `faults` and `failing_checks`,

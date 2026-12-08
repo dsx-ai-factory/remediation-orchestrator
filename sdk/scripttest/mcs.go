@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 	mcsrender "github.com/dsx-ai-factory/remediation-orchestrator/mcs/render"
+	mcsrenderer "github.com/dsx-ai-factory/remediation-orchestrator/mcs/renderer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/mcsenv"
@@ -36,7 +37,7 @@ type mcsCluster struct {
 	// commands. Keep static stubs separate: transport failures must bypass state
 	// changes, while renderers need the state after the command's effects.
 	commands  map[string]map[string]*commandResponses
-	renderers map[string]map[string]*commandRenderer
+	renderers *mcsrenderer.Table
 }
 
 type commandResponses struct {
@@ -89,7 +90,7 @@ func (e *execution) mcs(_ *starlark.Thread, _ *starlark.Builtin, args starlark.T
 		test:         e,
 		syncInterval: syncInterval,
 		commands:     map[string]map[string]*commandResponses{},
-		renderers:    map[string]map[string]*commandRenderer{},
+		renderers:    mcsrenderer.NewTable(cluster),
 	}, nil
 }
 
@@ -164,23 +165,31 @@ func (c *mcsCluster) sync(thread *starlark.Thread) error {
 // HandleCommand preserves whole-command static overrides. Render routes compose
 // after each primitive's effects so scripts can use independent adapters.
 func (c *mcsCluster) HandleCommand(target, command string) *simcore.CommandResult {
-	result, invocation, ok := c.commandRoute(c.nodeKey(target), command)
-	if !ok {
-		return c.handler.HandleCommand(target, command)
-	}
-	if invocation == nil {
-		return &result
-	}
-	return c.handleRenderCommand(target, command, invocation)
+	return c.HandleCommandWithEnvironment(target, command, nil)
 }
 
-// nodeKey names a command target by its node ID, or keeps a target that is no
-// node, such as the Slurm control row.
-func (c *mcsCluster) nodeKey(target string) string {
-	if nodeID, ok := c.cluster.ResolveNodeID(target); ok {
-		return nodeID
+// NeedsCommandEnvironment keeps ordinary simulations on the streaming SSH path
+// so large diagnostic environments are not retained when no adapter uses them.
+func (c *mcsCluster) NeedsCommandEnvironment() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.renderers.HasRoutes()
+}
+
+// HandleCommandWithEnvironment keeps SSH input local to the invocation so
+// concurrent submissions cannot overwrite each other's adapter settings.
+func (c *mcsCluster) HandleCommandWithEnvironment(target, command string, environment map[string]string) *simcore.CommandResult {
+	result, selected := c.commandRoute(c.nodeKey(target), command)
+	if result != nil {
+		return result
 	}
-	return target
+	return selected.Handle(c.test.ctx, c.handler, target, command, environment, c.runRenderer)
+}
+
+// nodeKey shares target resolution so renderer bundles behave the same in
+// script tests and standalone services, including bridge control aliases.
+func (c *mcsCluster) nodeKey(target string) string {
+	return mcsrenderer.RouteTarget(c.cluster, target)
 }
 
 func (c *mcsCluster) nodeID(target string) (string, error) {
@@ -212,7 +221,7 @@ func (c *mcsCluster) Attr(name string) (starlark.Value, error) {
 	case "on_command":
 		return starlark.NewBuiltin("mcs.on_command", c.onCommand), nil
 	case "on_render":
-		return starlark.NewBuiltin("mcs.on_render", c.onRender), nil
+		return starlark.NewBuiltin("mcs.on_render", c.renderers.OnRender), nil
 	case "command":
 		return starlark.NewBuiltin("mcs.command", c.command), nil
 	case "queued_job_pressure":
@@ -340,13 +349,11 @@ func (c *mcsCluster) onCommand(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	if err := starlark.UnpackArgs("mcs.on_command", args, kwargs, "node", &target, "substring", &substring, "responses", &responses); err != nil {
 		return nil, err
 	}
-	node := target
-	if target != simcore.ControlNode {
-		nodeID, err := c.nodeID(target)
-		if err != nil {
+	node := c.nodeKey(target)
+	if node != simcore.ControlNode {
+		if _, err := c.nodeID(node); err != nil {
 			return nil, err
 		}
-		node = nodeID
 	}
 	if substring == "" || responses.Len() == 0 {
 		return nil, errors.New("mcs.on_command needs a substring and at least one response")
@@ -390,7 +397,7 @@ func commandResult(value starlark.Value) (simcore.CommandResult, error) {
 			return simcore.CommandResult{}, err
 		}
 	}
-	response, err := renderResponse(responseFields)
+	response, err := mcsrenderer.Response(responseFields)
 	if err != nil {
 		return simcore.CommandResult{}, err
 	}
