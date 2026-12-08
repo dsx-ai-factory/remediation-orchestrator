@@ -24,6 +24,7 @@ import registerTimeRangePicker from './time_range_picker'
 import registerMaestroLatestScriptTag from './maestro_latest_script_tag'
 import registerSlurmBulkActions from './slurm_bulk_actions'
 import registerTenantSwitcher from './tenant_switcher'
+import registerSideNav from './side_nav'
 import * as amplitude from '@amplitude/analytics-browser'
 import { ampli } from './ampli'
 
@@ -82,3 +83,4 @@ registerTimeRangePicker()
 registerMaestroLatestScriptTag()
 registerSlurmBulkActions()
 registerTenantSwitcher()
+registerSideNav()

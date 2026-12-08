@@ -138,6 +138,8 @@ test('history row menus toggle and work after pagination', async ({ page }) => {
 test('history keeps headers and pagination visible while scrolling and changing pages', async ({
     page,
 }) => {
+    // Keep enough rows outside the taller sidebar layout to exercise scrolling.
+    await page.setViewportSize({ width: 1200, height: 900 })
     await open(page, '/history?page_size=25&page=1')
     const table = page.getByTestId('table-component')
     await expect(table.getByTestId('table-row')).toHaveCount(25)

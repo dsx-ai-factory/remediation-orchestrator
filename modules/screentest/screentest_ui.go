@@ -805,9 +805,8 @@ func (m *Module) buildAvailableEntrypoints(ctx context.Context, scriptID *uuid.U
 	return availableEntrypoints, nil
 }
 
-// renderFormTemplate renders the screen test form template with the given data
-func (m *Module) renderFormTemplate(ctx context.Context, w http.ResponseWriter, data htmlutil.PageData) {
-	htmlutil.RenderTemplateWithFuncs(ctx, templateFS, "templates/screen_test_form.html", w, data, template.FuncMap{
+func (m *Module) renderFormTemplate(r *http.Request, w http.ResponseWriter, data htmlutil.PageData) {
+	htmlutil.RenderTemplateWithFuncs(r, templateFS, "templates/screen_test_form.html", w, data, template.FuncMap{
 		"json": func(a any) string {
 			buf, _ := json.Marshal(a)
 			return string(buf)
@@ -883,7 +882,7 @@ func (m *Module) handleScreenTestForm(w http.ResponseWriter, r *http.Request) {
 		SlurmAvailable:        m.slurmProvider != nil,
 	}
 
-	m.renderFormTemplate(ctx, w, data)
+	m.renderFormTemplate(r.WithContext(ctx), w, data)
 }
 
 // handleGetEntrypointsByScriptID fetches entrypoints for a script by Script ID.
@@ -1000,7 +999,7 @@ func (m *Module) handleCloneScreenTest(w http.ResponseWriter, r *http.Request) {
 		SlurmAvailable:        m.slurmProvider != nil,
 	}
 
-	m.renderFormTemplate(ctx, w, data)
+	m.renderFormTemplate(r.WithContext(ctx), w, data)
 }
 
 // handleScreenTestStart processes the form submission to start a new ScreenTest workflow
@@ -1480,7 +1479,7 @@ func (m *Module) handleScreenTestStatus(w http.ResponseWriter, r *http.Request) 
 		"SummariesTruncatedCount": max(0, summaryTotalCount-fetchedSummaryCount),
 	}
 
-	htmlutil.RenderTemplateWithFuncs(ctx, templateFS, "templates/screen_test_status.html", w, data, template.FuncMap{
+	htmlutil.RenderTemplateWithFuncs(r.WithContext(ctx), templateFS, "templates/screen_test_status.html", w, data, template.FuncMap{
 		"formatDuration": htmlutil.FormatDuration,
 	})
 }
@@ -2240,7 +2239,7 @@ func (m *Module) handleScreenTestReport(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Render the report template
-	htmlutil.RenderTemplateWithFuncs(ctx, templateFS, "templates/screen_test_report.html", w, data, reportTemplateFuncs())
+	htmlutil.RenderTemplateWithFuncs(r.WithContext(ctx), templateFS, "templates/screen_test_report.html", w, data, reportTemplateFuncs())
 }
 
 // reportTemplateFuncs is the func map screen_test_report.html needs. It is a
@@ -3342,7 +3341,7 @@ func (m *Module) handleSingleNodeTestReport(w http.ResponseWriter, r *http.Reque
 		"TableHTML":  tableHTML,
 		"TableID":    SafeTableID(workflowID, hostname),
 	}
-	htmlutil.RenderTemplateWithFuncs(r.Context(), templateFS, "templates/screen_test_report_single_node.html", w, data, nil)
+	htmlutil.RenderTemplateWithFuncs(r, templateFS, "templates/screen_test_report_single_node.html", w, data, nil)
 }
 
 func (m *Module) handleTestMetricsReport(w http.ResponseWriter, r *http.Request) {
@@ -3402,7 +3401,7 @@ func (m *Module) handleTestMetricsReport(w http.ResponseWriter, r *http.Request)
 		"ThroughputMatrixJSON": pageResult.ThroughputMatrixJSON,
 		"ShowThroughputMatrix": pageResult.ShowThroughputMatrix,
 	}
-	htmlutil.RenderTemplateWithFuncs(r.Context(), templateFS, "templates/screen_test_report_metrics.html", w, data, nil)
+	htmlutil.RenderTemplateWithFuncs(r, templateFS, "templates/screen_test_report_metrics.html", w, data, nil)
 }
 
 type TestRowProvider struct {

@@ -398,7 +398,7 @@ func (s *Server) handleTenantDetailPage(w http.ResponseWriter, r *http.Request) 
 	// sub-template inline (at the bottom of the file) and invokes it
 	// inside the Smoke Tests card, so a single ParseFS call wires up
 	// the whole template set.
-	htmlutil.RenderTemplate(ctx, templateFS, "templates/tenant_detail.html", w, tenantDetailPageData{
+	htmlutil.RenderTemplate(r.WithContext(ctx), templateFS, "templates/tenant_detail.html", w, tenantDetailPageData{
 		Title:               title,
 		Tenant:              tenant,
 		ActiveConfig:        activeConfig,

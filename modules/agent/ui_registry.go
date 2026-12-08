@@ -12,17 +12,19 @@ func (mod *Module) RegisterUI() *tenant.ModuleUI {
 			{
 				ID:    tenant.NavGroupDashboard,
 				Label: tenant.NavGroupDashboardLabel,
+				Icon:  "chart-bar",
 				Order: tenant.NavGroupDashboardOrder,
 				Children: []tenant.NavItem{
-					{ID: "agent-dashboard", Label: "Agent Dashboard", Path: "/dashboards/agents", Order: 20},
+					{ID: "agent-dashboard", Label: "Agent Dashboard", Icon: "sparkles", Path: "/dashboards/agents", Order: 20},
 				},
 			},
 			{
 				ID:    tenant.NavGroupSystem,
 				Label: tenant.NavGroupSystemLabel,
+				Icon:  "gear",
 				Order: tenant.NavGroupSystemOrder,
 				Children: []tenant.NavItem{
-					{ID: "system-agents", Label: "Agents", Path: "/system/agents", Order: 20},
+					{ID: "system-agents", Label: "Agents", Icon: "sparkles", Path: "/system/agents", Order: 20},
 				},
 			},
 		},

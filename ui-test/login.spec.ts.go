@@ -121,7 +121,7 @@ func loginPageHandler(cfg mockoidc.Config, serverURL string) http.HandlerFunc {
 			tc.EnvColor = color
 			ctx = tenant.NewContext(ctx, &tc)
 		}
-		htmlutil.RenderTemplate(ctx, authtemplates.FS, "login.html", w, data)
+		htmlutil.RenderTemplate(r.WithContext(ctx), authtemplates.FS, "login.html", w, data)
 	}
 }
 

@@ -588,8 +588,8 @@ func (sm *Module) RegisterUI() *tenant.ModuleUI {
 		ModuleName: "slurm",
 		NavItems: []tenant.NavItem{
 			{ID: "slurm", Label: "Slurm", Icon: "server", Order: 40, Children: []tenant.NavItem{
-				{ID: "slurm-nodes", Label: "Nodes", Path: "/slurm/nodes", Order: 10},
-				{ID: "slurm-racks", Label: "Racks", Path: "/slurm/racks", Order: 20},
+				{ID: "slurm-nodes", Label: "Nodes", Icon: "server", Path: "/slurm/nodes", Order: 10},
+				{ID: "slurm-racks", Label: "Racks", Icon: "server-stack", Path: "/slurm/racks", Order: 20},
 			}},
 		},
 		NavFilter: func(tenantCtx *tenant.TenantContext, items []tenant.NavItem) []tenant.NavItem {

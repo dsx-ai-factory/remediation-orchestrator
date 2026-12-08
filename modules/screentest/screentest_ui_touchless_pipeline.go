@@ -81,7 +81,7 @@ func (m *Module) handleTouchlessPipelineOverview(w http.ResponseWriter, r *http.
 }
 
 func (m *Module) handleTouchlessPipelineGraph(w http.ResponseWriter, r *http.Request) {
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/screen_test_touchless_pipeline.html", w, htmlutil.MapPage{
+	htmlutil.RenderTemplate(r, templateFS, "templates/screen_test_touchless_pipeline.html", w, htmlutil.MapPage{
 		"Title": "Touchless Pipeline",
 	})
 }

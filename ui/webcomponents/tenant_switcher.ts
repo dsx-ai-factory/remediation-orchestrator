@@ -76,14 +76,14 @@ class TenantSwitcher extends HTMLElement {
                 popovertarget="${dropdownId}"
                 container="flat"
                 aria-label="${escapeHtml(`Switch tenant: ${label}`)}"
-                style="max-width: min(28rem, 40vw);"
+                class="w-full min-w-0 max-w-full [--width:100%] [--min-width:0]"
             >
                 <span
                     nve-text="truncate"
                     title="${escapeHtml(label)}"
-                    style="min-width: 0;"
+                    class="min-w-0 flex-1 truncate text-left"
                 >${escapeHtml(label)}</span>
-                <nve-icon name="caret" direction="down" size="sm"></nve-icon>
+                <nve-icon name="caret" direction="down" size="sm" class="shrink-0"></nve-icon>
             </nve-button>
             <nve-dropdown
                 id="${dropdownId}"

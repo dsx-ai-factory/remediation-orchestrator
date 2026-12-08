@@ -31,7 +31,7 @@ test('profile menu contains display preferences and profile link', async ({
     await page.goto('/')
 
     await expect(page.locator('timezone-indicator')).toBeVisible()
-    await page.getByRole('button', { name: 'Profile' }).click()
+    await page.getByRole('button', { name: 'Profile and settings' }).click()
 
     const profileMenu = page.locator('#user-menu')
     await expect

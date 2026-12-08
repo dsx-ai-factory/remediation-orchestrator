@@ -14,7 +14,7 @@ import (
 // client-side (available-configs + compare endpoints), so the server renders
 // only the mount point.
 func (m *Module) handleScreenTestCompare(w http.ResponseWriter, r *http.Request) {
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/screen_test_compare.html", w, htmlutil.MapPage{
+	htmlutil.RenderTemplate(r, templateFS, "templates/screen_test_compare.html", w, htmlutil.MapPage{
 		"Title":           "Config Comparison",
 		"PageDescription": "Compare hardware/software configurations",
 	})

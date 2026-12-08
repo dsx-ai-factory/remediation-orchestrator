@@ -105,7 +105,7 @@ func Handler(logger *slog.Logger, authorizer authz.Authorizer) http.HandlerFunc 
 			return
 		}
 
-		htmlutil.RenderTemplate(r.Context(), authtemplates.FS, "profile.html", w, data)
+		htmlutil.RenderTemplate(r, authtemplates.FS, "profile.html", w, data)
 	}
 }
 

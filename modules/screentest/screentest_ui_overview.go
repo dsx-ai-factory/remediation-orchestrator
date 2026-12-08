@@ -156,7 +156,7 @@ func (m *Module) handleClusterOverview(w http.ResponseWriter, r *http.Request) {
 		"Summary":     summary,
 		"AllStatuses": allStatuses,
 	}
-	htmlutil.RenderTemplate(ctx, templateFS, "templates/cluster_overview.html", w, templateData)
+	htmlutil.RenderTemplate(r.WithContext(ctx), templateFS, "templates/cluster_overview.html", w, templateData)
 }
 
 func statusForHistoryEvent(event *history.ScreenTestHistory) *NodeStatus {

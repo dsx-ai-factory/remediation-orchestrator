@@ -40,7 +40,7 @@ func (m *Module) handleMetricExplorer(w http.ResponseWriter, r *http.Request) {
 		"TestMetricMap": testMetricMap,
 	}
 
-	htmlutil.RenderTemplate(ctx, templateFS, "templates/screen_test_metrics.html", w, data)
+	htmlutil.RenderTemplate(r.WithContext(ctx), templateFS, "templates/screen_test_metrics.html", w, data)
 }
 
 func (m *Module) apiMetricExplorerData(w http.ResponseWriter, r *http.Request) {

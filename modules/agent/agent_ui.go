@@ -631,7 +631,7 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Render the full template
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/agent_detail.html", w, data)
+	htmlutil.RenderTemplate(r, templateFS, "templates/agent_detail.html", w, data)
 }
 
 func valueOrEmpty(val *string) string {

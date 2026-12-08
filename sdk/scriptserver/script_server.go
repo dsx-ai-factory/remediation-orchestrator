@@ -1025,7 +1025,7 @@ func (ss *ScriptServer) workflowAnalysisPageHandler(title, defaultView string) h
 			view = requestedView
 		}
 
-		htmlutil.RenderTemplate(r.Context(), templateFS, "templates/script_analysis.html", w, htmlutil.MapPage{
+		htmlutil.RenderTemplate(r, templateFS, "templates/script_analysis.html", w, htmlutil.MapPage{
 			"Title":             title,
 			"ContentLayoutType": "None",
 			"WorkflowID":        workflowID,

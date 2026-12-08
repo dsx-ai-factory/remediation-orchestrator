@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { test, expect, takeScreenshot, withRole } from '@/utils/fixtures'
+import {
+    test,
+    expect,
+    takeScreenshot,
+    withRole,
+    withUserEmail,
+} from '@/utils/fixtures'
 import { expectPageHeader, expectTable } from '@/utils/assertions'
 
 const DOMAINS_SUMMARY_URL = '/screen-test/domains-summary'
@@ -708,4 +714,54 @@ test('pre-reset runs are hidden by default and can be shown', async ({
             })
         ).toBeVisible()
     })
+})
+
+test('Domains Summary can be pinned with its default filter and restored', async ({
+    page,
+}, testInfo) => {
+    await withUserEmail(
+        page,
+        `domain-pin-${testInfo.testId}-${testInfo.retry}-${testInfo.repeatEachIndex}@example.test`
+    )
+    await page.goto('/script')
+    const screenTests = page
+        .getByRole('navigation', { name: 'Modules', exact: true })
+        .getByRole('region', { name: 'Screen Tests', exact: true })
+    await screenTests
+        .getByRole('heading', { name: 'Screen Tests', exact: true })
+        .click()
+    await screenTests
+        .getByRole('link', { name: 'Domains Summary', exact: true })
+        .hover()
+    await screenTests
+        .getByRole('button', { name: 'Pin Domains Summary', exact: true })
+        .click()
+    const pinned = page.getByRole('region', { name: 'Pinned', exact: true })
+    const summary = pinned.getByRole('link', {
+        name: 'Domains Summary',
+        exact: true,
+    })
+    // Wait for the save before reloading the server-rendered preference snapshot.
+    await expect(summary).toBeVisible()
+    await page.reload()
+    await expect
+        .soft(summary)
+        .toHaveAttribute(
+            'href',
+            `${DOMAINS_SUMMARY_URL}?filter_in_cluster=yes&tenant=default`
+        )
+    await summary.click()
+    await expect
+        .soft(page)
+        .toHaveURL(
+            `${DOMAINS_SUMMARY_URL}?filter_in_cluster=yes&tenant=default`
+        )
+    await expect.soft(summary).toHaveAttribute('aria-current', 'page')
+    await summary.hover()
+    await pinned
+        .getByRole('button', { name: 'Unpin Domains Summary', exact: true })
+        .click()
+    await expect(summary).toHaveCount(0)
+    await page.reload()
+    await expect.soft(summary).toHaveCount(0)
 })
