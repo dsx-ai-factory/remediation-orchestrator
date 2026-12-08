@@ -372,7 +372,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "bmc_operation_wait", Doc: "Time to wait between BMC operations like power off/on (e.g., '5m').", Optional: true, Default: ""},
 				{Name: "gpu_driver_unload_wait", Doc: "Time to wait between GPU driver unload attempts (e.g., '100ms').", Optional: true, Default: ""},
 				{Name: "reboot_poll_interval", Doc: "Time to wait between reboot polling attempts (e.g., '1m').", Optional: true, Default: ""},
-				{Name: "reboot_poll_count", Doc: "Number of polling attempts before timing out (default: 0). A value of 0 or less selects the effective default at run time: 15, or 60 for a workflow run that had already reached reboot polling before the default was shortened.", Optional: true, Default: 0},
+				{Name: "reboot_poll_count", Doc: "Number of polling attempts before timing out (default: 0). A value of 0 or less uses 15, or 60 if the workflow had already polled for a reboot with a value of 0 or less before the default changed. Current workflows multiply the effective count by reboot_poll_interval to set the polling timeout. Legacy workflows use the count as the maximum number of attempts.", Optional: true, Default: 0},
 				{Name: "eud_cleanup_wait", Doc: "Time to wait after EUD cleanup and GPU stabilization (default: '120s').", Optional: true, Default: ""},
 
 				// Image configurations
