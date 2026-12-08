@@ -5,7 +5,9 @@ package mcs_test
 
 import (
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
@@ -21,11 +23,18 @@ func numberedNodes(prefix string, start, end, width int) []string {
 }
 
 func TestExpandSlurmHostlistCapsTotalNames(t *testing.T) {
+	maxInt := strconv.Itoa(math.MaxInt)
 	tests := []struct {
 		name     string
 		hostlist string
 		want     []string
 	}{
+		{name: "range ending at MaxInt", hostlist: "n[" + maxInt + "-" + maxInt + "]", want: []string{"n" + maxInt}},
+		{name: "exactly the cap", hostlist: "n[1-65536]", want: numberedNodes("n", 1, 65536, 5)},
+		{name: "literal after full range", hostlist: "n[1-65536],extra"},
+		{name: "literal inside full bracket", hostlist: "n[1-65536,extra]"},
+		{name: "malformed range after full bracket", hostlist: "n[1-65536,bad-range]"},
+
 		{
 			name:     "small ranges expand",
 			hostlist: "n[1-3,7],m5",
