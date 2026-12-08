@@ -41,8 +41,6 @@ const (
 	maxRequestedToolBytes = 64
 )
 
-// toolCallObserver records one log line and one measurement per instrument
-// for each tools/call the SDK dispatches.
 type toolCallObserver struct {
 	tools    map[string]struct{}
 	logger   *slog.Logger
@@ -71,9 +69,9 @@ func newToolCallObserver(provider metric.MeterProvider, logger *slog.Logger, too
 	return &toolCallObserver{tools: tools, logger: logger, calls: calls, duration: duration}, nil
 }
 
-// middleware is installed as a receiving middleware so that it wraps the
-// SDK's tool lookup and argument validation and sees the calls the SDK
-// rejects.
+// middleware has to be installed as a receiving middleware: that position
+// wraps the SDK's tool lookup and argument validation, so unknown-tool and
+// invalid-argument rejections are recorded too.
 func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if method != methodToolsCall {
@@ -87,8 +85,8 @@ func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler 
 	}
 }
 
-// The requested name is returned separately so that it can be logged without
-// becoming a metric attribute.
+// toolLabel returns the requested name separately so that it can be logged
+// without becoming a metric attribute.
 func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {

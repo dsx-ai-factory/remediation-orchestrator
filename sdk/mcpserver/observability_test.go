@@ -33,9 +33,9 @@ import (
 // the package constants: dashboards and log queries depend on them, so a
 // rename has to fail a test.
 const (
-	wantToolCallLogMessage         = "mcp tool call"
-	wantToolCallsMetricName        = "maestro_mcp_tool_calls_total"
-	wantToolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
+	expectedToolCallLogMessage         = "mcp tool call"
+	expectedToolCallsMetricName        = "maestro_mcp_tool_calls_total"
+	expectedToolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
 )
 
 // recordingHandler captures slog records so tests can assert on the
@@ -93,7 +93,6 @@ type testIdentity struct {
 
 type toolCallPoint struct {
 	attrs attribute.Set
-	// count is the counter value or the histogram sample count.
 	count uint64
 }
 
@@ -151,7 +150,7 @@ func (s *observedServer) initialize(t *testing.T, id testIdentity) string {
 func (s *observedServer) toolCallRecords() []capturedRecord {
 	var out []capturedRecord
 	for _, r := range s.logs.all() {
-		if r.msg == wantToolCallLogMessage {
+		if r.msg == expectedToolCallLogMessage {
 			out = append(out, r)
 		}
 	}
@@ -168,14 +167,14 @@ func (s *observedServer) collect(t *testing.T) (calls, durations []toolCallPoint
 		for _, m := range scope.Metrics {
 			switch data := m.Data.(type) {
 			case metricdata.Sum[int64]:
-				if m.Name != wantToolCallsMetricName {
+				if m.Name != expectedToolCallsMetricName {
 					continue
 				}
 				for _, dp := range data.DataPoints {
 					calls = append(calls, toolCallPoint{attrs: dp.Attributes, count: uint64(dp.Value)})
 				}
 			case metricdata.Histogram[float64]:
-				if m.Name != wantToolCallDurationMetricName {
+				if m.Name != expectedToolCallDurationMetricName {
 					continue
 				}
 				for _, dp := range data.DataPoints {
@@ -288,7 +287,7 @@ func TestToolCallObservation(t *testing.T) {
 
 			server.post(t, testIdentity{}, toolCallBody(tt.tool, tt.arguments), sessionID)
 
-			rec, point := server.requireSingleCall(t, tt.wantTool, tt.wantOutcome)
+			rec, _ := server.requireSingleCall(t, tt.wantTool, tt.wantOutcome)
 			if rec.level != tt.wantLevel {
 				t.Errorf("level = %v, want %v", rec.level, tt.wantLevel)
 			}
@@ -305,14 +304,22 @@ func TestToolCallObservation(t *testing.T) {
 			if _, err := time.ParseDuration(rec.attrs["duration"]); err != nil {
 				t.Errorf("duration = %q, want a duration: %v", rec.attrs["duration"], err)
 			}
-			for key, value := range rec.attrs {
-				if strings.Contains(value, sentinel) {
-					t.Errorf("log attribute %s=%q contains call data", key, value)
+			for _, logged := range server.logs.all() {
+				if strings.Contains(logged.msg, sentinel) {
+					t.Errorf("log message %q contains call data", logged.msg)
+				}
+				for key, value := range logged.attrs {
+					if strings.Contains(value, sentinel) {
+						t.Errorf("log attribute %s=%q contains call data", key, value)
+					}
 				}
 			}
-			for _, kv := range point.attrs.ToSlice() {
-				if strings.Contains(kv.Value.Emit(), sentinel) {
-					t.Errorf("metric attribute %s=%q contains call data", kv.Key, kv.Value.Emit())
+			calls, durations := server.collect(t)
+			for _, p := range slices.Concat(calls, durations) {
+				for _, kv := range p.attrs.ToSlice() {
+					if strings.Contains(kv.Value.Emit(), sentinel) {
+						t.Errorf("metric attribute %s=%q contains call data", kv.Key, kv.Value.Emit())
+					}
 				}
 			}
 		})

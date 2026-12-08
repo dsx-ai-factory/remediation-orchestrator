@@ -208,8 +208,8 @@ func newStreamableHTTPHandler(o serverOptions) (http.Handler, error) {
 }
 
 // registerTool adds the tool to the server and records its name in one step,
-// so the names the tool-call observer accepts as metric attributes cannot
-// drift from the tools the server serves.
+// so a tool registered here is never served without the tool-call observer
+// knowing its name.
 func registerTool[In, Out any](server *mcp.Server, names *[]string, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
 	mcp.AddTool(server, tool, handler)
 	*names = append(*names, tool.Name)
@@ -217,6 +217,7 @@ func registerTool[In, Out any](server *mcp.Server, names *[]string, tool *mcp.To
 
 // NewStreamableHTTPHandlerWithOptions returns an http.Handler with the given options (e.g. mock adapters for tests).
 // Prefer using NewMcpServer() and RegisterRoutes() so MCP follows the same pattern as other servers.
+// It returns an error when the tool-call metrics cannot be created.
 func NewStreamableHTTPHandlerWithOptions(opts ...ServerOption) (http.Handler, error) {
 	var o serverOptions
 	for _, opt := range opts {
