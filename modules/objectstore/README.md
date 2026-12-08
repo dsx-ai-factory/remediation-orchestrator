@@ -29,6 +29,12 @@ file when credentials need refreshing, so JWT rotation does not require a
 service restart. JWT contents are sent to STS; S3 requests use the temporary
 credentials for request signing.
 
+When using Web Identity, choose a presigned download or upload duration that
+fits within the signing session's remaining lifetime. Sessions default to one
+hour and may already be cached when a request is signed. A longer requested
+duration returns an error. Refreshing credentials does not extend previously
+issued URLs or upload forms.
+
 `web_identity_token_file` must be an absolute non-root path and requires
 `role_arn` and `region`. It cannot be combined with `access_key_id` or
 `secret_access_key`. The file is read at runtime, allowing module loading

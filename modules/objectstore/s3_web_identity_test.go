@@ -5,10 +5,14 @@ package objectstore
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +22,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/neilotoole/slogt"
 )
 
 func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
@@ -292,6 +297,84 @@ func TestS3WebIdentityInitializationIgnoresAmbientIdentity(t *testing.T) {
 	defer mu.Unlock()
 	if stsRequests != 0 {
 		t.Fatalf("provider initialization made %d STS requests, want none", stsRequests)
+	}
+}
+
+func TestS3WebIdentityPresignLifetime(t *testing.T) {
+	setWebIdentityTestEnv(t)
+	const sessionToken = "web-identity-test-session"
+	var mu sync.Mutex
+	var exchanges int
+	stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		exchanges++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprintf(w, `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <AssumeRoleWithWebIdentityResult><Credentials>
+    <AccessKeyId>ASIAWEBIDENTITY1</AccessKeyId>
+    <SecretAccessKey>web-identity-test-secret</SecretAccessKey>
+    <SessionToken>%s</SessionToken>
+    <Expiration>%s</Expiration>
+  </Credentials></AssumeRoleWithWebIdentityResult>
+</AssumeRoleWithWebIdentityResponse>`, sessionToken, time.Now().Add(20*time.Minute).UTC().Format(time.RFC3339))
+	}))
+	defer stsServer.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
+
+	tokenPath := filepath.Join(t.TempDir(), "jwt_svid")
+	writeWebIdentityTestToken(t, tokenPath, "workload-jwt")
+	ctx := t.Context()
+	provider, err := newS3ObjectStoreProviderFromConfig(ctx, &ModuleConfig{
+		BucketName:           "bucket",
+		BaseEndpoint:         "https://s3.example.invalid",
+		Region:               "us-east-2",
+		RoleArn:              "arn:aws:iam::123456789012:role/result-writer",
+		WebIdentityTokenFile: tokenPath,
+	})
+	assertNoErr(t, err)
+	logger := slogt.New(t)
+
+	const duration = 5 * time.Minute
+	request, err := provider.CreateReadOnlyPresignedURL(ctx, "bucket", "result.json", duration, logger)
+	assertNoErr(t, err)
+	readURL, err := url.Parse(request.URL)
+	assertNoErr(t, err)
+	if query := readURL.Query(); query.Get("X-Amz-Expires") != "300" || query.Get("X-Amz-Security-Token") != sessionToken {
+		t.Fatal("GET signature did not preserve the requested duration and STS session")
+	}
+
+	post, err := provider.CreateWritePresignedPost(ctx, "bucket", "uploads/", duration, logger)
+	assertNoErr(t, err)
+	if post.Fields["X-Amz-Security-Token"] != sessionToken {
+		t.Fatal("POST signature did not use the STS session")
+	}
+	policyJSON, err := base64.StdEncoding.DecodeString(post.Fields["policy"])
+	assertNoErr(t, err)
+	var policy struct {
+		Expiration time.Time `json:"expiration"`
+	}
+	assertNoErr(t, json.Unmarshal(policyJSON, &policy))
+	signingTime, err := time.Parse("20060102T150405Z", post.Fields["X-Amz-Date"])
+	assertNoErr(t, err)
+	if got := policy.Expiration.Truncate(time.Second).Sub(signingTime); got != duration {
+		t.Errorf("POST policy duration = %s, want %s", got, duration)
+	}
+
+	for _, tooLong := range []time.Duration{time.Hour, MaxPresignedDuration} {
+		request, err := provider.CreateReadOnlyPresignedURL(ctx, "bucket", "result.json", tooLong, logger)
+		if request != nil || !errors.Is(err, errWebIdentityPresignExpiry) {
+			t.Errorf("GET with duration %s = (request returned: %t, %v), want expiry error", tooLong, request != nil, err)
+		}
+		post, err := provider.CreateWritePresignedPost(ctx, "bucket", "uploads/", tooLong, logger)
+		if post != nil || !errors.Is(err, errWebIdentityPresignExpiry) {
+			t.Errorf("POST with duration %s = (form returned: %t, %v), want expiry error", tooLong, post != nil, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if exchanges != 1 {
+		t.Errorf("STS exchanges = %d, want one cached exchange", exchanges)
 	}
 }
 

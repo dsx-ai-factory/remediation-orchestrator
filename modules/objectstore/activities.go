@@ -258,6 +258,9 @@ func (sa *objectStoreActivities) createReadOnlyPresignedRequest(ctx context.Cont
 
 	l.Info("creating read-only presigned URL")
 	request, err := sa.objectStoreProvider.CreateReadOnlyPresignedURL(ctx, bucketName, path, args.Duration, slog.New(scriptrt.NewWorkflowSlogHandler(l)))
+	if errors.Is(err, errWebIdentityPresignExpiry) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidDuration", nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("creating read-only presigned URL: %w", err)
 	}
@@ -299,6 +302,9 @@ func (sa *objectStoreActivities) createWritePresignedPost(ctx context.Context, a
 
 	l.Info("creating write presigned post")
 	post, err := sa.objectStoreProvider.CreateWritePresignedPost(ctx, bucketName, path, args.Duration, slog.New(scriptrt.NewWorkflowSlogHandler(l)))
+	if errors.Is(err, errWebIdentityPresignExpiry) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidDuration", nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("creating write presigned post: %w", err)
 	}

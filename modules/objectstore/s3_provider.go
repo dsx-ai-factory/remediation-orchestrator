@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -349,7 +350,7 @@ func (p *s3ObjectStoreProvider) CreateReadOnlyPresignedURL(ctx context.Context, 
 	l.Info("creating read-only presigned URL", "input", input)
 	r, err := p.presignClient.PresignGetObject(ctx, input, func(options *s3.PresignOptions) {
 		options.Expires = duration
-		l.Info("setting options for read-only presigned URL", "options", options)
+		options.Presigner = s3ReadPresigner{signer: options.Presigner, duration: duration}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create presigned URL: %w", err)
@@ -372,6 +373,7 @@ func (p *s3ObjectStoreProvider) CreateWritePresignedPost(ctx context.Context, bu
 
 	r, err := p.presignClient.PresignPostObject(ctx, input, func(options *s3.PresignPostOptions) {
 		options.Expires = duration
+		options.PostPresigner = s3PostPresigner{signer: options.PostPresigner}
 		options.Conditions = []interface{}{
 			[]interface{}{"starts-with", "$key", objectKey},
 		}
@@ -384,4 +386,43 @@ func (p *s3ObjectStoreProvider) CreateWritePresignedPost(ctx context.Context, bu
 		URL:    r.URL,
 		Fields: r.Values,
 	}, nil
+}
+
+type s3ReadPresigner struct {
+	signer   s3.HTTPPresignerV4
+	duration time.Duration
+}
+
+func (p s3ReadPresigner) PresignHTTP(
+	ctx context.Context, creds aws.Credentials, request *http.Request,
+	payloadHash, service, region string, signingTime time.Time, opts ...func(*v4.SignerOptions),
+) (string, http.Header, error) {
+	if err := checkWebIdentityPresignExpiry(creds, signingTime.Add(p.duration)); err != nil {
+		return "", nil, err
+	}
+	return p.signer.PresignHTTP(ctx, creds, request, payloadHash, service, region, signingTime, opts...)
+}
+
+type s3PostPresigner struct {
+	signer s3.PresignPost
+}
+
+func (p s3PostPresigner) PresignPost(
+	creds aws.Credentials, bucket, key, region, service string, signingTime time.Time,
+	conditions []any, expiry time.Time, opts ...func(*v4.SignerOptions),
+) (map[string]string, error) {
+	if err := checkWebIdentityPresignExpiry(creds, expiry); err != nil {
+		return nil, err
+	}
+	return p.signer.PresignPost(creds, bucket, key, region, service, signingTime, conditions, expiry, opts...)
+}
+
+var errWebIdentityPresignExpiry = errors.New("requested expiry exceeds the remaining S3 Web Identity session lifetime")
+
+func checkWebIdentityPresignExpiry(creds aws.Credentials, expiry time.Time) error {
+	// S3 checks the lifetime of the session that signed the request, even after the SDK refreshes its credentials.
+	if creds.Source == stscreds.WebIdentityProviderName && expiry.After(creds.Expires) {
+		return fmt.Errorf("%w (session expires at %s)", errWebIdentityPresignExpiry, creds.Expires.UTC().Format(time.RFC3339))
+	}
+	return nil
 }
