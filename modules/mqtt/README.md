@@ -1,5 +1,12 @@
 # MQTT Module
 
+Use `mqtt.on_machine_state(name, workflow, topic = ...)` to launch a workflow
+for a NICo machine-state failure. Pass `failure_cause` to match the exact
+serialized cause string or the key in a single-variant cause object before
+the workflow starts. For example, `failure_cause = "spdmattestationfailed"`
+matches `{"spdmattestationfailed":{"err":"verification failed"}}`. With the
+option omitted, all causes remain eligible.
+
 Provides MQTT event sources for `patterns.select()` via `mqtt.on_topic(topic)`.
 Each module instance owns a `Runtime` that holds one MQTT broker connection and
 keeps topic subscriptions in memory. Signal metadata is persisted in signalstore
