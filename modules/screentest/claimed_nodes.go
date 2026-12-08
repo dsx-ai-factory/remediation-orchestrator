@@ -304,72 +304,31 @@ func (sta *screentestActivities) fetchCandidateNodesByDataHall(ctx context.Conte
 	return &fetchCandidateNodesResult{Nodes: hostnames}, nil
 }
 
-// resolveExplicitNodesFromClaims matches named hostnames against the claimed
-// set across every hall. Each name resolves through the node registry first —
-// the registry owns hostnames — and its row's NICo machine ID must belong to a
-// claimed instance. Any name the registry does not know, maps ambiguously, or
-// that is not claimed fails the whole selection rather than silently testing a
-// subset.
+// resolveExplicitNodesFromClaims keeps the named hostnames that a claimed node
+// has. The claimed-node listing already took each hostname from the node
+// registry. A name with no claimed node fails the whole selection, so a
+// caller never tests fewer nodes than it asked for.
 func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
-	module := sta.module
-	if module.nodeRegistryProvider == nil {
-		return nil, invalidNodeSelectionError("claimed-node selection requires the node registry, which is not available in this deployment")
-	}
-	requested := make([]string, 0, len(nodeSelection.ExplicitNodes))
-	seen := make(map[string]struct{}, len(nodeSelection.ExplicitNodes))
-	for _, hostname := range nodeSelection.ExplicitNodes {
-		if _, ok := seen[hostname]; ok {
-			continue
-		}
-		seen[hostname] = struct{}{}
-		requested = append(requested, hostname)
-	}
-	if len(requested) == 0 {
+	if len(nodeSelection.ExplicitNodes) == 0 {
 		return &fetchCandidateNodesResult{}, nil
 	}
-	// One row past the input count, to notice a hostname with two current rows
-	// instead of silently truncating the lookup.
-	rows, err := module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		ExactHostnamesFilter: requested,
-		SyncStatus:           noderegistry.SyncStatusCurrent,
-		Page:                 1,
-		PageSize:             len(requested) + 1,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("resolve explicit nodes from the node registry: %w", err)
-	}
-	// A truncated page could hide a hostname's second current row, so refuse
-	// to attribute identities from it.
-	if rows.Total > len(rows.Nodes) {
-		return nil, invalidNodeSelectionError("node registry returned %d current rows for %d requested hostnames; at least one name is ambiguous", rows.Total, len(requested))
-	}
-	rowsByHostname := make(map[string]int, len(rows.Nodes))
-	machineIDByHostname := make(map[string]string, len(rows.Nodes))
-	for _, row := range rows.Nodes {
-		rowsByHostname[row.Hostname]++
-		if identifier := row.Identifiers[nicoIdentifierSystemName]; identifier != nil {
-			machineIDByHostname[row.Hostname] = identifier.SystemNodeID
-		}
-	}
-	claimed, err := module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
+	claimed, err := sta.module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
 	if err != nil {
 		return nil, err
 	}
-	claimedHostnameByMachineID := make(map[string]string, len(claimed))
+	claimedHostnames := make(map[string]struct{}, len(claimed))
 	for _, claim := range claimed {
-		claimedHostnameByMachineID[claim.MachineID] = claim.Hostname
+		claimedHostnames[claim.Hostname] = struct{}{}
 	}
-	hostnames := make([]string, 0, len(requested))
+	hostnames := make([]string, 0, len(nodeSelection.ExplicitNodes))
+	alreadyRequested := make(map[string]struct{}, len(nodeSelection.ExplicitNodes))
 	var missing []string
-	for _, hostname := range requested {
-		machineID, known := machineIDByHostname[hostname]
-		if !known || rowsByHostname[hostname] > 1 {
-			missing = append(missing, hostname)
+	for _, hostname := range nodeSelection.ExplicitNodes {
+		if _, repeated := alreadyRequested[hostname]; repeated {
 			continue
 		}
-		// The claim must name this hostname too. A registry sync between the
-		// two reads can move the hostname to a machine that is not claimed.
-		if claimedHostnameByMachineID[machineID] != hostname {
+		alreadyRequested[hostname] = struct{}{}
+		if _, isClaimed := claimedHostnames[hostname]; !isClaimed {
 			missing = append(missing, hostname)
 			continue
 		}
@@ -378,7 +337,7 @@ func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Cont
 	if len(missing) > 0 {
 		return nil, invalidNodeSelectionError("node selection contains nodes not in the validated claimed set for screening (unknown to the node registry, missing a NICo identifier, ambiguous, or never claimed; details in service warnings): %s", formatHostnameList(missing))
 	}
-	module.logger.Info("screentest: resolved explicit nodes from the claimed set",
+	sta.module.logger.Info("screentest: resolved explicit nodes from the claimed set",
 		"claimed", len(claimed), "selected", len(hostnames))
 	return &fetchCandidateNodesResult{Nodes: hostnames}, nil
 }
