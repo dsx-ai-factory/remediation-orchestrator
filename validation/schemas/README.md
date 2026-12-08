@@ -63,7 +63,7 @@ See [README_GO_TYPES.md](README_GO_TYPES.md) for import paths and usage. Summary
 
 ### Validation commands
 
-Run these commands from the Remediation Orchestrator root (`remediation-orchestrator/` in the monorepo).
+Run these commands from the repository root.
 
 ```bash
 # Validate all schema examples
@@ -83,8 +83,18 @@ Manual validation: `bazel run //validation/schemas/tools/validate_schema -- path
 
 ### Validation tools
 
-- **Go validator** (`tools/validate_schema/`): uses `github.com/xeipuuv/gojsonschema`; sub-second for typical files (e.g. 1.4 MB).
+- **Go validator** (`tools/validate_schema/`): uses `github.com/santhosh-tekuri/jsonschema/v6`; sub-second for typical files (e.g. 1.4 MB).
 - **Bazel**: `//validation/schemas:validate_all_schemas` and per-version `validate_examples` targets run validation on all examples.
+
+The Go validators default to draft-07 and enforce formats such as `date-time`.
+The embedded validator accepts only self-contained schema bundles and rejects
+external references; the CLI also supports local modular schemas.
+
+The migration to `jsonschema/v6` changes validation message wording and some
+`SchemaError.Type` values, such as `string_gte` to `min_length`. Embedded
+validation errors are sorted by JSON pointer path. Required members retain
+`required` errors pointing to the missing member; `anyOf` and `oneOf` each
+produce one violation instead of listing every branch failure.
 
 ## Docs
 

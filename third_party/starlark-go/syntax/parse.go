@@ -113,11 +113,18 @@ func ParseExpr(filename string, src interface{}, mode Mode) (expr Expr, err erro
 // A comma-separated list of expressions is parsed as a tuple.
 // See Parse for explanation of parameters.
 func (opts *FileOptions) ParseExpr(filename string, src interface{}, mode Mode) (expr Expr, err error) {
+	return opts.parseExprAtDepth(filename, src, mode, 0, false)
+}
+
+// parseExprAtDepth is ParseExpr for a parser that starts at the given
+// recursion depth, so f-string fields count toward the nesting limit.
+// An f-string field parser sets inFString to reject nested f-strings.
+func (opts *FileOptions) parseExprAtDepth(filename string, src interface{}, mode Mode, depth int, inFString bool) (expr Expr, err error) {
 	in, err := newScanner(filename, src, mode&RetainComments != 0)
 	if err != nil {
 		return nil, err
 	}
-	p := parser{options: opts, in: in}
+	p := parser{options: opts, in: in, depth: depth, inFString: inFString}
 	defer p.in.recover(&err)
 
 	p.nextToken() // read first lookahead token
@@ -139,10 +146,29 @@ func (opts *FileOptions) ParseExpr(filename string, src interface{}, mode Mode) 
 }
 
 type parser struct {
-	options *FileOptions
-	in      *scanner
-	tok     Token
-	tokval  tokenValue
+	options   *FileOptions
+	in        *scanner
+	tok       Token
+	tokval    tokenValue
+	depth     int
+	inFString bool // parsing an f-string replacement field
+}
+
+// enter increments the depth and checks the recursion limit.
+// It should be paired with a deferred call to [parser.leave].
+//
+// Every cycle in the parser's static call graph must include at
+// least one function that uses enter+leave to break cycles.
+// TestParserCallGraphCycles statically verifies this property.
+func (p *parser) enter() {
+	p.depth++
+	if p.depth > 1000 {
+		p.in.errorf(p.in.pos, "excessive nesting")
+	}
+}
+
+func (p *parser) leave() {
+	p.depth--
 }
 
 // nextToken advances the scanner and returns the position of the
@@ -409,6 +435,9 @@ func (p *parser) parseLoadStmt() *LoadStmt {
 // suite is typically what follows a COLON (e.g. after DEF or FOR).
 // suite = simple_stmt | NEWLINE INDENT stmt+ OUTDENT
 func (p *parser) parseSuite() []Stmt {
+	p.enter()
+	defer p.leave()
+
 	if p.tok == NEWLINE {
 		p.nextToken() // consume NEWLINE
 		p.consume(INDENT)
@@ -541,6 +570,9 @@ func (p *parser) parseExprs(exprs []Expr, allowTrailingComma bool) []Expr {
 
 // parseTest parses a 'test', a single-component expression.
 func (p *parser) parseTest() Expr {
+	p.enter()
+	defer p.leave()
+
 	if p.tok == LAMBDA {
 		return p.parseLambda(true)
 	}
@@ -574,6 +606,9 @@ func (p *parser) parseTestNoCond() Expr {
 // parseLambda parses a lambda expression.
 // The allowCond flag allows the body to be an 'a if b else c' conditional.
 func (p *parser) parseLambda(allowCond bool) Expr {
+	p.enter()
+	defer p.leave()
+
 	lambda := p.nextToken()
 	var params []Expr
 	if p.tok != COLON {
@@ -596,6 +631,9 @@ func (p *parser) parseLambda(allowCond bool) Expr {
 }
 
 func (p *parser) parseTestPrec(prec int) Expr {
+	p.enter()
+	defer p.leave()
+
 	if prec >= len(preclevels) {
 		return p.parsePrimaryWithSuffix()
 	}
@@ -809,6 +847,9 @@ func (p *parser) parseArgs() []Expr {
 //	| '(' ...                    // tuple or parenthesized expression
 //	| ('-'|'+'|'~') primary_with_suffix
 func (p *parser) parsePrimary() Expr {
+	p.enter()
+	defer p.leave()
+
 	switch p.tok {
 	case IDENT:
 		return p.parseIdent()
@@ -835,6 +876,9 @@ func (p *parser) parsePrimary() Expr {
 	case FSTRING:
 		if !p.options.FString {
 			p.in.errorf(p.tokval.pos, "f-strings not enabled (use FileOptions.FString)")
+		}
+		if p.inFString {
+			p.in.errorf(p.tokval.pos, "nested f-strings are not supported")
 		}
 		raw := p.tokval.raw
 		pos := p.nextToken()
@@ -974,12 +1018,9 @@ func (p *parser) parseFStringParts(raw string, pos Position) []FStringPart {
 				p.in.errorf(pos, "empty expression in f-string")
 			}
 
-			expr, err := p.options.ParseExpr(pos.Filename(), exprText, 0)
+			expr, err := p.options.parseExprAtDepth(pos.Filename(), exprText, 0, p.depth, true)
 			if err != nil {
 				p.in.errorf(pos, "f-string: %v", err)
-			}
-			if containsFString(expr) {
-				p.in.errorf(pos, "nested f-strings are not supported")
 			}
 			parts = append(parts, FStringPart{Expr: expr, FormatSpec: formatSpec})
 			continue
@@ -1140,19 +1181,6 @@ func skipBracketExpr(s string, i int, braceOnly bool) int {
 		}
 	}
 	return len(s)
-}
-
-// containsFString reports whether the expression tree contains an FStringExpr.
-func containsFString(e Expr) bool {
-	found := false
-	Walk(e, func(n Node) bool {
-		if _, ok := n.(*FStringExpr); ok {
-			found = true
-			return false
-		}
-		return !found
-	})
-	return found
 }
 
 // list = '[' ']'

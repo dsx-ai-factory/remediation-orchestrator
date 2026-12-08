@@ -53,8 +53,8 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 		}
 		return nil, fmt.Errorf("pipeline spec declares no name; the name is the pipeline's identity")
 	}
-	if !phaseNamePattern.MatchString(name) {
-		return nil, fmt.Errorf("pipeline spec name %q is not a legal identity; must match %s", name, phaseNamePattern)
+	if !specNamePattern.MatchString(name) {
+		return nil, fmt.Errorf("pipeline spec name %q is not a legal identity; must match %s", name, specNamePattern)
 	}
 	// the name is also the tag every run the pipeline launches carries, so a
 	// name longer than a run tag fails at load rather than at a launch
@@ -115,7 +115,8 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 }
 
 // parseSuites reads the declared suites, each resolved to its one test
-// entry, keys stored trimmed
+// entry, keys normalised like phase names, since a dispatch suite's runs
+// record its key as their phase name
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func parseSuites(name string, raw map[string]any) (map[string]suite, error) {
@@ -139,20 +140,22 @@ func parseSuites(name string, raw map[string]any) (map[string]suite, error) {
 	}
 	slices.Sort(suiteNames)
 	for _, suiteName := range suiteNames {
-		// stored trimmed, like the trimmed references and test names: a padded
-		// key would otherwise declare a suite no phase reference can resolve
+		// stored normalised, like the phase references: a padded or
+		// differently cased key would otherwise declare a suite no reference resolves
 		trimmed := strings.TrimSpace(suiteName)
 		if trimmed == "" {
 			return nil, fmt.Errorf("pipeline spec %s declares a suite with an empty name", name)
-		}
-		if _, taken := suitesByName[trimmed]; taken {
-			return nil, fmt.Errorf("pipeline spec %s declares suite %q twice", name, trimmed)
 		}
 		test, err := parseSuite(name, trimmed, rawSuites[suiteName])
 		if err != nil {
 			return nil, err
 		}
-		suitesByName[trimmed] = test
+		key := string(pipeline.NormalizePhaseToken(trimmed))
+		test.SuiteName = key
+		if _, taken := suitesByName[key]; taken {
+			return nil, fmt.Errorf("pipeline spec %s declares suite %q twice", name, key)
+		}
+		suitesByName[key] = test
 	}
 	return suitesByName, nil
 }
@@ -195,8 +198,8 @@ func parsePhases(name string, raw map[string]any) ([]phaseSpec, [][]string, erro
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) error {
 	consumed := map[string]pipeline.PhaseType{}
-	// A dispatch suite's runs record the suite as their phase name, so dispatch
-	// suites sharing a validator read apart. A non-dispatch suite reads its
+	// A dispatch suite's runs record its phase's name, so dispatch suites
+	// sharing a validator read apart. A non-dispatch suite reads its
 	// validator with no phase filter, so any other suite on that validator,
 	// dispatch or not, would leak into its evidence.
 	type validatorUse struct {
@@ -234,6 +237,47 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 	return nil
 }
 
+// phaseSuiteRef reads the one suite a phase runs, from suite or from the
+// older one-element suites list, normalised like the suite keys so the
+// reference resolves in any case
+func phaseSuiteRef(raw map[string]any, phase pipeline.PhaseType) (string, error) {
+	value, hasSuite := raw["suite"]
+	_, hasSuites := raw["suites"]
+	var name string
+	switch {
+	case hasSuite && hasSuites:
+		return "", fmt.Errorf("phase %q declares both suite and suites; name its suite with suite alone", phase)
+	case hasSuite:
+		text, ok := value.(string)
+		if !ok {
+			return "", fmt.Errorf("phase %q: suite must be a string, got %T", phase, value)
+		}
+		if name = strings.TrimSpace(text); name == "" {
+			return "", fmt.Errorf("phase %q: suite is empty; name the suite the phase runs", phase)
+		}
+	case hasSuites:
+		// TODO: delete the suites form once no deployed or registered spec uses it
+		suites, err := stringSlice(raw, "suites", fmt.Sprintf("phase %q", phase))
+		if err != nil {
+			return "", err
+		}
+		// several tests on one validator are one dispatch suite's invocations and
+		// different validators are separate phases, so a phase never needs a second suite
+		if len(suites) > 1 {
+			return "", fmt.Errorf("phase %q declares %d suites %v; a phase runs exactly one suite", phase, len(suites), suites)
+		}
+		if len(suites) == 1 {
+			name = suites[0]
+		}
+	}
+	// a phase exists to run its suite; without one, every tick would fail at
+	// the fold instead of the spec failing once at load
+	if name == "" {
+		return "", fmt.Errorf("phase %q names no suite", phase)
+	}
+	return string(pipeline.NormalizePhaseToken(name)), nil
+}
+
 // assignPrerequisites writes each phase's owed upstream phase from the
 // inverted edges. The readiness gate accounts exactly one prerequisite; a
 // merge is legal graph vocabulary that no gate can judge yet, so it is
@@ -255,7 +299,7 @@ func assignPrerequisites(phases []phaseSpec, prerequisites map[pipeline.PhaseTyp
 // reads must be listed here or rejectUnknownKeys refuses the spec
 var (
 	phaseSpecKeys = []string{
-		"name", "role", "suites", "grouping", "min_nodes", "max_test_runs",
+		"name", "role", "suite", "suites", "grouping", "min_nodes", "max_test_runs",
 		"launch", "stagger_seconds", "on_pass", "on_fail",
 	}
 	groupingKeys      = []string{"unit"}
@@ -265,9 +309,9 @@ var (
 	onFailEntryKeys   = []string{"to_role", "on_return"}
 )
 
-// phaseNamePattern is deliberately a subset of what run tags accept, so a
-// legal phase name can never compose an illegal tag
-var phaseNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.\-]+$`)
+// specNamePattern is deliberately a subset of what run tags accept, so a
+// legal spec name can never compose an illegal tag
+var specNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.\-]+$`)
 
 // specNameMaxLength mirrors screentest's run-tag limit (tagMaxLength), which
 // touchless cannot import; the spec name is its runs' tag, so the two must agree
@@ -319,10 +363,10 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 	if spec.Name == pipeline.PhaseNone {
 		return spec, nil, fmt.Errorf("phase name %q is reserved as the universal no-phase value", spec.Name)
 	}
-	// phase names are vocabulary tokens: they become DB values, UI labels,
-	// and run tags, so they carry a token charset of their own
-	if !phaseNamePattern.MatchString(string(spec.Name)) {
-		return spec, nil, fmt.Errorf("phase name %q must use only letters, digits, '_' '.' '-'", spec.Name)
+	// the store refuses every transition naming a phase it cannot hold, so a
+	// name it would refuse fails here at load instead of at the first write
+	if !spec.Name.Valid() {
+		return spec, nil, fmt.Errorf("phase name %q must use only letters, digits and '_'", spec.Name)
 	}
 	role, rolePresent, err := optionalString(raw, "role", spec.Name)
 	if err != nil {
@@ -338,15 +382,11 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 		return spec, nil, fmt.Errorf("phase %q: role is empty; name the role", spec.Name)
 	}
 
-	suites, err := stringSlice(raw, "suites", fmt.Sprintf("phase %q", spec.Name))
+	suiteName, err := phaseSuiteRef(raw, spec.Name)
 	if err != nil {
 		return spec, nil, err
 	}
-	// a phase exists to run its suites; without any, every tick would fail at
-	// the fold instead of the spec failing once at load
-	if len(suites) == 0 {
-		return spec, nil, fmt.Errorf("phase %q declares no suites", spec.Name)
-	}
+	suites := []string{suiteName}
 	if spec.MinNodes, err = intOr(raw, "min_nodes", 1, spec.Name); err != nil {
 		return spec, nil, err
 	}
