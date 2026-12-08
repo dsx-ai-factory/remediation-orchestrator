@@ -151,6 +151,8 @@ type NodeState struct {
 	FailedDetails   map[string]HealthcheckFailure
 	Reservations    map[string]bool
 	Attempts        map[string]int
+	// Tags are the node's tags in the node registry.
+	Tags []string
 
 	actionProgress     map[string]int
 	actionProgressGaps map[string]int
@@ -158,6 +160,7 @@ type NodeState struct {
 
 func (n NodeState) Clone() NodeState {
 	n.Partitions = slices.Clone(n.Partitions)
+	n.Tags = slices.Clone(n.Tags)
 	n.SlurmFlags = maps.Clone(n.SlurmFlags)
 	n.Faults = maps.Clone(n.Faults)
 	for id, fault := range n.Faults {
