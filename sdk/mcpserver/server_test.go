@@ -71,9 +71,9 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 
 func mustStreamableHTTPHandler(t *testing.T, opts ...ServerOption) http.Handler {
 	t.Helper()
-	handler, err := NewStreamableHTTPHandlerWithOptions(opts...)
+	handler, err := NewStreamableHTTPHandler(opts...)
 	if err != nil {
-		t.Fatalf("NewStreamableHTTPHandlerWithOptions: %v", err)
+		t.Fatalf("NewStreamableHTTPHandler: %v", err)
 	}
 	return handler
 }

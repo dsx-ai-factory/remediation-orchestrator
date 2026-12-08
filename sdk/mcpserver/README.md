@@ -165,7 +165,7 @@ if err != nil {
 mcpServer.RegisterRoutes(authMux)
 ```
 
-This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped to `rbac.ScopeMCPRead`. For tests, `NewStreamableHTTPHandlerWithOptions()` returns the raw `http.Handler` without route registration. Both constructors return an error when the tool-call metrics cannot be created.
+This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped to `rbac.ScopeMCPRead`. For tests, `NewStreamableHTTPHandler()` returns the raw `http.Handler` without route registration. Both constructors return an error when the tool-call metrics cannot be created.
 
 ## Dependency
 

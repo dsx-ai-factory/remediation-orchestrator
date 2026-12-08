@@ -215,10 +215,10 @@ func registerTool[In, Out any](server *mcp.Server, names *[]string, tool *mcp.To
 	*names = append(*names, tool.Name)
 }
 
-// NewStreamableHTTPHandlerWithOptions returns an http.Handler with the given options (e.g. mock adapters for tests).
+// NewStreamableHTTPHandler returns an http.Handler for the MCP server (Streamable HTTP), configured by the given options (e.g. mock adapters for tests).
 // Prefer using NewMcpServer() and RegisterRoutes() so MCP follows the same pattern as other servers.
 // It returns an error when the tool-call metrics cannot be created.
-func NewStreamableHTTPHandlerWithOptions(opts ...ServerOption) (http.Handler, error) {
+func NewStreamableHTTPHandler(opts ...ServerOption) (http.Handler, error) {
 	var o serverOptions
 	for _, opt := range opts {
 		opt(&o)
