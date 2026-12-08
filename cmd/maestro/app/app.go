@@ -830,10 +830,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// serves the static mux first for any path it knows.
 	var mcpServer *mcpserver.McpServer
 	if !maestroConfig.EnableDynamicModules {
-		mcpServer, err = mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromModules(staticModuleLoadResult.Modules))
-		if err != nil {
-			return fmt.Errorf("create MCP server: %w", err)
-		}
+		mcpServer = mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromModules(staticModuleLoadResult.Modules))
 	}
 
 	statusServer := statusserver.New(logger, pgxStore.Pool(), c, statusserver.DefaultConfig())

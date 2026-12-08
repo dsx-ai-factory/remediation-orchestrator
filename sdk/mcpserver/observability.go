@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
@@ -48,25 +50,35 @@ type toolCallObserver struct {
 	duration metric.Float64Histogram
 }
 
-func newToolCallObserver(provider metric.MeterProvider, logger *slog.Logger, toolNames []string) (*toolCallObserver, error) {
+// A metric that cannot be created must not stop the MCP endpoint from
+// serving. Creation errors go to OpenTelemetry's error handler, as its own
+// instrumentation does, and an instrument the provider did not return is
+// replaced by a no-op one so that recording stays safe.
+func newToolCallObserver(provider metric.MeterProvider, logger *slog.Logger, toolNames []string) *toolCallObserver {
 	meter := provider.Meter(toolCallMeterName)
 	calls, err := meter.Int64Counter(toolCallsMetricName,
 		metric.WithDescription("MCP tool calls by tool and outcome"))
 	if err != nil {
-		return nil, fmt.Errorf("create MCP tool calls metric: %w", err)
+		otel.Handle(fmt.Errorf("create MCP tool calls metric: %w", err))
+	}
+	if calls == nil {
+		calls = noop.Int64Counter{}
 	}
 	duration, err := meter.Float64Histogram(toolCallDurationMetricName,
 		metric.WithDescription("MCP tool call duration including failed calls"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30))
 	if err != nil {
-		return nil, fmt.Errorf("create MCP tool call duration metric: %w", err)
+		otel.Handle(fmt.Errorf("create MCP tool call duration metric: %w", err))
+	}
+	if duration == nil {
+		duration = noop.Float64Histogram{}
 	}
 	tools := make(map[string]struct{}, len(toolNames))
 	for _, name := range toolNames {
 		tools[name] = struct{}{}
 	}
-	return &toolCallObserver{tools: tools, logger: logger, calls: calls, duration: duration}, nil
+	return &toolCallObserver{tools: tools, logger: logger, calls: calls, duration: duration}
 }
 
 // middleware has to be installed as a receiving middleware: that position

@@ -55,14 +55,3 @@ The script indexer keeps Remediation Orchestrator's workflow registry in sync wi
 | `maestro_scriptindexer_workflow_queue_size` | Gauge of pending and batch queue depth |
 
 Alert on elevated `error` counts or sustained queue depth growth.
-
-## MCP Tools
-
-The MCP endpoint at `/api/v1/mcp` records every tool call it dispatches.
-
-| Metric | Description |
-|--------|-------------|
-| `maestro_mcp_tool_calls_total` | Counter of MCP tool calls by `tool` and `outcome` (`ok`, `error`) |
-| `maestro_mcp_tool_call_duration_seconds` | Histogram of MCP tool call duration by `tool` and `outcome` |
-
-Each call also writes one `mcp tool call` log line with the tool, caller, tenant, outcome and duration. Alert on a sustained share of `error` outcomes for a tool.

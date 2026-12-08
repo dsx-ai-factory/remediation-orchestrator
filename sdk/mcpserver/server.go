@@ -5,7 +5,6 @@ package mcpserver
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -128,8 +127,7 @@ func NewModuleRegistryFromMap(mods map[string]scriptrt.Module) ModuleRegistry {
 
 // NewMcpServer creates an MCP server with the Streamable HTTP handler and registered tools.
 // When reg is non-nil, the recidivism and history modules are looked up and wired as backends if present.
-// It returns an error when the tool-call metrics cannot be created.
-func NewMcpServer(reg ModuleRegistry) (*McpServer, error) {
+func NewMcpServer(reg ModuleRegistry) *McpServer {
 	var o serverOptions
 	if reg != nil {
 		var recidivismMod *recidivism.Module
@@ -147,11 +145,7 @@ func NewMcpServer(reg ModuleRegistry) (*McpServer, error) {
 		}
 		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
 	}
-	handler, err := newStreamableHTTPHandler(o)
-	if err != nil {
-		return nil, err
-	}
-	return &McpServer{handler: handler}, nil
+	return &McpServer{handler: newStreamableHTTPHandler(o)}
 }
 
 // RegisterRoutes registers the MCP handler at /api/v1/mcp and /api/v1/mcp/.
@@ -168,7 +162,7 @@ func (s *McpServer) RegisterRoutes(m *authz.AuthorizedMux) {
 // newStreamableHTTPHandler returns an http.Handler that serves the MCP server over Streamable HTTP (SSE/JSON-RPC).
 // Each MCP tool lives in its own file (e.g. recidivist_check_tool.go) and is registered here.
 // When adapters are non-nil, tools use real backends; otherwise recidivist and node_history tools return ErrRecidivistBackendNotConfigured / ErrNodeHistoryBackendNotConfigured.
-func newStreamableHTTPHandler(o serverOptions) (http.Handler, error) {
+func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    serverName,
 		Version: serverVersion,
@@ -192,11 +186,7 @@ func newStreamableHTTPHandler(o serverOptions) (http.Handler, error) {
 	if meterProvider == nil {
 		meterProvider = otel.GetMeterProvider()
 	}
-	observer, err := newToolCallObserver(meterProvider, o.logger, toolNames)
-	if err != nil {
-		return nil, fmt.Errorf("create MCP tool-call observer: %w", err)
-	}
-	server.AddReceivingMiddleware(observer.middleware)
+	server.AddReceivingMiddleware(newToolCallObserver(meterProvider, o.logger, toolNames).middleware)
 
 	return newSessionGuard(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
@@ -204,7 +194,7 @@ func newStreamableHTTPHandler(o serverOptions) (http.Handler, error) {
 		// Shared with the guard's binding expiry so a binding never lapses
 		// before the SDK's own idle timeout closes the session.
 		SessionTimeout: sessionOwnerTTL,
-	})), nil
+	}))
 }
 
 // registerTool adds the tool to the server and records its name in one step,
@@ -217,8 +207,7 @@ func registerTool[In, Out any](server *mcp.Server, names *[]string, tool *mcp.To
 
 // NewStreamableHTTPHandler returns an http.Handler for the MCP server (Streamable HTTP), configured by the given options (e.g. mock adapters for tests).
 // Prefer using NewMcpServer() and RegisterRoutes() so MCP follows the same pattern as other servers.
-// It returns an error when the tool-call metrics cannot be created.
-func NewStreamableHTTPHandler(opts ...ServerOption) (http.Handler, error) {
+func NewStreamableHTTPHandler(opts ...ServerOption) http.Handler {
 	var o serverOptions
 	for _, opt := range opts {
 		opt(&o)
