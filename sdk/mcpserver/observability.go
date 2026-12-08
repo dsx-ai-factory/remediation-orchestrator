@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	toolCallMeterName          = "maestro-mcp-server"
+	toolCallMeterName          = "mcp-server"
 	toolCallsMetricName        = "maestro_mcp_tool_calls_total"
 	toolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
 	toolCallLogMessage         = "mcp tool call"
