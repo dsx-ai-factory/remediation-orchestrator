@@ -196,7 +196,7 @@ A caller identified only by client ID appears as `anonymous` in the authorizatio
 
 | Metric | What it measures |
 | --- | --- |
-| `maestro_mcp_tool_calls_total` | Number of completed calls. |
-| `maestro_mcp_tool_call_duration_seconds` | Histogram of call durations in seconds. |
+| `remediation_orchestrator_mcp_tool_calls_total` | Number of completed calls. |
+| `remediation_orchestrator_mcp_tool_call_duration_seconds` | Histogram of call durations in seconds. |
 
 Both metrics use `tool` and `outcome` attributes. All unregistered names share `tool=unknown`. The service adds `tenant` when the session has a tenant.

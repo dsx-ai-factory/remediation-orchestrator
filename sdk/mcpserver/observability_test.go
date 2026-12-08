@@ -29,8 +29,8 @@ import (
 // Dashboards and log queries depend on these exact strings.
 const (
 	expectedToolCallLogMessage         = "mcp tool call"
-	expectedToolCallsMetricName        = "maestro_mcp_tool_calls_total"
-	expectedToolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
+	expectedToolCallsMetricName        = "remediation_orchestrator_mcp_tool_calls_total"
+	expectedToolCallDurationMetricName = "remediation_orchestrator_mcp_tool_call_duration_seconds"
 )
 
 type recordingHandler struct {

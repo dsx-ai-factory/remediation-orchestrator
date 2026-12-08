@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	toolCallMeterName          = "mcp-server"
-	toolCallsMetricName        = "maestro_mcp_tool_calls_total"
-	toolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
+	toolCallMeterName          = "remediation-orchestrator-mcp-server"
+	toolCallsMetricName        = "remediation_orchestrator_mcp_tool_calls_total"
+	toolCallDurationMetricName = "remediation_orchestrator_mcp_tool_call_duration_seconds"
 	toolCallLogMessage         = "mcp tool call"
 
 	methodToolsCall = "tools/call"
