@@ -100,9 +100,9 @@ func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
 
 // toolCallOutcome reports a failure for both shapes the SDK uses: protocol
 // failures such as an unknown tool or invalid arguments arrive as a Go error,
-// while an error returned by a tool handler arrives as a result with IsError
-// set. The pointer is nil-checked because a Result holding a typed nil
-// pointer is not a nil interface.
+// while an ordinary error returned by a tool handler arrives as a result with
+// IsError set. The pointer is nil-checked because a Result holding a typed
+// nil pointer is not a nil interface.
 func toolCallOutcome(res mcp.Result, err error) string {
 	if err != nil {
 		return outcomeError

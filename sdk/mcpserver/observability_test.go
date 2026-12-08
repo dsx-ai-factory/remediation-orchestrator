@@ -38,9 +38,7 @@ const (
 	expectedToolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
 )
 
-// recordingHandler captures slog records so tests can assert on the
-// tool-call line. minLevel makes Enabled honest, so the disabled-level path
-// is exercisable.
+// minLevel makes Enabled honest, so the disabled-level path is exercisable.
 type recordingHandler struct {
 	minLevel slog.Level
 	mu       sync.Mutex
@@ -317,8 +315,8 @@ func TestToolCallObservation(t *testing.T) {
 			calls, durations := server.collect(t)
 			for _, p := range slices.Concat(calls, durations) {
 				for _, kv := range p.attrs.ToSlice() {
-					if strings.Contains(kv.Value.Emit(), sentinel) {
-						t.Errorf("metric attribute %s=%q contains call data", kv.Key, kv.Value.Emit())
+					if strings.Contains(kv.Value.String(), sentinel) {
+						t.Errorf("metric attribute %s=%q contains call data", kv.Key, kv.Value.String())
 					}
 				}
 			}
