@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
@@ -1066,8 +1067,18 @@ func lookupInstanceCustomerReportedHostStatusTag(i *core.Instance) (any, bool) {
 	if i == nil {
 		return nil, false
 	}
-	value, present := i.DefinedTags[InstanceTagComputeInstanceHostActionsKey][InstanceTagCustomerReportedHostStatusKey]
-	return value, present
+	for _, namespace := range workflow.DeterministicKeys(i.DefinedTags) {
+		if !strings.EqualFold(namespace, InstanceTagComputeInstanceHostActionsKey) {
+			continue
+		}
+		tags := i.DefinedTags[namespace]
+		for _, key := range workflow.DeterministicKeys(tags) {
+			if strings.EqualFold(key, InstanceTagCustomerReportedHostStatusKey) {
+				return tags[key], true
+			}
+		}
+	}
+	return nil, false
 }
 
 func fetchInstanceCustomerReportedHostStatusTag(i *core.Instance) string {

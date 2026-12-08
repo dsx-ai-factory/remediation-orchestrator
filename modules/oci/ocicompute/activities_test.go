@@ -1188,6 +1188,13 @@ func TestOciInstanceCustomerReportedHostStatusTag(t *testing.T) {
 		},
 		{name: "unhealthy", instance: withTag("unhealthy"), want: `{"present": True, "value": "unhealthy"}`},
 		{name: "case variant", instance: withTag("UNHEALTHY"), want: `{"present": True, "value": "UNHEALTHY"}`},
+		{
+			name: "case variants in namespace and key",
+			instance: &core.Instance{DefinedTags: map[string]map[string]any{
+				"computeinstancehostactions": {"customerreportedhoststatus": "UNHEALTHY"},
+			}},
+			want: `{"present": True, "value": "UNHEALTHY"}`,
+		},
 		{name: "empty string", instance: withTag(""), want: `{"present": True, "value": ""}`},
 		{name: "non-string", instance: withTag(true), want: `{"present": True, "value": None}`},
 		{name: "null", instance: withTag(nil), want: `{"present": True, "value": None}`},
