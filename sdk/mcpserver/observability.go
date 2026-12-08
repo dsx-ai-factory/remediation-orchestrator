@@ -71,8 +71,9 @@ func newToolCallObserver(provider metric.MeterProvider, logger *slog.Logger, too
 	return &toolCallObserver{tools: tools, logger: logger, calls: calls, duration: duration}, nil
 }
 
-// middleware is an mcp.Middleware. Methods other than tools/call pass through
-// untouched.
+// middleware is installed as a receiving middleware so that it wraps the
+// SDK's tool lookup and argument validation and sees the calls the SDK
+// rejects.
 func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		if method != methodToolsCall {
@@ -86,8 +87,8 @@ func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler 
 	}
 }
 
-// toolLabel returns the bounded tool label, plus the requested name when it
-// is not a registered tool.
+// The requested name is returned separately so that it can be logged without
+// becoming a metric attribute.
 func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
@@ -102,8 +103,8 @@ func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
 // toolCallOutcome reports a failure for both shapes the SDK uses: protocol
 // failures such as an unknown tool or invalid arguments arrive as a Go error,
 // while an error returned by a tool handler arrives as a result with IsError
-// set. On a Go error the result can be a typed nil pointer, hence the nil
-// check.
+// set. The pointer is nil-checked because a Result holding a typed nil
+// pointer is not a nil interface.
 func toolCallOutcome(res mcp.Result, err error) string {
 	if err != nil {
 		return outcomeError
@@ -122,7 +123,7 @@ func (o *toolCallObserver) record(ctx context.Context, tool, requested, outcome 
 	o.duration.Record(ctx, elapsed.Seconds(), attrs)
 
 	// The default logger is resolved per call, as the session guard does, so
-	// a default installed after construction is honoured.
+	// a default installed after construction is honored.
 	logger := o.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -138,14 +139,14 @@ func (o *toolCallObserver) record(ctx context.Context, tool, requested, outcome 
 	if caller == "" {
 		caller = anonymousCaller
 	}
-	tenantID, tenantUUID := tenantFromContext(ctx)
+	tenantID, tenantUUID := tenantIDsFromContext(ctx)
 	logAttrs := []slog.Attr{
 		slog.String("tool", tool),
 		slog.String("caller", caller),
 		slog.String("tenant_id", tenantID),
 		slog.String("tenant_uuid", tenantUUID),
 		slog.String("outcome", outcome),
-		slog.Float64("duration_ms", float64(elapsed.Microseconds())/1000),
+		slog.Duration("duration", elapsed),
 	}
 	if requested != "" {
 		logAttrs = append(logAttrs, slog.String("requested_tool", requested))
@@ -161,9 +162,7 @@ func boundedToolName(name string) string {
 	return strings.ToValidUTF8(name[:maxRequestedToolBytes], "")
 }
 
-// tenantFromContext returns the tenant ID and primary tenant UUID carried by
-// ctx, each empty when absent.
-func tenantFromContext(ctx context.Context) (id, primaryUUID string) {
+func tenantIDsFromContext(ctx context.Context) (id, primaryUUID string) {
 	tc := tenant.FromContext(ctx)
 	if tc == nil {
 		return "", ""

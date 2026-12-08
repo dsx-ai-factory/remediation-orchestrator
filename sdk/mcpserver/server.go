@@ -173,21 +173,19 @@ func newStreamableHTTPHandler(o serverOptions) (http.Handler, error) {
 		Name:    serverName,
 		Version: serverVersion,
 	}, nil)
+	var toolNames []string
 
 	// tools/list reflects the caller's module set: a tool without a backend is
 	// not advertised, since assistants pick tools off the list and a listed
 	// tool that can only error misleads them. On multitenant instances this
 	// makes the list per tenant.
-	var toolNames []string
 	if o.recidivismChecker != nil {
-		mcp.AddTool(server, recidivistCheckTool, handleRecidivistCheck(o.recidivismChecker))
-		mcp.AddTool(server, recidivistCheckBatchTool, handleRecidivistCheckBatch(o.recidivismChecker))
-		toolNames = append(toolNames, recidivistCheckTool.Name, recidivistCheckBatchTool.Name)
+		registerTool(server, &toolNames, recidivistCheckTool, handleRecidivistCheck(o.recidivismChecker))
+		registerTool(server, &toolNames, recidivistCheckBatchTool, handleRecidivistCheckBatch(o.recidivismChecker))
 	}
 	if o.nodeHistoryAdapter != nil {
-		mcp.AddTool(server, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
-		mcp.AddTool(server, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
-		toolNames = append(toolNames, nodeHistoryTool.Name, nodeHistoryBatchTool.Name)
+		registerTool(server, &toolNames, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
+		registerTool(server, &toolNames, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
 	}
 
 	meterProvider := o.meterProvider
@@ -209,13 +207,16 @@ func newStreamableHTTPHandler(o serverOptions) (http.Handler, error) {
 	})), nil
 }
 
-// NewStreamableHTTPHandler returns an http.Handler for the MCP server (Streamable HTTP).
-// Prefer using NewMcpServer() and RegisterRoutes() so MCP follows the same pattern as other servers.
-func NewStreamableHTTPHandler() (http.Handler, error) {
-	return newStreamableHTTPHandler(serverOptions{})
+// registerTool adds the tool to the server and records its name in one step,
+// so the names the tool-call observer accepts as metric attributes cannot
+// drift from the tools the server serves.
+func registerTool[In, Out any](server *mcp.Server, names *[]string, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, tool, handler)
+	*names = append(*names, tool.Name)
 }
 
 // NewStreamableHTTPHandlerWithOptions returns an http.Handler with the given options (e.g. mock adapters for tests).
+// Prefer using NewMcpServer() and RegisterRoutes() so MCP follows the same pattern as other servers.
 func NewStreamableHTTPHandlerWithOptions(opts ...ServerOption) (http.Handler, error) {
 	var o serverOptions
 	for _, opt := range opts {

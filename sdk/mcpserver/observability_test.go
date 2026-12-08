@@ -10,10 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
@@ -25,6 +27,15 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+)
+
+// The log message and metric names are spelled out here rather than read from
+// the package constants: dashboards and log queries depend on them, so a
+// rename has to fail a test.
+const (
+	wantToolCallLogMessage         = "mcp tool call"
+	wantToolCallsMetricName        = "maestro_mcp_tool_calls_total"
+	wantToolCallDurationMetricName = "maestro_mcp_tool_call_duration_seconds"
 )
 
 // recordingHandler captures slog records so tests can assert on the
@@ -65,7 +76,6 @@ func (h *recordingHandler) all() []capturedRecord {
 	return append([]capturedRecord(nil), h.records...)
 }
 
-// fixedNodeHistoryAdapter returns the same result or error for every call.
 type fixedNodeHistoryAdapter struct {
 	result NodeHistoryResult
 	err    error
@@ -75,7 +85,6 @@ func (a fixedNodeHistoryAdapter) GetNodeHistory(context.Context, *NodeHistoryPar
 	return a.result, a.err
 }
 
-// testIdentity is the caller and tenant placed in a request's context.
 type testIdentity struct {
 	email      string
 	tenantID   string
@@ -94,7 +103,7 @@ type observedServer struct {
 	reader  *sdkmetric.ManualReader
 }
 
-func newObservedServer(t *testing.T, logs *recordingHandler, adapter nodeHistoryAdapter) *observedServer {
+func newObservedServer(t *testing.T, logs *recordingHandler, backends ...ServerOption) *observedServer {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -103,17 +112,13 @@ func newObservedServer(t *testing.T, logs *recordingHandler, adapter nodeHistory
 			t.Errorf("meter provider shutdown: %v", err)
 		}
 	})
-	handler, err := NewStreamableHTTPHandlerWithOptions(
-		WithNodeHistoryAdapter(adapter),
+	opts := slices.Concat(backends, []ServerOption{
 		// The service wraps its provider the same way; the wrapper is what
 		// adds the tenant attribute.
 		WithMeterProvider(telemetry.WithContextAttributes(provider, tenantcontext.MetricAttributesFromContext)),
 		WithLogger(slog.New(logs)),
-	)
-	if err != nil {
-		t.Fatalf("NewStreamableHTTPHandlerWithOptions: %v", err)
-	}
-	return &observedServer{handler: handler, logs: logs, reader: reader}
+	})
+	return &observedServer{handler: mustStreamableHTTPHandler(t, opts...), logs: logs, reader: reader}
 }
 
 func (s *observedServer) post(t *testing.T, id testIdentity, body, sessionID string) *httptest.ResponseRecorder {
@@ -146,7 +151,7 @@ func (s *observedServer) initialize(t *testing.T, id testIdentity) string {
 func (s *observedServer) toolCallRecords() []capturedRecord {
 	var out []capturedRecord
 	for _, r := range s.logs.all() {
-		if r.msg == toolCallLogMessage {
+		if r.msg == wantToolCallLogMessage {
 			out = append(out, r)
 		}
 	}
@@ -163,14 +168,14 @@ func (s *observedServer) collect(t *testing.T) (calls, durations []toolCallPoint
 		for _, m := range scope.Metrics {
 			switch data := m.Data.(type) {
 			case metricdata.Sum[int64]:
-				if m.Name != toolCallsMetricName {
+				if m.Name != wantToolCallsMetricName {
 					continue
 				}
 				for _, dp := range data.DataPoints {
 					calls = append(calls, toolCallPoint{attrs: dp.Attributes, count: uint64(dp.Value)})
 				}
 			case metricdata.Histogram[float64]:
-				if m.Name != toolCallDurationMetricName {
+				if m.Name != wantToolCallDurationMetricName {
 					continue
 				}
 				for _, dp := range data.DataPoints {
@@ -182,8 +187,6 @@ func (s *observedServer) collect(t *testing.T) (calls, durations []toolCallPoint
 	return calls, durations
 }
 
-// requireSingleCall asserts exactly one tool-call line and one data point per
-// instrument, all carrying the wanted tool and outcome.
 func (s *observedServer) requireSingleCall(t *testing.T, wantTool, wantOutcome string) (capturedRecord, toolCallPoint) {
 	t.Helper()
 	records := s.toolCallRecords()
@@ -226,8 +229,12 @@ func toolCallBody(name, arguments string) string {
 }
 
 func TestToolCallObservation(t *testing.T) {
+	// The sentinel marks arguments, results and error text. None of them may
+	// reach the log line or a metric attribute.
+	const sentinel = "sentinel-7f3a"
 	tests := []struct {
 		name          string
+		adapter       nodeHistoryAdapter
 		tool          string
 		arguments     string
 		wantTool      string
@@ -237,24 +244,27 @@ func TestToolCallObservation(t *testing.T) {
 	}{
 		{
 			name:        "successful call",
+			adapter:     fixedNodeHistoryAdapter{result: NodeHistoryResult{HostName: sentinel + "-result"}},
 			tool:        "node_history",
-			arguments:   `{"identifier":"node-001"}`,
+			arguments:   `{"identifier":"` + sentinel + `-arg"}`,
 			wantTool:    "node_history",
 			wantOutcome: "ok",
 			wantLevel:   slog.LevelInfo,
 		},
 		{
 			name:        "handler error",
+			adapter:     fixedNodeHistoryAdapter{err: errors.New(sentinel + "-error")},
 			tool:        "node_history",
-			arguments:   `{"identifier":"unknown-node"}`,
+			arguments:   `{"identifier":"` + sentinel + `-arg"}`,
 			wantTool:    "node_history",
 			wantOutcome: "error",
 			wantLevel:   slog.LevelWarn,
 		},
 		{
 			name:          "unknown tool",
+			adapter:       fixedNodeHistoryAdapter{},
 			tool:          "no_such_tool",
-			arguments:     `{}`,
+			arguments:     `{"identifier":"` + sentinel + `-arg"}`,
 			wantTool:      "unknown",
 			wantOutcome:   "error",
 			wantLevel:     slog.LevelWarn,
@@ -262,8 +272,9 @@ func TestToolCallObservation(t *testing.T) {
 		},
 		{
 			name:        "arguments fail the input schema",
+			adapter:     fixedNodeHistoryAdapter{},
 			tool:        "node_history",
-			arguments:   `{"identifier":42}`,
+			arguments:   `{"identifier":"node-001","lookback_days":"` + sentinel + `-arg"}`,
 			wantTool:    "node_history",
 			wantOutcome: "error",
 			wantLevel:   slog.LevelWarn,
@@ -272,12 +283,12 @@ func TestToolCallObservation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := newObservedServer(t, &recordingHandler{}, mockNodeHistoryAdapter{})
+			server := newObservedServer(t, &recordingHandler{}, WithNodeHistoryAdapter(tt.adapter))
 			sessionID := server.initialize(t, testIdentity{})
 
 			server.post(t, testIdentity{}, toolCallBody(tt.tool, tt.arguments), sessionID)
 
-			rec, _ := server.requireSingleCall(t, tt.wantTool, tt.wantOutcome)
+			rec, point := server.requireSingleCall(t, tt.wantTool, tt.wantOutcome)
 			if rec.level != tt.wantLevel {
 				t.Errorf("level = %v, want %v", rec.level, tt.wantLevel)
 			}
@@ -291,10 +302,42 @@ func TestToolCallObservation(t *testing.T) {
 				t.Errorf("tenant_id=%q tenant_uuid=%q, want both empty without a tenant",
 					rec.attrs["tenant_id"], rec.attrs["tenant_uuid"])
 			}
-			if _, err := strconv.ParseFloat(rec.attrs["duration_ms"], 64); err != nil {
-				t.Errorf("duration_ms = %q, want a number: %v", rec.attrs["duration_ms"], err)
+			if _, err := time.ParseDuration(rec.attrs["duration"]); err != nil {
+				t.Errorf("duration = %q, want a duration: %v", rec.attrs["duration"], err)
+			}
+			for key, value := range rec.attrs {
+				if strings.Contains(value, sentinel) {
+					t.Errorf("log attribute %s=%q contains call data", key, value)
+				}
+			}
+			for _, kv := range point.attrs.ToSlice() {
+				if strings.Contains(kv.Value.Emit(), sentinel) {
+					t.Errorf("metric attribute %s=%q contains call data", kv.Key, kv.Value.Emit())
+				}
 			}
 		})
+	}
+}
+
+// A tool registered without being recorded would be served normally and
+// counted as unknown, so every advertised name has to come back as itself.
+func TestToolCallObservationRecordsEveryAdvertisedTool(t *testing.T) {
+	server := newObservedServer(t, &recordingHandler{},
+		WithRecidivismChecker(&mockRecidivismChecker{}),
+		WithNodeHistoryAdapter(mockNodeHistoryAdapter{}),
+	)
+	sessionID := server.initialize(t, testIdentity{})
+
+	for _, name := range expectedMCPToolNames {
+		server.post(t, testIdentity{}, toolCallBody(name, `{}`), sessionID)
+	}
+
+	var got []string
+	for _, rec := range server.toolCallRecords() {
+		got = append(got, rec.attrs["tool"])
+	}
+	if !slices.Equal(got, expectedMCPToolNames) {
+		t.Errorf("recorded tools = %v, want %v", got, expectedMCPToolNames)
 	}
 }
 
@@ -302,7 +345,7 @@ func TestToolCallObservation(t *testing.T) {
 // so a follow-up that selects another tenant is still reported under the
 // session's caller and tenant.
 func TestToolCallReportsSessionIdentity(t *testing.T) {
-	server := newObservedServer(t, &recordingHandler{}, mockNodeHistoryAdapter{})
+	server := newObservedServer(t, &recordingHandler{}, WithNodeHistoryAdapter(mockNodeHistoryAdapter{}))
 	owner := testIdentity{email: "owner@example.com", tenantID: "tenant-a", tenantUUID: uuid.New()}
 	sessionID := server.initialize(t, owner)
 
@@ -324,65 +367,9 @@ func TestToolCallReportsSessionIdentity(t *testing.T) {
 	}
 }
 
-func TestToolCallLineOmitsArgumentsResultsAndErrors(t *testing.T) {
-	const sentinel = "sentinel-7f3a"
-	tests := []struct {
-		name      string
-		adapter   nodeHistoryAdapter
-		arguments string
-	}{
-		{
-			name:      "successful call",
-			adapter:   fixedNodeHistoryAdapter{result: NodeHistoryResult{HostName: sentinel + "-result"}},
-			arguments: `{"identifier":"` + sentinel + `-arg"}`,
-		},
-		{
-			name:      "handler error",
-			adapter:   fixedNodeHistoryAdapter{err: errors.New(sentinel + "-error")},
-			arguments: `{"identifier":"` + sentinel + `-arg"}`,
-		},
-		{
-			name:      "arguments fail the input schema",
-			adapter:   fixedNodeHistoryAdapter{},
-			arguments: `{"identifier":"node-001","lookback_days":"` + sentinel + `-arg"}`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := newObservedServer(t, &recordingHandler{}, tt.adapter)
-			sessionID := server.initialize(t, testIdentity{})
-
-			server.post(t, testIdentity{}, toolCallBody("node_history", tt.arguments), sessionID)
-
-			if got := len(server.toolCallRecords()); got != 1 {
-				t.Fatalf("tool-call log lines = %d, want 1", got)
-			}
-			for _, rec := range server.logs.all() {
-				if strings.Contains(rec.msg, sentinel) {
-					t.Errorf("log message %q contains call data", rec.msg)
-				}
-				for key, value := range rec.attrs {
-					if strings.Contains(value, sentinel) {
-						t.Errorf("log attribute %s=%q contains call data", key, value)
-					}
-				}
-			}
-			calls, durations := server.collect(t)
-			for _, p := range append(calls, durations...) {
-				for _, kv := range p.attrs.ToSlice() {
-					if strings.Contains(kv.Value.Emit(), sentinel) {
-						t.Errorf("metric attribute %s=%q contains call data", kv.Key, kv.Value.Emit())
-					}
-				}
-			}
-		})
-	}
-}
-
-// Requests the SDK never hands to the receiving middleware leave no trace:
-// other methods, and tools/call params that fail to decode.
-func TestToolCallObservationSkipsUndispatchedRequests(t *testing.T) {
+// Other methods pass through the middleware untouched, and tools/call params
+// that fail to decode never reach it. Neither leaves a line or a measurement.
+func TestToolCallObservationIgnoresOtherRequests(t *testing.T) {
 	tests := []struct {
 		name         string
 		body         string
@@ -398,7 +385,7 @@ func TestToolCallObservationSkipsUndispatchedRequests(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := newObservedServer(t, &recordingHandler{}, mockNodeHistoryAdapter{})
+			server := newObservedServer(t, &recordingHandler{}, WithNodeHistoryAdapter(mockNodeHistoryAdapter{}))
 			sessionID := server.initialize(t, testIdentity{})
 
 			rec := server.post(t, testIdentity{}, tt.body, sessionID)
@@ -428,7 +415,7 @@ func TestToolCallObservationSkipsUndispatchedRequests(t *testing.T) {
 }
 
 func TestToolCallMetricsRecordedWhenLogLevelDisabled(t *testing.T) {
-	server := newObservedServer(t, &recordingHandler{minLevel: slog.LevelWarn}, mockNodeHistoryAdapter{})
+	server := newObservedServer(t, &recordingHandler{minLevel: slog.LevelWarn}, WithNodeHistoryAdapter(mockNodeHistoryAdapter{}))
 	sessionID := server.initialize(t, testIdentity{})
 
 	server.post(t, testIdentity{}, toolCallBody("node_history", `{"identifier":"node-001"}`), sessionID)
@@ -471,7 +458,7 @@ func (failingMeter) Int64Counter(string, ...metric.Int64CounterOption) (metric.I
 	return nil, errors.New("instrument rejected")
 }
 
-func TestNewStreamableHTTPHandlerReturnsMetricCreationError(t *testing.T) {
+func TestNewStreamableHTTPHandlerWithOptionsReturnsMetricCreationError(t *testing.T) {
 	handler, err := NewStreamableHTTPHandlerWithOptions(WithMeterProvider(failingMeterProvider{}))
 	if err == nil {
 		t.Fatalf("NewStreamableHTTPHandlerWithOptions() = %v, nil; want a metric creation error", handler)

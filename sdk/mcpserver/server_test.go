@@ -69,8 +69,6 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 	return body, nil
 }
 
-// mustStreamableHTTPHandler builds the handler and fails the test when
-// construction returns an error.
 func mustStreamableHTTPHandler(t *testing.T, opts ...ServerOption) http.Handler {
 	t.Helper()
 	handler, err := NewStreamableHTTPHandlerWithOptions(opts...)
