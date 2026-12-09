@@ -52,7 +52,7 @@ func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipel
 // explicit selection must either resolve in full or fail before any writes.
 var emptyHostlistElement = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
 
-func (m *Module) resetNodesFromPhase(ctx workflow.Context, name, phase, nodes string, allowCrossDomain bool) (map[string]any, error) {
+func (m *Module) resetNodesFromPhase(ctx workflow.Context, name, phase, nodeList string, allowCrossDomain bool) (map[string]any, error) {
 	targetPhase := pipeline.NormalizePhaseToken(phase)
 	if strings.TrimSpace(name) == "" || targetPhase == "" {
 		return nil, fmt.Errorf("pipeline_name and phase are required")
@@ -60,7 +60,7 @@ func (m *Module) resetNodesFromPhase(ctx workflow.Context, name, phase, nodes st
 	if m.nodeRegistryProvider == nil || m.getHostnamesInDomainFn == nil {
 		return nil, fmt.Errorf("node registry and topology providers are required")
 	}
-	hosts, domains, err := m.selectResetHosts(ctx, nodes, allowCrossDomain)
+	hosts, domains, err := m.selectResetHosts(ctx, nodeList, allowCrossDomain)
 	if err != nil {
 		return nil, err
 	}
@@ -89,13 +89,13 @@ func (m *Module) resetNodesFromPhase(ctx workflow.Context, name, phase, nodes st
 	}, nil
 }
 
-func (m *Module) selectResetHosts(ctx workflow.Context, nodes string, allowCrossDomain bool) ([]string, map[string]string, error) {
-	if emptyHostlistElement.MatchString(nodes) {
-		return nil, nil, fmt.Errorf("nodes must be a nonempty Slurm hostlist without empty elements")
+func (m *Module) selectResetHosts(ctx workflow.Context, nodeList string, allowCrossDomain bool) ([]string, map[string]string, error) {
+	if emptyHostlistElement.MatchString(nodeList) {
+		return nil, nil, fmt.Errorf("node_list must be a nonempty hostlist without empty elements")
 	}
-	seq, err := slurmutil.EnumerateNodeList(nodes)
+	seq, err := slurmutil.EnumerateNodeList(nodeList)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid nodes: %w", err)
+		return nil, nil, fmt.Errorf("invalid node_list: %w", err)
 	}
 	// Bound expansion by known topology members so a mistyped range fails
 	// on its first unknown host. Only explicit hosts become reset targets.
@@ -127,7 +127,7 @@ func (m *Module) selectResetHosts(ctx workflow.Context, nodes string, allowCross
 		selected[host] = ""
 	}
 	if len(selected) == 0 {
-		return nil, nil, fmt.Errorf("nodes selected no hosts")
+		return nil, nil, fmt.Errorf("node_list selected no hosts")
 	}
 	hosts := slices.Sorted(maps.Keys(selected))
 	// Some topology providers list a host in multiple domains. Verify the

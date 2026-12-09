@@ -557,7 +557,7 @@ route) when they judge.
 
 ## Resetting from a phase
 
-`screentest.pipeline_reset_from_phase("my_pipeline", "MNST", "node[01-04],node09")`
+`screentest.pipeline_reset_from_phase("my_pipeline", "MNST", node_list="node[01-04],node09")`
 resets progress for those five hosts from MNST onward, including MNST itself and every successor
 in the registered spec. Hostnames must match the spelling and case in topology and the
 node registry. If your Kubernetes deployment uses a label for the hostname, pass its

@@ -2458,7 +2458,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "pipeline_name", Doc: "Name of the registered pipeline."},
 				{Name: "phase", Doc: "First phase to repeat. Earlier phases retain their progress."},
-				{Name: "nodes", Doc: "Exact, case-sensitive hostnames to reset. Accepts comma-separated names and Slurm-style ranges, e.g. fabric002-R[01-02]-T[01-04]."},
+				{Name: "node_list", Doc: "Exact, case-sensitive hostnames to reset. All platforms accept comma-separated names and Slurm-style ranges, e.g. fabric002-R[01-02]-T[01-04]."},
 				{Name: "allow_cross_domain", Doc: "Allow selected hosts to span topology domains. Defaults to false.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{{Name: "result", Doc: "Dictionary with pipeline_name, phases in pipeline order, sorted reset_hostnames, and the reset_at timestamp."}},
