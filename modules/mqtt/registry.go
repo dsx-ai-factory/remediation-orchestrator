@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"go.opentelemetry.io/otel"
@@ -21,33 +22,35 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const signalKind = "mqtt/on_topic"
 
 const (
+	subackMaxQoS  byte = 2
+	subackFailure byte = 0x80
+)
+
+const (
 	subscribeTimeout                   = 10 * time.Second
-	signalWorkflowTimeout              = 10 * time.Second
-	signalStoreTimeout                 = 10 * time.Second
+	forwardingAdmissionTimeout         = 10 * time.Second
+	storeOperationTimeout              = 10 * time.Second
 	machineStateDispatchBudget         = 10 * time.Second
 	machineStateDispatchAttemptTimeout = 3 * time.Second
 )
 
 var machineStateDispatchRetryDelays = [...]time.Duration{200 * time.Millisecond, 500 * time.Millisecond}
 
-type subscription struct {
-	workflowID string
-	runID      string
-	signalName string
-}
-
 type topicRegistry struct {
 	mu                           sync.RWMutex
-	subs                         map[string][]subscription
+	subs                         map[string][]forwardingRecipient
 	machineStateSubs             map[string]machineStateSubscription
+	brokerTopics                 map[string]bool
 	client                       pahomqtt.Client
 	tc                           client.Client
 	sc                           signalstore.Client
+	tenantExecutor               *workflowexec.TenantExecutor
 	logger                       *slog.Logger
 	machineStateDispatchAttempts metric.Int64Counter
 
@@ -67,8 +70,9 @@ func newTopicRegistry(mqttClient pahomqtt.Client, tc client.Client, sc signalsto
 		return nil, errors.New("define MQTT machine-state dispatch attempt counter: instrument is nil")
 	}
 	return &topicRegistry{
-		subs:                         make(map[string][]subscription),
+		subs:                         make(map[string][]forwardingRecipient),
 		machineStateSubs:             make(map[string]machineStateSubscription),
+		brokerTopics:                 make(map[string]bool),
 		client:                       mqttClient,
 		tc:                           tc,
 		sc:                           sc,
@@ -82,16 +86,41 @@ func (r *topicRegistry) rebuildFromStore(ctx context.Context) error {
 		return errors.New("mqtt signalstore client is nil")
 	}
 
-	signals, err := r.sc.Get(ctx, signalstore.WithKind(signalKind))
+	getCtx, cancelGet := context.WithTimeout(ctx, storeOperationTimeout)
+	signals, err := r.sc.Get(getCtx, signalstore.WithKind(signalKind))
+	cancelGet()
 	if err != nil {
 		return err
 	}
 
+	// An unchanged waiter was already verified in this activity. Discovery
+	// reads the store, but describes only new waiters instead of making one
+	// Temporal RPC per existing waiter on every pass.
+	r.mu.RLock()
+	type knownSubscription struct {
+		forwardingRecipient
+		topic string
+	}
+	known := make(map[string]knownSubscription)
+	for topic, subs := range r.subs {
+		for _, sub := range subs {
+			known[sub.SignalName] = knownSubscription{forwardingRecipient: sub, topic: topic}
+		}
+	}
+	r.mu.RUnlock()
+
 	var registered int
+	seen := make(map[string]struct{}, len(signals))
 	var rebuildErrs []error
 	for _, sig := range signals {
 		topic, _ := sig.Metadata["topic"].(string)
-		if topic == "" {
+		if !validMQTTFilter(topic) {
+			r.logger.Warn("skipping invalid stored MQTT filter", "signal_id", sig.ID.String(), "topic_bytes", len(topic))
+			continue
+		}
+		if current, ok := known[sig.ID.String()]; ok && current.WorkflowID == sig.WorkflowID && current.RunID == sig.RunID && current.topic == topic {
+			seen[sig.ID.String()] = struct{}{}
+			registered++
 			continue
 		}
 
@@ -113,155 +142,148 @@ func (r *topicRegistry) rebuildFromStore(ctx context.Context) error {
 				"workflow_id", sig.WorkflowID,
 				"topic", topic,
 			)
-			if err := r.sc.Remove(ctx, sig.ID.String()); err != nil {
+			removeCtx, cancelRemove := context.WithTimeout(ctx, storeOperationTimeout)
+			removeErr := r.sc.Remove(removeCtx, sig.ID.String())
+			cancelRemove()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if removeErr != nil {
 				r.logger.Warn("failed to remove stale MQTT signal",
 					"signal_id", sig.ID.String(),
 					"workflow_id", sig.WorkflowID,
 					"topic", topic,
-					"error", err,
+					"error", removeErr,
 				)
-				rebuildErrs = append(rebuildErrs, fmt.Errorf("remove stale MQTT signal %q: %w", sig.ID.String(), err))
 			}
 			continue
 		}
 
-		if err := r.register(topic, sig.WorkflowID, sig.RunID, sig.ID.String()); err != nil {
-			r.logger.Warn("failed to restore MQTT subscription",
-				"signal_id", sig.ID.String(),
-				"workflow_id", sig.WorkflowID,
-				"topic", topic,
-				"error", err,
-			)
-			rebuildErrs = append(rebuildErrs, fmt.Errorf("restore MQTT subscription for signal %q topic %q: %w", sig.ID.String(), topic, err))
-			continue
-		}
+		r.register(topic, sig.WorkflowID, sig.RunID, sig.ID.String())
+		seen[sig.ID.String()] = struct{}{}
 		registered++
 	}
 
-	r.logger.Info("rebuilt MQTT subscriptions from signalstore",
+	// Signalstore is the authority for waiter lifetime. A collector retains
+	// no topic registrations beyond its own activity window.
+	if len(rebuildErrs) == 0 {
+		r.mu.Lock()
+		for topic, subs := range r.subs {
+			kept := slices.DeleteFunc(subs, func(sub forwardingRecipient) bool {
+				_, exists := seen[sub.SignalName]
+				return !exists
+			})
+			if len(kept) == 0 {
+				delete(r.subs, topic)
+			} else {
+				r.subs[topic] = kept
+			}
+		}
+		r.mu.Unlock()
+	}
+	r.logger.Debug("rebuilt MQTT subscriptions from signalstore",
 		"total_signals", len(signals),
 		"registered", registered,
 	)
 	return errors.Join(rebuildErrs...)
 }
 
-func (r *topicRegistry) register(topic, workflowID, runID, signalName string) error {
+func (r *topicRegistry) register(topic, workflowID, runID, signalName string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	for _, s := range r.subs[topic] {
-		if s.signalName == signalName {
-			return nil
+		if s.SignalName == signalName {
+			return
 		}
 	}
 
-	if r.topicSubscriptionCountLocked(topic) == 0 && r.client != nil {
-		if err := r.subscribeLocked(topic); err != nil {
-			return err
-		}
-	}
-
-	r.subs[topic] = append(r.subs[topic], subscription{
-		workflowID: workflowID,
-		runID:      runID,
-		signalName: signalName,
+	r.subs[topic] = append(r.subs[topic], forwardingRecipient{
+		WorkflowID: workflowID,
+		RunID:      runID,
+		SignalName: signalName,
 	})
-	return nil
 }
 
-func (r *topicRegistry) deregister(signalName string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for topic, subs := range r.subs {
-		originalLen := len(subs)
-		r.subs[topic] = slices.DeleteFunc(subs, func(s subscription) bool {
-			return s.signalName == signalName
-		})
-		if len(r.subs[topic]) == originalLen {
-			continue
-		}
-		if len(r.subs[topic]) == 0 {
-			delete(r.subs, topic)
-			if r.topicSubscriptionCountLocked(topic) == 0 {
-				r.unsubscribeLocked(topic)
-			}
-		}
-		return
-	}
-}
-
-func (r *topicRegistry) deregisterWorkflow(workflowID, runID string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	for topic, subs := range r.subs {
-		filtered := slices.DeleteFunc(subs, func(s subscription) bool {
-			return s.workflowID == workflowID && s.runID == runID
-		})
-		if len(filtered) == len(subs) {
-			continue
-		}
-		if len(filtered) == 0 {
-			delete(r.subs, topic)
-			if r.topicSubscriptionCountLocked(topic) == 0 {
-				r.unsubscribeLocked(topic)
-			}
-			continue
-		}
-		r.subs[topic] = filtered
-	}
-}
-
-func (r *topicRegistry) resubscribeAll() {
+func (r *topicRegistry) brokerTopicsSnapshot() []string {
 	r.mu.RLock()
-	topics := r.topicsLocked()
-	client := r.client
-	r.mu.RUnlock()
-
-	if client == nil {
-		return
+	defer r.mu.RUnlock()
+	topics := make([]string, 0, len(r.brokerTopics))
+	for topic := range r.brokerTopics {
+		topics = append(topics, topic)
 	}
+	slices.Sort(topics)
+	return topics
+}
 
-	var failed int
-	for _, topic := range topics {
-		token := client.Subscribe(topic, 1, nil)
-		if !token.WaitTimeout(subscribeTimeout) {
-			r.logger.Warn("MQTT resubscribe timed out", "topic", topic)
-			failed++
-			continue
-		}
-		if err := token.Error(); err != nil {
-			r.logger.Warn("MQTT resubscribe failed", "topic", topic, "error", err)
-			failed++
+func (r *topicRegistry) reconcileBrokerSession(ctx context.Context, previousTopics []string, sessionPresent bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if r.client == nil {
+		r.mu.Unlock()
+		return nil
+	}
+	if previousTopics != nil || !sessionPresent {
+		r.brokerTopics = make(map[string]bool)
+		if sessionPresent {
+			for _, topic := range previousTopics {
+				if validMQTTFilter(topic) {
+					r.brokerTopics[topic] = false
+				}
+			}
 		}
 	}
-	r.logger.Info("resubscribed all MQTT topics after reconnect",
-		"count", len(topics),
-		"failed", failed,
-	)
+	wantedTopics := r.topicsLocked()
+	wanted := make(map[string]struct{}, len(wantedTopics))
+	for _, topic := range wantedTopics {
+		wanted[topic] = struct{}{}
+	}
+	var removed []string
+	for topic := range r.brokerTopics {
+		if _, ok := wanted[topic]; !ok {
+			// Keep the key until UNSUBACK. A failed removal may still need
+			// cleanup on the next connection or a renewed SUBSCRIBE here.
+			r.brokerTopics[topic] = false
+			removed = append(removed, topic)
+		}
+	}
+	var added []string
+	for _, topic := range wantedTopics {
+		if !r.brokerTopics[topic] {
+			added = append(added, topic)
+		}
+	}
+	r.mu.Unlock()
+
+	slices.Sort(removed)
+	slices.Sort(added)
+	var failures []error
+	for _, topic := range removed {
+		if err := r.unsubscribe(ctx, topic); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	for _, topic := range added {
+		if err := r.subscribe(ctx, topic); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 func (r *topicRegistry) setClient(c pahomqtt.Client) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.client = c
+	r.brokerTopics = make(map[string]bool)
 }
 
 func (r *topicRegistry) subscriberCount(topic string) int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return len(r.subs[topic])
-}
-
-func (r *topicRegistry) topicSubscriptionCountLocked(topic string) int {
-	count := len(r.subs[topic])
-	for _, sub := range r.machineStateSubs {
-		if sub.topic == topic {
-			count++
-		}
-	}
-	return count
 }
 
 func (r *topicRegistry) topicsLocked() []string {
@@ -280,40 +302,120 @@ func (r *topicRegistry) topicsLocked() []string {
 	return topics
 }
 
-func (r *topicRegistry) subscribeLocked(topic string) error {
+func (r *topicRegistry) subscribe(ctx context.Context, topic string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validMQTTFilter(topic) {
+		r.mu.Lock()
+		delete(r.brokerTopics, topic)
+		r.mu.Unlock()
+		r.logger.Warn("skipping invalid MQTT subscription filter", "topic_bytes", len(topic))
+		return nil
+	}
+	// The broker may install the filter before we receive SUBACK. Keep a
+	// cleanup hint across cancellation, timeouts and reconnects.
+	r.mu.Lock()
+	r.brokerTopics[topic] = false
+	r.mu.Unlock()
 	// A single default publish handler avoids duplicate delivery when MQTT wildcard subscriptions overlap.
 	token := r.client.Subscribe(topic, 1, nil)
-	if !token.WaitTimeout(subscribeTimeout) {
+	select {
+	case <-token.Done():
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(subscribeTimeout):
 		return fmt.Errorf("mqtt subscribe to %q: timed out after %s", topic, subscribeTimeout)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := token.Error(); err != nil {
 		return fmt.Errorf("mqtt subscribe to %q: %w", topic, err)
 	}
+	// Paho reports a rejected SUBACK in Result, without setting Token.Error.
+	result, ok := token.(interface{ Result() map[string]byte })
+	if !ok {
+		return fmt.Errorf("mqtt subscribe to %q: missing broker grant result", topic)
+	}
+	grants := result.Result()
+	if len(grants) != 1 {
+		return fmt.Errorf("mqtt subscribe to %q: expected one broker grant, got %d", topic, len(grants))
+	}
+	var granted byte
+	for _, code := range grants {
+		granted = code
+	}
+	if granted == subackFailure {
+		r.logger.Warn("MQTT subscription rejected by broker", "topic", topic)
+		return nil
+	}
+	if granted > subackMaxQoS {
+		return fmt.Errorf("mqtt subscribe to %q: unexpected broker grant code 0x%02x", topic, granted)
+	}
+	r.mu.Lock()
+	r.brokerTopics[topic] = true
+	r.mu.Unlock()
 	r.logger.Info("subscribed to MQTT topic", "topic", topic)
 	return nil
 }
 
-func (r *topicRegistry) unsubscribeLocked(topic string) {
+func (r *topicRegistry) unsubscribe(ctx context.Context, topic string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if r.client == nil {
-		return
+		return nil
 	}
 	token := r.client.Unsubscribe(topic)
-	if !token.WaitTimeout(subscribeTimeout) {
+	select {
+	case <-token.Done():
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(subscribeTimeout):
 		r.logger.Warn("MQTT unsubscribe timed out", "topic", topic)
-	} else if err := token.Error(); err != nil {
-		r.logger.Warn("MQTT unsubscribe failed", "topic", topic, "error", err)
-	} else {
-		r.logger.Info("unsubscribed from MQTT topic", "topic", topic)
+		return fmt.Errorf("mqtt unsubscribe from %q: timed out", topic)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := token.Error(); err != nil {
+		r.logger.Warn("MQTT unsubscribe failed", "topic", topic, "error", err)
+		return fmt.Errorf("mqtt unsubscribe from %q: %w", topic, err)
+	}
+	r.mu.Lock()
+	delete(r.brokerTopics, topic)
+	r.mu.Unlock()
+	r.logger.Info("unsubscribed from MQTT topic", "topic", topic)
+	return nil
+}
+
+func validMQTTFilter(topic string) bool {
+	if len(topic) == 0 || len(topic) > 65535 || !utf8.ValidString(topic) || strings.ContainsRune(topic, 0) {
+		return false
+	}
+	parts := strings.Split(topic, "/")
+	for i, part := range parts {
+		if strings.ContainsAny(part, "+#") && part != "+" && (part != "#" || i != len(parts)-1) {
+			return false
+		}
+	}
+	return true
 }
 
 func mqttTopicMatch(pattern, topic string) bool {
+	if !validMQTTFilter(pattern) {
+		return false
+	}
+	if strings.HasPrefix(topic, "$") && (strings.HasPrefix(pattern, "#") || strings.HasPrefix(pattern, "+")) {
+		return false
+	}
 	patternParts := strings.Split(pattern, "/")
 	topicParts := strings.Split(topic, "/")
 
 	for i, p := range patternParts {
 		if p == "#" {
-			return true
+			return i == len(patternParts)-1
 		}
 		if i >= len(topicParts) {
 			return false
@@ -325,17 +427,59 @@ func mqttTopicMatch(pattern, topic string) bool {
 	return len(patternParts) == len(topicParts)
 }
 
-func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) {
-	topic := msg.Topic()
-	payload := string(msg.Payload())
-
+func (r *topicRegistry) subscribersForDelivery(ctx context.Context, topic string) ([]forwardingRecipient, error) {
 	r.mu.RLock()
-	var subs []subscription
-	for pattern, psubs := range r.subs {
+	known := make(map[string]forwardingRecipient)
+	for pattern, subs := range r.subs {
 		if mqttTopicMatch(pattern, topic) {
-			subs = append(subs, psubs...)
+			for _, sub := range subs {
+				known[sub.SignalName] = sub
+			}
 		}
 	}
+	r.mu.RUnlock()
+	signals, err := r.sc.Get(ctx, signalstore.WithKind(signalKind))
+	if err != nil {
+		return nil, err
+	}
+	subs := make([]forwardingRecipient, 0)
+	for _, sig := range signals {
+		pattern, _ := sig.Metadata["topic"].(string)
+		if !mqttTopicMatch(pattern, topic) {
+			continue
+		}
+		if sub, ok := known[sig.ID.String()]; ok && sub.WorkflowID == sig.WorkflowID && sub.RunID == sig.RunID {
+			subs = append(subs, sub)
+			continue
+		}
+		desc, describeErr := r.tc.DescribeWorkflowExecution(ctx, sig.WorkflowID, sig.RunID)
+		if describeErr != nil {
+			var notFound *serviceerror.NotFound
+			if errors.As(describeErr, &notFound) {
+				continue
+			}
+			return nil, describeErr
+		}
+		if desc == nil || desc.WorkflowExecutionInfo == nil || desc.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
+			continue
+		}
+		subs = append(subs, forwardingRecipient{WorkflowID: sig.WorkflowID, RunID: sig.RunID, SignalName: sig.ID.String()})
+	}
+	return subs, ctx.Err()
+}
+
+// acceptMessage captures current recipients and waits for Temporal to accept
+// their delivery obligation before the broker message is acknowledged.
+func (r *topicRegistry) acceptMessage(baseContext context.Context, topic string, body []byte) bool {
+	payload := string(body)
+	lookupCtx, lookupCancel := context.WithTimeout(baseContext, storeOperationTimeout)
+	subs, lookupErr := r.subscribersForDelivery(lookupCtx, topic)
+	lookupCancel()
+	if lookupErr != nil {
+		r.logger.Warn("cannot resolve MQTT recipients; leaving message unacknowledged", "topic", topic, "payload_bytes", len(body), "error", lookupErr)
+		return false
+	}
+	r.mu.RLock()
 	var machineStateSubs []machineStateSubscription
 	for _, sub := range r.machineStateSubs {
 		if mqttTopicMatch(sub.topic, topic) {
@@ -344,78 +488,48 @@ func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) 
 	}
 	r.mu.RUnlock()
 
-	for _, s := range subs {
-		ctx, cancel := context.WithTimeout(context.Background(), signalWorkflowTimeout)
-		err := r.tc.SignalWorkflow(ctx, s.workflowID, s.runID, s.signalName, payload)
-		cancel()
-		if err == nil {
-			continue
+	if len(subs) != 0 {
+		message := forwardingMessage{Topic: topic, Payload: payload, Recipients: subs}
+		size, err := forwardingCheckpointSize(nil, message)
+		if err != nil {
+			r.logger.Warn("cannot size MQTT forwarding; leaving message unacknowledged", "topic", topic, "payload_bytes", len(body), "error", err)
+			return false
 		}
-
-		var notFoundErr *serviceerror.NotFound
-		if errors.As(err, &notFoundErr) {
-			r.logger.Info("subscriber workflow not found, removing",
-				"topic", topic,
-				"workflow_id", s.workflowID,
-				"signal_name", s.signalName,
-			)
-			r.deregister(s.signalName)
-			if r.sc == nil {
-				r.logger.Warn("signalstore unavailable, skipping MQTT signal removal",
-					"topic", topic,
-					"workflow_id", s.workflowID,
-					"signal_name", s.signalName,
-				)
-				continue
+		if size > maxForwardingCheckpointBytes {
+			r.logger.Warn("MQTT forwarding envelope exceeds checkpoint; skipping on_topic delivery", "topic", topic, "payload_bytes", len(body), "checkpoint_bytes", size, "recipients", len(subs))
+		} else {
+			ctx, cancel := context.WithTimeout(baseContext, forwardingAdmissionTimeout)
+			err := r.acceptForwarding(ctx, message)
+			cancel()
+			if err != nil {
+				r.logger.Warn("failed to admit MQTT forwarding; leaving message unacknowledged", "topic", topic, "payload_bytes", len(body), "error", err)
+				return false
 			}
-			removeCtx, removeCancel := context.WithTimeout(context.Background(), signalStoreTimeout)
-			removeErr := r.sc.Remove(removeCtx, s.signalName)
-			removeCancel()
-			if removeErr != nil {
-				r.logger.Error("failed to remove signal from signalstore",
-					"topic", topic,
-					"workflow_id", s.workflowID,
-					"signal_name", s.signalName,
-					"error", removeErr,
-				)
-			}
-			continue
+			r.logger.Info("MQTT forwarding accepted", "topic", topic, "payload_bytes", len(body), "recipients", len(subs))
 		}
-
-		r.logger.Warn("transient error signaling subscriber, will retry on next message",
-			"topic", topic,
-			"workflow_id", s.workflowID,
-			"signal_name", s.signalName,
-			"error", err,
-		)
 	}
 
-	ackMessage := true
 	for _, sub := range machineStateSubs {
-		baseContext := sub.dispatchContext
-		if baseContext == nil {
-			baseContext = context.Background()
+		if baseContext.Err() != nil {
+			return false
 		}
-		err := r.startMachineStateWorkflowWithRetry(baseContext, sub, topic, msg.Payload())
+		err := r.startMachineStateWorkflowWithRetry(baseContext, sub, topic, body)
 		if err == nil {
 			continue
 		}
 		r.logger.Warn("failed to start machine-state workflow",
 			"topic", topic,
+			"payload_bytes", len(body),
+			"script", sub.entrypoint.ScriptName(),
 			"entrypoint", sub.entrypoint.Name(),
 			"error", err,
 		)
-		var dispatchErr *machineStateDispatchError
-		if errors.As(err, &dispatchErr) {
-			// With manual acknowledgment, the broker retains this QoS 1 message
-			// and redelivers it after a transient workflow dispatch failure.
-			ackMessage = false
+		if baseContext.Err() != nil {
+			return false
 		}
 	}
 
-	if ackMessage {
-		msg.Ack()
-	}
+	return true
 }
 
 // startMachineStateWorkflowWithRetry gives workflow-start failures a prompt,
