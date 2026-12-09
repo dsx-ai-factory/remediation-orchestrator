@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # One approval from any owner on the last matching line is enough.
-* @dsx-ai-factory/remediation-orchestrator-contributors
+* @dsx-ai-factory/remediation-orchestrator-maintainers
 
 /sdk/ @dsx-ai-factory/remediation-orchestrator-orchestration
-/sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-contributors
+/sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-maintainers
 /modules/slurm/ @dsx-ai-factory/remediation-orchestrator-orchestration
 
-/modules/nautobot/ @dsx-ai-factory/remediation-orchestrator-bma
+/modules/nautobot/ @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers
 /modules/validation/ @dsx-ai-factory/remediation-orchestrator-bma
 
 /.greptile/ @dsx-ai-factory/remediation-orchestrator-visual
