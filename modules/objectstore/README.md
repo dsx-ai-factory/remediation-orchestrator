@@ -18,10 +18,11 @@ role_arn = "arn:aws:iam::123456789012:role/example-writer"
 web_identity_token_file = "/var/run/objectstore/jwt_svid"
 ```
 
-An external identity agent, such as Teleport `tbot`, must maintain the JWT file
-and make it readable by the Remediation Orchestrator process. AWS must trust
-the token issuer and authorize the token's subject and audience to assume the
-configured role. The role also needs permissions for the destination bucket.
+`web_identity_token_file` points to an OIDC identity JWT readable by the
+Remediation Orchestrator process. AWS must trust the issuer and accept the
+token's subject and audience for the configured role. We recommend rotating
+the JWT before it expires so a valid token is available for each STS exchange.
+The role also needs permissions for the destination bucket.
 
 The AWS SDK reads the JWT file when it requests temporary credentials from STS
 using `AssumeRoleWithWebIdentity`. Remediation Orchestrator caches the credentials
@@ -38,9 +39,9 @@ issued URLs or upload forms.
 `web_identity_token_file` must be an absolute non-root path and requires
 `role_arn` and `region`. It cannot be combined with `access_key_id` or
 `secret_access_key`. The file is read at runtime, allowing module loading
-before the identity agent has produced its first token. A missing token or
-failed credential exchange returns an error without selecting another
-identity from the process environment.
+before the JWT file is provisioned. A missing token or failed credential
+exchange returns an error without selecting another identity from the
+process environment.
 
 The S3 `base_endpoint` configures storage requests separately from the STS
 credential exchange. An S3-compatible endpoint must support the credentials
