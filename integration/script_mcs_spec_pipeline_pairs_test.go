@@ -412,12 +412,19 @@ func TestMCSSpecPipelinePairsRoundRobinByPipelineRun(t *testing.T) {
 	var cycle [][]string
 	for tick := range 3 {
 		specPairsRunTick(t, env, all, withheld, nil)
-		pairs := specPairsNewDispatchSets(t, env, specSimMRST, seen)
-		if len(pairs) != 2 {
-			t.Fatalf("tick %d dispatched %d pairs, want 2", tick+1, len(pairs))
+		dispatches := specSimNewDispatches(t, env, specSimMRST, specSeedRunPrefix, seen)
+		if len(dispatches) != 2 {
+			t.Fatalf("tick %d dispatched %d pairs, want 2", tick+1, len(dispatches))
 		}
-		cycle = append(cycle, pairs...)
+		cycle = append(cycle, specSimDispatchSets(dispatches)...)
 		if tick < 2 {
+			// The previous tick's failures remain visible until the new runs publish theirs.
+			for _, dispatch := range dispatches {
+				run := env.TemporalService.GetClient().GetWorkflow(env.Context(), dispatch.WorkflowID, dispatch.RunID)
+				if err := run.Get(env.Context(), nil); err != nil {
+					t.Fatalf("tick %d dispatch %s: %v", tick+1, dispatch.RunID, err)
+				}
+			}
 			awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
 		}
 	}
