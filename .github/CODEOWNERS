@@ -15,9 +15,9 @@
 /sdk/staticfiles/ @dsx-ai-factory/remediation-orchestrator-visual
 /sdk/htmlutil/ @dsx-ai-factory/remediation-orchestrator-visual
 
-/modules/screentest/ @dsx-ai-factory/remediation-orchestrator-screen-test
-/modules/validation/ @dsx-ai-factory/remediation-orchestrator-screen-test
-/validation/schemas/ @dsx-ai-factory/remediation-orchestrator-screen-test
+/modules/screentest/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-maintainers
+/modules/validation/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-maintainers
+/validation/schemas/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-maintainers
 
 # Dependencies have legal implications. Dependencies that do not pass the
 # Dependency license check job must be cleared separately before allowlisting.
