@@ -4,8 +4,13 @@
 package screentest
 
 import (
+	"html/template"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
 func TestNodeGroupRunStatus(t *testing.T) {
@@ -269,4 +274,53 @@ func TestBuildPhaseTimingFromRun(t *testing.T) {
 			t.Errorf("Duration should be 0, got %v", pt.Duration)
 		}
 	})
+}
+
+func TestPhaseDetailShowsValidatorReportedPassedNodes(t *testing.T) {
+	const label = "Validator-Reported Passed Nodes:"
+	render := func(t *testing.T, verdict *ValidatorResult) string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/screen-test/run/wf/phase/1?tenant=default", nil)
+		groups := []phaseDetailUIGroup{{
+			ID: "group-1", Status: displayStatusFailed, Error: "validator returned a failure",
+			Nodes: []string{"node-a", "node-b", "node-c"}, NodeList: "node-[a-c]", Size: 3,
+			ValidatorResult: verdict,
+		}}
+		// Same keys and funcs as handleScreenTestPhaseDetail.
+		page, err := htmlutil.RenderTemplateBytesWithFuncs(req.Context(), templateFS, "templates/screen_test_phase_detail.html", htmlutil.MapPage{
+			"Title":            "Screen Test Phase 1",
+			"WorkflowID":       "wf-phase",
+			"RunID":            "run-phase",
+			"ParentWorkflowID": "wf",
+			"PhaseNum":         1,
+			"Groups":           buildReasonGroups(groups),
+			"UnknownSummary":   PhaseUnknownSummary{},
+			"PhaseTiming":      buildPhaseTimingFromRun(&ScreenTestPhaseRun{Status: ScreenTestRunStatusCompleted}, 1),
+			"Links":            (&Module{}).externalLinks(),
+			"PassedNodes":      "",
+			"PassedNodesCount": 0,
+		}, template.FuncMap{
+			"formatDuration": htmlutil.FormatDuration,
+			"preWrap":        htmlutil.PreWrap,
+		})
+		if err != nil {
+			t.Fatalf("render phase detail: %v", err)
+		}
+		return string(page)
+	}
+
+	body := render(t, &ValidatorResult{PassedNodes: []string{"node-c", "node-a"}})
+	section := strings.Index(body, label)
+	if section < 0 {
+		t.Fatalf("page has no %q section", label)
+	}
+	first := strings.Index(body[section:], "node-c")
+	second := strings.Index(body[section:], "node-a")
+	if first < 0 || second < 0 || first > second {
+		t.Errorf("passed hosts at %d and %d after the label, want node-c before node-a", first, second)
+	}
+
+	if strings.Contains(render(t, &ValidatorResult{}), label) {
+		t.Errorf("page shows %q for a verdict with no passed hosts", label)
+	}
 }
