@@ -303,25 +303,10 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 }
 
 // DecodeSpecPhases reads the phases out of a spec as EncodeSpec recorded it.
-// The store cannot import the spec's parser, so this reads only the keys it
-// needs, the way the parser reads them. A phase whose suite it cannot resolve
-// is an error rather than a phase with no runs, since every page would then
-// file that phase's runs nowhere without saying why
+// Phase metadata is also available for older specs without suite definitions.
 func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
-	var spec struct {
-		Suites map[string]struct {
-			WorkflowName string          `json:"workflow_name"`
-			Invocations  json.RawMessage `json:"invocations"`
-		} `json:"suites"`
-		Phases []struct {
-			Name     string `json:"name"`
-			Grouping struct {
-				Unit string `json:"unit"`
-			} `json:"grouping"`
-			Suite json.RawMessage `json:"suite"`
-		} `json:"phases"`
-	}
-	if err := json.Unmarshal(encoded, &spec); err != nil {
+	spec, err := decodeStoredSpec(encoded)
+	if err != nil {
 		return nil, err
 	}
 	// the parser matches suite keys and the phases' references to them

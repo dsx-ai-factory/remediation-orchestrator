@@ -27,6 +27,7 @@ func TestCompareRegisteredSpecs(t *testing.T) {
 		t.Fatalf("equivalent spec: %v", err)
 	}
 	for _, tc := range []struct{ name, candidate, want string }{
+		{"removed phase", strings.Replace(spec, first+",", "", 1), "removed phase SNST"},
 		{"missing suite", strings.Replace(spec, `"suites":["smoke"],`, "", 1), "phase SNST names no suite"},
 		{"both suite forms", strings.Replace(spec, `"suites":["smoke"]`, `"suite":"multi","suites":["smoke"]`, 1), "phase SNST declares both suite and suites"},
 		{"multiple suites", strings.Replace(spec, `["smoke"]`, `["smoke","multi"]`, 1), "phase SNST declares 2 suites"},
