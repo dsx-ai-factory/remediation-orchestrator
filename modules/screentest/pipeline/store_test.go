@@ -5418,7 +5418,8 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatalf("invalid reset marker: %v", err)
 	}
 	var partial int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1`, tenant).Scan(&partial); err != nil || partial != 0 {
+	tenantArgs := pgx.NamedArgs{"tenant_uuid": tenant}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant_uuid`, tenantArgs).Scan(&partial); err != nil || partial != 0 {
 		t.Fatalf("partial write = %d, %v", partial, err)
 	}
 	reset := func() {
@@ -5437,7 +5438,12 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 			t.Fatalf("rewound state = %+v", state)
 		}
 	}
-	_, err := pool.Exec(ctx, `UPDATE screentest_pipeline_node_state SET current_phase='MRST',last_transition_at=$2 WHERE tenant_uuid=$1 AND datacenter_node_id='later'`, tenant, at.Add(time.Minute))
+	_, err := pool.Exec(ctx, `UPDATE screentest_pipeline_node_state
+		SET current_phase = 'MRST', last_transition_at = @newer_transition_at
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = 'later'`, pgx.NamedArgs{
+		"tenant_uuid":         tenant,
+		"newer_transition_at": at.Add(time.Minute),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5447,7 +5453,8 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatalf("retry rewound newer state: %+v, %v", state, err)
 	}
 	var rows int
-	err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_phase IS NOT NULL`, tenant).Scan(&rows)
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant_uuid AND reset_phase IS NOT NULL`, tenantArgs).Scan(&rows)
 	if err != nil || rows != 8 {
 		t.Fatalf("cutoffs = %d, %v", rows, err)
 	}
@@ -5516,8 +5523,9 @@ func testResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T, pool *pgx
 		t.Fatalf("outstanding handoff: got %v, want validation error naming away-host", err)
 	}
 	var cutoffs, markers int
-	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1),
-		(SELECT count(*) FROM screentest_pipeline_node_transitions WHERE tenant_uuid=$1 AND transition_type='RESET')`, tenant).Scan(&cutoffs, &markers)
+	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant_uuid),
+		(SELECT count(*) FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid AND transition_type = 'RESET')`,
+		pgx.NamedArgs{"tenant_uuid": tenant}).Scan(&cutoffs, &markers)
 	if err != nil || cutoffs != 0 || markers != 0 {
 		t.Fatalf("rejected reset wrote %d cutoffs and %d markers: %v", cutoffs, markers, err)
 	}
