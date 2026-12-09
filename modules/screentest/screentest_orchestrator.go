@@ -544,6 +544,9 @@ type ValidatorResult struct {
 	KnownBadNodes  map[string]string `json:"known_bad_nodes"`
 	SkippedNodes   map[string]string `json:"skipped_nodes"`
 	NonFatalErrors []string          `json:"non_fatal_errors"`
+	// PassedNodes names hosts that passed their own tests. It changes node
+	// history only when the group did not succeed.
+	PassedNodes []string `json:"passed_nodes,omitempty"`
 	// Workers open the reference so result-document bytes stay out of workflow payloads.
 	ResultRecord *scriptrt.File `json:"result_record,omitempty"`
 }
@@ -676,13 +679,24 @@ func computeNodeStatuses(nodes []string, validatorResult *ValidatorResult, phase
 		}
 	}
 
+	// A set keeps the result independent of the validator's list order and duplicates.
+	passedNodes := map[string]struct{}{}
+	if validatorResult != nil {
+		for _, n := range validatorResult.PassedNodes {
+			passedNodes[n] = struct{}{}
+		}
+	}
+
 	for _, n := range nodes {
 		_, isBad := badNodes[n]
 		_, isSkipped := skippedNodes[n]
+		_, isPassed := passedNodes[n]
 		if isSkipped {
 			statuses[n] = history.EventTypeSkipped
 		} else if isBad {
 			statuses[n] = history.EventTypeFailed
+		} else if isPassed {
+			statuses[n] = history.EventTypePassed
 		} else {
 			statuses[n] = history.EventTypeUnknown
 		}
