@@ -4885,7 +4885,8 @@ validation_timeout = "10s"`)
 	}
 }
 
-// An unexpected hostname must not hide a real failure from the saved run.
+// TestScreenTest_Checkpoint_NodeGroupRun_ValidatorFailure verifies that a failing validator
+// writes a COMPLETED node group run row with test_status=FAILED and validator_result set.
 func TestScreenTest_Checkpoint_NodeGroupRun_ValidatorFailure(t *testing.T) {
 	t.Parallel()
 
@@ -4905,8 +4906,8 @@ def validate(node_group):
         "failed_test": "memory_check",
         "repro_cmd": "",
         "log_path": "/tmp/test.log",
-        "known_bad_nodes": {"node-a": "ECC error", "node-b": "ECC error"},
-        "non_fatal_errors": ["validator warning"],
+        "known_bad_nodes": {"ngchkpt_vf_node01": "ECC error"},
+        "non_fatal_errors": [],
     }
 validator = register_workflow(validate)
 screentest.validator(validator)
@@ -4915,7 +4916,7 @@ screentest.validator(validator)
 	env := setupScreenTestEnv(t, "ng_chkpt_vf.star", script, `max_parallel_tests = 2
 validation_timeout = "10s"`)
 
-	nodes := []string{"node-a"}
+	nodes := []string{"ngchkpt_vf_node01", "ngchkpt_vf_node02"}
 	SeedRegistryNodes(t, env, nodes...)
 
 	options := screentest.ScreenTestOptions{
@@ -4950,8 +4951,62 @@ validation_timeout = "10s"`)
 	if r.completedAt == nil {
 		t.Error("completed_at is nil")
 	}
+	if len(r.validatorResult) == 0 {
+		t.Error("validator_result is empty")
+	}
+}
+
+func TestScreenTest_Checkpoint_UnexpectedValidatorHostname(t *testing.T) {
+	t.Parallel()
+
+	const scriptName = "unexpected_hostname.star"
+	const script = `
+def validate(node_group):
+    """Report failures for an assigned node and an unexpected hostname.
+
+    Args:
+        node_group: screentest.NodeGroup, The group of nodes to validate.
+
+    Returns:
+        dict: containing the result of the validation
+    """
+    return {
+        "result": False,
+        "failure_reason": "hardware fault",
+        "failed_test": "memory_check",
+        "known_bad_nodes": {"node-a": "ECC error", "node-b": "ECC error"},
+        "non_fatal_errors": ["validator warning"],
+    }
+validator = register_workflow(validate)
+screentest.validator(validator)
+`
+
+	env := setupScreenTestEnv(t, scriptName, script, `validation_timeout = "10s"`)
+
+	nodes := []string{"node-a"}
+	SeedRegistryNodes(t, env, nodes...)
+
+	options := screentest.ScreenTestOptions{
+		NodeSelection:  &screentest.NodeSelectionConfig{ExplicitNodes: nodes},
+		EntrypointName: "screen_test_validate",
+		ScriptName:     scriptName,
+		FixedPhaseConfigs: []screentest.FixedPhaseConfig{{
+			PhaseName: "single",
+			PhaseType: "single",
+		}},
+	}
+
+	wfRun := env.RunDefaultTenantNativeWorkflow(screentest.ScreenTestOrchestrationWorkflowName, options)
+	if err := wfRun.Get(env.Context(), nil); err != nil {
+		t.Fatalf("workflow failed: %v", err)
+	}
+
+	runs := fetchNodeGroupRunInfos(t, env, wfRun.GetRunID())
+	if len(runs) != 1 {
+		t.Fatalf("node group run count: got %d, want 1", len(runs))
+	}
 	var result screentest.ValidatorResult
-	if err := json.Unmarshal(r.validatorResult, &result); err != nil {
+	if err := json.Unmarshal(runs[0].validatorResult, &result); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"validator warning", `validator reported unexpected hostname "node-b" outside the tested group`}; !slices.Equal(result.NonFatalErrors, want) {
