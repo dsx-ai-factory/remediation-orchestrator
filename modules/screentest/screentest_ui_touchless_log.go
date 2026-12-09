@@ -395,8 +395,13 @@ func touchlessLogSQL(ctx context.Context, req htmlutil.TableRequest, module *Mod
 	// node of another pipeline would read as missing from a reservation it was
 	// never meant to sit in, so another pipeline's nodes are never missing here
 	var reservations pipeline.PhaseReservations
-	if scope == pipeline.TouchlessPipelineScope() {
-		reservations = module.touchlessPhaseReservations(ctx)
+	if scope == pipeline.TouchlessPipelineScope() && module.touchlessChecksSlurmPlacement() {
+		// is_missing verifies placement only once a spec names the phases' bindings
+		shape, _, err := module.touchlessSpecShape(ctx)
+		if err != nil {
+			return touchlessLogSQLParts{}, err
+		}
+		reservations = module.touchlessVerifiedPhaseReservations(shape)
 	}
 
 	// is_missing is computed live off the same reconciliation the pipeline page's Missing tile

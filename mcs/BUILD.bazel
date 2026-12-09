@@ -32,6 +32,7 @@ go_test(
     srcs = [
         "command_coverage_test.go",
         "commands_test.go",
+        "slurm_test.go",
         "types_test.go",
     ],
     deps = [":mcs"],

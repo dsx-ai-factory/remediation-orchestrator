@@ -52,22 +52,26 @@ breakfix_batch_size = 5
 }
 
 // SeedRegistry adds a registry row per node, named by its serial when it has
-// one, and the Slurm control row, before the first Slurm sync runs.
+// one and carrying its tags, and the Slurm control row, before the first Slurm
+// sync runs.
 func (c *Cluster) SeedRegistry(env *testenv.Environment) error {
-	type row struct{ id, hostname, tag string }
-	rows := []row{{simcore.ControlNode, simcore.ControlNode, scontrolTag}}
+	type row struct {
+		id, hostname string
+		tags         []string
+	}
+	rows := []row{{simcore.ControlNode, simcore.ControlNode, []string{scontrolTag}}}
 	for _, node := range c.State.ListNodes() {
-		rows = append(rows, row{node.DatacenterNodeID(), node.ID, ""})
+		tags := node.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		rows = append(rows, row{node.DatacenterNodeID(), node.ID, tags})
 	}
 	for _, row := range rows {
-		tags := []string{}
-		if row.tag != "" {
-			tags = append(tags, row.tag)
-		}
 		if _, err := env.Pool.Exec(env.Context(), `
 			INSERT INTO datacenter_nodes (datacenter_node_id, cluster_id, hostname, tags, sync_status, last_synced_at, synced_by)
 			VALUES (@id, @cluster_id, @hostname, @tags, 'current', now(), 'mcs')`,
-			pgx.NamedArgs{"id": row.id, "cluster_id": c.State.ClusterID(), "hostname": row.hostname, "tags": tags}); err != nil {
+			pgx.NamedArgs{"id": row.id, "cluster_id": c.State.ClusterID(), "hostname": row.hostname, "tags": row.tags}); err != nil {
 			return fmt.Errorf("register MCS node %s: %w", row.id, err)
 		}
 	}

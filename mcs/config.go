@@ -55,6 +55,8 @@ type NodeConfig struct {
 	Domain             string   `toml:"domain"`
 	Rack               string   `toml:"rack"`
 	Stale              bool     `toml:"stale"`
+	// Tags are the node's tags in the node registry.
+	Tags []string `toml:"tags"`
 }
 
 type ReservationConfig struct {
@@ -198,6 +200,11 @@ func buildClusterState(cfg ClusterConfig) (*ClusterState, error) {
 		}
 		if node.Serial != "" {
 			if err := cluster.SetNodeSerial(node.ID, node.Serial); err != nil {
+				return nil, err
+			}
+		}
+		if len(node.Tags) > 0 {
+			if err := cluster.SetNodeTags(node.ID, node.Tags); err != nil {
 				return nil, err
 			}
 		}

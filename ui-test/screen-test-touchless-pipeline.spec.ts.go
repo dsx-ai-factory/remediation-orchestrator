@@ -10,8 +10,10 @@ package uitest
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration"
@@ -22,11 +24,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
-// Independent copies of the reservation names touchlessPipelineTopology (screentest package)
-// uses, not imports -- so a drift in the production name breaks this test instead of hiding.
+// The page reads each phase's reservation from the registered spec's role bindings, so the
+// seeded spec binds its testing roles to the reservations seeded below
 const (
-	touchlessReconciliationSNSTMNSTReservation = "oos_val_screentest_reservation"
-	touchlessReconciliationMRSTWLSTReservation = "oos_val_multirack_screentest_reservation"
+	touchlessReconciliationSNSTMNSTReservation = "screening_reservation"
+	touchlessReconciliationMRSTWLSTReservation = "multirack_reservation"
 
 	touchlessReconciliationClusterID   = "touchless-reconciliation-cluster"
 	touchlessReconciliationLiveNodeID  = "dcn-touchless-reconcile-live"
@@ -45,6 +47,10 @@ func init() {
 			integration.WithModuleConfig("screentest", `max_parallel_tests = 2
 validation_timeout = "180s"`),
 			integration.WithModuleConfig("noderegistry", ``),
+			integration.WithModuleConfig("history", ``),
+			// the page parses the registered spec on the tenant's touchless
+			// platform, so the reconciliation test needs a slurm pipeline
+			integration.WithModuleConfig("touchless", `platform = "slurm"`),
 			integration.WithModuleConfig("slurm", `
 sync_interval = "5m"
 breakfix_batch_size = 5
@@ -163,10 +169,74 @@ managed_cluster_ids = ["`+touchlessReconciliationClusterID+`"]
 		if err := registerUITestPipelines(ctx, env.Pool); err != nil {
 			env.T.Fatal(err)
 		}
+		// registered after the catalog's placeholder specs, so the page reads
+		// this full spec: the newest recorded spec answers
+		registerTouchlessReconciliationSpec(ctx, env)
 
 		PassDataToPlaywrightTest(env.T, "screen-test-touchless-pipeline.spec.ts", map[string]string{
 			"RECONCILE_LIVE_HOST":  touchlessReconciliationLiveHost,
 			"RECONCILE_STALE_HOST": touchlessReconciliationStaleHost,
 		})
 	})
+}
+
+// registerTouchlessReconciliationSpec registers the touchless scope's spec the way a tick does,
+// since the page renders nothing but a registered spec
+func registerTouchlessReconciliationSpec(ctx context.Context, env *integration.TestEnvironment) {
+	scope := pipeline.TouchlessPipelineScope()
+	rows, err := env.Pool.Query(ctx, `
+		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, '# touchless reconciliation seed') RETURNING id`,
+		pgx.NamedArgs{"tenant_uuid": tenant.DefaultTenantUUID, "name": scope.ScriptName},
+	)
+	if err != nil {
+		env.T.Fatalf("insert scripts: %v", err)
+	}
+	scriptID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		env.T.Fatalf("insert scripts: %v", err)
+	}
+	// the page resolves the spec with the touchless parser, so the seed is
+	// one it loads: each phase runs its own suite, judged and launched per node
+	suites := map[string]any{}
+	phase := func(name, role string, onPass map[string]any) map[string]any {
+		suite := strings.ToLower(name)
+		suites[suite] = map[string]any{"script_name": "screen.star", "workflow_name": suite}
+		return map[string]any{
+			"name": name, "role": role, "on_pass": onPass, "suites": []any{suite},
+			"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"},
+		}
+	}
+	// failures from the entry phase only: a credited return is refused on the terminal phase
+	snst := phase("SNST", "screening", map[string]any{"to": "MNST", "via": "history"})
+	snst["on_fail"] = map[string]any{"node": map[string]any{"to_role": "failed", "on_return": "credit"}}
+	phases := []any{
+		snst,
+		phase("MNST", "screening", map[string]any{"to": "MRST", "via": "move"}),
+		phase("MRST", "multirack", map[string]any{"to": "WLST", "via": "history"}),
+		phase("WLST", "multirack", map[string]any{"to_role": "healthy"}),
+	}
+	spec, err := pipeline.EncodeSpec(map[string]any{
+		"name":        "e2e_touchless_pipeline",
+		"suites":      suites,
+		"phases":      phases,
+		"hold_policy": map[string]any{"failed": map[string]any{"wait_seconds": 10800}},
+		"bindings": map[string]any{
+			"role_bindings": map[string]any{
+				"screening": touchlessReconciliationSNSTMNSTReservation,
+				"multirack": touchlessReconciliationMRSTWLSTReservation,
+				"failed":    "failed_reservation",
+				"healthy":   "healthy_reservation",
+			},
+			"role_intake_policy":   map[string]any{"failed": "quiesced", "healthy": "none"},
+			"notification_channel": "example-notifications",
+		},
+	})
+	if err != nil {
+		env.T.Fatalf("encode spec: %v", err)
+	}
+	if err := pipeline.RegisterPipeline(ctx, env.Pool, pipeline.RegisterPipelineArgs{
+		Scope: scope, ScriptID: scriptID, Name: "e2e_touchless_pipeline", Spec: spec,
+	}); err != nil {
+		env.T.Fatalf("RegisterPipeline: %v", err)
+	}
 }
