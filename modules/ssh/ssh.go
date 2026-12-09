@@ -1073,6 +1073,16 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 			targetAddr = sa.config.DialAddress
 		}
 		logger.Debug("Dialing SSH server (direct)", "address", targetAddr, "user", clientConfig.User)
+		dialStart := time.Now()
+		defer func() {
+			if sa.metrics != nil {
+				sa.metrics.RecordNativeDialDuration(ctx, recordNativeDialDurationArgs{
+					DurationSeconds: time.Since(dialStart).Seconds(),
+					Success:         err == nil,
+					ErrorCategory:   classifyConnectionError(err),
+				})
+			}
+		}()
 
 		// Create a context with timeout for the target host connection
 		dialCtx, cancel := context.WithTimeout(ctx, clientConfig.Timeout)
