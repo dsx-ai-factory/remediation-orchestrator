@@ -52,35 +52,34 @@ function PipelinePage() {
     const [loadedAt, setLoadedAt] = useState<Date | null>(null)
 
     useEffect(function startPolling() {
-        async function poll() {
-            const [graphResult, overviewResult] = await Promise.allSettled([
-                fetchStateSummary(),
-                fetchOverview(),
-            ])
-            if (graphResult.status === 'fulfilled') {
-                setGraph(graphResult.value)
-                setLoadedAt(new Date())
-                setStateSummaryFailure(null)
-            } else {
-                console.error(
-                    'touchless pipeline state-summary failed',
-                    graphResult.reason
-                )
-                setStateSummaryFailure({
-                    status:
-                        graphResult.reason instanceof StateSummaryError
-                            ? graphResult.reason.status
-                            : null,
-                })
-            }
-            if (overviewResult.status === 'fulfilled') {
-                setOverviewStats(overviewResult.value)
-            } else {
-                console.error(
-                    'touchless pipeline overview failed',
-                    overviewResult.reason
-                )
-            }
+        // each request updates the page as it settles, so a slow overview
+        // cannot hold back the graph or a state-summary failure
+        function poll() {
+            fetchStateSummary().then(
+                function showGraph(value) {
+                    setGraph(value)
+                    setLoadedAt(new Date())
+                    setStateSummaryFailure(null)
+                },
+                function showStateSummaryFailure(reason: unknown) {
+                    console.error(
+                        'touchless pipeline state-summary failed',
+                        reason
+                    )
+                    setStateSummaryFailure({
+                        status:
+                            reason instanceof StateSummaryError
+                                ? reason.status
+                                : null,
+                    })
+                }
+            )
+            fetchOverview().then(
+                setOverviewStats,
+                function logOverviewFailure(reason: unknown) {
+                    console.error('touchless pipeline overview failed', reason)
+                }
+            )
         }
 
         poll()
