@@ -24,7 +24,7 @@ const (
 
 var nodeStatusTool = &mcp.Tool{
 	Name:        "node_status",
-	Description: "Get the most recent history events of one node, newest first. Each event has id, occurred_at, event_type, workflow_id, run_id, breakfix_id and tags. Request: node_id (hostname, required), limit (1 to 100, default 20), offset (default 0). Response: node_id, events, more, next_offset. To get older events, send next_offset as offset when more is true.",
+	Description: "Get the most recent history events of one node, newest first. Each event has id, occurred_at, event_type, workflow_id, run_id, breakfix_id and tags. To get older events, send next_offset as offset when more is true.",
 }
 
 type NodeStatusParams struct {
