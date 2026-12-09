@@ -41,11 +41,12 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 		failureReason string
 		passedNodes   any
 		wantPassed    []string
+		wantDecodeErr bool
 	}{
 		{name: "passed", passed: true, status: HostStatusPassed},
 		{name: "failed", passed: false, status: HostStatusFailed, failureReason: "diagnostic failed"},
 		{name: "failed with passed nodes", passed: false, status: HostStatusFailed, failureReason: "diagnostic failed", passedNodes: []string{"node-1"}, wantPassed: []string{"node-1"}},
-		{name: "map-shaped passed nodes", passed: false, failureReason: "diagnostic failed", passedNodes: map[string]any{"node-1": true}},
+		{name: "map-shaped passed nodes", passed: false, failureReason: "diagnostic failed", passedNodes: map[string]any{"node-1": true}, wantDecodeErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runtime := scriptrt.NewRuntime(slogt.New(t))
@@ -136,7 +137,7 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 					FixedPhaseConfigs: []FixedPhaseConfig{{PhaseName: "single", PhaseType: fixedPhaseTypeSingle}},
 				},
 			})
-			if _, malformed := test.passedNodes.(map[string]any); malformed {
+			if test.wantDecodeErr {
 				// A wrong shape discards the whole verdict; the last checkpoint carries the decode error instead.
 				if len(checkpoints) == 0 {
 					t.Fatal("no checkpoint recorded for a malformed verdict")

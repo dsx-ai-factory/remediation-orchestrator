@@ -1736,9 +1736,17 @@ screentest.validator(validator)
 			rows.Close()
 			t.Fatalf("scan error: %v", scanErr)
 		}
+		// A second final row for a host would make the comparison depend on row order.
+		if previous, repeated := got[host]; repeated {
+			rows.Close()
+			t.Fatalf("host %s has two final events: %s and %s", host, previous, eventType)
+		}
 		got[host] = eventType
 	}
 	rows.Close()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		t.Fatalf("reading screentest_history: %v", rowsErr)
+	}
 
 	want := map[string]string{
 		"failed_with_passed_nodes_node01": "FAILED",

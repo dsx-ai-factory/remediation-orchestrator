@@ -777,7 +777,7 @@
                                         role="status"
                                     >
                                         <nve-icon
-                                            class="phase-detail-validator-callout-icon phase-detail-icon--success"
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--muted"
                                             name="checkmark-circle"
                                             appearance="solid"
                                             size="sm"
@@ -787,10 +787,7 @@
                                                 <strong>Validator-Reported Passed Nodes:</strong>
                                                 <div nve-layout="column gap:xs">
                                                     {{range $node := $group.ValidatorResult.PassedNodes}}
-                                                    <div
-                                                        class="phase-detail-list-line"
-                                                        nve-layout="row gap:sm align:left"
-                                                    >
+                                                    <div class="phase-detail-list-line">
                                                         <span nve-text="code xs">{{$node}}</span>
                                                     </div>
                                                     {{end}}

@@ -5,6 +5,7 @@ package screentest
 
 import (
 	"html/template"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -280,13 +281,13 @@ func TestPhaseDetailShowsValidatorReportedPassedNodes(t *testing.T) {
 	const label = "Validator-Reported Passed Nodes:"
 	render := func(t *testing.T, verdict *ValidatorResult) string {
 		t.Helper()
-		req := httptest.NewRequest("GET", "/screen-test/run/wf/phase/1?tenant=default", nil)
+		req := httptest.NewRequest(http.MethodGet, "/screen-test/run/wf/phase/1?tenant=default", nil)
 		groups := []phaseDetailUIGroup{{
 			ID: "group-1", Status: displayStatusFailed, Error: "validator returned a failure",
 			Nodes: []string{"node-a", "node-b", "node-c"}, NodeList: "node-[a-c]", Size: 3,
 			ValidatorResult: verdict,
 		}}
-		// Same keys and funcs as handleScreenTestPhaseDetail.
+		// The template fails to render without every key the handler sets.
 		page, err := htmlutil.RenderTemplateBytesWithFuncs(req.Context(), templateFS, "templates/screen_test_phase_detail.html", htmlutil.MapPage{
 			"Title":            "Screen Test Phase 1",
 			"WorkflowID":       "wf-phase",

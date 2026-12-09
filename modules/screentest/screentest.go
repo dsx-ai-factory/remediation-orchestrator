@@ -2153,7 +2153,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "validation_workflow", Doc: "The workflow to validate node groups. The workflow must take a required screentest.NodeGroup argument, " +
 					"an optional dict[string:any] argument for the launch_args, and return a dict with the following keys: " +
-					"result, failure_reason, failed_test, repro_cmd, log_path, known_bad_nodes, skipped_nodes, passed_nodes"},
+					"result, failure_reason, failed_test, repro_cmd, log_path, known_bad_nodes, skipped_nodes, non_fatal_errors, passed_nodes"},
 				{Name: "on_node_pass", Doc: "Optional workflow to handle passed nodes", Optional: true, Default: (*workflows.Workflow)(nil)},
 				{Name: "on_node_fail", Doc: "Optional workflow to handle failed nodes", Optional: true, Default: (*workflows.Workflow)(nil)},
 				{Name: "preset_config_json", Doc: "Optional preset config JSON", Optional: true, Default: ""},

@@ -112,7 +112,7 @@ In Starlark/Python, return a dictionary with the following fields:
 | `known_bad_nodes` | dict[string:string] | No | Map of node hostnames to failure reasons for nodes that are known to be bad |
 | `skipped_nodes` | dict[string:string] | No | Map of node hostnames to reasons for nodes that were skipped |
 | `non_fatal_errors` | list[string] | No | List of errors that occurred but didn't cause the test to fail |
-| `passed_nodes` | list[string] | No | Hostnames that passed their own tests. Used only when the group did not succeed, to record those hosts as passed instead of unknown |
+| `passed_nodes` | list[string] | No | Hostnames that passed their own tests. Used only when the group failed without being canceled, to record those hosts as passed instead of unknown. Names must match the group's hostnames exactly; other names are ignored. A value that is not a list invalidates the whole result |
 
 **Example:**
 

@@ -545,7 +545,7 @@ type ValidatorResult struct {
 	SkippedNodes   map[string]string `json:"skipped_nodes"`
 	NonFatalErrors []string          `json:"non_fatal_errors"`
 	// PassedNodes names hosts that passed their own tests. It changes node
-	// history only when the group did not succeed.
+	// history only when the group failed without being canceled.
 	PassedNodes []string `json:"passed_nodes,omitempty"`
 	// Workers open the reference so result-document bytes stay out of workflow payloads.
 	ResultRecord *scriptrt.File `json:"result_record,omitempty"`
