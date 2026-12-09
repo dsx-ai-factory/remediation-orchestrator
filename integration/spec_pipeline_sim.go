@@ -1214,10 +1214,12 @@ func requireSpecSimExcludedProjection(t *testing.T, env *TestEnvironment, node s
 	}
 }
 
-// specSimDispatch is one live launch row: who rode it and what it was tagged
+// specSimDispatch identifies one live run and the nodes and tags it launched with.
 type specSimDispatch struct {
-	Nodes []string
-	Tags  []string
+	WorkflowID string
+	RunID      string
+	Nodes      []string
+	Tags       []string
 }
 
 // specSimNewDispatches returns every live dispatch of the test not yet in
@@ -1226,13 +1228,13 @@ type specSimDispatch struct {
 func specSimNewDispatches(t *testing.T, env *TestEnvironment, test specSimTest, seedRunPrefix string, seen map[string]bool) []specSimDispatch {
 	t.Helper()
 	rows, err := env.Pool.Query(specSimTenantContext(t), `
-		SELECT r.run_id, r.node_selection,
+		SELECT r.workflow_id, r.run_id, r.node_selection,
 		       COALESCE(array_agg(tag.value ORDER BY tag.value) FILTER (WHERE tag.value IS NOT NULL), '{}')
 		FROM screentest_runs r
 		LEFT JOIN screentest_run_tag link ON link.tenant_uuid = r.tenant_uuid AND link.run_id = r.run_id
 		LEFT JOIN screentest_tags tag ON tag.tenant_uuid = link.tenant_uuid AND tag.id = link.tag_id
 		WHERE r.tenant_uuid = $1 AND r.entrypoint_name = $2 AND r.run_id NOT LIKE $3
-		GROUP BY r.run_id, r.node_selection, r.created_at
+		GROUP BY r.workflow_id, r.run_id, r.node_selection, r.created_at
 		ORDER BY r.created_at, r.run_id`,
 		tenant.DefaultTenantUUID, testnames.NormalizeTestWorkflowName(test.workflow), seedRunPrefix+"%")
 	if err != nil {
@@ -1241,25 +1243,24 @@ func specSimNewDispatches(t *testing.T, env *TestEnvironment, test specSimTest, 
 	defer rows.Close()
 	dispatches := make([]specSimDispatch, 0)
 	for rows.Next() {
-		var runID string
+		var dispatch specSimDispatch
 		var raw []byte
-		var tags []string
-		if err := rows.Scan(&runID, &raw, &tags); err != nil {
+		if err := rows.Scan(&dispatch.WorkflowID, &dispatch.RunID, &raw, &dispatch.Tags); err != nil {
 			t.Fatalf("scan %s dispatch: %v", test.workflow, err)
 		}
-		if seen[runID] {
+		if seen[dispatch.RunID] {
 			continue
 		}
-		seen[runID] = true
+		seen[dispatch.RunID] = true
 		var selection struct {
 			ExplicitNodes []string `json:"explicit_nodes"`
 		}
 		if err := json.Unmarshal(raw, &selection); err != nil {
 			t.Fatalf("decode %s dispatch node selection: %v", test.workflow, err)
 		}
-		nodes := slices.Clone(selection.ExplicitNodes)
-		slices.Sort(nodes)
-		dispatches = append(dispatches, specSimDispatch{Nodes: nodes, Tags: tags})
+		dispatch.Nodes = selection.ExplicitNodes
+		slices.Sort(dispatch.Nodes)
+		dispatches = append(dispatches, dispatch)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read %s dispatches: %v", test.workflow, err)
