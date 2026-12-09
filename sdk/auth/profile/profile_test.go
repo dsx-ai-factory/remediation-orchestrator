@@ -227,4 +227,24 @@ func TestHandlerJSONReportsAuthenticationState(t *testing.T) {
 			t.Errorf("body does not look like the rendered profile page (%d bytes)", len(body))
 		}
 	})
+
+	t.Run("authenticated HTML displays the token without allowing storage", func(t *testing.T) {
+		const email = "ada@example.com"
+		rawToken := testJWT(t, map[string]any{"email": email})
+		ctx := token.ContextWithAuthentication(t.Context(), &token.Authentication{
+			Claims:   &token.Claims{Email: email},
+			RawToken: rawToken,
+		})
+		req := httptest.NewRequest(http.MethodGet, "/auth/profile", nil).WithContext(ctx)
+		req.Header.Set("Accept", "text/html")
+		rec := httptest.NewRecorder()
+		Handler(slogt.New(t), nil)(rec, req)
+
+		if cc := rec.Result().Header.Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", cc)
+		}
+		if !strings.Contains(rec.Body.String(), rawToken) {
+			t.Error("authenticated HTML does not contain the token")
+		}
+	})
 }
