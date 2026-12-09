@@ -878,6 +878,11 @@ func createFinalHistoryEventsForNodeGroup(input *PhaseRunInput, group *tracker.N
 			"error":      res.Error,
 			"node_count": fmt.Sprintf("%d", len(group.Nodes)),
 		}
+		// The failure-message reader falls back to this tag, so a passing
+		// host must not carry its group's failure.
+		if nodeEventType == history.EventTypePassed {
+			tags["error"] = ""
+		}
 		if validatorResult != nil {
 			if reason, ok := validatorResult.KnownBadNodes[n]; ok && reason != "" {
 				tags["reason"] = reason
