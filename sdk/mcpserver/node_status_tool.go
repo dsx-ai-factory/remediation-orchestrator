@@ -45,8 +45,7 @@ type NodeStatusResult struct {
 
 // handleNodeStatus returns the MCP tool handler for node_status. It reads the
 // same records as GET /api/v1/history/query with hostname, sort_by=occurred_at,
-// sort_order=desc, limit and offset, which is what the BreakFix TypeScript
-// MCP's maestro_node_status sent.
+// sort_order=desc, limit and offset.
 func handleNodeStatus(querier nodeEventQuerier) func(context.Context, *mcp.CallToolRequest, *NodeStatusParams) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *NodeStatusParams) (*mcp.CallToolResult, any, error) {
 		if params.NodeID == "" {
