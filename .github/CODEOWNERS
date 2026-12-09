@@ -8,6 +8,8 @@
 /sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-maintainers
 /modules/slurm/ @dsx-ai-factory/remediation-orchestrator-orchestration
 
+/modules/nautobot/ @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers
+
 /.greptile/ @dsx-ai-factory/remediation-orchestrator-visual
 /ui/ @dsx-ai-factory/remediation-orchestrator-visual
 /sdk/staticfiles/ @dsx-ai-factory/remediation-orchestrator-visual
