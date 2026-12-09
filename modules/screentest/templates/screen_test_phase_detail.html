@@ -770,6 +770,31 @@
                                             </div>
                                         </div>
                                     </div>
+                                    {{end}} {{if $group.ValidatorResult.PassedNodes}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--muted"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--success"
+                                            name="checkmark-circle"
+                                            appearance="solid"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="column gap:sm">
+                                                <strong>Validator-Reported Passed Nodes:</strong>
+                                                <div nve-layout="column gap:xs">
+                                                    {{range $node := $group.ValidatorResult.PassedNodes}}
+                                                    <div class="phase-detail-list-line" nve-layout="row gap:sm align:left">
+                                                        <span nve-text="code xs">{{$node}}</span>
+                                                    </div>
+                                                    {{end}}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
                                     {{end}} {{if $group.ValidatorResult.NonFatalErrors}}
                                     <div
                                         class="phase-detail-validator-callout phase-detail-validator-callout--warning"
