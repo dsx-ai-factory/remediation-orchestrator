@@ -573,6 +573,12 @@ navigation:
               - page: "screentest.E2eDynamicThresholdTagsResult"
                 slug: "screentest.e2edynamicthresholdtagsresult"
                 path: ./pages/reference/starlark/types/screentest.e2edynamicthresholdtagsresult.mdx
+              - page: "screentest.Fact"
+                slug: "screentest.fact"
+                path: ./pages/reference/starlark/types/screentest.fact.mdx
+              - page: "screentest.FactCatalog"
+                slug: "screentest.factcatalog"
+                path: ./pages/reference/starlark/types/screentest.factcatalog.mdx
               - page: "screentest.FixedPhaseConfig"
                 slug: "screentest.fixedphaseconfig"
                 path: ./pages/reference/starlark/types/screentest.fixedphaseconfig.mdx

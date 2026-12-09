@@ -33,6 +33,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
@@ -46,6 +47,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalindexer"
@@ -344,6 +346,8 @@ const (
 	// ModuleName is the name screentest registers under and its config table.
 	ModuleName = "screentest"
 
+	requestedFactName = "requested"
+
 	ScreenTestOrchestrationWorkflowName = workflownames.ScreenTestOrchestration
 	ScreenTestPhaseWorkflowName         = workflownames.ScreenTestPhase
 
@@ -391,6 +395,9 @@ const (
 // must reconstruct a form's current values from the persisted TOML, not from
 // json.Marshal.
 type ModuleConfig struct {
+	// FactDrivenEnabled is the opt-in for recording requests and starting tests from facts.
+	FactDrivenEnabled bool `toml:"fact_driven_enabled" json:"fact_driven_enabled,omitempty"`
+
 	// GroupingStrategiesDisabled prevents the listed grouping strategies from appearing in the launch form
 	GroupingStrategiesDisabled []string `toml:"disable_grouping_strategies" json:"disable_grouping_strategies,omitempty"`
 	// GroupingStrategiesEnabled allows only the listed grouping strategies. Overrides the Disabled strategies if supplied
@@ -816,6 +823,8 @@ type ScreentestWorkflowOperations interface {
 
 // Module is the screentest module for multi-rack screen testing
 type Module struct {
+	*orchestration.Controller
+
 	config                   *ModuleConfig
 	logger                   *slog.Logger
 	Runtime                  *scriptrt.Runtime
@@ -836,6 +845,7 @@ type Module struct {
 	nodePresenceProvider        NodePresenceProvider
 
 	kg                     knowledge.Graph
+	factCatalog            *knowledgestar.FactCatalog
 	slackSender            SlackSender
 	slackDirectSender      SlackDirectSender
 	wfOps                  ScreentestWorkflowOperations
@@ -861,6 +871,7 @@ type Module struct {
 	publishDispatchFn                 temporalutil.ExecuteActivityFunc[publishDispatchArgs, struct{}]
 	prepareDispatchRecordFn           temporalutil.ExecuteActivityFunc[prepareDispatchRecordArgs, preparedDispatchRecord]
 	executeScreenTestWorkflowFn       temporalutil.ExecuteActivityFunc[executeScreenTestWorkflowArgs, executeScreenTestWorkflowResult]
+	startScreenTestRequestFn          temporalutil.ExecuteActivityFunc[startScreenTestRequestArgs, executeScreenTestWorkflowResult]
 	executeScreenTestCanLaunchFn      temporalutil.ExecuteActivityFunc[executeScreenTestCanLaunchFnArgs, executeScreenTestCanLaunchFnResult]
 	launchScreenTestsFn               temporalutil.ExecuteActivityFunc[launchScreenTestsArgs, launchScreenTestsResult]
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
@@ -1527,6 +1538,8 @@ func NewModule(
 			StartToClose:    30 * 24 * time.Hour,
 			ScheduleToClose: 30 * 24 * time.Hour,
 		})
+	hm.startScreenTestRequestFn = temporalutil.RegisterActivity(w, ModuleName, "start_screen_test_request",
+		ha.startScreenTestRequest, temporalutil.DefaultFastTimeout)
 	hm.createRunRecordFn = temporalutil.RegisterActivity(w, "screentest", "insert_run_in_db",
 		ha.createRunRecord, temporalutil.DefaultFastTimeout)
 	hm.checkpointScreentestRunFn = temporalutil.RegisterActivity(w, "screentest", "checkpoint_screentest_run",
@@ -1763,6 +1776,16 @@ func NewModule(
 	// See remediation-orchestrator/moduleloader/module_schedule_sync.go.
 
 	return hm, nil
+}
+
+// FactLaunchSucceeded is called when the controller confirms a workflow started.
+func (m *Module) FactLaunchSucceeded(context.Context, *orchestration.PreparedLaunch, client.WorkflowRun) error {
+	return nil
+}
+
+// FactLaunchFailed is called when the controller confirms a workflow start failed.
+func (m *Module) FactLaunchFailed(context.Context, *orchestration.PreparedLaunch, error) error {
+	return nil
 }
 
 // Name returns the module name
@@ -2189,7 +2212,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"start_screen_test": scriptrt.MakeStarFn(
-			"Start a screen test workflow with the given options",
+			"Start a screen test workflow with the given options. The workflow ID includes the current time.",
 			[]scriptrt.Param{
 				{Name: "script_name", Doc: "Name of the script containing the workflows"},
 				{Name: "workflow_name", Doc: "Name of the validation workflow"},
@@ -2258,6 +2281,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 
 				return m.startScreenTest(t, scriptName, workflowName, nodeSelection, maxParallelTests, typedPhaseConfigs, sieveConfig, launchArgs, tags, customWorkflowIDPrefix, nodeLockMode, runAsync)
 			},
+		),
+		"start_requested_screen_test": scriptrt.MakeStarFn(
+			"Load the saved screen test settings by request ID and start the test from its on_fact callback. "+
+				"The workflow ID comes from the request ID, so repeated launch attempts for the same request use the same workflow ID.",
+			[]scriptrt.Param{
+				{Name: "request_id", Doc: "Request UUID from the matched fact's system_key"},
+			},
+			[]scriptrt.Return{{Name: "workflow_id", Doc: "Workflow ID of the screen test"}},
+			m.startRequestedScreenTest,
 		),
 		"get_status_by_run_id": scriptrt.MakeStarFn(
 			"Get the screen test status for each node in a specific screen test orchestration run",
@@ -3518,6 +3550,13 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		"NODE_HEALTH_RESET":  scriptrt.MakeStarValue("Node reset health status", string(results.NodeHealthReset)),
 	}
 
+	// Add the controller's on_fact function to the screentest namespace.
+	if m.Controller != nil {
+		maps.Copy(dict, m.Controller.ToStarDict(s, l))
+	}
+	if m.factCatalog != nil {
+		dict["facts"] = scriptrt.MakeStarValue("Use screentest.facts.requested to match a validated UI request.", m.factCatalog)
+	}
 	return dict
 }
 
@@ -3552,6 +3591,10 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A registered pipeline", &registeredPipeline{}),
 		scriptrt.MakeStarType("A registered pipeline with its phases", &registeredPipelineDetail{}),
 		scriptrt.MakeStarType("A registered pipeline's phase", &registeredPipelinePhase{}),
+	}
+	// Include the catalog and fact types that scripts use to select a fact.
+	if m.Controller != nil {
+		types = append(types, m.Controller.StarTypes()...)
 	}
 	return types
 }
@@ -4849,6 +4892,18 @@ func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 				Workflow:  RegenerateThresholdsWorkflowName,
 				TaskQueue: taskQueue,
 			},
+		})
+	}
+	if m.config.FactDrivenEnabled && m.Controller != nil {
+		// The loader also asks for schedules when it loads tenant metadata without a runtime.
+		const pollWorkflow = ModuleName + "/poll_fact_triggers"
+		specs = append(specs, client.ScheduleOptions{
+			ID:   pollWorkflow,
+			Spec: client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
+			Action: &client.ScheduleWorkflowAction{
+				ID: pollWorkflow, Workflow: pollWorkflow, TaskQueue: taskQueue,
+			},
+			Overlap: temporal_enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		})
 	}
 	return specs

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"go.temporal.io/sdk/client"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
@@ -16,9 +18,13 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -242,7 +248,7 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		GetWorkflowArgsFn: infra.GetWorkflowArgs,
 	}
 
-	return NewModule(
+	mod, err := NewModule(
 		cfg,
 		w,
 		infra.Runtime,
@@ -266,6 +272,36 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		metricsBundle,
 		infra.TenantWorkflowExecutor,
 	)
+	if err != nil {
+		return nil, err
+	}
+	var controllerConfig orchestration.ControllerConfig
+	if cfg.FactDrivenEnabled && infra.Pool != nil {
+		controllerConfig.Runtime = &orchestration.ControllerRuntime{
+			Graph:            mod.kg,
+			Store:            infra.Store,
+			Runs:             orchestration.NewRunStore(infra.Pool),
+			WorkflowExecutor: infra.TenantWorkflowExecutor,
+			ExecuteWorkflow: func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+				return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
+			},
+		}
+	}
+	// Set up the embedded orchestration controller so scripts can register screentest.on_fact callbacks.
+	mod.Controller, err = orchestration.NewController(ModuleName, mod, w, controllerConfig)
+	if err != nil {
+		return nil, err
+	}
+	mod.factCatalog, err = knowledgestar.NewFactCatalog(map[string]*knowledge.Fact{
+		requestedFactName: {
+			System:     ModuleName,
+			Properties: []knowledge.Property{{Type: "fact_type", Value: requestedFactName}},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create screentest fact catalog: %w", err)
+	}
+	return mod, nil
 }
 
 // registryTopologySource yields the topology provider the registry's config

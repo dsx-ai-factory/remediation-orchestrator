@@ -46,6 +46,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [NODE_LOCK_MODE_ALL_OR_NOTHING](#node_lock_mode_all_or_nothing)
 - [NODE_LOCK_MODE_BEST_EFFORT](#node_lock_mode_best_effort)
 - [NODE_LOCK_MODE_NONE](#node_lock_mode_none)
+- [facts](#facts)
 - [append_e2e_eligible_nodes_filter](#append_e2e_eligible_nodes_filter)
 - [apply_node_transition](#apply_node_transition)
 - [batch_apply_node_transition](#batch_apply_node_transition)
@@ -76,6 +77,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [mark_node_processed](#mark_node_processed)
 - [mark_node_state](#mark_node_state)
 - [node_selection_config](#node_selection_config)
+- [on_fact](#on_fact)
 - [override_run](#override_run)
 - [parse_results](#parse_results)
 - [pipeline_node_state_args](#pipeline_node_state_args)
@@ -94,6 +96,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [set_e2e_dynamic_threshold_tags](#set_e2e_dynamic_threshold_tags)
 - [set_e2e_eligible_nodes_filter](#set_e2e_eligible_nodes_filter)
 - [sieve_config](#sieve_config)
+- [start_requested_screen_test](#start_requested_screen_test)
 - [start_screen_test](#start_screen_test)
 - [validator](#validator)
 
@@ -173,6 +176,12 @@ node\_lock\_mode: acquire locks on free nodes, drop already-locked nodes, procee
 
 <StarlarkMember signature="screentest.NODE_LOCK_MODE_NONE" type="string">
 node\_lock\_mode: skip locking entirely; all candidate nodes proceed (relies on Slurm for exclusivity)
+</StarlarkMember>
+
+## facts
+
+<StarlarkMember signature="screentest.facts" type="screentest.FactCatalog">
+Use screentest.facts.requested to match a validated UI request.
 </StarlarkMember>
 
 ## append_e2e_eligible_nodes_filter
@@ -653,6 +662,21 @@ Create a NodeSelectionConfig for selecting nodes to test
 
 </StarlarkMember>
 
+## on_fact
+
+<StarlarkMember signature="screentest.on_fact(callback_name, workflow, source, fact, match?)">
+Register a workflow for a provider fact during top-level script loading.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="callback_name" type="string">Unique callback name within this script's on\_fact registrations.</StarlarkParam>
+<StarlarkParam name="workflow" type="workflows.Workflow">Registered workflow that will perform flow admission.</StarlarkParam>
+<StarlarkParam name="source" type="string">Configured provider publishing the fact.</StarlarkParam>
+<StarlarkParam name="fact" type="any">Knowledge Graph selector selected from the provider's facts catalog.</StarlarkParam>
+<StarlarkParam name="match" type="any" optional>Dictionary of string property names and exact string values required for admission consideration.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## override_run
 
 <StarlarkMember signature="screentest.override_run(run_id, reason, nodes?, result?)">
@@ -987,10 +1011,25 @@ Create a SieveConfig for sieve-based node filtering
 
 </StarlarkMember>
 
+## start_requested_screen_test
+
+<StarlarkMember signature="screentest.start_requested_screen_test(request_id)">
+Load the saved screen test settings by request ID and start the test from its on\_fact callback. The workflow ID comes from the request ID, so repeated launch attempts for the same request use the same workflow ID.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="request_id" type="string">Request UUID from the matched fact's system\_key</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="workflow_id" type="string">Workflow ID of the screen test</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## start_screen_test
 
 <StarlarkMember signature="screentest.start_screen_test(script_name, workflow_name, node_selection, max_parallel_tests?, fixed_phase_configs?, sieve_config?, launch_args?, tags?, custom_workflow_id_prefix?, node_lock_mode?, run_async?)">
-Start a screen test workflow with the given options
+Start a screen test workflow with the given options. The workflow ID includes the current time.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="script_name" type="string">Name of the script containing the workflows</StarlarkParam>
