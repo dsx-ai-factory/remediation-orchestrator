@@ -161,7 +161,7 @@ Get the most recent history events of one node, newest first. The tool reads the
 - **more:** `true` when the node has older events.
 - **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
 
-The tenant comes from the caller's token. The tool has no time window: page with `offset` to read the full history of the node.
+The tool has no time window: page with `offset` to read the full history of the node.
 
 ## Transport
 
