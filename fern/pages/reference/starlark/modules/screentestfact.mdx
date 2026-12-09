@@ -13,11 +13,11 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Submits and launches fact-driven screen test requests through Starlark workflows.
+Submits fact-driven screen test requests from Starlark and records the test workflow's status and outcome.
 
 ### Prerequisites
 
-- Registered test workflow.
+- Registered Starlark workflow that runs the test.
 - PostgreSQL and Temporal.
 
 ### Setup
@@ -65,7 +65,7 @@ Register a workflow for a provider fact during top-level script loading.
 Save the test settings and publish a requested fact. Returns the request ID. Requires a workflow context. A publication error leaves the request saved and is returned to the caller.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="options" type="dict[string:any]">Dictionary with script\_name, workflow\_name, args, and an optional script\_id. The script workflow performs the test.</StarlarkParam>
+<StarlarkParam name="options" type="dict[string:any]">Dictionary with script\_name, workflow\_name, args, and optional script\_id. The workflow receives args unchanged and owns the test logic.</StarlarkParam>
 <StarlarkParam name="custom_workflow_id_prefix" type="string" optional>Optional workflow ID prefix.</StarlarkParam>
 </StarlarkParams>
 
@@ -78,14 +78,14 @@ Save the test settings and publish a requested fact. Returns the request ID. Req
 ## start_requested_screen_test
 
 <StarlarkMember signature="screentestfact.start_requested_screen_test(request_id)">
-Load the saved request and launch its script workflow from the on\_fact callback. The workflow ID comes from the request ID, so repeated launch attempts use the same workflow ID.
+Launch one saved request from its on\_fact callback. A wrapper tracks the test workflow's identity, status, and outcome. The workflow ID comes from the request ID, so repeated launch attempts use the same workflow ID.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="request_id" type="string">Request UUID from the matched fact's system\_key.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="workflow_id" type="string">Workflow ID of the screen test.</StarlarkParam>
+<StarlarkParam name="workflow_id" type="string">ID of the wrapper workflow that runs and tracks the test.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

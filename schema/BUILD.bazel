@@ -296,6 +296,7 @@ go_library(
         "272_add_orchestration_runs.sql",
         "273_add_nexus_lifecycle.sql",
         "274_add_screentestfact_requests.sql",
+        "275_add_screentestfact_runs.sql",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],

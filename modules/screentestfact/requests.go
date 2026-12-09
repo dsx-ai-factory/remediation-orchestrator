@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -173,19 +174,10 @@ func (m *Module) startScreenTestRequest(ctx context.Context, args startScreenTes
 		return nil, temporal.NewNonRetryableApplicationError("invalid screen test request ID", "InvalidScreenTestRequest", err)
 	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	var request screenTestRequestOptions
-	err = m.pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
-		WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&request)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, temporal.NewNonRetryableApplicationError("screen test request was not found", "InvalidScreenTestRequest", err)
-	}
+	request, err := m.loadScreenTestRequest(ctx, tenantUUID, requestID)
 	if err != nil {
-		return nil, fmt.Errorf("load screen test request %s: %w", requestID, err)
-	}
-	if err = m.admitScreenTestRequest(ctx, activity.GetInfo(ctx).WorkflowExecution.ID, requestID); err != nil {
 		return nil, err
 	}
-
 	options := request.Options
 	prefix := request.CustomWorkflowIDPrefix
 	if prefix == "" {
@@ -196,29 +188,41 @@ func (m *Module) startScreenTestRequest(ctx context.Context, args startScreenTes
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
-	// The script owns test execution. A future runner can be connected at this launch step.
-	run, err := m.executeWorkflow(ctx, core.WorkflowExecutionRequest{
-		TaskQueue:    core.ScriptWorkflowName,
-		ScriptName:   options.ScriptName,
-		ScriptID:     options.ScriptID,
-		WorkflowName: options.WorkflowName,
-		WorkflowID:   ClampWorkflowID(scopedID, MaxWorkflowIDLength),
-		Args:         options.Args,
-		Options: []core.ExecuteWorkflowOption{
-			core.WithAuthoritativeWorkflowID(),
-			core.WithWorkflowIDReusePolicy(enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE),
-			core.WithWorkflowIDConflictPolicy(enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING),
-			core.WithCreatedBy(options.RequestedBy),
+	workflowID := ClampWorkflowID(scopedID, MaxWorkflowIDLength)
+	id, err := m.admitScreenTestRequest(ctx, activity.GetInfo(ctx).WorkflowExecution.ID, requestID, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	run, err := m.tenantWorkflowExecutor.Execute(ctx, activity.GetClient(ctx), workflowexec.TenantStartRequest{
+		ID: workflowexec.LogicalID(workflowID),
+		Options: client.StartWorkflowOptions{
+			TaskQueue:                core.ScriptWorkflowName,
+			WorkflowIDReusePolicy:    enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
+			WorkflowIDConflictPolicy: enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
 		},
-	})
+	}, RunWorkflowName, runScreenTestArgs{ID: id.String(), RequestID: requestID.String()})
 	if err != nil {
 		return nil, fmt.Errorf("start requested screen test: %w", err)
 	}
 	return &startScreenTestRequestResult{WorkflowID: run.GetID(), RunID: run.GetRunID()}, nil
 }
 
-func (m *Module) admitScreenTestRequest(ctx context.Context, callbackID string, requestID uuid.UUID) error {
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+func (m *Module) loadScreenTestRequest(ctx context.Context, tenantUUID, requestID uuid.UUID) (*screenTestRequestOptions, error) {
+	var request screenTestRequestOptions
+	err := m.pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
+		WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&request)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, temporal.NewNonRetryableApplicationError("screen test request was not found", "InvalidScreenTestRequest", err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load screen test request %s: %w", requestID, err)
+	}
+	return &request, nil
+}
+
+func (m *Module) admitScreenTestRequest(ctx context.Context, callbackID string, requestID uuid.UUID, workflowID string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		store := orchestration.NewRunStore(tx)
 		run, err := store.GetForUpdate(ctx, ModuleName, callbackID)
 		if errors.Is(err, orchestration.ErrRunNotFound) || (err == nil &&
@@ -228,13 +232,25 @@ func (m *Module) admitScreenTestRequest(ctx context.Context, callbackID string, 
 		if err != nil {
 			return err
 		}
-		if run.IngestionState == orchestration.Accepted {
-			return nil
+		if run.IngestionState != orchestration.Accepted {
+			if run.IngestionState != orchestration.Ingesting || !time.Now().Before(run.IngestionDeadline) {
+				return temporal.NewNonRetryableApplicationError("screen test request can no longer be accepted", "InvalidScreenTestRequest", nil)
+			}
+			if _, _, err = store.TransitionIngestion(ctx, ModuleName, callbackID, orchestration.Accepted, "screen test request accepted"); err != nil {
+				return err
+			}
 		}
-		if run.IngestionState != orchestration.Ingesting || !time.Now().Before(run.IngestionDeadline) {
-			return temporal.NewNonRetryableApplicationError("screen test request can no longer be accepted", "InvalidScreenTestRequest", nil)
+		err = tx.QueryRow(ctx, `INSERT INTO screentestfact_runs
+			(tenant_uuid, id, request_id, callback_workflow_id, workflow_id)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (tenant_uuid, workflow_id) DO UPDATE
+			SET workflow_id = EXCLUDED.workflow_id
+			WHERE screentestfact_runs.request_id = EXCLUDED.request_id
+			RETURNING id`, run.TenantUUID, uuid.New(), requestID, callbackID, workflowID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return invalidRun("screen test workflow belongs to another request", err)
 		}
-		_, _, err = store.TransitionIngestion(ctx, ModuleName, callbackID, orchestration.Accepted, "screen test request accepted")
 		return err
 	})
+	return id, err
 }

@@ -311,8 +311,8 @@
     },
     {
         "name": "screentestfact",
-        "prerequisites": "- Registered test workflow.\n- PostgreSQL and Temporal.",
-        "guidance": "Submits and launches fact-driven screen test requests through Starlark workflows.",
+        "prerequisites": "- Registered Starlark workflow that runs the test.\n- PostgreSQL and Temporal.",
+        "guidance": "Submits fact-driven screen test requests from Starlark and records the test workflow's status and outcome.",
         "setup": "- Enable `[modules.screentestfact]` in the tenant configuration.\n- See the [module guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentestfact/README.md) for an example."
     },
     {
