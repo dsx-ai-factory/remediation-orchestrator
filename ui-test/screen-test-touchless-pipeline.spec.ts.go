@@ -184,11 +184,15 @@ managed_cluster_ids = ["`+touchlessReconciliationClusterID+`"]
 // since the page renders nothing but a registered spec
 func registerTouchlessReconciliationSpec(ctx context.Context, env *integration.TestEnvironment) {
 	scope := pipeline.TouchlessPipelineScope()
-	var scriptID uuid.UUID
-	if err := env.Pool.QueryRow(ctx, `
+	rows, err := env.Pool.Query(ctx, `
 		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, '# touchless reconciliation seed') RETURNING id`,
 		pgx.NamedArgs{"tenant_uuid": tenant.DefaultTenantUUID, "name": scope.ScriptName},
-	).Scan(&scriptID); err != nil {
+	)
+	if err != nil {
+		env.T.Fatalf("insert scripts: %v", err)
+	}
+	scriptID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
 		env.T.Fatalf("insert scripts: %v", err)
 	}
 	// the page resolves the spec with the touchless parser, so the seed is

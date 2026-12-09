@@ -347,6 +347,11 @@ type touchlessRolesByDelivery map[string][]string
 // touchlessHandoffReads is the read that counts the drawn handoff roles, and
 // which roles each of its rows belongs to. Testing roles are no handoff: their
 // nodes are counted by phase
+//
+// TODO: two drawn roles bound to one placement both show that placement's
+// nodes, since a handoff row names the binding and not the edge the node was
+// routed down. Count each node under the role it was routed to once the
+// handoff read carries that
 func touchlessHandoffReads(scope pipeline.PipelineScope, shape touchless.SpecShape) (pipeline.GetHandoffStateInfoArgs, touchlessRolesByDelivery) {
 	args := pipeline.GetHandoffStateInfoArgs{Scope: scope}
 	rolesByDelivery := touchlessRolesByDelivery{}

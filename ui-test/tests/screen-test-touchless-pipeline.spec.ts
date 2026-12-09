@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect, takeScreenshot } from '@/utils/fixtures'
+import { withExpectedConsoleErrors } from '@/utils/expect-console-errors'
 
 test('MNST ready count excludes a node that left its slurm reservation', async ({
     page,
@@ -768,4 +769,40 @@ test('renders the no-registered-spec state', async ({ page }, testInfo) => {
     )
     await expect(page.getByRole('img', { name: /pipeline/i })).toHaveCount(0)
     await takeScreenshot(page, testInfo)
+})
+
+test('a failed first state-summary load shows an error', async ({
+    page,
+}, testInfo) => {
+    await page.route(
+        '**/screen-test/pipeline/touchless/state-summary**',
+        async function (route) {
+            await route.fulfill({ status: 500, body: 'spec does not resolve' })
+        }
+    )
+    await page.route(
+        '**/screen-test/pipeline/touchless/overview**',
+        async function (route) {
+            await route.fulfill({ json: mockOverviewStats })
+        }
+    )
+    await withExpectedConsoleErrors(
+        page,
+        async function verifyStateSummaryError() {
+            await page.goto('/screen-test/pipeline/touchless?tenant=default')
+            await expect(
+                page.getByTestId('touchless-state-summary-error')
+            ).toContainText('Could not load the pipeline state. (HTTP 500)')
+            await expect(
+                page.getByRole('img', { name: /pipeline/i })
+            ).toHaveCount(0)
+            await takeScreenshot(page, testInfo)
+        },
+        {
+            expectedErrors: [
+                /Failed to load resource: the server responded with a status of 500/,
+                /touchless pipeline state-summary failed/,
+            ],
+        }
+    )
 })

@@ -688,8 +688,12 @@ func TestHandleTouchlessPipelineOverviewFollowsTheRegisteredSpec(t *testing.T) {
 		t.Fatalf("overview without a registered spec = %s, want null", got)
 	}
 	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, fourPhaseHoldingRoleSpec())
+	registered := overview()
+	if registered == "null" {
+		t.Fatal("overview with a registered spec = null, want stats")
+	}
 	var stats pipeline.PipelineOverviewStats
-	if err := json.Unmarshal([]byte(overview()), &stats); err != nil {
+	if err := json.Unmarshal([]byte(registered), &stats); err != nil {
 		t.Fatalf("decode overview: %v", err)
 	}
 }
@@ -6383,11 +6387,15 @@ func applyTouchlessHandoffForUITest(t *testing.T, ctx context.Context, pool *pgx
 func registerTouchlessSpecForUITest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenantUUID uuid.UUID, spec map[string]any) {
 	t.Helper()
 	scope := pipeline.TouchlessPipelineScope()
-	var scriptID uuid.UUID
-	if err := pool.QueryRow(ctx, `
+	rows, err := pool.Query(ctx, `
 		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
 		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": scope.ScriptName, "contents": "# " + uuid.NewString()},
-	).Scan(&scriptID); err != nil {
+	)
+	if err != nil {
+		t.Fatalf("insert scripts: %v", err)
+	}
+	scriptID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
 		t.Fatalf("insert scripts: %v", err)
 	}
 	encoded, err := pipeline.EncodeSpec(spec)

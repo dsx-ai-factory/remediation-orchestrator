@@ -3184,7 +3184,8 @@ func TestGetPipelineOverviewStats_CycleTimeStartsAtTheEntryPhase(t *testing.T) {
 	)
 	if _, err := pool.Exec(ctx, `
 		UPDATE screentest_pipeline_node_transitions SET created_at = created_at - interval '1 hour'
-		WHERE tenant_uuid = $1 AND datacenter_node_id = 'dcn-done'`, tenantUUID); err != nil {
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = 'dcn-done'`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID}); err != nil {
 		t.Fatal(err)
 	}
 	applyTransitionForTest(t, ctx, pool,
