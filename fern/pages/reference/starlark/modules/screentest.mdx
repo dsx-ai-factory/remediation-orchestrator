@@ -1019,7 +1019,7 @@ Start a screen test workflow with the given options
 Register a screen test validator workflow (single node, multi node, multi rack)
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="validation_workflow" type="workflows.Workflow">The workflow to validate node groups. The workflow must take a required screentest.NodeGroup argument, an optional dict\[string:any\] argument for the launch\_args, and return a dict with the following keys: result, failure\_reason, failed\_test, repro\_cmd, log\_path, known\_bad\_nodes</StarlarkParam>
+<StarlarkParam name="validation_workflow" type="workflows.Workflow">The workflow to validate node groups. The workflow must take a required screentest.NodeGroup argument, an optional dict\[string:any\] argument for the launch\_args, and return a dict with the following keys: result, failure\_reason, failed\_test, repro\_cmd, log\_path, known\_bad\_nodes, skipped\_nodes, passed\_nodes</StarlarkParam>
 <StarlarkParam name="on_node_pass" type="workflows.Workflow" optional>Optional workflow to handle passed nodes</StarlarkParam>
 <StarlarkParam name="on_node_fail" type="workflows.Workflow" optional>Optional workflow to handle failed nodes</StarlarkParam>
 <StarlarkParam name="preset_config_json" type="string" optional>Optional preset config JSON</StarlarkParam>
