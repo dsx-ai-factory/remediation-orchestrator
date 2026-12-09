@@ -35,6 +35,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -62,10 +63,12 @@ import (
 const TEST_CLUSTER_ID = "cluster1"
 
 func TestHandleTouchlessPipelineStateSummary(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
 
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, fourPhaseHoldingRoleSpec())
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 	applyTouchlessTransitionForUITest(
 		t,
@@ -133,7 +136,7 @@ func TestHandleTouchlessPipelineStateSummary(t *testing.T) {
 	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "reused-host", "dcn-reused-current", noderegistry.SyncStatusCurrent)
 
 	// dcn-missing-slurm is left out here, so it must not show as ready.
-	placeTouchlessNodesInSlurmReservation(t, ctx, pool, touchlessPipelineSNSTMNSTReservation, "dcn-ready-snst-host", "dcn-stale-registry-host")
+	placeTouchlessNodesInSlurmReservation(t, ctx, pool, "screening_reservation", "dcn-ready-snst-host", "dcn-stale-registry-host")
 
 	m := &Module{
 		logger:               slogt.New(t),
@@ -141,6 +144,7 @@ func TestHandleTouchlessPipelineStateSummary(t *testing.T) {
 		slurmProvider:        &mockSlurmProvider{},
 		nodeRegistryProvider: nodeRegistryProvider,
 	}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/state-summary", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 
@@ -156,8 +160,8 @@ func TestHandleTouchlessPipelineStateSummary(t *testing.T) {
 	}
 	// the page's log links select this name; without it they land on
 	// whichever registered pipeline sorts first
-	if got.Pipeline != pipeline.E2ETouchlessPipelineTag {
-		t.Fatalf("pipeline = %q, want %q", got.Pipeline, pipeline.E2ETouchlessPipelineTag)
+	if !got.SpecRegistered || got.Pipeline != pipeline.E2ETouchlessPipelineTag {
+		t.Fatalf("specRegistered = %v, pipeline = %q, want the registered %q", got.SpecRegistered, got.Pipeline, pipeline.E2ETouchlessPipelineTag)
 	}
 	if got.UpdatedAt == "" {
 		t.Fatal("updatedAt is empty")
@@ -167,12 +171,12 @@ func TestHandleTouchlessPipelineStateSummary(t *testing.T) {
 	for _, phase := range got.Phases {
 		phaseByID[phase.ID] = phase
 	}
-	wantMRSTWLSTReservation := touchlessPipelineMRSTWLSTReservationCandidates[0]
-	if phaseByID["MRST"].ReservationName != wantMRSTWLSTReservation {
-		t.Fatalf("MRST reservation = %q, want %q", phaseByID["MRST"].ReservationName, wantMRSTWLSTReservation)
+	wantMRSTWLSTReservation := "multirack_reservation"
+	if phaseByID["MRST"].Binding != wantMRSTWLSTReservation {
+		t.Fatalf("MRST reservation = %q, want %q", phaseByID["MRST"].Binding, wantMRSTWLSTReservation)
 	}
-	if phaseByID["WLST"].ReservationName != wantMRSTWLSTReservation {
-		t.Fatalf("WLST reservation = %q, want %q", phaseByID["WLST"].ReservationName, wantMRSTWLSTReservation)
+	if phaseByID["WLST"].Binding != wantMRSTWLSTReservation {
+		t.Fatalf("WLST reservation = %q, want %q", phaseByID["WLST"].Binding, wantMRSTWLSTReservation)
 	}
 
 	if len(got.HandoffMetrics) != 0 {
@@ -567,77 +571,205 @@ func assertTouchlessLogEnumMetadata(t *testing.T, name string, metadata map[stri
 	}
 }
 
-// With no slurmProvider the handler buckets handoffs by recorded transition alone and
-// leaves reservation labels blank. A node routed to breakfix must surface as a handoff
-// metric even though slurm_nodes_reservations is empty.
-func TestHandleTouchlessPipelineStateSummaryWithoutSlurmProvider(t *testing.T) {
+// Slurm placement is checked only for a pipeline on slurm: a kubernetes
+// pipeline's bindings are label values, so even with a slurm provider loaded
+// nothing is checked against slurm reservations, and a handoff counts at the
+// binding its last transition recorded -- an unhealthy routing into the failed
+// role's binding counts there, and a release delivery counts at its release role
+func TestHandleTouchlessPipelineStateSummaryOffSlurmChecksNoSlurmPlacement(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
 
+	spec := twoPhaseNeverHoldReleaseSpec()
+	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": "example.com/screentest"}
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
-	applyTouchlessTransitionForUITest(
-		t,
-		ctx,
-		pool,
-		pipelineRun.ID,
-		"dcn-breakfix",
-		pipeline.NodeTransitionRoutedToBreakfix,
-		pipeline.PhaseMNST,
-		pipeline.PhaseStatusFailed,
-		pipeline.PhaseNone,
-	)
+	failed := "failed_reservation"
+	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-unhealthy", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
+	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-graduated", pipeline.NodeTransitionMovedToHealthy, pipeline.PhaseMRST, nil)
 
 	// The live-inventory filter is node-registry backed, so it still applies
-	// without slurm: the projected node must be registered to survive it.
+	// off slurm: the projected node must be registered to survive it.
 	nodeRegistryProvider := newMockNodeRegistryProvider()
-	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-breakfix-host", "dcn-breakfix", noderegistry.SyncStatusCurrent)
+	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-unhealthy-host", "dcn-unhealthy", noderegistry.SyncStatusCurrent)
+	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-graduated-host", "dcn-graduated", noderegistry.SyncStatusCurrent)
 
 	m := &Module{
 		logger:               slogt.New(t),
 		pool:                 pool,
+		slurmProvider:        &mockSlurmProvider{},
 		nodeRegistryProvider: nodeRegistryProvider,
 	}
+	m.setTouchlessPlatform(touchless.PlatformKubernetes)
+	got := getTouchlessPipelineStateSummary(t, ctx, m)
+
+	for _, phase := range got.Phases {
+		if phase.Binding != "screening_reservation" {
+			t.Fatalf("phase %s reservation = %q, want the spec's binding", phase.ID, phase.Binding)
+		}
+	}
+	wantMetrics := []touchlessHandoffMetrics{
+		{HandoffID: "failed", Count: 1, NodeIds: []string{"dcn-unhealthy-host"}},
+		{HandoffID: "healthy", Count: 1, NodeIds: []string{"dcn-graduated-host"}},
+	}
+	if !reflect.DeepEqual(got.HandoffMetrics, wantMetrics) {
+		t.Fatalf("handoff metrics = %+v, want %+v", got.HandoffMetrics, wantMetrics)
+	}
+}
+
+// No registered spec means no topology: the response says so, and carries no
+// shape of its own
+func TestHandleTouchlessPipelineStateSummaryWithoutRegisteredSpec(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
+	failed := "failed_reservation"
+	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-unhealthy", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
+
+	m := &Module{
+		logger:               slogt.New(t),
+		pool:                 pool,
+		slurmProvider:        &mockSlurmProvider{},
+		nodeRegistryProvider: newMockNodeRegistryProvider(),
+	}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
+	got := getTouchlessPipelineStateSummary(t, ctx, m)
+	if got.SpecRegistered || got.Pipeline != "" || len(got.Phases) != 0 || len(got.Edges) != 0 || len(got.Handoffs) != 0 || len(got.HandoffMetrics) != 0 {
+		t.Fatalf("response = %+v, want an explicitly unregistered, empty response", got)
+	}
+}
+
+// A registered spec the parser refuses is an error, never a guessed topology
+func TestHandleTouchlessPipelineStateSummaryRefusesASpecTheParserRefuses(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	spec := fourPhaseHoldingRoleSpec()
+	spec["phases"].([]any)[1] = specPhaseFixture("MNST", "screening", passTo("MRST", "move"), failTo("unclassed"))
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
+
+	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
 	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/state-summary", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
-
 	m.handleTouchlessPipelineStateSummary(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d for a spec the parser refuses: %s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+}
 
+// Cycle time starts at the spec's first phase, so with no registered spec the
+// overview has nothing to measure and answers null, like the state summary's
+// unregistered answer; with one it measures from that phase
+func TestHandleTouchlessPipelineOverviewFollowsTheRegisteredSpec(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	m := &Module{logger: slogt.New(t), pool: pool}
+	m.setTouchlessPlatform(touchless.PlatformSlurm)
+	overview := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/overview", nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		m.handleTouchlessPipelineOverview(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+
+	if got := overview(); got != "null" {
+		t.Fatalf("overview without a registered spec = %s, want null", got)
+	}
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, fourPhaseHoldingRoleSpec())
+	registered := overview()
+	if registered == "null" {
+		t.Fatal("overview with a registered spec = null, want stats")
+	}
+	var stats pipeline.PipelineOverviewStats
+	if err := json.Unmarshal([]byte(registered), &stats); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+}
+
+// A tenant with no touchless module can never register a spec, so the page
+// answers "not configured" without reading or parsing one: the registered spec
+// here would be refused by the parser
+func TestHandleTouchlessPipelineWithoutTouchlessConfigured(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, map[string]any{"name": "e2e_touchless_pipeline"})
+	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
+
+	got := getTouchlessPipelineStateSummary(t, ctx, m)
+	if got.TouchlessConfigured || got.SpecRegistered || len(got.Phases) != 0 {
+		t.Fatalf("response = %+v, want an unconfigured, empty response", got)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/overview", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	m.handleTouchlessPipelineOverview(rec, req)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Fatalf("overview = %d %s, want 200 null", rec.Code, rec.Body.String())
+	}
+}
+
+// A handoff whose only node has left the inventory still reports its metric,
+// with an empty node list the page can range, never null
+func TestHandleTouchlessPipelineStateSummaryEmptyHandoffListsNoNodes(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	spec := twoPhaseNeverHoldReleaseSpec()
+	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": "example.com/screentest"}
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
+	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
+	failed := "failed_reservation"
+	// dcn-departed is not in the node registry, so the live-inventory filter drops it
+	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-departed", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
+
+	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
+	m.setTouchlessPlatform(touchless.PlatformKubernetes)
+	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/state-summary", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	m.handleTouchlessPipelineStateSummary(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
+	if body := rec.Body.String(); !strings.Contains(body, `{"handoffId":"failed","count":0,"nodeIds":[]}`) {
+		t.Fatalf("response %s does not list the failed handoff with an empty node list", body)
+	}
+	var got touchlessPipelineStateSummaryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	want := []touchlessHandoffMetrics{{HandoffID: "failed", Count: 0, NodeIds: []string{}}}
+	if !reflect.DeepEqual(got.HandoffMetrics, want) {
+		t.Fatalf("handoff metrics = %+v, want %+v", got.HandoffMetrics, want)
+	}
+}
 
+func getTouchlessPipelineStateSummary(t *testing.T, ctx context.Context, m *Module) touchlessPipelineStateSummaryResponse {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/screen-test/pipeline/touchless/state-summary", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	m.handleTouchlessPipelineStateSummary(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
 	var got touchlessPipelineStateSummaryResponse
 	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-
-	for _, phase := range got.Phases {
-		if phase.ReservationName != "" {
-			t.Fatalf("phase %s reservation = %q, want empty without slurm provider", phase.ID, phase.ReservationName)
-		}
-	}
-	for _, handoff := range got.Handoffs {
-		if handoff.ReservationName != "" {
-			t.Fatalf("handoff %s reservation = %q, want empty without slurm provider", handoff.ID, handoff.ReservationName)
-		}
-	}
-
-	handoffMetricByID := map[string]touchlessHandoffMetrics{}
-	for _, metric := range got.HandoffMetrics {
-		handoffMetricByID[metric.HandoffID] = metric
-	}
-	breakfixMetric, ok := handoffMetricByID["breakfix"]
-	if !ok {
-		t.Fatal("missing breakfix handoff metric")
-	}
-	if breakfixMetric.Count != 1 {
-		t.Fatalf("breakfix handoff count = %d, want 1", breakfixMetric.Count)
-	}
-	wantBreakfixNodeIDs := []string{"dcn-breakfix-host"}
-	if !reflect.DeepEqual(breakfixMetric.NodeIds, wantBreakfixNodeIDs) {
-		t.Fatalf("breakfix handoff nodeIds = %v, want %v", breakfixMetric.NodeIds, wantBreakfixNodeIDs)
-	}
+	return got
 }
 
 // The SLURM node-selection tab is rendered client-side, gated on the form's
@@ -6223,6 +6355,57 @@ func applyTouchlessTransitionForUITestWithHostname(
 		NextStep:           nextStep,
 	}); err != nil {
 		t.Fatalf("ApplyNodeTransition: %v", err)
+	}
+}
+
+// applyTouchlessHandoffForUITest records a node's delivery to toReservation;
+// nil is a delivery to a release role, which records none
+func applyTouchlessHandoffForUITest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, pipelineRunID int64, nodeID string, transitionType pipeline.NodeTransitionType, phase pipeline.PhaseType, toReservation *string) {
+	t.Helper()
+	hostname := nodeID + "-host"
+	if _, _, err := pipeline.ApplyNodeTransition(ctx, pool, pipeline.NodeTransitionArgs{
+		PipelineRunID:    pipelineRunID,
+		DatacenterNodeID: nodeID,
+		Hostname:         &hostname,
+		TransitionType:   transitionType,
+		Phase:            phase,
+		ToReservation:    toReservation,
+		ReasonCode:       pipeline.ReasonCodeNone,
+	}, pipeline.NodeStateArgs{
+		DatacenterNodeID:   nodeID,
+		Hostname:           &hostname,
+		CurrentPhase:       phase,
+		CurrentPhaseStatus: pipeline.PhaseStatusFailed,
+		NextStep:           pipeline.PhaseNone,
+	}); err != nil {
+		t.Fatalf("ApplyNodeTransition: %v", err)
+	}
+}
+
+// registerTouchlessSpecForUITest registers spec for the touchless scope the way
+// a tick does
+func registerTouchlessSpecForUITest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenantUUID uuid.UUID, spec map[string]any) {
+	t.Helper()
+	scope := pipeline.TouchlessPipelineScope()
+	rows, err := pool.Query(ctx, `
+		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": scope.ScriptName, "contents": "# " + uuid.NewString()},
+	)
+	if err != nil {
+		t.Fatalf("insert scripts: %v", err)
+	}
+	scriptID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		t.Fatalf("insert scripts: %v", err)
+	}
+	encoded, err := pipeline.EncodeSpec(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = pipeline.RegisterPipeline(ctx, pool, pipeline.RegisterPipelineArgs{
+		Scope: scope, ScriptID: scriptID, Name: spec["name"].(string), Spec: encoded,
+	}); err != nil {
+		t.Fatalf("RegisterPipeline: %v", err)
 	}
 }
 
