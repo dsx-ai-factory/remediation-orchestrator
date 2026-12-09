@@ -1015,12 +1015,15 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 func TestCreateRepairInstanceActivityReusesMatchingInstance(t *testing.T) {
 	existing := matchingRepairInstanceFixture()
 	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test/nico/machine/machine-1" {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
-			return
 		}
-		writeJSON(t, w, &Machine{ID: "machine-1", Instance: existing})
 	})
 	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
@@ -1039,9 +1042,11 @@ func TestCreateRepairInstanceActivityReconcilesUncertainCreate(t *testing.T) {
 			getCount++
 			machine := &Machine{ID: "machine-1"}
 			if getCount > 1 {
-				machine.Instance = existing
+				machine = machineWithInstanceSummary(existing)
 			}
 			writeJSON(t, w, machine)
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
 		case r.Method == http.MethodPost && r.URL.Path == "/v2/org/test/nico/instance":
 			w.WriteHeader(http.StatusConflict)
 		default:
@@ -1078,6 +1083,16 @@ func executeCreateRepairInstanceActivity(t *testing.T, activities *activities) *
 		t.Fatalf("decode activity result: %v", err)
 	}
 	return &result
+}
+
+// machineWithInstanceSummary is the machine reply as NICo sends it: the
+// instance ID plus a summary that has only the ID, name and status.
+func machineWithInstanceSummary(instance *Instance) *Machine {
+	return &Machine{
+		ID:         "machine-1",
+		InstanceID: instance.ID,
+		Instance:   &Instance{ID: instance.ID, Name: instance.Name, Status: instance.Status},
+	}
 }
 
 func matchingRepairInstanceFixture() *Instance {
