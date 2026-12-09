@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -29,9 +30,12 @@ const (
 	machineStateFailureCauseOptKey = "failure_cause"
 )
 
+var machineStateFailureCauseName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
 const onMachineStateDoc = `Register a workflow launched for each validated NICo machine-state failure incident.
 
 Set failure_cause to the exact serialized NICo failure variant to filter events before launching the workflow.
+Use lowercase ASCII letters and digits, starting with a letter. An empty value accepts all causes.
 
 Example:
     def repair_dpu(machine_id, machine_incident_key):
@@ -107,7 +111,10 @@ func (m *Module) onMachineStateStarFn(s *scriptrt.Session) scriptrt.StarFn {
 				return fmt.Errorf("machine-state topic cannot be empty")
 			}
 			opts := map[string]any{machineStateTopicOptKey: topic}
-			if failureCause = strings.TrimSpace(failureCause); failureCause != "" {
+			if failureCause != "" {
+				if !machineStateFailureCauseName.MatchString(failureCause) {
+					return fmt.Errorf("invalid failure_cause %q: use lowercase ASCII letters and digits, starting with a letter", failureCause)
+				}
 				opts[machineStateFailureCauseOptKey] = failureCause
 			}
 			return core.RegisterEntrypoint(
