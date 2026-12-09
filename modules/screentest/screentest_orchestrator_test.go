@@ -512,6 +512,39 @@ func TestComputeNodeStatuses_DeterminismAndMapping(t *testing.T) {
 	}
 }
 
+func TestCreateFinalHistoryEventsForNodeGroup_PassedNodeTags(t *testing.T) {
+	const groupError = "validator returned a failure: submission timed out"
+	input := &PhaseRunInput{PhaseNum: 1, PhaseName: "single", Options: ScreenTestOptions{EntrypointName: "screen_test_validate"}}
+	group := &tracker.NodeGroup{ID: "group-1", Nodes: []string{"n1", "n2", "n3"}}
+	events := createFinalHistoryEventsForNodeGroup(input, group, GroupResults{
+		Error: groupError,
+		ValidatorResult: &ValidatorResult{
+			KnownBadNodes: map[string]string{"n2": "submission timed out"},
+			PassedNodes:   []string{"n3", "n1"},
+		},
+	})
+	if len(events) != len(group.Nodes) {
+		t.Fatalf("event count = %d, want one per group member", len(events))
+	}
+	for i, event := range events {
+		// The batch keeps group order so replay rebuilds the same activity input.
+		if *event.Hostname != group.Nodes[i] {
+			t.Fatalf("event %d hostname = %s, want %s", i, *event.Hostname, group.Nodes[i])
+		}
+		gotError, hasError := event.Tags["error"]
+		reason, hasReason := event.Tags["reason"]
+		if *event.Hostname == "n2" {
+			if event.EventType != history.EventTypeFailed || gotError != groupError || reason != "submission timed out" {
+				t.Errorf("n2 event = %s tags %v, want FAILED with the group error and its reason", event.EventType, event.Tags)
+			}
+			continue
+		}
+		if event.EventType != history.EventTypePassed || !hasError || gotError != "" || hasReason {
+			t.Errorf("%s event = %s tags %v, want PASSED with an empty error tag and no reason", *event.Hostname, event.EventType, event.Tags)
+		}
+	}
+}
+
 func TestEffectiveNodeLockMode(t *testing.T) {
 	tests := []struct {
 		name string
