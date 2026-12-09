@@ -15,33 +15,19 @@ permissions:
 
 jobs:
   candidate:
-    if: github.repository == 'dsx-ai-factory/remediation-orchestrator'
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && github.ref_type == 'branch' && startsWith(github.ref_name, 'release/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
       actions: write
-    concurrency:
-      group: release-automation
-      cancel-in-progress: false
-      queue: max
     steps:
       - name: Check out trusted workflow helpers
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
           persist-credentials: false
-      - name: Tag the next release candidate
-        id: release
+      - name: Request candidate signing
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ github.ref_name }}
-          SOURCE_SHA: ${{ github.sha }}
-        run: python3 .github/scripts/release.py candidate
-      - name: Start candidate checks
-        if: steps.release.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: python3 .github/scripts/release.py check
+        run: python3 -I .github/scripts/release.py candidate

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise release-note selection and publication retries against real Git trees."""
+"""Exercise candidate signing and release publication against real Git trees."""
 
 import importlib.util
 import os
@@ -21,16 +21,25 @@ SPEC.loader.exec_module(release)
 class LocalGitHub(release.GitHub):
     """Replace GitHub I/O with local refs; every mutation is recorded."""
 
-    def __init__(self):
+    def __init__(self, directory="."):
         self.repo = "example/remediation-orchestrator"
+        self.directory = directory
         self.releases = []
         self.requests = []
 
     def ref(self, name):
         result = subprocess.run(
-            ["git", "rev-parse", "--verify", f"refs/{name}^{{commit}}"], text=True, capture_output=True
+            ["git", "-C", self.directory, "rev-parse", "--verify", f"refs/{name}^{{commit}}"],
+            text=True, capture_output=True,
         )
         return result.stdout.strip() if result.returncode == 0 else None
+
+    def ref_object(self, name):
+        try:
+            oid = release.git("-C", self.directory, "show-ref", "--verify", "--hash", "refs/" + name)
+        except subprocess.CalledProcessError:
+            return None
+        return {"sha": oid, "type": release.git("-C", self.directory, "cat-file", "-t", oid)}
 
     def pages(self, path):
         assert path == "/releases"
@@ -46,7 +55,7 @@ class LocalGitHub(release.GitHub):
         raise AssertionError(f"Unexpected request: {method} {path}")
 
 
-class ReleaseNotesTest(unittest.TestCase):
+class ReleaseTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -84,6 +93,115 @@ class ReleaseNotesTest(unittest.TestCase):
     def body(self, tag, sha):
         result = release.release_notes(self.api, tag, sha, "body.md")
         return Path(result["body_path"]).read_text()
+
+    def signing_remote(self):
+        self.candidate()
+        release.git("switch", "-q", "release/1.2.0")
+        landed = self.commit({"README.md": "Landed change"})
+        self.commit({"README.md": "Later change"})
+        release.git("init", "--bare", "-q", "origin.git")
+        release.git("remote", "add", "origin", str(Path("origin.git").resolve()))
+        release.git("push", "--tags", "origin", "release/1.2.0")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "signing-key"], check=True)
+        signing_env = patch.dict(os.environ, {
+            "RC_TAG_SSH_KEY": Path("signing-key").read_text(),
+            "RC_TAG_SIGNER_EMAIL": "rc@example.com",
+            "RC_TAG_ALLOWED_SIGNERS": "rc@example.com " + Path("signing-key.pub").read_text(),
+        })
+        signing_env.start()
+        self.addCleanup(signing_env.stop)
+        return LocalGitHub("origin.git"), landed
+
+    def test_signs_landed_commit_and_reuses_tag_on_retry(self):
+        api, sha = self.signing_remote()
+        tag = "v1.2.0-rc.2"
+        run = {
+            "workflow_id": 10, "event": "push", "head_repository": {"full_name": api.repo},
+            "head_branch": "release/1.2.0", "head_sha": sha,
+        }
+        with patch.object(api, "request", side_effect=[run, {"id": 10}]) as request:
+            self.assertEqual(release.sign_candidate_run(api, "123"), {"tag": tag})
+            self.assertEqual(request.call_args_list[0].args, ("GET", "/actions/runs/123"))
+        published = api.ref_object("tags/" + tag)
+        self.assertEqual(published["type"], "tag")
+        self.assertEqual(api.ref("tags/" + tag), sha)
+        self.assertEqual(api.ref_object("tags/rc-signing/" + tag), published)
+        release.git("fetch", "--tags", "origin")
+        del os.environ["RC_TAG_SSH_KEY"]
+        self.assertEqual(release.candidate(api, "release/1.2.0", sha), {"tag": tag})
+        self.assertEqual(api.ref_object("tags/" + tag), published)
+
+        self.assertEqual(release.check_candidate(api, tag), {})
+        self.assertEqual(api.requests, [(
+            "POST", "/actions/workflows/sign-candidate.yml/dispatches", {"ref": "main", "inputs": {"tag": tag}}
+        )])
+        api.requests.clear()
+        self.assertEqual(release.check_candidate(api, tag, verify_signed=True)["sha"], sha)
+        self.assertEqual(len(api.requests), 7)
+        self.assertTrue(all(payload == {"ref": tag} for _, _, payload in api.requests))
+
+    def test_moved_or_missing_tag_stops_retry_and_check_dispatch(self):
+        api, sha = self.signing_remote()
+        tag = release.candidate(api, "release/1.2.0", sha)["tag"]
+        ref = "refs/tags/" + tag
+        release.git("fetch", "--tags", "origin")
+        for replacement in (api.ref("heads/release/1.2.0"), None):
+            with self.subTest(replacement=replacement):
+                args = (ref, replacement) if replacement else ("-d", ref)
+                release.git("-C", "origin.git", "update-ref", *args)
+                with self.assertRaisesRegex(ValueError, "differs from its signing record"):
+                    release.candidate(api, "release/1.2.0", sha)
+                with self.assertRaisesRegex(ValueError, "differs from its signing record"):
+                    release.check_candidate(api, tag, verify_signed=True)
+                self.assertEqual(api.requests, [])
+                self.assertIsNone(api.ref_object("tags/v1.2.0-rc.3"))
+
+    def test_untrusted_signer_cannot_publish_or_dispatch_checks(self):
+        api, sha = self.signing_remote()
+        tag = "v1.2.0-rc.2"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "other-key"], check=True)
+        other_signer = "rc@example.com " + Path("other-key.pub").read_text()
+        with patch.dict(os.environ, RC_TAG_ALLOWED_SIGNERS=other_signer):
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.candidate(api, "release/1.2.0", sha)
+        self.assertIsNone(api.ref_object("tags/" + tag))
+        self.assertIsNone(api.ref_object("tags/rc-signing/" + tag))
+        release.git("tag", "-d", tag)
+        self.assertEqual(release.candidate(api, "release/1.2.0", sha), {"tag": tag})
+        with patch.dict(os.environ, RC_TAG_ALLOWED_SIGNERS=other_signer):
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.check_candidate(api, tag, verify_signed=True)
+        self.assertEqual(api.requests, [])
+
+    def test_signing_record_collision_leaves_release_tag_unpublished(self):
+        api, sha = self.signing_remote()
+        tag = "v1.2.0-rc.2"
+        release.git("-C", "origin.git", "update-ref", "refs/tags/rc-signing/" + tag, sha)
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.publish_candidate_tag(tag, sha)
+        self.assertIsNone(api.ref_object("tags/" + tag))
+        self.assertEqual(api.ref_object("tags/rc-signing/" + tag), {"sha": sha, "type": "commit"})
+
+    def test_newer_candidate_supersedes_delayed_release_push(self):
+        api, earlier = self.signing_remote()
+        tip = api.ref("heads/release/1.2.0")
+        self.assertEqual(release.candidate(api, "release/1.2.0", tip), {"tag": "v1.2.0-rc.2"})
+        release.git("fetch", "--tags", "origin")
+        self.assertEqual(release.candidate(api, "release/1.2.0", earlier), {})
+        self.assertIsNone(api.ref_object("tags/v1.2.0-rc.3"))
+
+    def test_rejects_run_from_wrong_workflow_or_repository(self):
+        run = {
+            "workflow_id": 10, "event": "push", "head_repository": {"full_name": self.api.repo},
+            "head_branch": "release/1.2.0", "head_sha": "a" * 40,
+        }
+        for override in ({"workflow_id": 99}, {"head_repository": None}, {"head_branch": "main"}):
+            with self.subTest(override=override), patch.object(
+                self.api, "request", side_effect=[run | override, {"id": 10}]
+            ), patch.object(release, "candidate") as candidate:
+                with self.assertRaisesRegex(ValueError, "expected a release-branch run"):
+                    release.sign_candidate_run(self.api, "123")
+                candidate.assert_not_called()
 
     def test_selected_version_and_approved_revision_ignore_newer_notes(self):
         tag, approved = self.candidate()
