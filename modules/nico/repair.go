@@ -150,15 +150,22 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 		Labels:                args.Labels,
 		AllowUnhealthyMachine: true,
 	}
-	if instance := matchingRepairInstance(machine, request); instance != nil {
-		return repairInstanceCreateSuccess(entry, instance), nil
+	existing, err := matchingRepairInstance(ctx, entry.client, machine, request)
+	if err != nil {
+		return repairInstanceCreateError(err)
+	}
+	if existing != nil {
+		return repairInstanceCreateSuccess(entry, existing), nil
 	}
 
 	instance, err := entry.client.CreateRepairInstance(ctx, request)
 	if err != nil {
 		machine, reconcileErr := entry.client.GetMachine(ctx, args.MachineID)
 		if reconcileErr == nil {
-			if existing := matchingRepairInstance(machine, request); existing != nil {
+			existing, reconcileErr = matchingRepairInstance(ctx, entry.client, machine, request)
+		}
+		if reconcileErr == nil {
+			if existing != nil {
 				return repairInstanceCreateSuccess(entry, existing), nil
 			}
 		} else if !errors.As(reconcileErr, new(*notFoundError)) {
@@ -179,24 +186,35 @@ func repairInstanceName(args CreateRepairInstanceArgs) string {
 	return "maestro-repair-" + args.MachineID
 }
 
-func matchingRepairInstance(machine *Machine, request RepairInstanceCreateRequest) *Instance {
-	if machine == nil || machine.Instance == nil {
-		return nil
+// matchingRepairInstance returns the machine's current instance when it is the
+// one this request would create. The machine reply carries only a summary of
+// its instance, without the tenant, VPC, operating system or interfaces, so
+// the instance is fetched by ID before it is compared.
+func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, request RepairInstanceCreateRequest) (*Instance, error) {
+	if machine == nil || machine.InstanceID == "" {
+		return nil, nil
 	}
-	instance := machine.Instance
+	instance, err := c.GetInstance(ctx, machine.InstanceID)
+	if err != nil {
+		// The instance was deleted after the machine was read.
+		if errors.As(err, new(*notFoundError)) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get instance %q on machine %q: %w", machine.InstanceID, machine.ID, err)
+	}
 	if instance.ID == "" || instance.Name != request.Name || instance.MachineID != request.MachineID ||
 		instance.TenantID != request.TenantID || instance.VPCID != request.VPCID ||
 		instance.OperatingSystemID != request.OperatingSystemID {
-		return nil
+		return nil, nil
 	}
 	for _, existingInterface := range instance.Interfaces {
 		for _, requestedInterface := range request.Interfaces {
 			if existingInterface.SubnetID == requestedInterface.SubnetID && existingInterface.VPCPrefixID == requestedInterface.VPCPrefixID {
-				return instance
+				return instance, nil
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func repairInstanceCreateSuccess(entry *dataHallEntry, instance *Instance) *CreateRepairInstanceResult {
