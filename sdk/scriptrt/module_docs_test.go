@@ -506,3 +506,96 @@ func TestDocGeneratorMultiInstanceTypeNames(t *testing.T) {
 		}
 	}
 }
+
+// docHolder is a custom type with one attribute bound to a nil exemplar and
+// one bound to an explicit None.
+type docHolder struct {
+	Dynamic any
+}
+
+func (h *docHolder) Attrs() StarDict {
+	return StarDict{
+		"dynamic": MakeStarValue("Any value, or None when unset.", h.Dynamic),
+		"nothing": MakeStarValue("Always None.", starlark.None),
+	}
+}
+
+// A nil exemplar carries no Go type, so the field is dynamically typed and the
+// reference must not present it as always None. Module constants and type
+// attributes are both covered, since the generators document them separately.
+func TestDocGenerators_NilExemplarIsDocumentedAsAny(t *testing.T) {
+	rt := NewRuntime(slogt.New(t))
+	var unset any
+	rt.LoadModules(NewModules(WithModule("testmod", ModuleFunc("test module", func(s *Session, l *slog.Logger) StarDict {
+		return StarDict{
+			"DYNAMIC": MakeStarValue("Any value, or None when unset.", unset),
+			"NOTHING": MakeStarValue("Always None.", starlark.None),
+		}
+	}, MakeStarType("A holder.", &docHolder{})))))
+
+	for name, generator := range map[string]DocGenerator{
+		"json":               JSONDocGenerator(),
+		"json with location": JSONDocWithLocationGenerator(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs, err := GenerateModuleDocs(rt, generator)
+			if err != nil {
+				t.Fatalf("failed to generate docs: %v", err)
+			}
+			var parsed StarDocs
+			if err := json.Unmarshal([]byte(docs), &parsed); err != nil {
+				t.Fatalf("failed to parse docs JSON: %v", err)
+			}
+			got := map[string]string{}
+			for _, mod := range parsed {
+				if mod.Name != "testmod" {
+					continue
+				}
+				for _, c := range mod.Constants {
+					got[c.Name] = c.Type
+				}
+				for _, typ := range mod.Types {
+					for _, attr := range typ.Attributes {
+						got[typ.Name+"."+attr.Name] = attr.Type
+					}
+				}
+			}
+			for name, want := range map[string]string{
+				"DYNAMIC":                   "any",
+				"NOTHING":                   "none",
+				"testmod.DocHolder.dynamic": "any",
+				"testmod.DocHolder.nothing": "none",
+			} {
+				if got[name] != want {
+					t.Errorf("%s type = %q, want %q", name, got[name], want)
+				}
+			}
+		})
+	}
+
+	t.Run("markdown", func(t *testing.T) {
+		docs, err := GenerateModuleDocs(rt, MarkdownDocGenerator())
+		if err != nil {
+			t.Fatalf("failed to generate docs: %v", err)
+		}
+		for _, want := range []string{
+			"`testmod.DYNAMIC` (any)",
+			"`testmod.NOTHING` (none)",
+			"`testmod.DocHolder.dynamic` (any)",
+			"`testmod.DocHolder.nothing` (none)",
+		} {
+			if !strings.Contains(docs, want) {
+				t.Errorf("expected the docs to contain %q", want)
+			}
+		}
+	})
+
+	// The runtime type is unchanged: only the documentation label differs.
+	starType, err := MakeStarValue("", unset).StarType(rt)
+	if err != nil {
+		t.Fatalf("StarType() failed: %v", err)
+	}
+	if starType != "none" {
+		t.Errorf("StarType() = %q, want none", starType)
+	}
+}

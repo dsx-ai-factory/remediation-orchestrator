@@ -454,7 +454,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to mark complete."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via kubernetes.gvr())."},
 				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. When supplied, mutations reject a different UID; omission retains legacy name-based behavior.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
@@ -484,7 +484,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to update."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via kubernetes.gvr())."},
 				{Name: "field", Doc: "The status field name to update (e.g. 'phase', 'trackingId')."},
 				{Name: "value", Doc: "The string value to set."},
 				{Name: "expected_uid", Doc: "The original CR UID captured when selecting the request. When supplied, mutations reject a different UID; omission retains legacy name-based behavior.", Optional: true, Default: ""},
@@ -518,7 +518,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to read."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via kubernetes.gvr())."},
 				{Name: "namespace", Doc: "The CR namespace. Empty for cluster-scoped CRs.", Optional: true, Default: ""},
 				{Name: "expected_uid", Doc: "The request UID from the callback. If supplied, a different UID fails the read.", Optional: true, Default: ""},
 			},
@@ -547,7 +547,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to update."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via kubernetes.gvr())."},
 				{Name: "type", Doc: "The condition type (e.g. 'ActionComplete')."},
 				{Name: "status", Doc: "The condition status: 'True', 'False', or 'Unknown'."},
 				{Name: "reason", Doc: "Machine-readable reason (e.g. 'ActionFinished')."},
@@ -596,7 +596,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR to watch."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via kubernetes.gvr())."},
 				{Name: "field", Doc: "The status field to watch (e.g. 'phase')."},
 				{Name: "value", Doc: "The value to wait for (e.g. 'READY')."},
 				{Name: "timeout", Doc: "Timeout as a duration string (e.g. '168h' for 7 days). Defaults to 7 days.", Optional: true, Default: "168h"},
@@ -652,7 +652,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via kubernetes.gvr())."},
 				{Name: "add_finalizers", Doc: "List of finalizers to add.", Optional: true, Default: []string{}},
 				{Name: "remove_finalizers", Doc: "List of finalizers to remove.", Optional: true, Default: []string{}},
 				{Name: "labels", Doc: "Labels to add or update.", Optional: true, Default: map[string]string{}},
@@ -742,7 +742,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "name", Doc: "A name for this on_cr_created entrypoint. This will be used in the workflow ID."},
 				{Name: "workflow", Doc: "The workflow object. Callbacks that declare cr_uid receive the original request UID and can pass it as expected_uid to CR mutation APIs."},
 				{Name: "cluster", Doc: "The name of the cluster."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR to watch (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR to watch (created via kubernetes.gvr())."},
 				{Name: "args", Doc: "Additional arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
 			},
 			[]scriptrt.Return{},
@@ -1137,7 +1137,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			"List all custom resources of a given type in a cluster. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
-				{Name: "gvr", Doc: "The GroupVersionResource of the CR type (created via k8s.gvr())."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR type (created via kubernetes.gvr())."},
 			},
 			[]scriptrt.Return{
 				{Name: "crs", Doc: "List of CRDetail objects with name, node, status fields, and completion time."},
