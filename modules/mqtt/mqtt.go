@@ -134,18 +134,19 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 func (m *Module) Close() error {
 	r := m.runtime
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		done := r.closeDone
+		r.mu.Unlock()
+		<-done
 		return nil
 	}
 	r.closed = true
-	if r.registry != nil {
-		r.registry.mu.RLock()
-		connection := r.registry.client
-		r.registry.mu.RUnlock()
-		if connection != nil {
-			connection.Disconnect(250)
-		}
+	r.closeDone = make(chan struct{})
+	done, registry := r.closeDone, r.registry
+	r.mu.Unlock()
+	defer close(done)
+	if registry != nil {
+		registry.close()
 	}
 	return nil
 }

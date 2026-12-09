@@ -42,6 +42,9 @@ type subscription struct {
 }
 
 type topicRegistry struct {
+	callbackMu                   sync.Mutex
+	callbacks                    sync.WaitGroup
+	closing                      bool
 	mu                           sync.RWMutex
 	subs                         map[string][]subscription
 	machineStateSubs             map[string]machineStateSubscription
@@ -214,6 +217,10 @@ func (r *topicRegistry) deregisterWorkflow(workflowID, runID string) {
 }
 
 func (r *topicRegistry) resubscribeAll() {
+	if !r.beginCallback() {
+		return
+	}
+	defer r.callbacks.Done()
 	r.mu.RLock()
 	topics := r.topicsLocked()
 	client := r.client
@@ -325,7 +332,36 @@ func mqttTopicMatch(pattern, topic string) bool {
 	return len(patternParts) == len(topicParts)
 }
 
+func (r *topicRegistry) beginCallback() bool {
+	r.callbackMu.Lock()
+	defer r.callbackMu.Unlock()
+	if r.closing {
+		return false
+	}
+	// Admission and the closing flag share a lock so Add cannot race a zero-count Wait.
+	r.callbacks.Add(1)
+	return true
+}
+
+func (r *topicRegistry) close() {
+	r.callbackMu.Lock()
+	r.closing = true
+	r.callbackMu.Unlock()
+	r.mu.RLock()
+	connection := r.client
+	r.mu.RUnlock()
+	if connection != nil {
+		connection.Disconnect(250)
+	}
+	// Paho's bounded Disconnect can return while callbacks still use application clients.
+	r.callbacks.Wait()
+}
+
 func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) {
+	if !r.beginCallback() {
+		return
+	}
+	defer r.callbacks.Done()
 	topic := msg.Topic()
 	payload := string(msg.Payload())
 

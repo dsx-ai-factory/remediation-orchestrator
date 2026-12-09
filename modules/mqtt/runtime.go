@@ -33,6 +33,7 @@ type Runtime struct {
 
 	mu          sync.Mutex
 	closed      bool
+	closeDone   chan struct{}
 	registry    *topicRegistry
 	connectFunc func(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error)
 }
@@ -105,10 +106,10 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 	}
 
 	onConnect := func(_ pahomqtt.Client) {
-		r.registry.resubscribeAll()
+		registry.resubscribeAll()
 	}
 	defaultHandler := func(c pahomqtt.Client, msg pahomqtt.Message) {
-		r.registry.messageHandler(c, msg)
+		registry.messageHandler(c, msg)
 	}
 
 	connect := r.connectFunc
