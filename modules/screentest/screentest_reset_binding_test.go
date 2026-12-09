@@ -286,7 +286,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	}
 	register(spec)
 	script := `def main():
-    result = screentest.pipeline_reset_from_phase(pipeline_name="test", nodes="remote,h1,remote", phase=" mnst ", allow_cross_domain=True)
+    result = screentest.pipeline_reset_from_phase(pipeline_name="test", node_list="remote,h1,remote", phase=" mnst ", allow_cross_domain=True)
     if sorted(result.keys()) != ["phases", "pipeline_name", "reset_at", "reset_hostnames"] or result["reset_hostnames"] != ["h1", "remote"]:
         fail("unexpected reset result: %s" % result)
 `
