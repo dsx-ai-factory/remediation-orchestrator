@@ -101,7 +101,7 @@ func s3CredentialsProvider(cfg aws.Config, mc *ModuleConfig) aws.CredentialsProv
 		return aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(stsClient, mc.RoleArn,
 			stscreds.IdentityTokenFile(mc.WebIdentityTokenFile),
 			func(o *stscreds.WebIdentityRoleOptions) {
-				o.RoleSessionName = "maestro-session"
+				o.RoleSessionName = "nro-session"
 			},
 		))
 	}
