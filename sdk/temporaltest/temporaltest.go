@@ -358,6 +358,11 @@ func WithFastScheduling() ServerOption {
 
 type TemporalClientOption func(*client.Options)
 
+// WithMetricsHandler routes SDK metrics to the caller-owned handler.
+func WithMetricsHandler(handler client.MetricsHandler) TemporalClientOption {
+	return func(o *client.Options) { o.MetricsHandler = handler }
+}
+
 func WithContextPropagators(propagators ...workflow.ContextPropagator) TemporalClientOption {
 	return func(o *client.Options) {
 		o.ContextPropagators = propagators

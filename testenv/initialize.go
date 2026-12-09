@@ -35,6 +35,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/pgxstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -100,10 +101,16 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	secretsContextPropagator := secretsManager.NewContextPropagator()
 
 	// Initialize temporal service
+	clientOptions := []temporaltest.TemporalClientOption{
+		temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()),
+	}
+	if env.Config.MetricsHandler != nil {
+		clientOptions = append(clientOptions, temporaltest.WithMetricsHandler(env.Config.MetricsHandler))
+	}
 
 	var temporalInstance temporaltest.TemporalInstance
 	if services := env.Config.Services; services != nil {
-		temporalInstance, err = services.server.ConnectNamespace(env.ctx, env.logger, services.TemporalService.GetNamespace(), temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
+		temporalInstance, err = services.server.ConnectNamespace(env.ctx, env.logger, services.TemporalService.GetNamespace(), clientOptions...)
 		if err != nil {
 			return err
 		}
@@ -122,7 +129,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 			env.cleanups = append(env.cleanups, temporalServer.Close)
 		}
 		var namespaceErr error
-		temporalInstance, namespaceErr = temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
+		temporalInstance, namespaceErr = temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, clientOptions...)
 		if namespaceErr != nil {
 			return namespaceErr
 		}
@@ -188,6 +195,10 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 
 	// Create temporal worker (sessions enabled: noderegistry SetNodeIdentifiers uses CreateSession)
 	var interceptors []interceptor.WorkerInterceptor
+	if env.Config.MetricsHandler != nil {
+		interceptors = append(interceptors, telemetry.NewMetricTagsInterceptor(
+			tenantcontext.MetricAttributesFromWorkflowContext, tenantcontext.MetricAttributesFromContext))
+	}
 	if env.Config.SkipSleep {
 		interceptors = append(interceptors, &skipSleep{env: env})
 	}

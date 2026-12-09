@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
@@ -142,6 +143,9 @@ type Config struct {
 	PostgreSQL postgres.Config
 	// TemporalServer is borrowed by Go suites that share a server. Nil owns a new server.
 	TemporalServer *temporaltest.Server
+	// MetricsHandler receives Temporal and script execution metrics. The caller
+	// owns its lifetime; nil preserves the SDK's default metrics behavior.
+	MetricsHandler client.MetricsHandler
 	// Services supplies persistent dependencies for application restart tests.
 	// The application borrows them and owns only its clients and runtime.
 	Services *Services
