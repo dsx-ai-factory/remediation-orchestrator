@@ -44,7 +44,10 @@ func (conn *Connection) FindUser(ctx workflow.Context, email string) (*User, err
 // user search. Jira matches the query as a prefix of display names and email
 // addresses, so other users can appear in the results. Jira leaves out the
 // address of a user whose profile hides it, while the full address still
-// matches, so a lone result without an address is that user.
+// matches, so a lone result without an address is taken as that user. If that
+// user is inactive, Jira leaves it out, and a lone active user whose hidden
+// address only starts with email is returned instead; a hidden address cannot
+// be read to rule this out.
 func matchUserByEmail(users []*models.UserScheme, email string) (*models.UserScheme, error) {
 	var matches []*models.UserScheme
 	for _, user := range users {
