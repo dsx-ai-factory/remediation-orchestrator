@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
@@ -728,76 +727,23 @@ func scopeSpecSimPipelineForScope(t *testing.T, env *TestEnvironment, scope pipe
 	}
 }
 
-// specSimStandInPhases stand in for the scenario's spec until its first tick
-// registers the real one: every phase at the level a spec groups it at, so an
-// override filed before that tick finds its phase
-var specSimStandInPhases = []pipeline.SpecPhase{
-	{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
-	{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
-	{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
-	{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
-	{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
-	{Name: pipeline.PhaseFastInDomain, ScopeLevel: pipeline.ScopeLevelDomain},
-	{Name: pipeline.PhaseFastCrossDomain, ScopeLevel: pipeline.ScopeLevelDomain},
-}
-
-// specSimStandInSpec is the stand-in spec named name. Each phase runs a suite
-// of its own, since the store refuses a stored spec whose phase names none
-func specSimStandInSpec(name string) map[string]any {
-	suites := map[string]any{}
-	phases := make([]any, 0, len(specSimStandInPhases))
-	for _, phase := range specSimStandInPhases {
-		key := string(phase.Name)
-		suites[key] = map[string]any{"script_name": "screen.star", "workflow_name": strings.ToLower(key)}
-		phases = append(phases, map[string]any{"name": key, "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": key})
-	}
-	return map[string]any{"name": name, "suites": suites, "phases": phases}
-}
-
-// Before the first tick, an archived script version supplies phases for operator
-// writes. The live version can then register its scenario-specific phase chain.
+// Run the scenario's first live tick while its unset filter selects no nodes.
+// Later filter updates can use the spec that tick registered.
 func registerSpecSimPipeline(t *testing.T, env *TestEnvironment, scope pipeline.PipelineScope) {
 	t.Helper()
-	ctx := specSimTenantContext(t)
-	var registered bool
-	if err := env.Pool.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM screentest_pipeline_specs
-			WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name)`,
-		pgx.NamedArgs{"tenant_uuid": tenant.DefaultTenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName},
-	).Scan(&registered); err != nil {
-		t.Fatalf("read pipeline %s/%s registration: %v", scope.ScriptName, scope.EntrypointName, err)
-	}
-	if registered {
-		return
-	}
-	var scriptID uuid.UUID
-	if err := env.Pool.QueryRow(ctx, `
-		INSERT INTO scripts (tenant_uuid, name, contents, archived_at)
-		SELECT tenant_uuid, name, @contents, NOW() FROM tenant_visible_scripts
-		WHERE tenant_uuid = @tenant_uuid AND name = @script_name
-		RETURNING id`, pgx.NamedArgs{
-		"tenant_uuid": tenant.DefaultTenantUUID, "script_name": scope.ScriptName,
-		"contents": "# Stand-in phases for " + scope.EntrypointName,
-	}).Scan(&scriptID); err != nil {
-		t.Fatalf("seed archived script for %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
-	}
-	var name string
-	for _, entry := range pipeline.RegisteredPipelines() {
-		if entry.Scope == scope && len(entry.RunSelectionTags) == 1 {
-			name = entry.RunSelectionTags[0]
-		}
-	}
-	if name == "" {
-		t.Fatalf("pipeline %s/%s has no one-tag catalog entry to name it", scope.ScriptName, scope.EntrypointName)
-	}
-	spec, err := pipeline.EncodeSpec(specSimStandInSpec(name))
+	phases, err := pipeline.RegisteredSpecPhases(specSimTenantContext(t), env.Pool, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = pipeline.RegisterPipeline(ctx, env.Pool, pipeline.RegisterPipelineArgs{
-		Scope: scope, ScriptID: scriptID, Name: name, Spec: spec,
-	}); err != nil {
-		t.Fatalf("register pipeline %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
+	if phases != nil {
+		return
+	}
+	run := env.RunWorkflow(scope.ScriptName, scope.EntrypointName, map[string]any{"entry": "run_tick", "args": map[string]any{}})
+	if run == nil {
+		t.Fatalf("initial tick for %s/%s was rejected", scope.ScriptName, scope.EntrypointName)
+	}
+	if err := run.Get(env.Context(), nil); err != nil {
+		t.Fatalf("initial tick for %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
 	}
 }
 
@@ -1003,7 +949,10 @@ var specSimEngineEntryPattern = regexp.MustCompile(`(?m)^register_workflow\((\w+
 // begin_tick resolves its scope from the running workflow, so a tick must run as
 // the registered workflow to judge under the live scope
 func specSimLiveEngineSource(source string) string {
-	var entries []string
+	entries := []string{`"run_tick": run_tick`}
+	if strings.Contains(source, "def run_tick(stagger_seconds):") {
+		entries[0] = `"run_tick": lambda: run_tick(stagger_seconds = 1)`
+	}
 	for _, match := range specSimEngineEntryPattern.FindAllStringSubmatch(source, -1) {
 		entries = append(entries, fmt.Sprintf("%q: %s", match[1], match[1]))
 	}
