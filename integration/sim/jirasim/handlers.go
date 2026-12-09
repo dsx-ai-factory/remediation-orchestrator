@@ -1073,24 +1073,38 @@ func (s *JiraSimulator) handleAttachments(w http.ResponseWriter, r *http.Request
 				MediaID:  mediaID,
 			}
 
-			s.mu.Lock()
-			s.attachments[attachmentID] = attachment
-			s.attachmentData[attachmentID] = data
-			s.attachmentByMediaID[mediaID] = attachment
-
-			// Add to issue's attachments field
-			if issue.Fields["attachment"] == nil {
-				issue.Fields["attachment"] = []interface{}{}
+			if err := s.storeAttachment(issue, attachment, data); err != nil {
+				s.respondError(w, http.StatusBadRequest, err.Error())
+				return
 			}
-			attachmentList := issue.Fields["attachment"].([]interface{})
-			issue.Fields["attachment"] = append(attachmentList, attachment)
-			s.mu.Unlock()
 
 			attachments = append(attachments, attachment)
 		}
 	}
 
 	s.respondJSON(w, http.StatusOK, attachments)
+}
+
+// storeAttachment records an uploaded attachment and appends it to the issue's
+// attachment field.
+func (s *JiraSimulator) storeAttachment(issue *Issue, attachment *Attachment, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var attachmentList []interface{}
+	if existing := issue.Fields["attachment"]; existing != nil {
+		list, ok := existing.([]interface{})
+		if !ok {
+			return fmt.Errorf("attachment field of issue %s is %T, not a list", issue.Key, existing)
+		}
+		attachmentList = list
+	}
+
+	s.attachments[attachment.ID] = attachment
+	s.attachmentData[attachment.ID] = data
+	s.attachmentByMediaID[attachment.MediaID] = attachment
+	issue.Fields["attachment"] = append(attachmentList, attachment)
+	return nil
 }
 
 // handleGetAttachment retrieves attachment metadata

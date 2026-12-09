@@ -173,3 +173,30 @@ This registers the MCP handler at `/api/v1/mcp` and `/api/v1/mcp/`, both scoped 
 On multitenant instances each tenant's mux carries its own MCP handler, wired to that tenant's module instances (built in `moduleloader.BuildHTTPMuxFromTOML`, cached by tenant and config ref). Sessions are therefore tenant-isolated by construction, and the session guard additionally binds each session to the identity that initialized it, with an idle expiry that slides on use. A request naming no tenant resolves the default tenant at the boundary, so bare clients keep working. Single-tenant deployments register one boot-time server from the static module set, as before.
 
 Tools register only when their backing module is loaded, so `tools/list` reflects the tenant's module set; calling a tool the tenant does not have reports it as unknown. Because the handler is cached by tenant and config ref, editing a tenant's config builds a new handler with a new session table: in-flight MCP conversations on that tenant get "session not found" and must re-initialize. That is accepted behavior, matching how the tenant's HTTP routes rebuild on config change.
+
+## Observability
+
+For each `tools/call` request the MCP SDK dispatches, the server writes one `mcp tool call` log entry, increments a counter, and records the call duration. Other MCP methods and requests rejected before dispatch, such as malformed JSON, produce no tool-call telemetry. Logs and metrics omit tool arguments, results, and error text.
+
+### Tool-call logs
+
+Successful calls log at Info with `outcome=ok`. Unknown tools, invalid tool arguments, and tool errors log at Warn with `outcome=error`. The outcome covers the whole call. For example, a successful `node_history_batch` call logs `ok` even when individual lookups fail.
+
+| Other log fields | Meaning |
+| --- | --- |
+| `tool` | Registered tool name, or `unknown`. |
+| `requested_tool` | For an unknown tool, the name the client sent (up to 64 bytes). Omitted when empty. |
+| `caller` | Email from the session's `initialize` request, falling back to subject, client ID, then `anonymous`. |
+| `tenant_id`, `tenant_uuid` | Tenant ID and primary tenant UUID from the same request. Each is empty when unavailable. |
+| `duration` | Elapsed time including tool lookup, argument validation, and execution. JSON logs use nanoseconds. Text logs use Go durations such as `25ms`. |
+
+A caller identified only by client ID appears as `anonymous` in the authorization audit log.
+
+### Tool-call metrics
+
+| Metric | What it measures |
+| --- | --- |
+| `remediation_orchestrator_mcp_tool_calls_total` | Number of completed calls. |
+| `remediation_orchestrator_mcp_tool_call_duration_seconds` | Histogram of call durations in seconds. |
+
+Both metrics use `tool` and `outcome` attributes. All unregistered names share `tool=unknown`. The service adds `tenant` when the session has a tenant.

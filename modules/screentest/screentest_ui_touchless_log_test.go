@@ -15,6 +15,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -148,7 +149,9 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
-	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, nil)
+	// registers the pipeline the log resolves, and the reservations each phase
+	// is verified against come from its spec
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, fourPhaseHoldingRoleSpec())
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 
 	registerNode := func(datacenterNodeID, hostname string) {
@@ -164,7 +167,7 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	// Live-placed in the SNST/MNST reservation -> not missing.
 	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-live", "live-host",
 		pipeline.NodeTransitionMovedToNextPhaseReservation, pipeline.PhaseSNST, pipeline.PhaseStatusDiscovered, pipeline.PhaseSNST)
-	placeTouchlessNodesInSlurmReservation(t, ctx, pool, touchlessPipelineSNSTMNSTReservation, "live-host")
+	placeTouchlessNodesInSlurmReservation(t, ctx, pool, "screening_reservation", "live-host")
 	registerNode("dcn-live", "live-host")
 
 	// Registered (node-live) but never placed -> missing.
@@ -179,6 +182,7 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	registerNode("dcn-mrst-stale", "mrst-stale-host")
 
 	module := &Module{pool: pool, slurmProvider: &mockSlurmProvider{}}
+	module.setTouchlessPlatform(touchless.PlatformSlurm)
 	provider := &touchlessLogProvider{module: module}
 
 	t.Run("unfiltered rows carry a per-row is_missing value", func(t *testing.T) {

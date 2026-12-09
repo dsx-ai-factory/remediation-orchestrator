@@ -5,9 +5,12 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
@@ -44,6 +47,8 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	meterProvider      metric.MeterProvider
+	logger             *slog.Logger
 }
 
 // WithRecidivismChecker sets the checker for recidivist_check and recidivist_check_batch.
@@ -59,6 +64,20 @@ func WithRecidivismChecker(c RecidivismChecker) ServerOption {
 func WithNodeHistoryAdapter(a nodeHistoryAdapter) ServerOption {
 	return func(o *serverOptions) {
 		o.nodeHistoryAdapter = a
+	}
+}
+
+// WithMeterProvider overrides the global OpenTelemetry provider for tool-call metrics.
+func WithMeterProvider(p metric.MeterProvider) ServerOption {
+	return func(o *serverOptions) {
+		o.meterProvider = p
+	}
+}
+
+// WithLogger overrides slog.Default for tool-call logs.
+func WithLogger(l *slog.Logger) ServerOption {
+	return func(o *serverOptions) {
+		o.logger = l
 	}
 }
 
@@ -146,19 +165,27 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 		Name:    serverName,
 		Version: serverVersion,
 	}, nil)
+	var toolNames []string
 
 	// tools/list reflects the caller's module set: a tool without a backend is
 	// not advertised, since assistants pick tools off the list and a listed
 	// tool that can only error misleads them. On multitenant instances this
 	// makes the list per tenant.
 	if o.recidivismChecker != nil {
-		mcp.AddTool(server, recidivistCheckTool, handleRecidivistCheck(o.recidivismChecker))
-		mcp.AddTool(server, recidivistCheckBatchTool, handleRecidivistCheckBatch(o.recidivismChecker))
+		registerTool(server, &toolNames, recidivistCheckTool, handleRecidivistCheck(o.recidivismChecker))
+		registerTool(server, &toolNames, recidivistCheckBatchTool, handleRecidivistCheckBatch(o.recidivismChecker))
 	}
 	if o.nodeHistoryAdapter != nil {
-		mcp.AddTool(server, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
-		mcp.AddTool(server, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+		registerTool(server, &toolNames, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
+		registerTool(server, &toolNames, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
 	}
+
+	meterProvider := o.meterProvider
+	if meterProvider == nil {
+		meterProvider = otel.GetMeterProvider()
+	}
+	// Receiving middleware also sees calls the SDK rejects during lookup or validation.
+	server.AddReceivingMiddleware(newToolCallObserver(meterProvider, o.logger, toolNames).middleware)
 
 	return newSessionGuard(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
@@ -167,6 +194,11 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 		// before the SDK's own idle timeout closes the session.
 		SessionTimeout: sessionOwnerTTL,
 	}))
+}
+
+func registerTool[In, Out any](server *mcp.Server, names *[]string, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, tool, handler)
+	*names = append(*names, tool.Name)
 }
 
 // NewStreamableHTTPHandler returns an http.Handler for the MCP server (Streamable HTTP).
