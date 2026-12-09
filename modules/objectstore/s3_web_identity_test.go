@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/neilotoole/slogt"
 )
@@ -35,6 +34,7 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 		rotatedKeyID = "ASIAWEBIDENTITY2"
 		payload      = `{"result":"passed"}`
 	)
+	start := time.Now().UTC().Truncate(time.Second)
 	var mu sync.Mutex
 	var exchangedJWTs []string
 	stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,8 +49,8 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 		if got := r.PostForm.Get("RoleArn"); got != roleARN {
 			t.Errorf("STS role = %q, want %q", got, roleARN)
 		}
-		if got := r.PostForm.Get("RoleSessionName"); got != "maestro-session" {
-			t.Errorf("STS session name = %q, want maestro-session", got)
+		if got := r.PostForm.Get("RoleSessionName"); got != "nro-session" {
+			t.Errorf("STS session name = %q, want nro-session", got)
 		}
 		if got := r.Header.Get("Authorization"); got != "" {
 			t.Errorf("Web Identity exchange included Authorization header %q", got)
@@ -60,8 +60,10 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 		}
 		token := r.PostForm.Get("WebIdentityToken")
 		keyID := initialKeyID
+		expires := start.Add(time.Hour)
 		if token == rotatedJWT {
 			keyID = rotatedKeyID
+			expires = start.Add(80 * time.Minute)
 		} else if token != initialJWT {
 			t.Errorf("unexpected Web Identity token %q", token)
 		}
@@ -78,7 +80,7 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
       <Expiration>%s</Expiration>
     </Credentials>
   </AssumeRoleWithWebIdentityResult>
-</AssumeRoleWithWebIdentityResponse>`, keyID, keyID, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+</AssumeRoleWithWebIdentityResponse>`, keyID, keyID, expires.Format(time.RFC3339))
 	}))
 	defer stsServer.Close()
 	t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
@@ -127,16 +129,29 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
+	s3Provider := provider.(*s3ObjectStoreProvider)
+	client := s3Provider.s3Client.(*s3.Client)
+	cache, ok := client.Options().Credentials.(*webIdentityCredentialsCache)
+	if !ok {
+		t.Fatalf("S3 credentials = %T, want *webIdentityCredentialsCache", client.Options().Credentials)
+	}
+	now := start
+	cache.now = func() time.Time { return now }
+
 	mu.Lock()
 	initialExchanges := len(exchangedJWTs)
 	mu.Unlock()
 	if initialExchanges != 0 {
 		t.Fatal("provider construction contacted STS before an upload")
 	}
-	for range 2 {
-		if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
-			t.Fatalf("upload with initial token: %v", err)
-		}
+	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
+		t.Fatalf("upload with initial token: %v", err)
+	}
+
+	writeWebIdentityTestToken(t, tokenPath, rotatedJWT)
+	now = start.Add(20*time.Minute - time.Second)
+	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
+		t.Fatalf("upload before the refresh time: %v", err)
 	}
 	mu.Lock()
 	cachedExchanges := len(exchangedJWTs)
@@ -145,15 +160,7 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 		t.Fatalf("STS exchanges after two uploads = %d, want one cached exchange", cachedExchanges)
 	}
 
-	writeWebIdentityTestToken(t, tokenPath, rotatedJWT)
-	s3Provider := provider.(*s3ObjectStoreProvider)
-	client := s3Provider.s3Client.(*s3.Client)
-	cache, ok := client.Options().Credentials.(*aws.CredentialsCache)
-	if !ok {
-		t.Fatalf("S3 credentials = %T, want *aws.CredentialsCache", client.Options().Credentials)
-	}
-	// Invalidation exercises refresh immediately without waiting for credentials to expire.
-	cache.Invalidate()
+	now = start.Add(20 * time.Minute)
 	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
 		t.Fatalf("upload with rotated token: %v", err)
 	}
@@ -335,12 +342,13 @@ func TestS3WebIdentityPresignLifetime(t *testing.T) {
 	assertNoErr(t, err)
 	logger := slogt.New(t)
 
-	const duration = 5 * time.Minute
+	// The requested duration exceeds the cache refresh interval for the 20-minute session.
+	const duration = 10 * time.Minute
 	request, err := provider.CreateReadOnlyPresignedURL(ctx, "bucket", "result.json", duration, logger)
 	assertNoErr(t, err)
 	readURL, err := url.Parse(request.URL)
 	assertNoErr(t, err)
-	if query := readURL.Query(); query.Get("X-Amz-Expires") != "300" || query.Get("X-Amz-Security-Token") != sessionToken {
+	if query := readURL.Query(); query.Get("X-Amz-Expires") != "600" || query.Get("X-Amz-Security-Token") != sessionToken {
 		t.Fatal("GET signature did not preserve the requested duration and STS session")
 	}
 

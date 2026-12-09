@@ -23,11 +23,11 @@ and make it readable by the Remediation Orchestrator process. AWS must trust
 the token issuer and authorize the token's subject and audience to assume the
 configured role. The role also needs permissions for the destination bucket.
 
-The AWS SDK reads the file when it requests temporary credentials from STS
-using `AssumeRoleWithWebIdentity`. It caches the credentials and rereads the
-file when credentials need refreshing, so JWT rotation does not require a
-service restart. JWT contents are sent to STS; S3 requests use the temporary
-credentials for request signing.
+The AWS SDK reads the JWT file when it requests temporary credentials from STS
+using `AssumeRoleWithWebIdentity`. Remediation Orchestrator caches the credentials
+for up to 20 minutes, or one third of the remaining session lifetime if that is
+shorter. The next request after that interval rereads the JWT and exchanges it
+for fresh credentials. S3 requests use the temporary credentials for signing.
 
 When using Web Identity, choose a presigned download or upload duration that
 fits within the signing session's remaining lifetime. Sessions default to one

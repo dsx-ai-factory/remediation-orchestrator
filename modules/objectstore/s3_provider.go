@@ -98,12 +98,15 @@ func s3CredentialsProvider(cfg aws.Config, mc *ModuleConfig) aws.CredentialsProv
 			o.Region = mc.Region
 			o.Credentials = aws.AnonymousCredentials{}
 		})
-		return aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(stsClient, mc.RoleArn,
-			stscreds.IdentityTokenFile(mc.WebIdentityTokenFile),
-			func(o *stscreds.WebIdentityRoleOptions) {
-				o.RoleSessionName = "nro-session"
-			},
-		))
+		return &webIdentityCredentialsCache{
+			provider: stscreds.NewWebIdentityRoleProvider(stsClient, mc.RoleArn,
+				stscreds.IdentityTokenFile(mc.WebIdentityTokenFile),
+				func(o *stscreds.WebIdentityRoleOptions) {
+					o.RoleSessionName = "nro-session"
+				},
+			),
+			now: time.Now,
+		}
 	}
 
 	creds := credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
