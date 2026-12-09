@@ -8,16 +8,14 @@
 /sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-maintainers
 /modules/slurm/ @dsx-ai-factory/remediation-orchestrator-orchestration
 
-/modules/nautobot/ @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers
-/modules/validation/ @dsx-ai-factory/remediation-orchestrator-bma
-
 /.greptile/ @dsx-ai-factory/remediation-orchestrator-visual
 /ui/ @dsx-ai-factory/remediation-orchestrator-visual
 /sdk/staticfiles/ @dsx-ai-factory/remediation-orchestrator-visual
 /sdk/htmlutil/ @dsx-ai-factory/remediation-orchestrator-visual
 
 /modules/screentest/ @dsx-ai-factory/remediation-orchestrator-screen-test
-/validation/schemas/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-bma
+/modules/validation/ @dsx-ai-factory/remediation-orchestrator-screen-test
+/validation/schemas/ @dsx-ai-factory/remediation-orchestrator-screen-test
 
 # Dependencies have legal implications. Dependencies that do not pass the
 # Dependency license check job must be cleared separately before allowlisting.
