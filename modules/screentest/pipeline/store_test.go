@@ -3650,6 +3650,7 @@ func testSpec(t *testing.T, name string, phases []SpecPhase) []byte {
 		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": string(phase.Name)})
 	}
 	spec, err := EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5381,7 +5382,7 @@ func TestBatchApplyNodeTransitionRejectsBlankScopeAndWritesNothing(t *testing.T)
 	}
 }
 
-func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidators) error {
+func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidator) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		return ResetNodesFromPhase(ctx, tx, args, scope, phases)
 	})
@@ -5409,9 +5410,9 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 	for id, phase := range map[string]string{"early": "SNST", "target": "MNST", "later": "MRST", "peer": "MRST"} {
 		seedNodeState(t, ctx, pool, tenant, scope, id, phase, "PASSED", "NONE", at.Add(-time.Minute))
 	}
-	phases := []PhaseValidators{
-		{Phase: "MNST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-		{Phase: "MRST", Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}}},
+	phases := []PhaseValidator{
+		{Phase: "MNST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+		{Phase: "MRST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}},
 	}
 	args := ResetNodesFromPhaseArgs{
 		DatacenterNodeIDs:       []string{"early", "target", "later", "missing"},
@@ -5474,9 +5475,9 @@ func testResetFromPhasePreservesEarlierPass(t *testing.T, pool *pgxpool.Pool) {
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionRoutedToBreakfix, PhaseSNST), baseStateArgs("node", PhaseSNST, PhaseStatusFailed, PhaseNone))
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionMovedToNextPhaseReservation, PhaseMRST), baseStateArgs("node", PhaseMRST, PhaseStatusPassed, PhaseNone))
 	scope := testPipelineScope()
-	phases := []PhaseValidators{
-		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
-		{Phase: PhaseMRST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mrst"}}},
+	phases := []PhaseValidator{
+		{Phase: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+		{Phase: PhaseMRST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mrst"}},
 	}
 	args := ResetNodesFromPhaseArgs{
 		CreatedBy: "operator", ResetAt: time.Now().Add(time.Minute),
@@ -5513,8 +5514,8 @@ func testResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T, pool *pgx
 	record("away", NodeTransitionRoutedToBreakfix, PhaseStatusFailed)
 	// A newer status row must not hide the outstanding handoff.
 	record("away", NodeTransitionPhaseSkipped, PhaseStatusSkipped)
-	phases := []PhaseValidators{
-		{Phase: PhaseMNST, Validators: []Validator{{ScriptName: "test.star", WorkflowName: "mnst"}}},
+	phases := []PhaseValidator{
+		{Phase: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
 	}
 	args := ResetNodesFromPhaseArgs{
 		CreatedBy: "operator", DomainByHostname: map[string]string{"peer-host": "domain-a", "away-host": "domain-b"}, ResetAt: time.Now().UTC().Truncate(time.Microsecond),
