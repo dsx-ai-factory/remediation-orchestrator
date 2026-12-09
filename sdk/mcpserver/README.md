@@ -157,7 +157,7 @@ Get the most recent history events of one node, newest first. The tool reads the
 ### Response
 
 - **node_id:** The requested hostname.
-- **events:** The history records, newest first. Each record has `id`, `created_at`, `occurred_at`, `hostname`, `workflow_id`, `run_id`, `event_type`, `tags`, `breakfix_id` and `cluster_id`. The list is empty when the node has no history.
+- **events:** The history events, newest first. Each event has `id`, `created_at`, `occurred_at`, `hostname` and `event_type`. An event can also have `workflow_id`, `run_id`, `tags`, `breakfix_id` and `cluster_id`. The event includes these fields only when they have a value. The list is empty when the node has no history.
 - **more:** `true` when the node has older events.
 - **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
 
