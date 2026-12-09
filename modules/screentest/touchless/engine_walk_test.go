@@ -254,13 +254,25 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 		runID := uuid.NewString()
 		_, err := pool.Exec(ctx, `INSERT INTO screentest_runs
 			(tenant_uuid,workflow_id,run_id,script_name,entrypoint_name,node_selection,max_parallel_tests,requested_by,created_at,updated_at)
-			VALUES ($1,$2,$2,'st',$3,'{}',1,'tester',$4,$4)`, tenant, runID, workflow, at)
+			VALUES (@tenant_uuid, @run_id, @run_id, 'st', @workflow, '{}', 1, 'tester', @run_created_at, @run_created_at)`, pgx.NamedArgs{
+			"tenant_uuid":    tenant,
+			"run_id":         runID,
+			"workflow":       workflow,
+			"run_created_at": at,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = pool.Exec(ctx, `INSERT INTO screentest_history
 			(tenant_uuid,occurred_at,orchestration_id,phase_number,group_id,datacenter_node_id,entity_type,test_kind,event_type,workflow_id,run_id)
-			SELECT $1,$2,$3,1,'g',node,'group',$4,'PASSED',$5,$5 FROM unnest(ARRAY['d1','peer']) AS node`, tenant, occurredAt, orchestrationID, workflow, runID)
+			SELECT @tenant_uuid, @event_occurred_at, @orchestration_id, 1, 'g', node, 'group', @workflow, 'PASSED', @run_id, @run_id
+			FROM unnest(ARRAY['d1','peer']) AS node`, pgx.NamedArgs{
+			"tenant_uuid":       tenant,
+			"event_occurred_at": occurredAt,
+			"orchestration_id":  orchestrationID,
+			"workflow":          workflow,
+			"run_id":            runID,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
