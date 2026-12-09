@@ -65,16 +65,20 @@ func PipelinePhaseChain(raw map[string]any) ([]pipeline.PhaseValidator, error) {
 	if err != nil {
 		return nil, err
 	}
-	shape, err := pipeline.DecodeSpecShape(spec.encoded)
-	if err != nil {
-		return nil, err
-	}
 	phases := make([]pipeline.PhaseValidator, 0, len(spec.Phases))
 	for phase, err := range spec.passChainFrom(entry.Name) {
 		if err != nil {
 			return nil, err
 		}
-		phases = append(phases, shape[phase.Name].PhaseValidator)
+		test := phase.Suites[0]
+		phases = append(phases, pipeline.PhaseValidator{
+			Phase: phase.Name,
+			Validator: pipeline.Validator{
+				ScriptName:   test.ScriptName,
+				WorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
+				PhaseName:    recordedPhaseName(phase.Name, test),
+			},
+		})
 	}
 	return phases, nil
 }

@@ -17,12 +17,6 @@ import (
 // ErrPipelineSpecShape marks an incompatible registration for an existing pipeline.
 var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
 
-// PhaseValidator pairs a pipeline phase with the validator whose history counts toward it.
-type PhaseValidator struct {
-	Phase     PhaseType
-	Validator Validator
-}
-
 // ValidatorPhaseName is empty for plain workflows. Dispatch workflows scope their evidence to the pipeline phase.
 func ValidatorPhaseName(phase PhaseType, dispatch bool) string {
 	if dispatch {
@@ -31,34 +25,42 @@ func ValidatorPhaseName(phase PhaseType, dispatch bool) string {
 	return ""
 }
 
-// PhaseShape describes a phase's validator and its passing edge.
-type PhaseShape struct {
-	PhaseValidator
-	next PhaseType
+type storedSuite struct {
+	ScriptName   string `json:"script_name"`
+	WorkflowName string `json:"workflow_name"`
+	Invocations  []json.RawMessage
 }
 
-// DecodeSpecShape projects the passing edges and resolved suites from a stored spec.
-// Other settings may vary across schedules and do not affect reset cutoffs.
-func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
-	type rawSuite struct {
-		ScriptName   string `json:"script_name"`
-		WorkflowName string `json:"workflow_name"`
-		Invocations  []json.RawMessage
+// storedSpec contains the fields the registry reads without importing the touchless engine.
+type storedSpec struct {
+	Phases []struct {
+		Name     string
+		Grouping struct{ Unit string }
+		Suite    string
+		Suites   []string
+		OnPass   struct{ To string } `json:"on_pass"`
 	}
-	var spec struct {
-		Phases []struct {
-			Name   string
-			Suite  string
-			Suites []string
-			OnPass struct{ To string } `json:"on_pass"`
-		}
-		Suites map[string]rawSuite
-	}
-	if err := json.Unmarshal(encoded, &spec); err != nil {
+	Suites map[string]storedSuite
+}
+
+func decodeStoredSpec(encoded []byte) (storedSpec, error) {
+	var spec storedSpec
+	err := json.Unmarshal(encoded, &spec)
+	return spec, err
+}
+
+type phaseShape struct {
+	validator Validator
+	next      PhaseType
+}
+
+func registeredPhaseShapes(encoded []byte) (map[PhaseType]phaseShape, error) {
+	spec, err := decodeStoredSpec(encoded)
+	if err != nil {
 		return nil, err
 	}
 	// Match suite references with the same normalization used when parsing a live tick.
-	suites := make(map[PhaseType]rawSuite, len(spec.Suites))
+	suites := make(map[PhaseType]storedSuite, len(spec.Suites))
 	for name, suite := range spec.Suites {
 		key := NormalizePhaseToken(name)
 		if _, exists := suites[key]; exists {
@@ -66,7 +68,7 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 		}
 		suites[key] = suite
 	}
-	phases := make(map[PhaseType]PhaseShape, len(spec.Phases))
+	phases := make(map[PhaseType]phaseShape, len(spec.Phases))
 	for _, phase := range spec.Phases {
 		id := NormalizePhaseToken(phase.Name)
 		name := phase.Suite
@@ -87,14 +89,11 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 		if !ok {
 			return nil, fmt.Errorf("phase %s references unknown suite %q", phase.Name, name)
 		}
-		phases[id] = PhaseShape{
-			PhaseValidator: PhaseValidator{
-				Phase: id,
-				Validator: Validator{
-					PhaseName:    ValidatorPhaseName(id, len(suite.Invocations) != 0),
-					ScriptName:   strings.TrimSpace(suite.ScriptName),
-					WorkflowName: testnames.NormalizeTestWorkflowName(strings.TrimSpace(suite.WorkflowName)),
-				},
+		phases[id] = phaseShape{
+			validator: Validator{
+				PhaseName:    ValidatorPhaseName(id, len(suite.Invocations) != 0),
+				ScriptName:   strings.TrimSpace(suite.ScriptName),
+				WorkflowName: testnames.NormalizeTestWorkflowName(strings.TrimSpace(suite.WorkflowName)),
 			},
 			next: NormalizePhaseToken(phase.OnPass.To),
 		}
@@ -103,11 +102,11 @@ func DecodeSpecShape(encoded []byte) (map[PhaseType]PhaseShape, error) {
 }
 
 func compareRegisteredSpecs(previous, candidate []byte) error {
-	before, err := DecodeSpecShape(previous)
+	before, err := registeredPhaseShapes(previous)
 	if err != nil {
 		return fmt.Errorf("read registered phases: %w", err)
 	}
-	after, err := DecodeSpecShape(candidate)
+	after, err := registeredPhaseShapes(candidate)
 	if err != nil {
 		return fmt.Errorf("read proposed phases: %w", err)
 	}
@@ -120,8 +119,8 @@ func compareRegisteredSpecs(previous, candidate []byte) error {
 		if old.next != current.next {
 			return fmt.Errorf("%w: phase %s successor changed from %q to %q", ErrPipelineSpecShape, phase, old.next, current.next)
 		}
-		if old.Validator != current.Validator {
-			return fmt.Errorf("%w: phase %s changed validator from %s to %s", ErrPipelineSpecShape, phase, old.Validator.label(), current.Validator.label())
+		if old.validator != current.validator {
+			return fmt.Errorf("%w: phase %s changed validator from %s to %s", ErrPipelineSpecShape, phase, old.validator.label(), current.validator.label())
 		}
 		delete(before, phase)
 	}

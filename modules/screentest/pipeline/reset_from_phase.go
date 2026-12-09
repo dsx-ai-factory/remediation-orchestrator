@@ -16,6 +16,12 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 )
 
+// PhaseValidator pairs a pipeline phase with the validator whose history counts toward it.
+type PhaseValidator struct {
+	Phase     PhaseType
+	Validator Validator
+}
+
 // ResetNodesFromPhaseArgs keeps the node selection and cutoff stable across activity attempts.
 type ResetNodesFromPhaseArgs struct {
 	PipelineName            string

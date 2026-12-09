@@ -290,18 +290,10 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 }
 
 // DecodeSpecPhases reads the phases out of a spec as EncodeSpec recorded it.
-// The store cannot import the spec's parser, so this reads only the two keys
-// it needs, the way the parser reads them
+// Phase metadata is also available for older specs without suite definitions.
 func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
-	var spec struct {
-		Phases []struct {
-			Name     string `json:"name"`
-			Grouping struct {
-				Unit string `json:"unit"`
-			} `json:"grouping"`
-		} `json:"phases"`
-	}
-	if err := json.Unmarshal(encoded, &spec); err != nil {
+	spec, err := decodeStoredSpec(encoded)
+	if err != nil {
 		return nil, err
 	}
 	phases := make([]SpecPhase, 0, len(spec.Phases))
