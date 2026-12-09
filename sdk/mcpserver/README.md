@@ -163,6 +163,33 @@ Get the most recent history events of one node, newest first. The tool reads the
 
 The tool has no time window: page with `offset` to read the full history of the node.
 
+## Tool: `workflow_timeline`
+
+Get the timeline of one workflow run in execution order: function calls, activities, child workflows and errors. The tool replays the run in the same way as `GET /api/v1/script/debug?workflow_id=<workflow_id>&run_id=<run_id>`. Use the `workflow_id` and `run_id` of a node history event.
+
+### Request (MCP arguments)
+
+| Parameter         | Type     | Description                                                              | Default    |
+|-------------------|----------|--------------------------------------------------------------------------|------------|
+| `workflow_id`     | string   | Workflow ID. **Required.**                                               | —          |
+| `run_id`          | string   | Run ID.                                                                  | latest run |
+| `event_types`     | string[] | Return only these event types (see below).                               | all types  |
+| `include_details` | boolean  | Include the arguments, results and other details of each event.          | false      |
+| `limit`           | integer  | Number of events to return, from 1 to 1000.                              | 100        |
+| `offset`          | integer  | Number of events to skip.                                                | 0          |
+
+The event types are `FunctionCall`, `FunctionReturn`, `FunctionError`, `ActivityStart`, `ActivityComplete`, `ActivityFail`, `ChildWorkflowStart`, `ChildWorkflowComplete`, `ChildWorkflowFail` and `OnFailureHandlerStarted`.
+
+### Response
+
+- **Workflow metadata:** `workflow_id`, `run_id`, `workflow_type`, `status`, `start_time`, `close_time`, `script_id`, `script_name`.
+- **total_events:** The number of events that match `event_types`.
+- **events:** One page of events. Each event has `sequence_id`, `type`, `timestamp`, `name` (function, activity or child workflow type) and, when they apply, `error`, `start_sequence_id` (the event that started this one), `child_workflow_id` and `child_run_id`. `details` is present only when `include_details` is true.
+- **more:** `true` when more events match after this page.
+- **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
+
+The events of one response are at most 256 KB. A page ends before an event that does not fit, so it can hold fewer than `limit` events. A single event that is larger than 256 KB is returned alone. Each call replays the run again, so a large run takes time on each page.
+
 ## Validation tools
 
 The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the same parameters, limits and errors.
