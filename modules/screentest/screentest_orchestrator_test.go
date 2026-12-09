@@ -455,6 +455,40 @@ func TestComputeNodeStatuses_DeterminismAndMapping(t *testing.T) {
 			want:       map[string]history.EventType{"n1": history.EventTypeUnknown, "n2": history.EventTypeFailed, "n3": history.EventTypeUnknown, "n4": history.EventTypeUnknown},
 			canceled:   true,
 		},
+		{
+			// n2 is skipped, bad and passed: skipped wins. n3 is bad and passed: bad wins.
+			// The repeated name and the hostname outside the group must not add entries.
+			name: "failure_with_passed_nodes",
+			vr1: &ValidatorResult{
+				KnownBadNodes: map[string]string{"n2": "Insufficient number of nodes per rack", "n3": "XID"},
+				SkippedNodes:  map[string]string{"n2": "Rack distribution validation"},
+				PassedNodes:   []string{"n4", "n2", "n3", "n4", "outside"},
+			},
+			vr2: &ValidatorResult{
+				KnownBadNodes: map[string]string{"n3": "XID", "n2": "Insufficient number of nodes per rack"},
+				SkippedNodes:  map[string]string{"n2": "Rack distribution validation"},
+				PassedNodes:   []string{"outside", "n3", "n2", "n4"},
+			},
+			phaseError: "failed",
+			want:       map[string]history.EventType{"n1": history.EventTypeUnknown, "n2": history.EventTypeSkipped, "n3": history.EventTypeFailed, "n4": history.EventTypePassed},
+			canceled:   false,
+		},
+		{
+			name:       "success_ignores_passed_nodes",
+			vr1:        &ValidatorResult{Result: true, KnownBadNodes: map[string]string{"n2": "xid"}, PassedNodes: []string{"n2"}},
+			vr2:        &ValidatorResult{Result: true, KnownBadNodes: map[string]string{"n2": "xid"}, PassedNodes: []string{"n2"}},
+			phaseError: "",
+			want:       map[string]history.EventType{"n1": history.EventTypePassed, "n2": history.EventTypeFailed, "n3": history.EventTypePassed, "n4": history.EventTypePassed},
+			canceled:   false,
+		},
+		{
+			name:       "canceled_ignores_passed_nodes",
+			vr1:        &ValidatorResult{PassedNodes: []string{"n1"}},
+			vr2:        &ValidatorResult{PassedNodes: []string{"n1"}},
+			phaseError: "",
+			want:       map[string]history.EventType{"n1": history.EventTypeUnknown, "n2": history.EventTypeUnknown, "n3": history.EventTypeUnknown, "n4": history.EventTypeUnknown},
+			canceled:   true,
+		},
 	}
 
 	for _, tc := range cases {
