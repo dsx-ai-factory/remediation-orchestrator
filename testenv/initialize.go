@@ -15,6 +15,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/interceptor"
+	temporalworker "go.temporal.io/sdk/worker"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
@@ -47,6 +48,16 @@ import (
 
 // initialize sets up all the components of the environment
 func (env *Environment) initialize(clusterID, datacenterID string) error {
+	if env.Config.Services != nil {
+		if env.Config.MockDB || env.Config.TemporalServer != nil || env.Config.FastScheduling || env.Config.UseDynamicModuleLoading {
+			return fmt.Errorf("persistent services require static modules and cannot combine mock database or application-owned Temporal settings")
+		}
+		release, err := env.Config.Services.acquire()
+		if err != nil {
+			return err
+		}
+		env.releaseServices = release
+	}
 	// Set up in-memory metrics exporter for testing.
 	// The MeterProvider is created here but set as the global later (right
 	// before module loading) under meterProviderMu — see the comment there.
@@ -90,23 +101,34 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 
 	// Initialize temporal service
 
-	temporalServer := env.Config.TemporalServer
-	if temporalServer == nil {
-		var options []temporaltest.ServerOption
-		if env.Config.FastScheduling {
-			options = append(options, temporaltest.WithFastScheduling())
-		}
-		temporalServer, err = temporaltest.StartServer(env.ctx, env.logger, options...)
+	var temporalInstance temporaltest.TemporalInstance
+	if services := env.Config.Services; services != nil {
+		temporalInstance, err = services.server.ConnectNamespace(env.ctx, env.logger, services.TemporalService.GetNamespace(), temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
 		if err != nil {
-			return fmt.Errorf("start Temporal: %w", err)
+			return err
 		}
-		env.cleanups = append(env.cleanups, temporalServer.Close)
+		env.cleanups = append(env.cleanups, func() error { temporalInstance.Shutdown(); return nil })
+	} else {
+		temporalServer := env.Config.TemporalServer
+		if temporalServer == nil {
+			var options []temporaltest.ServerOption
+			if env.Config.FastScheduling {
+				options = append(options, temporaltest.WithFastScheduling())
+			}
+			temporalServer, err = temporaltest.StartServer(env.ctx, env.logger, options...)
+			if err != nil {
+				return fmt.Errorf("start Temporal: %w", err)
+			}
+			env.cleanups = append(env.cleanups, temporalServer.Close)
+		}
+		var namespaceErr error
+		temporalInstance, namespaceErr = temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
+		if namespaceErr != nil {
+			return namespaceErr
+		}
+		env.cleanups = append(env.cleanups, func() error { temporalInstance.Shutdown(); return nil })
+
 	}
-	temporalInstance, namespaceErr := temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
-	if namespaceErr != nil {
-		return namespaceErr
-	}
-	env.cleanups = append(env.cleanups, func() error { temporalInstance.Shutdown(); return nil })
 
 	env.TemporalService = temporalInstance
 
@@ -122,22 +144,29 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		env.TenantStore = tenantstore.NewMockTenantStore()
 	} else {
 
-		pgConfig := env.Config.PostgreSQL
-		if pgConfig.TempDir == "" {
-			pgConfig.TempDir = env.Config.TempDir
-		}
-		pg, startErr := postgres.Start(env.ctx, pgConfig)
-		if startErr != nil {
-			return startErr
-		}
-		env.cleanups = append(env.cleanups, pg.Close)
-		if pgConfig.TemplatePath == "" {
-			if migrateErr := schema.Migrate(env.ctx, env.logger, pg.ConnectionURL); migrateErr != nil {
-				return migrateErr
+		var connectionURL string
+		if env.Config.Services != nil {
+			connectionURL = env.Config.Services.connectionURL
+		} else {
+			pgConfig := env.Config.PostgreSQL
+			if pgConfig.TempDir == "" {
+				pgConfig.TempDir = env.Config.TempDir
 			}
+			pg, startErr := postgres.Start(env.ctx, pgConfig)
+			if startErr != nil {
+				return startErr
+			}
+			env.cleanups = append(env.cleanups, pg.Close)
+			if pgConfig.TemplatePath == "" {
+				if migrateErr := schema.Migrate(env.ctx, env.logger, pg.ConnectionURL); migrateErr != nil {
+					return migrateErr
+				}
+			}
+
+			connectionURL = pg.ConnectionURL
 		}
 
-		ps, closeStore, storeErr := pgxstore.NewPGXStore(env.ctx, pg.ConnectionURL, env.Runtime, env.logger)
+		ps, closeStore, storeErr := pgxstore.NewPGXStore(env.ctx, connectionURL, env.Runtime, env.logger)
 		if storeErr != nil {
 			return fmt.Errorf("failed to create pgx store: %w", storeErr)
 		}
@@ -145,7 +174,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		pgxStore = ps
 		storeImpl = pgxStore
 
-		env.Pool, err = pgxpool.New(env.ctx, pg.ConnectionURL)
+		env.Pool, err = pgxpool.New(env.ctx, connectionURL)
 		if err != nil {
 			return fmt.Errorf("failed to create pgxpool: %w", err)
 		}
@@ -168,7 +197,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	if env.Config.ShortRetries {
 		interceptors = append(interceptors, &shortRetries{})
 	}
-	env.TemporalWorker = worker.NewTemporalWorker(temporalInstance.GetClient(), core.ScriptWorkflowName, worker.WithEnableSessions(), worker.WithInterceptors(interceptors...))
+	env.TemporalWorker = worker.NewTemporalWorker(temporalInstance.GetClient(), core.ScriptWorkflowName, worker.WithEnableSessions(), worker.WithInterceptors(interceptors...), worker.TemporalWorkerOption(func(options *temporalworker.Options) { options.Identity = env.Config.WorkerIdentity }))
 
 	// Register integration activities
 	ia := &integrationActivities{store: env.Store}
@@ -250,6 +279,16 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 
 	env.Runtime.LoadModules(staticModuleLoadResult.Modules)
 	env.LoadedModules = staticModuleLoadResult.Modules
+	if env.Config.Services != nil {
+		names := env.LoadedModules.ModuleNames()
+		slices.Sort(names)
+		for _, name := range names {
+			module, _ := env.LoadedModules.GetModule(name)
+			if closer, ok := module.(interface{ Close() error }); ok {
+				env.cleanups = append(env.cleanups, closer.Close)
+			}
+		}
+	}
 	env.Runtime.LoadModules(scriptrt.NewModules(env.Config.AdditionalModules...))
 
 	dynamicDefinitionOptions := env.Config.DynamicDefinitionOptions

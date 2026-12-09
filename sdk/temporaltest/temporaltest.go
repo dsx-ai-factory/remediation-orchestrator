@@ -420,6 +420,26 @@ func (s *Server) NewNamespace(ctx context.Context, namespaceLogger *slog.Logger,
 	}); err != nil {
 		return nil, fmt.Errorf("register namespace: %w", err)
 	}
+	return s.connectNamespace(namespaceLogger, namespace, options...)
+}
+
+// ConnectNamespace opens an application-owned client without creating or replacing
+// a namespace. Closing it leaves the server and its durable executions intact.
+func (s *Server) ConnectNamespace(ctx context.Context, logger *slog.Logger, namespace string, options ...TemporalClientOption) (TemporalInstance, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if namespace == "" {
+		return nil, fmt.Errorf("existing Temporal namespace is required")
+	}
+	if _, err := s.client.WorkflowService().DescribeNamespace(ctx, &workflowservice.DescribeNamespaceRequest{Namespace: namespace}); err != nil {
+		return nil, fmt.Errorf("describe existing namespace: %w", err)
+	}
+	return s.connectNamespace(logger, namespace, options...)
+}
+
+func (s *Server) connectNamespace(namespaceLogger *slog.Logger, namespace string, options ...TemporalClientOption) (TemporalInstance, error) {
+	logger := namespaceLogger.With("namespace", namespace)
 	clientOpts := client.Options{
 		HostPort:  s.GetAddress(),
 		Namespace: namespace,

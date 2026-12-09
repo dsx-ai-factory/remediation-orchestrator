@@ -128,3 +128,24 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("An event source that fires when an MQTT message arrives. Created by mqtt.on_topic().", &OnTopicEventSource{}),
 	}
 }
+
+// Close disconnects the application runtime without removing durable subscriptions.
+// Stop its worker before closing; a new application rebuilds from the retained store.
+func (m *Module) Close() error {
+	r := m.runtime
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	if r.registry != nil {
+		r.registry.mu.RLock()
+		connection := r.registry.client
+		r.registry.mu.RUnlock()
+		if connection != nil {
+			connection.Disconnect(250)
+		}
+	}
+	return nil
+}

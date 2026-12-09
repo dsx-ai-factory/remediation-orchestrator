@@ -117,10 +117,11 @@ type Environment struct {
 	executeFunctionWorkflow        executeFunctionWorkflowFunc
 	executeFunctionDurableWorkflow executeFunctionWorkflowFunc
 
-	runtimeBuilder scriptworkflow.RuntimeBuilder
-	cleanups       []func() error
-	closeMu        sync.Mutex
-	closed         bool
+	runtimeBuilder  scriptworkflow.RuntimeBuilder
+	cleanups        []func() error
+	closeMu         sync.Mutex
+	closed          bool
+	releaseServices func() error
 
 	callsMu sync.Mutex
 	calls   []Call
@@ -141,6 +142,11 @@ type Config struct {
 	PostgreSQL postgres.Config
 	// TemporalServer is borrowed by Go suites that share a server. Nil owns a new server.
 	TemporalServer *temporaltest.Server
+	// Services supplies persistent dependencies for application restart tests.
+	// The application borrows them and owns only its clients and runtime.
+	Services *Services
+	// WorkerIdentity distinguishes application instances in actual Temporal history.
+	WorkerIdentity string
 	Simulators     map[string]Simulator
 
 	// Test metadata
@@ -294,6 +300,13 @@ func (env *Environment) Close() error {
 			errs = append(errs, err)
 		} else {
 			env.cleanups[i] = nil
+		}
+	}
+	if len(errs) == 0 && env.releaseServices != nil {
+		if err := env.releaseServices(); err != nil {
+			errs = append(errs, err)
+		} else {
+			env.releaseServices = nil
 		}
 	}
 	env.closed = len(errs) == 0

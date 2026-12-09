@@ -32,6 +32,7 @@ type Runtime struct {
 	executeWorkflow         executeWorkflowFunc
 
 	mu          sync.Mutex
+	closed      bool
 	registry    *topicRegistry
 	connectFunc func(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error)
 }
@@ -74,6 +75,9 @@ func (r *Runtime) ensureConnected(ctx context.Context) error {
 func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil, fmt.Errorf("mqtt runtime is closed")
+	}
 
 	if r.registry != nil {
 		return r.registry, nil

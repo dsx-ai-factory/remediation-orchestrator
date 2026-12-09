@@ -14,6 +14,7 @@ go_library(
         "initialize.go",
         "nexus.go",
         "scripts.go",
+        "services.go",
         "simulator.go",
         "skip_sleep.go",
     ],
@@ -69,6 +70,7 @@ go_library(
         "@io_temporal_go_sdk//interceptor",
         "@io_temporal_go_sdk//log",
         "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//worker",
         "@io_temporal_go_sdk//workflow",
     ],
 )
@@ -78,6 +80,7 @@ go_test(
     srcs = [
         "environment_test.go",
         "modules_link_test.go",
+        "services_test.go",
         "skip_sleep_test.go",
     ],
     embed = [":testenv"],
@@ -88,6 +91,8 @@ go_test(
         "//sdk/tenant",
         "//sdk/workflowexec",
         "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//converter",
         "@io_temporal_go_sdk//interceptor",
         "@io_temporal_go_sdk//temporal",
