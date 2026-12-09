@@ -4885,8 +4885,7 @@ validation_timeout = "10s"`)
 	}
 }
 
-// TestScreenTest_Checkpoint_NodeGroupRun_ValidatorFailure verifies that a failing validator
-// writes a COMPLETED node group run row with test_status=FAILED and validator_result set.
+// An unexpected hostname must not hide a real failure from the saved run.
 func TestScreenTest_Checkpoint_NodeGroupRun_ValidatorFailure(t *testing.T) {
 	t.Parallel()
 
@@ -4906,8 +4905,8 @@ def validate(node_group):
         "failed_test": "memory_check",
         "repro_cmd": "",
         "log_path": "/tmp/test.log",
-        "known_bad_nodes": {"ngchkpt_vf_node01": "ECC error"},
-        "non_fatal_errors": [],
+        "known_bad_nodes": {"node-a": "ECC error", "node-b": "ECC error"},
+        "non_fatal_errors": ["validator warning"],
     }
 validator = register_workflow(validate)
 screentest.validator(validator)
@@ -4916,7 +4915,7 @@ screentest.validator(validator)
 	env := setupScreenTestEnv(t, "ng_chkpt_vf.star", script, `max_parallel_tests = 2
 validation_timeout = "10s"`)
 
-	nodes := []string{"ngchkpt_vf_node01", "ngchkpt_vf_node02"}
+	nodes := []string{"node-a"}
 	SeedRegistryNodes(t, env, nodes...)
 
 	options := screentest.ScreenTestOptions{
@@ -4951,8 +4950,27 @@ validation_timeout = "10s"`)
 	if r.completedAt == nil {
 		t.Error("completed_at is nil")
 	}
-	if len(r.validatorResult) == 0 {
-		t.Error("validator_result is empty")
+	var result screentest.ValidatorResult
+	if err := json.Unmarshal(r.validatorResult, &result); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"validator warning", `validator reported unexpected hostname "node-b" outside the tested group`}; !slices.Equal(result.NonFatalErrors, want) {
+		t.Errorf("saved warnings = %q, want %q", result.NonFatalErrors, want)
+	}
+
+	run := fetchScreenTestRun(t, env, wfRun.GetRunID())
+	if run.FailedNodeCount == nil {
+		t.Fatal("failed_node_count is nil")
+	}
+	if *run.FailedNodeCount != 1 {
+		t.Errorf("failed_node_count = %d, want 1", *run.FailedNodeCount)
+	}
+	var failures []tracker.ReasonNodeGroup
+	if err := json.Unmarshal(run.FailSummaries, &failures); err != nil {
+		t.Fatal(err)
+	}
+	if len(failures) != 1 || !slices.Equal(failures[0].Nodes, nodes) {
+		t.Errorf("saved failure summaries = %+v, want only node-a", failures)
 	}
 }
 
