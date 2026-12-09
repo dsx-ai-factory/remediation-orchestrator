@@ -4,6 +4,7 @@
 package recidivism
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -61,22 +62,19 @@ func (m *Module) CheckRecidivistSync(ctx context.Context, input CheckRecidivistI
 	return m.activityIsRecidivist(ctx, args)
 }
 
-// RecidivistSummary judges input as CheckRecidivistSync does without counting
-// a detection, for read-only summaries such as MCP node history.
+// RecidivistSummary evaluates recurrence and stable node identity as of the
+// window's end for read-only summaries such as MCP node history.
 func (m *Module) RecidivistSummary(ctx context.Context, input CheckRecidivistInput) (*RecidivistStatus, error) {
 	args, err := m.syncArgs(input)
 	if err != nil {
 		return nil, err
 	}
-	return m.evaluateRecidivist(ctx, args, true)
+	return m.evaluateRecidivist(ctx, args, args.Now)
 }
 
 // syncArgs fills module config defaults into a synchronous check's input.
 func (m *Module) syncArgs(input CheckRecidivistInput) (isRecidivistInputArgs, error) {
-	timeWindow := input.TimeWindow
-	if timeWindow == "" {
-		timeWindow = m.cfg.TimeWindow
-	}
+	timeWindow := cmp.Or(input.TimeWindow, m.cfg.TimeWindow)
 	windowDuration, err := time.ParseDuration(timeWindow)
 	if err != nil {
 		return isRecidivistInputArgs{}, fmt.Errorf("invalid time_window %q: %w", timeWindow, err)
@@ -93,10 +91,6 @@ func (m *Module) syncArgs(input CheckRecidivistInput) (isRecidivistInputArgs, er
 	if excluded == nil {
 		excluded = m.cfg.ExcludedClasses
 	}
-	stableIDField := input.StableIDField
-	if stableIDField == "" {
-		stableIDField = m.cfg.StableIDField
-	}
 	now := input.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -105,7 +99,7 @@ func (m *Module) syncArgs(input CheckRecidivistInput) (isRecidivistInputArgs, er
 		ClusterID:               input.ClusterID,
 		Hostname:                input.Hostname,
 		DatacenterNodeID:        input.DatacenterNodeID,
-		StableIDField:           stableIDField,
+		StableIDField:           cmp.Or(input.StableIDField, m.cfg.StableIDField),
 		StableID:                input.StableID,
 		WindowDuration:          windowDuration,
 		RepeatCount:             repeatCount,
@@ -145,7 +139,7 @@ type isDomainRecidivistInputArgs struct {
 // activityIsRecidivist checks if a node is a recidivist using stable ID
 // resolution and counts a detected recidivist in the detection metric.
 func (m *Module) activityIsRecidivist(ctx context.Context, input isRecidivistInputArgs) (*RecidivistStatus, error) {
-	status, err := m.evaluateRecidivist(ctx, input, false)
+	status, err := m.evaluateRecidivist(ctx, input, time.Time{})
 	if err != nil {
 		return nil, err
 	}
@@ -155,11 +149,7 @@ func (m *Module) activityIsRecidivist(ctx context.Context, input isRecidivistInp
 	return status, nil
 }
 
-// evaluateRecidivist judges whether a node is a recidivist using stable ID
-// resolution. It records nothing. A summary matches the stable ID literally,
-// resolves it as of input.Now and fails when that lookup fails; otherwise the
-// stable ID is an ILIKE pattern and a failed lookup falls back to hostname.
-func (m *Module) evaluateRecidivist(ctx context.Context, input isRecidivistInputArgs, summary bool) (*RecidivistStatus, error) {
+func (m *Module) evaluateRecidivist(ctx context.Context, input isRecidivistInputArgs, stableIDCutoff time.Time) (*RecidivistStatus, error) {
 	if input.StableID != "" && input.StableIDField == "" {
 		return nil, fmt.Errorf("stable ID field is required when stable ID is provided")
 	}
@@ -174,21 +164,16 @@ func (m *Module) evaluateRecidivist(ctx context.Context, input isRecidivistInput
 		ToTime:     input.Now,
 	}
 
-	// Get the current node's identifier based on the stable ID field.
-	recidivistIDField, recidivistID, err := m.resolveRecidivistID(ctx, input, summary)
-	if err != nil {
-		return nil, err
-	}
+	recidivistIDField, recidivistID := m.resolveRecidivistID(ctx, input, stableIDCutoff)
 
 	// Use tags if stable ID field is provided and resolved
-	switch {
-	case recidivistIDField == "hostname":
+	if recidivistIDField != "hostname" {
+		queryConditions.Tags = map[string]string{
+			recidivistIDField: recidivistID,
+		}
+	} else {
 		// Fall back to hostname filtering
 		queryConditions.Hostname = input.Hostname
-	case summary:
-		queryConditions.ExactTags = map[string]string{recidivistIDField: recidivistID}
-	default:
-		queryConditions.Tags = map[string]string{recidivistIDField: recidivistID}
 	}
 
 	m.logger.Info("querying node history for recidivism check", "query_conditions", queryConditions)
@@ -270,17 +255,14 @@ func (m *Module) evaluateRecidivist(ctx context.Context, input isRecidivistInput
 	}, nil
 }
 
-// resolveRecidivistID returns the field and value that identify input's node.
-// For a summary, the stable ID is read as of input.Now and a failed lookup is
-// returned; a host whose latest record lacks the field still uses hostname.
-func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInputArgs, summary bool) (string, string, error) {
+func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInputArgs, stableIDCutoff time.Time) (string, string) {
 	if input.StableID != "" {
-		return input.StableIDField, input.StableID, nil
+		return input.StableIDField, input.StableID
 	}
 
 	// If no stable ID field is specified, use hostname as the identifier
 	if input.StableIDField == "" {
-		return "hostname", input.Hostname, nil
+		return "hostname", input.Hostname
 	}
 
 	// If datacenter node ID is available, use it as the stable identifier
@@ -290,25 +272,18 @@ func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInpu
 			"stable_id_field", input.StableIDField,
 			"stable_id", input.DatacenterNodeID,
 		)
-		return input.StableIDField, input.DatacenterNodeID, nil
+		return input.StableIDField, input.DatacenterNodeID
 	}
 
 	// Try to resolve stable ID from history events
-	var before time.Time
-	if summary {
-		before = input.Now
-	}
-	stableID, err := m.resolveStableID(ctx, input.ClusterID, input.Hostname, input.StableIDField, before)
-	if err != nil && summary {
-		return "", "", err
-	}
+	stableID, err := m.resolveStableID(ctx, input.ClusterID, input.Hostname, input.StableIDField, stableIDCutoff)
 	if err == nil && stableID != "" {
 		m.logger.Info("using stable ID from history events for recidivism check",
 			"hostname", input.Hostname,
 			"stable_id_field", input.StableIDField,
 			"stable_id", stableID,
 		)
-		return input.StableIDField, stableID, nil
+		return input.StableIDField, stableID
 	}
 
 	// Fall back to hostname if no stable ID can be resolved
@@ -317,18 +292,16 @@ func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInpu
 		"stable_id_field", input.StableIDField,
 		"error", err,
 	)
-	return "hostname", input.Hostname, nil
+	return "hostname", input.Hostname
 }
 
-// resolveStableID attempts to resolve a stable ID for a given hostname from
-// its latest record before the cutoff, or its latest record when before is
-// zero.
-func (m *Module) resolveStableID(ctx context.Context, clusterID, hostname, stableIDField string, before time.Time) (string, error) {
-	// Query for the most recent record for this hostname to get its stable ID
+// resolveStableID uses the latest hostname record before the cutoff. A zero
+// cutoff uses the latest hostname record for a live check.
+func (m *Module) resolveStableID(ctx context.Context, clusterID, hostname, stableIDField string, cutoff time.Time) (string, error) {
 	_, records, err := m.historyModule.Query(ctx, history.QueryConditions{
 		ClusterID: clusterID,
 		Hostname:  hostname,
-		ToTime:    before,
+		ToTime:    cutoff,
 		Limit:     1,
 		SortBy:    "occurred_at",
 		SortOrder: "DESC",

@@ -6,7 +6,6 @@ package recidivism
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +54,44 @@ func TestActivityIsRecidivistRejectsStableIDWithoutField(t *testing.T) {
 	_, err := mod.activityIsRecidivist(t.Context(), isRecidivistInputArgs{StableID: "gpu-set-hash"})
 	if err == nil {
 		t.Fatal("activityIsRecidivist() error = nil, want stable ID field error")
+	}
+}
+
+func TestRecidivistSummaryResolvesStableIDBeforeCutoff(t *testing.T) {
+	mod := createTestRecidivismModule(t, slogt.New(t), nil)
+	mod.cfg.StableIDField = "serial_number"
+	mod.cfg.RepeatFailures = 2
+	cutoff := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	const hostname = "node-with-replacement"
+	if err := mod.historyModule.BatchInsert(t.Context(), []*history.NodeHistory{
+		{
+			Hostname:   hostname,
+			OccurredAt: cutoff.Add(-2 * time.Hour),
+			EventType:  history.ENTERED_BREAKFIX,
+			Tags:       map[string]string{"serial_number": "original-serial"},
+		},
+		{
+			Hostname:   hostname,
+			OccurredAt: cutoff.Add(-time.Hour),
+			EventType:  history.ENTERED_BREAKFIX,
+			Tags:       map[string]string{"serial_number": "original-serial"},
+		},
+		{
+			Hostname:   hostname,
+			OccurredAt: cutoff.Add(time.Hour),
+			EventType:  history.SEEN,
+			Tags:       map[string]string{"serial_number": "replacement-serial"},
+		},
+	}); err != nil {
+		t.Fatalf("insert node history: %v", err)
+	}
+
+	got, err := mod.RecidivistSummary(t.Context(), CheckRecidivistInput{Hostname: hostname, Now: cutoff})
+	if err != nil {
+		t.Fatalf("RecidivistSummary: %v", err)
+	}
+	if got.RecidivistID != "original-serial" || !got.IsRecidivist || len(got.FailureHistory) != 2 {
+		t.Errorf("RecidivistSummary = %+v, want original-serial with two failures", got)
 	}
 }
 
@@ -1720,87 +1757,4 @@ func TestModule_GetRecidivistsWithDrainReason(t *testing.T) {
 			t.Fatalf("expected drain reason to be 'test reason', got %s", failure.DrainReason)
 		}
 	}
-}
-
-// RecidivistSummary matches the stable ID literally and resolves it as of the
-// summary's end; it falls back to hostname only when the host's latest record
-// lacks the field and fails when the stable ID lookup fails. The live check
-// keeps its pattern match.
-func TestModule_RecidivistSummaryStableID(t *testing.T) {
-	ctx := t.Context()
-	mod := createTestRecidivismModule(t, slogt.New(t), nil)
-	base := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	now := base.Add(3 * time.Hour)
-	breakfixID := 0
-	entry := func(host string, at time.Time, tags map[string]string) *history.NodeHistory {
-		breakfixID++
-		return &history.NodeHistory{CreatedAt: at, OccurredAt: at, Hostname: host, WorkflowID: "wf", BreakfixID: breakfixID, EventType: history.ENTERED_BREAKFIX, Tags: tags}
-	}
-	serial := func(s string) map[string]string { return map[string]string{"serial_number": s} }
-	if err := mod.historyModule.BatchInsert(ctx, []*history.NodeHistory{
-		// One failure for SN_1%; ILIKE would also count SNX1-tail and sn_1%.
-		entry("host-a", base, serial("SN_1%")),
-		entry("host-b", base.Add(time.Minute), serial("SNX1-tail")),
-		entry("host-c", base.Add(2*time.Minute), serial("sn_1%")),
-		// Three failures without the field: the summary judges by hostname.
-		entry("host-n", base, map[string]string{}),
-		entry("host-n", base.Add(time.Minute), map[string]string{}),
-		entry("host-n", base.Add(2*time.Minute), map[string]string{}),
-		// Three failures as OLD before the cutoff; the host reads NEW after it.
-		entry("host-r", base, serial("OLD")),
-		entry("host-r", base.Add(time.Minute), serial("OLD")),
-		entry("host-r", base.Add(2*time.Minute), serial("OLD")),
-		entry("host-r", now.Add(time.Hour), serial("NEW")),
-	}); err != nil {
-		t.Fatalf("seed history: %v", err)
-	}
-
-	for _, tc := range []struct {
-		name          string
-		input         CheckRecidivistInput
-		wantField     string
-		wantID        string
-		wantFailures  int
-		wantRecurrent bool
-	}{
-		{"serial is literal", CheckRecidivistInput{Hostname: "host-a", StableIDField: "serial_number", DatacenterNodeID: "SN_1%"}, "serial_number", "SN_1%", 1, false},
-		{"resolved serial is literal", CheckRecidivistInput{Hostname: "host-a", StableIDField: "serial_number"}, "serial_number", "SN_1%", 1, false},
-		{"missing field falls back to hostname", CheckRecidivistInput{Hostname: "host-n", StableIDField: "serial_number"}, "hostname", "host-n", 3, true},
-		{"serial resolves as of the summary end", CheckRecidivistInput{Hostname: "host-r", StableIDField: "serial_number"}, "serial_number", "OLD", 3, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tc.input.SameClassCountThreshold, tc.input.Now = -1, now
-			got, err := mod.RecidivistSummary(ctx, tc.input)
-			if err != nil {
-				t.Fatalf("RecidivistSummary: %v", err)
-			}
-			if got.RecidivistIDField != tc.wantField || got.RecidivistID != tc.wantID || len(got.FailureHistory) != tc.wantFailures || got.IsRecidivist != tc.wantRecurrent {
-				t.Errorf("RecidivistSummary = %s=%q failures %d recurrent %v, want %s=%q %d %v",
-					got.RecidivistIDField, got.RecidivistID, len(got.FailureHistory), got.IsRecidivist, tc.wantField, tc.wantID, tc.wantFailures, tc.wantRecurrent)
-			}
-		})
-	}
-
-	t.Run("live check keeps its pattern match", func(t *testing.T) {
-		args, err := mod.syncArgs(CheckRecidivistInput{Hostname: "host-a", StableIDField: "serial_number", DatacenterNodeID: "SN_1%", SameClassCountThreshold: -1, Now: now})
-		if err != nil {
-			t.Fatalf("syncArgs: %v", err)
-		}
-		got, err := mod.evaluateRecidivist(ctx, args, false)
-		if err != nil {
-			t.Fatalf("evaluateRecidivist: %v", err)
-		}
-		if len(got.FailureHistory) != 3 || !got.IsRecidivist {
-			t.Errorf("live check = failures %d recurrent %v, want 3 true", len(got.FailureHistory), got.IsRecidivist)
-		}
-	})
-
-	t.Run("stable ID lookup failure fails the summary", func(t *testing.T) {
-		failed, cancel := context.WithCancel(ctx)
-		cancel()
-		_, err := mod.RecidivistSummary(failed, CheckRecidivistInput{Hostname: "host-a", StableIDField: "serial_number", SameClassCountThreshold: -1, Now: now})
-		if err == nil || !strings.Contains(err.Error(), "failed to query for stable ID") {
-			t.Fatalf("RecidivistSummary error = %v, want the stable ID lookup failure", err)
-		}
-	})
 }
