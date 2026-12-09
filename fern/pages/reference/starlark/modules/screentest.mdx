@@ -801,11 +801,11 @@ Resets a single screen test workflow for the domain containing hostname (optiona
 
 ## pipeline_reset_from_phase
 
-<StarlarkMember signature="screentest.pipeline_reset_from_phase(pipeline_name, phase, node_list, allow_cross_domain?)">
+<StarlarkMember signature="screentest.pipeline_reset_from_phase(pipeline, phase, node_list, allow_cross_domain?)">
 Resets progress for the selected hosts from the specified phase onward in one transaction. The selected phase and its successors require fresh evidence. Earlier phases retain their progress. An outstanding breakfix handoff on any selected host blocks the entire reset.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="pipeline_name" type="string">Name of the registered pipeline.</StarlarkParam>
+<StarlarkParam name="pipeline" type="string">Name of the registered pipeline.</StarlarkParam>
 <StarlarkParam name="phase" type="string">First phase to repeat. Earlier phases retain their progress.</StarlarkParam>
 <StarlarkParam name="node_list" type="string">Exact, case-sensitive hostnames to reset. All platforms accept comma-separated names and Slurm-style ranges, e.g. fabric002-R\[01-02\]-T\[01-04\].</StarlarkParam>
 <StarlarkParam name="allow_cross_domain" type="bool" optional>Allow selected hosts to span topology domains. Defaults to false.</StarlarkParam>

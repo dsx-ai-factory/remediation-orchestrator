@@ -55,7 +55,7 @@ var emptyHostlistElement = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
 func (m *Module) resetNodesFromPhase(ctx workflow.Context, name, phase, nodeList string, allowCrossDomain bool) (map[string]any, error) {
 	targetPhase := pipeline.NormalizePhaseToken(phase)
 	if strings.TrimSpace(name) == "" || targetPhase == "" {
-		return nil, fmt.Errorf("pipeline_name and phase are required")
+		return nil, fmt.Errorf("pipeline and phase are required")
 	}
 	if m.nodeRegistryProvider == nil || m.getHostnamesInDomainFn == nil {
 		return nil, fmt.Errorf("node registry and topology providers are required")
