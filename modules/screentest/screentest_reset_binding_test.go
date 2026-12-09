@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
@@ -259,12 +260,15 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.NewString()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)
-	if _, err := pool.Exec(ctx, `INSERT INTO tenants (uuid,id,status) VALUES ($1,$2,'active')`, tenant, "reset-"+tenant); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO tenants (uuid, id, status) VALUES (@tenant_uuid, @tenant_id, 'active')`,
+		pgx.NamedArgs{"tenant_uuid": tenant, "tenant_id": "reset-" + tenant}); err != nil {
 		t.Fatal(err)
 	}
 	scope := pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}
 	var version uuid.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid,name,contents) VALUES ($1,$2,'# example') RETURNING id`, tenant, scope.ScriptName).Scan(&version); err != nil {
+	scriptArgs := pgx.NamedArgs{"tenant_uuid": tenant, "script_name": scope.ScriptName}
+	if err := pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents)
+		VALUES (@tenant_uuid, @script_name, '# example') RETURNING id`, scriptArgs).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
 	spec := []byte(`{"name":"test","suites":{"a":{"script_name":"screens.star","workflow_name":"first"},"b":{"script_name":"screens.star","workflow_name":"second"}},"phases":[{"name":"SNST","role":"screening","suites":["a"],"min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to":"MNST","via":"history"}},{"name":"MNST","role":"screening","suites":["b"],"min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to_role":"screening"}}]}`)
@@ -291,12 +295,14 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		t.Fatal(run.err)
 	}
 	var n int
-	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1 AND reset_phase='MNST' AND test_workflow_name='screen_test_second'`, tenant).Scan(&n); err != nil || n != 2 {
+	tenantArgs := pgx.NamedArgs{"tenant_uuid": tenant}
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant_uuid AND reset_phase = 'MNST' AND test_workflow_name = 'screen_test_second'`, tenantArgs).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("expected two active-version cutoffs, got %d: %v", n, err)
 	}
 	var markers []string
 	if err = pool.QueryRow(ctx, `SELECT array_agg(hostname || '/' || domain_name ORDER BY hostname)
-		FROM screentest_pipeline_node_transitions WHERE tenant_uuid=$1 AND transition_type='RESET'`, tenant).Scan(&markers); err != nil || !slices.Equal(markers, []string{"h1/d1", "remote/d2"}) {
+		FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid AND transition_type = 'RESET'`, tenantArgs).Scan(&markers); err != nil || !slices.Equal(markers, []string{"h1/d1", "remote/d2"}) {
 		t.Fatalf("reset markers = %v, %v", markers, err)
 	}
 	// Schedule variants can tune thresholds and spell the same validator either way.
@@ -307,7 +313,8 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "MNST") || !strings.Contains(err.Error(), "screen_test_different") {
 		t.Fatalf("changed MNST validator: got %v, want a non-retryable registration conflict naming the validator", err)
 	}
-	if err = pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents) VALUES ($1, $2, '# updated') RETURNING id`, tenant, scope.ScriptName).Scan(&version); err != nil {
+	if err = pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents)
+		VALUES (@tenant_uuid, @script_name, '# updated') RETURNING id`, scriptArgs).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
 	args.ScriptID = version
@@ -320,7 +327,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid=$1`, tenant).Scan(&n); err != nil || n != 2 {
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant_uuid`, tenantArgs).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("retried reset: got %d cutoffs, %v, want only the two original cutoffs", n, err)
 	}
 }
