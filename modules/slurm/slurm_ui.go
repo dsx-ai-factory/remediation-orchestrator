@@ -1735,10 +1735,6 @@ func FormatSlurmState(states []string) template.HTML {
 	return template.HTML(strings.Join(tags, " "))
 }
 
-func FormatArray(items []string) template.HTML {
-	return htmlutil.FormatArray(items)
-}
-
 func formatSlurmNodeReason(value any) template.HTML {
 	val, ok := value.(string)
 	if !ok {
