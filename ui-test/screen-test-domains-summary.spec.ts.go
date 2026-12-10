@@ -333,6 +333,7 @@ func registerUITestPipelines(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 		name := registered.RunSelectionTags[0]
 		spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
+
 		if err != nil {
 			return fmt.Errorf("register %s: %w", registered.ID, err)
 		}

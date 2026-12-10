@@ -279,13 +279,7 @@ func TestSpecEncodingIsTheRawDict(t *testing.T) {
 	}
 }
 
-// pipeline.DecodeSpecPhases cannot import this parser, so it copies three of
-// its rules: a phase's name is NormalizePhaseToken of its "name", its scope
-// level is rack only for grouping.unit rack, else domain, and its runs are its
-// one suite's test as history records it, under the phase's name when that
-// suite dispatches. The two must never drift, or the
-// store would file overrides and check transitions against phases no tick
-// runs, and results pages would file runs under phases that do not run them
+// Registry reads must agree with the phases and validators a tick actually runs.
 func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 	t.Parallel()
 	// grouping "" leaves the key out, and next "" makes the phase terminal
@@ -397,11 +391,19 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decode: %v", err)
 			}
-			if !reflect.DeepEqual(decoded, fromParser) {
-				t.Errorf("decoded %+v, parser %+v; want them equal", decoded, fromParser)
-			}
-			if !reflect.DeepEqual(fromParser, tc.want) {
+			if !slices.Equal(fromParser, tc.want) {
 				t.Errorf("parser %+v, want %+v", fromParser, tc.want)
+			}
+			for i, phase := range parsed.Phases {
+				fromParser[i].Successor = phase.OnPassTo
+				fromParser[i].Validator = pipeline.Validator{
+					ScriptName:   phase.Suite.ScriptName,
+					WorkflowName: testnames.NormalizeTestWorkflowName(phase.Suite.WorkflowName),
+					PhaseName:    recordedPhaseName(phase.Name, phase.Suite),
+				}
+			}
+			if !slices.Equal(decoded, fromParser) {
+				t.Errorf("decoded %+v, parser %+v; want them equal", decoded, fromParser)
 			}
 		})
 	}
