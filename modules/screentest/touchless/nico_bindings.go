@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 // nicoBindingsKeys are the knobs the NICo wrappers read out of bindings.nico.
@@ -52,4 +54,10 @@ func parseNicoBindings(raw map[string]any, specName string, bound pipelineBindin
 		return nicoBindings{role: role, dataHall: hall}, nil
 	}
 	return nicoBindings{}, nil
+}
+
+// placement is unchecked: nico delivers only by release, so it leaves no
+// placement of the pipeline's own to check
+func (nicoBindings) placement(map[pipeline.PhaseType]string) pipeline.Placement {
+	return pipeline.Placement{}
 }

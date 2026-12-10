@@ -46,24 +46,6 @@ func (m *Module) setTouchlessPlatform(platform string) {
 	m.touchlessPlatform = platform
 }
 
-// touchlessChecksSlurmPlacement says whether the reads verify slurm placement:
-// only a pipeline running on slurm binds its roles to slurm reservations, and
-// another platform's bindings are not reservation names, however many modules
-// the deployment loads
-func (m *Module) touchlessChecksSlurmPlacement() bool {
-	return m.touchlessPlatform == touchless.PlatformSlurm
-}
-
-// touchlessVerifiedPhaseReservations is shape's phase reservations when the
-// reads verify slurm placement, and nil otherwise -- shared so every read path
-// verifies against one mapping
-func (m *Module) touchlessVerifiedPhaseReservations(shape touchless.SpecShape) pipeline.PhaseReservations {
-	if !m.touchlessChecksSlurmPlacement() {
-		return nil
-	}
-	return touchlessPhaseReservations(shape)
-}
-
 // handleTouchlessPipelineOverview answers null while no spec is registered,
 // like the state summary's unregistered answer: cycle time starts at the
 // spec's first phase, and there is no spec to name it
@@ -77,9 +59,9 @@ func (m *Module) handleTouchlessPipelineOverview(w http.ResponseWriter, r *http.
 	var stats *pipeline.PipelineOverviewStats
 	if registered {
 		stats, err = pipeline.GetPipelineOverviewStats(r.Context(), m.pool, pipeline.GetPipelineOverviewStatsArgs{
-			Scope:        pipeline.TouchlessPipelineScope(),
-			Now:          time.Now().UTC(),
-			Reservations: m.touchlessVerifiedPhaseReservations(shape),
+			Scope:     pipeline.TouchlessPipelineScope(),
+			Now:       time.Now().UTC(),
+			Placement: shape.Placement,
 			// the resolved phases are in walk order, so the first is the entry
 			EntryPhase: shape.Phases[0].Name,
 		})
@@ -206,17 +188,14 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 		return
 	}
 
-	phaseInfo, err := pipeline.GetPhaseActivityInfo(r.Context(), m.pool, scope, m.touchlessVerifiedPhaseReservations(shape))
+	placement := shape.Placement
+	phaseInfo, err := pipeline.GetPhaseActivityInfo(r.Context(), m.pool, scope, placement)
 	if err != nil {
 		m.logger.Error("get phase activity info", "err", err)
 		http.Error(w, "failed to fetch phase metrics", http.StatusInternalServerError)
 		return
 	}
-
-	topology := touchlessTopologyOf(shape)
-	handoffArgs, rolesByDelivery := touchlessHandoffReads(scope, shape)
-	handoffArgs.VerifyPlacement = m.touchlessChecksSlurmPlacement()
-	handoffInfo, err := pipeline.GetHandoffStateInfo(r.Context(), m.pool, handoffArgs)
+	handoffInfo, err := pipeline.GetHandoffStateInfo(r.Context(), m.pool, touchlessHandoffReads(scope, shape, placement))
 	if err != nil {
 		m.logger.Error("get handoff state info", "err", err)
 		http.Error(w, "failed to fetch handoff metrics", http.StatusInternalServerError)
@@ -235,86 +214,18 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 		http.Error(w, "failed to fetch live inventory", http.StatusInternalServerError)
 		return
 	}
-
-	phaseMetrics := make([]touchlessPhaseMetrics, 0, len(phaseInfo))
-	for _, c := range phaseInfo {
-		readyNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.ReadyHostnames, c.ReadyDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless ready node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		runningNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.RunningHostnames, c.RunningDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless running node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		failedNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.FailedHostnames, c.FailedDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless failed node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		erroredNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.ErroredHostnames, c.ErroredDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless errored node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		skippedNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.SkippedHostnames, c.SkippedDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless skipped node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		avgRunningSeconds := c.AvgRunningSeconds
-		if len(runningNodeIDs) == 0 {
-			avgRunningSeconds = 0
-		}
-		phaseMetrics = append(phaseMetrics, touchlessPhaseMetrics{
-			PhaseID:           string(c.Phase),
-			AvgRunningSeconds: avgRunningSeconds,
-			ReadyNodeIds:      readyNodeIDs,
-			RunningNodeIds:    runningNodeIDs,
-			FailedNodeIds:     failedNodeIDs,
-			ErroredNodeIds:    erroredNodeIDs,
-			SkippedNodeIds:    skippedNodeIDs,
-		})
-	}
-
-	hostnamesByHandoff := map[string][]string{}
-	for _, info := range handoffInfo {
-		hostnames, err := filterTouchlessHostnamesByLiveInventory(info.Hostnames, info.DatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless handoff node IDs", "binding", info.ToReservation, "release_transition", info.ReleaseTransition, "err", err)
-			http.Error(w, "failed to filter handoff metrics", http.StatusInternalServerError)
-			return
-		}
-		for _, handoffID := range rolesByDelivery[touchlessHandoffKey(info.ToReservation, info.ReleaseTransition)] {
-			// a handoff whose every node left the inventory still reports an
-			// empty list, not null: the page ranges it
-			if hostnamesByHandoff[handoffID] == nil {
-				hostnamesByHandoff[handoffID] = []string{}
-			}
-			hostnamesByHandoff[handoffID] = append(hostnamesByHandoff[handoffID], hostnames...)
-		}
-	}
-	handoffMetrics := make([]touchlessHandoffMetrics, 0, len(hostnamesByHandoff))
-	for _, handoffID := range slices.Sorted(maps.Keys(hostnamesByHandoff)) {
-		hostnames := hostnamesByHandoff[handoffID]
-		handoffMetrics = append(handoffMetrics, touchlessHandoffMetrics{
-			HandoffID: handoffID,
-			Count:     int64(len(hostnames)),
-			NodeIds:   hostnames,
-		})
+	phaseMetrics, handoffMetrics, err := touchlessStateMetrics(shape, phaseInfo, handoffInfo, liveNodeRefs)
+	if err != nil {
+		m.logger.Error("attribute touchless pipeline nodes", "err", err)
+		http.Error(w, "failed to fetch pipeline metrics", http.StatusInternalServerError)
+		return
 	}
 
 	writeTouchlessPipelineStateSummary(w, m, touchlessPipelineStateSummaryResponse{
 		TouchlessConfigured: true,
 		SpecRegistered:      true,
 		Pipeline:            shape.Name,
-		touchlessTopology:   topology,
+		touchlessTopology:   touchlessTopologyOf(shape),
 		PhaseMetrics:        phaseMetrics,
 		HandoffMetrics:      handoffMetrics,
 		UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
@@ -328,50 +239,102 @@ func writeTouchlessPipelineStateSummary(w http.ResponseWriter, m *Module, resp t
 	}
 }
 
-// touchlessHandoffKey names what a handoff's nodes were last delivered to: the
-// role's binding as the transition recorded it, or for a release role, which
-// binds nothing, the transition type of the delivery
-func touchlessHandoffKey(binding string, releaseTransition pipeline.NodeTransitionType) string {
-	if binding != "" {
-		return "binding:" + binding
+// touchlessHandoffReads is the read that counts the drawn handoff roles.
+// Testing roles are no handoff: their nodes are counted by phase
+func touchlessHandoffReads(scope pipeline.PipelineScope, shape touchless.SpecShape, placement pipeline.Placement) pipeline.GetHandoffStateInfoArgs {
+	args := pipeline.GetHandoffStateInfoArgs{Scope: scope, Placement: placement}
+	for _, role := range touchlessDrawnRoles(shape) {
+		transition, delivers := touchless.DeliveryTransition(role.Class)
+		switch {
+		case !delivers:
+		case role.Release:
+			args.ReleaseTransitions = append(args.ReleaseTransitions, transition)
+		default:
+			args.Bindings = append(args.Bindings, role.Binding)
+		}
 	}
-	return "release:" + string(releaseTransition)
+	// every failure role's binding, drawn or holding: the destination's owner
+	// may move a routed node on to a holding role while it repairs it
+	for _, role := range shape.Roles {
+		failure := role.Class == touchless.RoleClassAwaitedFailure || role.Class == touchless.RoleClassUnhealthyFailure
+		if failure && !role.Release && role.Binding != "" {
+			args.FailureBindings = append(args.FailureBindings, role.Binding)
+		}
+	}
+	return args
 }
 
-// touchlessRolesByDelivery maps what a store row says a node was last delivered
-// to (touchlessHandoffKey: a binding, or a release role's transition) to the
-// drawn roles that delivery counts toward; a list, since release roles sharing
-// one transition type can't be told apart by the row
-type touchlessRolesByDelivery map[string][]string
+// touchlessStateMetrics attributes the live nodes the reads returned to the
+// drawn phases and handoff roles. A handoff row names the transition and the
+// binding its nodes were delivered to, or for a release role only the
+// transition. The record names no role, so a row counts in every drawn role it
+// matches, and drawn roles sharing a binding or a release transition each show
+// the same nodes; a row no drawn role matches counts nowhere
+func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo, live map[touchlessPipelineNodeRef]struct{}) ([]touchlessPhaseMetrics, []touchlessHandoffMetrics, error) {
+	phaseMetrics := make([]touchlessPhaseMetrics, 0, len(phaseInfo))
+	for _, c := range phaseInfo {
+		metrics := touchlessPhaseMetrics{PhaseID: string(c.Phase)}
+		for _, bucket := range []struct {
+			into                         *[]string
+			hostnames, datacenterNodeIDs []string
+		}{
+			{&metrics.ReadyNodeIds, c.ReadyHostnames, c.ReadyDatacenterNodeIDs},
+			{&metrics.RunningNodeIds, c.RunningHostnames, c.RunningDatacenterNodeIDs},
+			{&metrics.FailedNodeIds, c.FailedHostnames, c.FailedDatacenterNodeIDs},
+			{&metrics.ErroredNodeIds, c.ErroredHostnames, c.ErroredDatacenterNodeIDs},
+			{&metrics.SkippedNodeIds, c.SkippedHostnames, c.SkippedDatacenterNodeIDs},
+		} {
+			filtered, err := filterTouchlessHostnamesByLiveInventory(bucket.hostnames, bucket.datacenterNodeIDs, live)
+			if err != nil {
+				return nil, nil, fmt.Errorf("phase %s: %w", c.Phase, err)
+			}
+			*bucket.into = filtered
+		}
+		if len(metrics.RunningNodeIds) > 0 {
+			metrics.AvgRunningSeconds = c.AvgRunningSeconds
+		}
+		phaseMetrics = append(phaseMetrics, metrics)
+	}
 
-// touchlessHandoffReads is the read that counts the drawn handoff roles, and
-// which roles each of its rows belongs to. Testing roles are no handoff: their
-// nodes are counted by phase
-//
-// TODO: two drawn roles bound to one placement both show that placement's
-// nodes, since a handoff row names the binding and not the edge the node was
-// routed down. Count each node under the role it was routed to once the
-// handoff read carries that
-func touchlessHandoffReads(scope pipeline.PipelineScope, shape touchless.SpecShape) (pipeline.GetHandoffStateInfoArgs, touchlessRolesByDelivery) {
-	args := pipeline.GetHandoffStateInfoArgs{Scope: scope}
-	rolesByDelivery := touchlessRolesByDelivery{}
-	for _, role := range touchlessDrawnRoles(shape) {
-		// a testing role takes no delivery: its nodes are counted by phase
-		transition, delivers := touchless.DeliveryTransition(role.Class)
-		if !delivers {
+	drawn := touchlessDrawnRoles(shape)
+	hostnamesByHandoff := map[string][]string{}
+	for _, info := range handoffInfo {
+		var matched []string
+		for _, role := range drawn {
+			transition, delivers := touchless.DeliveryTransition(role.Class)
+			// a release delivery records no binding, whatever the role also binds
+			recorded := role.Binding
+			if role.Release {
+				recorded = ""
+			}
+			if !delivers || transition != info.TransitionType || recorded != info.ToReservation {
+				continue
+			}
+			matched = append(matched, role.Name)
+		}
+		if len(matched) == 0 {
 			continue
 		}
-		var key string
-		if role.Release {
-			args.ReleaseTransitions = append(args.ReleaseTransitions, transition)
-			key = touchlessHandoffKey("", transition)
-		} else {
-			args.Bindings = append(args.Bindings, role.Binding)
-			key = touchlessHandoffKey(role.Binding, "")
+		hostnames, err := filterTouchlessHostnamesByLiveInventory(info.Hostnames, info.DatacenterNodeIDs, live)
+		if err != nil {
+			return nil, nil, fmt.Errorf("handoff %s: %w", matched[0], err)
 		}
-		rolesByDelivery[key] = append(rolesByDelivery[key], role.Name)
+		for _, handoffID := range matched {
+			// a handoff whose every node left the inventory still reports an
+			// empty list, not null: the page ranges it
+			if hostnamesByHandoff[handoffID] == nil {
+				hostnamesByHandoff[handoffID] = []string{}
+			}
+			hostnamesByHandoff[handoffID] = append(hostnamesByHandoff[handoffID], hostnames...)
+		}
 	}
-	return args, rolesByDelivery
+	handoffMetrics := make([]touchlessHandoffMetrics, 0, len(hostnamesByHandoff))
+	for _, handoffID := range slices.Sorted(maps.Keys(hostnamesByHandoff)) {
+		hostnames := hostnamesByHandoff[handoffID]
+		slices.Sort(hostnames)
+		handoffMetrics = append(handoffMetrics, touchlessHandoffMetrics{HandoffID: handoffID, Count: int64(len(hostnames)), NodeIds: hostnames})
+	}
+	return phaseMetrics, handoffMetrics, nil
 }
 
 func collectTouchlessPipelineNodeRefs(phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo) ([]touchlessPipelineNodeRef, error) {
@@ -402,7 +365,7 @@ func collectTouchlessPipelineNodeRefs(phaseInfo []pipeline.PhaseActivityInfo, ha
 	for _, info := range handoffInfo {
 		refs, err = appendTouchlessNodeRefs(refs, info.Hostnames, info.DatacenterNodeIDs)
 		if err != nil {
-			return nil, fmt.Errorf("handoff %s nodes: %w", touchlessHandoffKey(info.ToReservation, info.ReleaseTransition), err)
+			return nil, fmt.Errorf("handoff nodes delivered by %s to %q: %w", info.TransitionType, info.ToReservation, err)
 		}
 	}
 	return refs, nil

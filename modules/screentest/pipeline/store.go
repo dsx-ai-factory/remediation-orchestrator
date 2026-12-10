@@ -890,17 +890,19 @@ type PhaseActivityInfo struct {
 	ErroredDatacenterNodeIDs []string  `db:"errored_datacenter_node_ids"`
 	SkippedHostnames         []string  `db:"skipped_hostnames"`
 	SkippedDatacenterNodeIDs []string  `db:"skipped_datacenter_node_ids"`
-	// Failed the live reservation check; empty unless reservations was supplied.
+	// Failed the placement check; empty unless the placement is checked
 	MissingHostnames         []string `db:"missing_hostnames"`
 	MissingDatacenterNodeIDs []string `db:"missing_datacenter_node_ids"`
 	AvgRunningSeconds        float64  `db:"avg_running_seconds"`
 }
 
-// HandoffStateInfo is one handoff's nodes: those delivered to ToReservation,
-// or, when that is empty, to a release role by ReleaseTransition
+// HandoffStateInfo is the nodes whose last transition delivered them by
+// TransitionType to ToReservation, empty for a release role. The record names
+// no role, so roles sharing a binding, or release roles sharing a transition,
+// each count the same nodes
 type HandoffStateInfo struct {
+	TransitionType    NodeTransitionType `db:"transition_type" json:"transition_type"`
 	ToReservation     string             `db:"to_reservation" json:"to_reservation"`
-	ReleaseTransition NodeTransitionType `db:"release_transition" json:"release_transition"`
 	Hostnames         []string           `db:"hostnames" json:"hostnames"`
 	DatacenterNodeIDs []string           `db:"datacenter_node_ids" json:"datacenter_node_ids"`
 }
@@ -2057,82 +2059,162 @@ var classifiedNodeStatePhaseCTE = `
 	)
 `
 
-// verifiedNodeStateCTE extends classified with reservation_matched per row, shared so this
-// join exists in one place. A phase absent from the map has nothing to check against, so the
-// JOIN drops it rather than counting it unverified.
-//
-// reservation_matched additionally requires the reservation to currently be active (matching
-// the window check the slurm module's own reader applies, slurm_activities.go's getNodeByKey) --
-// membership in slurm_nodes_reservations alone doesn't mean the reservation is live, and a node
-// parked in an expired one is exactly the stale-projection case this whole read path exists to
-// catch.
-func verifiedNodeStateCTE(reservationsVerified bool) string {
-	if !reservationsVerified {
-		return `,
-		verified AS (
-			SELECT c.*, TRUE AS reservation_matched
-			FROM classified AS c
-		)
-	`
-	}
-	return `,
-		phase_pairs AS (
-			SELECT
-				unnest(@phases::text[]) AS phase,
-				unnest(@reservation_names::text[]) AS reservation_name
-		),
-		verified AS (
-			SELECT c.*, (r.name IS NOT NULL) AS reservation_matched
-			FROM classified AS c
-			JOIN phase_pairs AS pp ON pp.phase = c.effective_phase
-			LEFT JOIN slurm_nodes_reservations AS snr
-				ON snr.node_id = c.hostname
-				AND snr.reservation_name = pp.reservation_name
-				AND snr.tenant_uuid = @tenant_uuid
-			LEFT JOIN slurm_reservations AS r
-				ON r.tenant_uuid = snr.tenant_uuid
-				AND r.name = snr.reservation_name
-				AND now() >= r.start_time AND now() < r.end_time
-		)
-	`
+// PlacementCheck is how a read confirms a node is still where the pipeline put
+// it, chosen by the platform whose sync keeps the rows the check reads
+type PlacementCheck string
+
+const (
+	// PlacementUnchecked counts a node off its last record alone
+	PlacementUnchecked PlacementCheck = ""
+	// PlacementSlurmReservation requires the node to still be a member of the
+	// active slurm reservation its role binds
+	PlacementSlurmReservation PlacementCheck = "slurm_reservation"
+	// PlacementKubernetesFence requires the node to still carry the pipeline's
+	// fence taint. The engine fences every node it moves into a bound role and
+	// lifts the fence on release, so the fence spans every role: missing on
+	// kubernetes means the node left the pipeline, not that it left its role
+	PlacementKubernetesFence PlacementCheck = "kubernetes_fence"
+)
+
+// Placement is the one "still placed" check every read applies, and what the
+// check needs
+type Placement struct {
+	Check PlacementCheck
+	// PhaseBindings is each phase's role binding, for the phase reads; a phase
+	// absent from a non-empty map is dropped from them, since there is nothing
+	// to check it against. Empty, the phase reads take every phase
+	PhaseBindings map[PhaseType]string
+	// KubernetesFenceTaintKey is the spec's fence taint key
+	KubernetesFenceTaintKey string
 }
 
-// phaseActivityAggregateSelect buckets verified rows by effective_phase and status. Shared by
-// both read modes; reservation_matched is always TRUE on the slurm-less path, so missing_* is
-// empty there without a separate query.
+// validate refuses a check missing what it reads, which would otherwise read
+// every node as gone
+func (p Placement) validate() error {
+	switch p.Check {
+	case PlacementUnchecked:
+		return nil
+	case PlacementSlurmReservation:
+		if len(p.PhaseBindings) == 0 {
+			return fmt.Errorf("slurm placement check has no phase bindings to check phases against")
+		}
+		return nil
+	case PlacementKubernetesFence:
+		if p.KubernetesFenceTaintKey == "" {
+			return fmt.Errorf("kubernetes placement check has no fence taint key")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown placement check %q", p.Check)
+	}
+}
+
+// placedPredicateSQL is SQL true while the node named by hostnameExpr is still
+// placed at the binding bindingExpr names. Slurm requires the reservation's
+// window to be open, matching the slurm module's own reader (slurm_activities.go's
+// getNodeByKey): membership in an expired reservation is exactly the stale
+// placement these reads exist to catch. Kubernetes reads the fence taint, which
+// spans every role, so bindingExpr goes unused there; the key is the
+// @fence_taint_key argument
+func placedPredicateSQL(placement Placement, hostnameExpr, bindingExpr string) (string, error) {
+	if err := placement.validate(); err != nil {
+		return "", err
+	}
+	switch placement.Check {
+	case PlacementSlurmReservation:
+		return `EXISTS (
+				SELECT 1 FROM slurm_nodes_reservations AS snr
+				JOIN slurm_reservations AS r
+					ON r.tenant_uuid = snr.tenant_uuid
+					AND r.name = snr.reservation_name
+					AND now() >= r.start_time AND now() < r.end_time
+				WHERE snr.tenant_uuid = @tenant_uuid
+					AND snr.node_id = ` + hostnameExpr + `
+					AND snr.reservation_name = ` + bindingExpr + `
+			)`, nil
+	case PlacementKubernetesFence:
+		// the sync stores taints as its marshalled Taint slice, keyed "key"
+		return `EXISTS (
+				SELECT 1 FROM kubernetes_nodes AS kn
+				WHERE kn.tenant_uuid = @tenant_uuid
+					AND kn.name = ` + hostnameExpr + `
+					AND kn.taints @> jsonb_build_array(jsonb_build_object('key', @fence_taint_key::text))
+			)`, nil
+	default:
+		return "TRUE", nil
+	}
+}
+
+// verifiedNodeStateCTE extends classified with placed per row from
+// placedPredicateSQL, checked at the binding of the row's effective phase, and
+// adds the arguments it reads to args
+func verifiedNodeStateCTE(placement Placement, args pgx.NamedArgs) (string, error) {
+	args["fence_taint_key"] = placement.KubernetesFenceTaintKey
+	if len(placement.PhaseBindings) == 0 {
+		placed, err := placedPredicateSQL(placement, "c.hostname", "NULL")
+		if err != nil {
+			return "", err
+		}
+		return `,
+		verified AS (
+			SELECT c.*, ` + placed + ` AS placed
+			FROM classified AS c
+		)
+	`, nil
+	}
+	placed, err := placedPredicateSQL(placement, "c.hostname", "pb.binding")
+	if err != nil {
+		return "", err
+	}
+	args["phases"], args["phase_bindings"] = phaseBindingArgs(placement.PhaseBindings)
+	return `,
+		phase_bindings AS (
+			SELECT
+				unnest(@phases::text[]) AS phase,
+				unnest(@phase_bindings::text[]) AS binding
+		),
+		verified AS (
+			SELECT c.*, ` + placed + ` AS placed
+			FROM classified AS c
+			JOIN phase_bindings AS pb ON pb.phase = c.effective_phase
+		)
+	`, nil
+}
+
+// phaseActivityAggregateSelect buckets verified rows by effective_phase and status. placed is
+// always TRUE when the placement is unchecked, so missing_* is empty there without a separate
+// query.
 const phaseActivityAggregateSelect = `
 	SELECT
 		c.effective_phase                                                                                       AS phase,
-		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status IN (@status_discovered, @status_passed) AND c.reservation_matched), '{}') AS ready_hostnames,
-		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status IN (@status_discovered, @status_passed) AND c.reservation_matched), '{}') AS ready_datacenter_node_ids,
-		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_in_progress AND c.reservation_matched), '{}') AS running_hostnames,
-		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_in_progress AND c.reservation_matched), '{}') AS running_datacenter_node_ids,
-		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_failed AND c.reservation_matched), '{}') AS failed_hostnames,
-		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_failed AND c.reservation_matched), '{}') AS failed_datacenter_node_ids,
-		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_errored AND c.reservation_matched), '{}') AS errored_hostnames,
-		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_errored AND c.reservation_matched), '{}') AS errored_datacenter_node_ids,
-		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_skipped AND c.reservation_matched), '{}') AS skipped_hostnames,
-		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_skipped AND c.reservation_matched), '{}') AS skipped_datacenter_node_ids,
+		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status IN (@status_discovered, @status_passed) AND c.placed), '{}') AS ready_hostnames,
+		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status IN (@status_discovered, @status_passed) AND c.placed), '{}') AS ready_datacenter_node_ids,
+		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_in_progress AND c.placed), '{}') AS running_hostnames,
+		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_in_progress AND c.placed), '{}') AS running_datacenter_node_ids,
+		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_failed AND c.placed), '{}') AS failed_hostnames,
+		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_failed AND c.placed), '{}') AS failed_datacenter_node_ids,
+		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_errored AND c.placed), '{}') AS errored_hostnames,
+		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_errored AND c.placed), '{}') AS errored_datacenter_node_ids,
+		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_skipped AND c.placed), '{}') AS skipped_hostnames,
+		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE c.current_phase_status = @status_skipped AND c.placed), '{}') AS skipped_datacenter_node_ids,
 		-- node_live-gated to match GetPipelineOverviewStats' missing_count -- otherwise the
 		-- log's is_missing filter would show nodes the MISSING tile has already aged out.
-		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE NOT c.reservation_matched AND c.node_live), '{}') AS missing_hostnames,
-		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE NOT c.reservation_matched AND c.node_live), '{}') AS missing_datacenter_node_ids,
+		COALESCE(ARRAY_AGG(c.hostname ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE NOT c.placed AND c.node_live), '{}') AS missing_hostnames,
+		COALESCE(ARRAY_AGG(c.datacenter_node_id ORDER BY c.hostname, c.datacenter_node_id) FILTER (WHERE NOT c.placed AND c.node_live), '{}') AS missing_datacenter_node_ids,
 		COALESCE(
 			AVG(EXTRACT(EPOCH FROM (now() - sr.started_at)))
-				FILTER (WHERE c.current_phase_status = @status_in_progress AND c.reservation_matched),
+				FILTER (WHERE c.current_phase_status = @status_in_progress AND c.placed),
 			0
 		)                                                                                                     AS avg_running_seconds
 `
 
 // GetPhaseActivityInfo returns per-phase node IDs bucketed by status.
 //
-// reservations is optional. Empty: buckets straight from the node_state projection, the
-// slurm-less read path. Non-empty: also requires each node to currently sit in the slurm
-// reservation backing its bucketed phase, so a node that left its reservation without the
-// pipeline observing the move (e.g. run manually, outside the pipeline) moves to Missing
-// instead of still showing ready/running off a stale row. A phase absent from a non-empty map
-// is dropped entirely (not counted missing) -- there's no reservation to verify it against.
-func GetPhaseActivityInfo(ctx context.Context, db pgConn, scope PipelineScope, reservations PhaseReservations) ([]PhaseActivityInfo, error) {
+// A checked placement also requires each node to still be placed where its bucketed phase
+// runs, so a node that left without the pipeline observing the move (e.g. run manually,
+// outside the pipeline) moves to Missing instead of still showing ready/running off a stale
+// row. An unchecked placement buckets straight from the node_state projection.
+func GetPhaseActivityInfo(ctx context.Context, db pgConn, scope PipelineScope, placement Placement) ([]PhaseActivityInfo, error) {
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get phase activity info: %w", err)
@@ -2155,13 +2237,11 @@ func GetPhaseActivityInfo(ctx context.Context, db pgConn, scope PipelineScope, r
 		"node_activity_window_days": NodeActivityWindowDays,
 	}
 
-	phases, reservationNames := phaseReservationArgs(reservations)
-	reservationsVerified := len(phases) > 0
-	if reservationsVerified {
-		args["phases"] = phases
-		args["reservation_names"] = reservationNames
+	verified, err := verifiedNodeStateCTE(placement, args)
+	if err != nil {
+		return nil, fmt.Errorf("get phase activity info: %w", err)
 	}
-	query := classifiedNodeStatePhaseCTE + verifiedNodeStateCTE(reservationsVerified) + phaseActivityAggregateSelect + `
+	query := classifiedNodeStatePhaseCTE + verified + phaseActivityAggregateSelect + `
 		FROM verified AS c
 		LEFT JOIN screentest_runs sr ON c.current_screentest_orchestration_id = sr.run_id
 		WHERE c.effective_phase IS NOT NULL
@@ -2206,7 +2286,7 @@ type PipelineOverviewStats struct {
 	BreakfixCount    int64   `json:"breakfixCount"`
 	BreakfixAvg      float64 `json:"breakfixAvg"`
 	UnhealthyCount   int64   `json:"unhealthyCount"`
-	// MissingCount is always 0 unless Reservations was supplied; see GetPhaseActivityInfo.
+	// MissingCount is always 0 unless the placement is checked; see GetPhaseActivityInfo.
 	MissingCount int64 `json:"missingCount"`
 }
 
@@ -2214,9 +2294,9 @@ type PipelineOverviewStats struct {
 type GetPipelineOverviewStatsArgs struct {
 	Scope PipelineScope
 	Now   time.Time
-	// Optional; see GetPhaseActivityInfo. Non-empty gates in_pipeline_count/running on live
-	// placement too, so this stat can't drift the same way Ready used to.
-	Reservations PhaseReservations
+	// Optional; see GetPhaseActivityInfo. A checked placement gates in_pipeline_count/running
+	// on live placement too, so this stat can't drift the same way Ready used to.
+	Placement Placement
 	// EntryPhase is the pipeline's first phase, where cycle time starts; required,
 	// since the pipeline's phases come from its spec
 	EntryPhase PhaseType
@@ -2261,14 +2341,37 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	//
 	// Cycle time uses the latest PHASE_STARTED(entry phase) before each MOVED_TO_HEALTHY to
 	// handle nodes that reset and re-entered mid-pipeline.
-	phases, reservationNames := phaseReservationArgs(args.Reservations)
-	reservationsVerified := len(phases) > 0
-	query := classifiedNodeStatePhaseCTE + verifiedNodeStateCTE(reservationsVerified) + `,
+	queryArgs := pgx.NamedArgs{
+		"tenant_uuid":               tenantUUID,
+		"script_name":               args.Scope.ScriptName,
+		"entrypoint_name":           args.Scope.EntrypointName,
+		"cutoff_short":              cutoffShort,
+		"cutoff_long":               cutoffLong,
+		"cutoff_prev":               cutoffPrev,
+		"status_discovered":         PhaseStatusDiscovered,
+		"status_in_progress":        PhaseStatusInProgress,
+		"status_passed":             PhaseStatusPassed,
+		"status_failed":             PhaseStatusFailed,
+		"status_errored":            PhaseStatusErrored,
+		"status_skipped":            PhaseStatusSkipped,
+		"phase_none":                PhaseNone,
+		"entry_phase":               args.EntryPhase,
+		"t_healthy":                 NodeTransitionMovedToHealthy,
+		"t_breakfix":                NodeTransitionRoutedToBreakfix,
+		"t_unhealthy":               NodeTransitionRoutedToUnhealthy,
+		"t_phase_started":           NodeTransitionPhaseStarted,
+		"node_activity_window_days": NodeActivityWindowDays,
+	}
+	verified, err := verifiedNodeStateCTE(args.Placement, queryArgs)
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline overview stats: %w", err)
+	}
+	query := classifiedNodeStatePhaseCTE + verified + `,
 		  pipeline_state AS (
 		    SELECT
-		      COUNT(*) FILTER (WHERE effective_phase IS NOT NULL AND reservation_matched AND node_live) AS in_pipeline_count,
-		      COUNT(*) FILTER (WHERE current_phase_status = @status_in_progress AND effective_phase IS NOT NULL AND reservation_matched AND node_live) AS in_pipeline_running,
-		      COUNT(*) FILTER (WHERE effective_phase IS NOT NULL AND NOT reservation_matched AND node_live) AS missing_count
+		      COUNT(*) FILTER (WHERE effective_phase IS NOT NULL AND placed AND node_live) AS in_pipeline_count,
+		      COUNT(*) FILTER (WHERE current_phase_status = @status_in_progress AND effective_phase IS NOT NULL AND placed AND node_live) AS in_pipeline_running,
+		      COUNT(*) FILTER (WHERE effective_phase IS NOT NULL AND NOT placed AND node_live) AS missing_count
 		    FROM verified
 		  ),
 
@@ -2364,31 +2467,6 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		UnhealthyShort      int64   `db:"unhealthy_short"`
 	}
 
-	queryArgs := pgx.NamedArgs{
-		"tenant_uuid":               tenantUUID,
-		"script_name":               args.Scope.ScriptName,
-		"entrypoint_name":           args.Scope.EntrypointName,
-		"cutoff_short":              cutoffShort,
-		"cutoff_long":               cutoffLong,
-		"cutoff_prev":               cutoffPrev,
-		"status_discovered":         PhaseStatusDiscovered,
-		"status_in_progress":        PhaseStatusInProgress,
-		"status_passed":             PhaseStatusPassed,
-		"status_failed":             PhaseStatusFailed,
-		"status_errored":            PhaseStatusErrored,
-		"status_skipped":            PhaseStatusSkipped,
-		"phase_none":                PhaseNone,
-		"entry_phase":               args.EntryPhase,
-		"t_healthy":                 NodeTransitionMovedToHealthy,
-		"t_breakfix":                NodeTransitionRoutedToBreakfix,
-		"t_unhealthy":               NodeTransitionRoutedToUnhealthy,
-		"t_phase_started":           NodeTransitionPhaseStarted,
-		"node_activity_window_days": NodeActivityWindowDays,
-	}
-	if reservationsVerified {
-		queryArgs["phases"] = phases
-		queryArgs["reservation_names"] = reservationNames
-	}
 	rows, err := db.Query(ctx, query, queryArgs)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline overview stats: %w", err)
@@ -2439,16 +2517,20 @@ type GetHandoffStateInfoArgs struct {
 	// roles: a release binds no placement, so its transition records no
 	// to_reservation and only its type says where the node went
 	ReleaseTransitions []NodeTransitionType
-	// VerifyPlacement also requires a bound handoff's node to still sit in
-	// that slurm reservation, so a node that left drops out instead of
-	// counting off its last record. Only meaningful when slurm_nodes_reservations
-	// is maintained
-	VerifyPlacement bool
+	// FailureBindings are the bindings of every failure role, routed to or
+	// not. A node delivered to one still counts while placed in any of them,
+	// since the destination's owner may move it on to a holding role while it
+	// repairs it
+	FailureBindings []string
+	// Placement is the check a bound delivery's node must still pass to count,
+	// so a node that left drops out instead of counting off its last record.
+	// Release deliveries bind no placement and are never checked
+	Placement Placement
 }
 
 // GetHandoffStateInfo returns the pipeline projection rows whose last transition
-// delivered the node to one of args' handoffs, one row per binding
-// and one per release transition type
+// delivered the node to one of args' handoffs, one row per transition type and
+// recorded binding
 //
 // Callers that render live views should still verify the projected identities
 // against the current inventory
@@ -2460,6 +2542,14 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 	if validateErr := args.Scope.Validate(); validateErr != nil {
 		return nil, fmt.Errorf("get handoff state info: %w", validateErr)
 	}
+	placedAtRecorded, err := placedPredicateSQL(args.Placement, "ns.hostname", "t.to_reservation")
+	if err != nil {
+		return nil, fmt.Errorf("get handoff state info: %w", err)
+	}
+	placedAtFailure, err := placedPredicateSQL(args.Placement, "ns.hostname", "fb.binding")
+	if err != nil {
+		return nil, fmt.Errorf("get handoff state info: %w", err)
+	}
 	if len(args.Bindings) == 0 && len(args.ReleaseTransitions) == 0 {
 		return []HandoffStateInfo{}, nil
 	}
@@ -2467,22 +2557,10 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 	for _, transition := range args.ReleaseTransitions {
 		releaseTransitions = append(releaseTransitions, string(transition))
 	}
-	// TODO: replace with one placement check per platform, shared with the
-	// phase reads; this clause only knows slurm reservations
-	placement := ""
-	if args.VerifyPlacement {
-		placement = `
-			AND (t.to_reservation IS NULL OR EXISTS (
-				SELECT 1 FROM slurm_nodes_reservations AS snr
-				WHERE snr.tenant_uuid = @tenant_uuid
-					AND snr.node_id = ns.hostname
-					AND snr.reservation_name = t.to_reservation
-			))`
-	}
 	query := `
 		SELECT
+			t.transition_type::text AS transition_type,
 			COALESCE(t.to_reservation, '') AS to_reservation,
-			CASE WHEN t.to_reservation IS NULL THEN t.transition_type::text ELSE '' END AS release_transition,
 			ARRAY_AGG(ns.hostname ORDER BY ns.hostname, ns.datacenter_node_id) AS hostnames,
 			ARRAY_AGG(ns.datacenter_node_id ORDER BY ns.hostname, ns.datacenter_node_id) AS datacenter_node_ids
 		FROM screentest_pipeline_node_state AS ns
@@ -2494,7 +2572,15 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 			AND ns.entrypoint_name = @entrypoint_name
 			AND ns.hostname IS NOT NULL
 			AND (t.to_reservation = ANY(@bindings::text[])
-				OR (t.to_reservation IS NULL AND t.transition_type::text = ANY(@release_transitions::text[])))` + placement + `
+				OR (t.to_reservation IS NULL AND t.transition_type::text = ANY(@release_transitions::text[])))
+			-- a release binds nothing to check; a failure delivery still counts
+			-- while the node is placed in any failure binding
+			AND (t.to_reservation IS NULL
+				OR ` + placedAtRecorded + `
+				OR (t.to_reservation = ANY(@failure_bindings::text[]) AND EXISTS (
+					SELECT 1 FROM unnest(@failure_bindings::text[]) AS fb(binding)
+					WHERE ` + placedAtFailure + `
+				)))
 		GROUP BY 1, 2
 		ORDER BY 1, 2
 	`
@@ -2504,6 +2590,8 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 		"entrypoint_name":     args.Scope.EntrypointName,
 		"bindings":            args.Bindings,
 		"release_transitions": releaseTransitions,
+		"failure_bindings":    args.FailureBindings,
+		"fence_taint_key":     args.Placement.KubernetesFenceTaintKey,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get handoff state info: %w", err)
@@ -3092,23 +3180,23 @@ func validateTransitionAndStateFields(transitionArgs NodeTransitionArgs, stateAr
 	return nil
 }
 
-// phaseReservationArgs converts a PhaseReservations map into parallel arrays for the SQL
-// unnest, skipping empty values. Sorted since map iteration order isn't stable.
-func phaseReservationArgs(pr PhaseReservations) ([]string, []string) {
-	phases := make([]string, 0, len(pr))
-	for phase, reservationName := range pr {
-		if reservationName == "" {
+// phaseBindingArgs converts phase bindings into parallel arrays for the SQL unnest, skipping
+// empty values. Sorted since map iteration order isn't stable.
+func phaseBindingArgs(bindings map[PhaseType]string) ([]string, []string) {
+	phases := make([]string, 0, len(bindings))
+	for phase, binding := range bindings {
+		if binding == "" {
 			continue
 		}
 		phases = append(phases, string(phase))
 	}
 	slices.Sort(phases)
 
-	reservationNames := make([]string, 0, len(phases))
+	values := make([]string, 0, len(phases))
 	for _, phase := range phases {
-		reservationNames = append(reservationNames, pr[PhaseType(phase)])
+		values = append(values, bindings[PhaseType(phase)])
 	}
-	return phases, reservationNames
+	return phases, values
 }
 
 // recordNodeTransition inserts a transition row with two safety properties:

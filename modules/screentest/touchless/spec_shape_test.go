@@ -61,6 +61,10 @@ func TestResolveRegisteredSpec(t *testing.T) {
 			{Name: "holding", Class: RoleClassUnhealthyFailure, Binding: "screentest-holding"},
 			{Name: "screening", Class: RoleClassTesting, Binding: "screentest"},
 		},
+		Placement: pipeline.Placement{
+			Check:         pipeline.PlacementSlurmReservation,
+			PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screentest", "MRST": "screentest"},
+		},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shape =\n%+v\nwant\n%+v", got, want)
@@ -107,5 +111,44 @@ func TestResolveRegisteredSpecFollowsThePassChain(t *testing.T) {
 	}
 	if !reflect.DeepEqual(order, []pipeline.PhaseType{"SNST", "MNST", "MRST"}) {
 		t.Fatalf("phases %v, want walk order SNST, MNST, MRST", order)
+	}
+}
+
+// Each platform states its own placement check: kubernetes checks the fence
+// by the parser's own key, and nico, which only releases, checks nothing
+func TestResolveRegisteredSpecStatesThePlatformsPlacement(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		platform string
+		spec     map[string]any
+		want     pipeline.Placement
+	}{
+		{
+			platform: PlatformKubernetes,
+			spec:     kubeSpecDict(),
+			want: pipeline.Placement{
+				Check:                   pipeline.PlacementKubernetesFence,
+				PhaseBindings:           map[pipeline.PhaseType]string{"SNST": "screening", "MNST": "screening"},
+				KubernetesFenceTaintKey: testKubeFenceKey,
+			},
+		},
+		{platform: PlatformNico, spec: nicoSpecDict(), want: pipeline.Placement{}},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.platform, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := pipeline.EncodeSpec(tt.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ResolveRegisteredSpec(encoded, tt.platform)
+			if err != nil {
+				t.Fatalf("ResolveRegisteredSpec: %v", err)
+			}
+			if !reflect.DeepEqual(got.Placement, tt.want) {
+				t.Fatalf("placement = %+v, want %+v", got.Placement, tt.want)
+			}
+		})
 	}
 }

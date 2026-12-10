@@ -104,17 +104,3 @@ func touchlessTopologyOf(shape touchless.SpecShape) touchlessTopology {
 	}
 	return topology
 }
-
-// touchlessPhaseReservations is each phase's testing-role binding, for the
-// reads that verify live placement
-//
-// TODO: rename to phase bindings once placement is checked per platform; the
-// value is the role's binding, a reservation only on slurm
-func touchlessPhaseReservations(shape touchless.SpecShape) pipeline.PhaseReservations {
-	roleByName := touchlessRolesByName(shape)
-	reservations := make(pipeline.PhaseReservations, len(shape.Phases))
-	for _, phase := range shape.Phases {
-		reservations[phase.Name] = roleByName[phase.Role].Binding
-	}
-	return reservations
-}
