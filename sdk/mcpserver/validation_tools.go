@@ -62,11 +62,12 @@ var validationRunFailuresTool = &mcp.Tool{
 
 var validationNodeGroupsTool = &mcp.Tool{
 	Name: "validation_node_groups",
-	Description: "Get the node groups of one orchestration, oldest phase first. If a validator fails during setup, its node group has error and validator_result.failed_test, " +
-		"but the test results, summaries and failures of the orchestration are empty. The runs show only the first error of a run, cut to 200 characters. " +
+	Description: "Get the node groups of one orchestration, oldest phase first. If a validator fails during setup, its node group has error and validator_result.failed_test. " +
+		"That group has no test results, summaries or failures. The other groups of the orchestration can still have them. The runs show only the first error of a run, cut to 200 characters. " +
 		"Use outcome, not status. outcome is passed, failed, queuing, running, canceled, terminated or timed_out. " +
 		"status is the last status that the phase runner recorded. It is COMPLETED also when the validator failed. " +
-		"error is set for each failure that the phase runner recorded. If outcome is queuing or running and error is null, the phase stopped before the group finished. " +
+		"error is set for each failure that the phase runner recorded. If outcome is queuing or running, the group can still be active, or the phase stopped before the group finished. " +
+		"Before you report that a phase stopped, examine the status of the orchestration run. " +
 		"validator_result is null when the group failed before the validator gave a result. " +
 		"The rows include all attempts of the orchestration. Use screentest_run_id to separate the attempts. " +
 		"Use child_workflow_id and child_run_id together to get the timeline of one group." + validationPagingHint,
