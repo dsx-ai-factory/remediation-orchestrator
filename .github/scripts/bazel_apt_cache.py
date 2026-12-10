@@ -5,6 +5,7 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,24 +32,34 @@ def packages(lockfile):
 
 
 def prepare_archive(cache, lockfiles):
-    """Keep complete, verified SHA-256 entries and their canonical ID markers."""
+    """Keep verified SHA-256 entries and their canonical ID markers.
+
+    Returns the sorted locked digests that have no verified entry.
+    """
     digests = {package["sha256"] for lock in lockfiles for package in packages(lock)}
     if not digests:
         raise ValueError("No locked APT packages")
-    cas = cache / "content_addressable"
-    sha256 = cas / "sha256"
-    for digest in sorted(digests):
+    for digest in digests:
         if not re.fullmatch(r"[a-f0-9]{64}", digest):
             raise ValueError(f"Invalid APT lockfile SHA-256: {digest}")
-        blob = sha256 / digest / "file"
+    cas = cache / "content_addressable"
+    sha256 = cas / "sha256"
+    missing = []
+    for digest in sorted(digests):
+        entry = sha256 / digest
+        blob = entry / "file"
         if not blob.is_file():
-            raise ValueError(f"Missing APT cache entry: {digest}")
+            missing.append(digest)
+            continue
         hasher = hashlib.sha256()
         with blob.open("rb") as source:
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 hasher.update(chunk)
         if hasher.hexdigest() != digest:
-            raise ValueError(f"Corrupt APT cache entry: {digest}")
+            shutil.rmtree(entry)
+            missing.append(digest)
+    if len(missing) == len(digests):
+        raise ValueError("No verified APT downloads in the cache")
 
     for entry in sha256.iterdir():
         if entry.name not in digests:
@@ -56,10 +67,10 @@ def prepare_archive(cache, lockfiles):
     for hash_type in cas.iterdir():
         if hash_type != sha256:
             shutil.rmtree(hash_type)
-    return len(digests)
+    return missing
 
 
-def resolve(bazel, cache, output_base, platform, targets, downloader=None):
+def resolve(bazel, cache, output_base, platform, targets, downloader=None, keep_going=False):
     command = [
         bazel,
         "--batch",
@@ -74,7 +85,27 @@ def resolve(bazel, cache, output_base, platform, targets, downloader=None):
     ]
     if downloader is not None:
         command.append(f"--downloader_config={downloader}")
+    if keep_going:
+        command.append("--keep_going")
     return [*command, *targets]
+
+
+def warm_archive(bazel, cache, scratch):
+    """Download what Bazel can and report whether the archive is complete."""
+    failed = []
+    for platform in PLATFORMS:
+        command = resolve(bazel, cache, scratch / "seed", platform, TARGETS, keep_going=True)
+        if subprocess.run(command, check=False).returncode != 0:
+            failed.append(platform)
+    lockfiles = [lock for directory in APT_LOCK_DIRS for lock in sorted(directory.glob("packages_*.lock.json"))]
+    missing = set(prepare_archive(cache, lockfiles))
+    urls = {package["sha256"]: package["urls"][0] for lock in lockfiles for package in packages(lock)}
+    for digest in sorted(missing, key=urls.get):
+        print(f"Missing APT download: {urls[digest]}", flush=True)
+    for platform in failed:
+        print(f"Bazel could not resolve every target for {platform}", flush=True)
+    print(f"Prepared archive with {len(urls) - len(missing)} of {len(urls)} verified APT downloads", flush=True)
+    return not missing and not failed
 
 
 def verify_archive(bazel, cache, scratch):
@@ -134,12 +165,11 @@ def main():
         if args.mode == "verify":
             verify_archive(args.bazel, args.cache, scratch)
         else:
-            for platform in PLATFORMS:
-                command = resolve(args.bazel, args.cache, scratch / "seed", platform, TARGETS)
-                subprocess.run(command, check=True)
-            lockfiles = [lock for directory in APT_LOCK_DIRS for lock in sorted(directory.glob("packages_*.lock.json"))]
-            count = prepare_archive(args.cache, lockfiles)
-            print(f"Prepared archive with {count} verified APT downloads", flush=True)
+            complete = warm_archive(args.bazel, args.cache, scratch)
+            output = os.environ.get("GITHUB_OUTPUT")
+            if output:
+                with open(output, "a", encoding="utf-8") as outputs:
+                    outputs.write(f"complete={str(complete).lower()}\n")
 
 
 if __name__ == "__main__":

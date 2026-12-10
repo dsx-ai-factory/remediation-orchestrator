@@ -44,15 +44,27 @@ jobs:
         uses: ./.github/actions/setup-bazel-apt-cache
 
       - name: Resolve and verify both architectures
+        id: warm
         if: steps.setup.outputs.cache-hit != 'true'
         run: python3 .github/scripts/bazel_apt_cache.py warm "${RUNNER_TEMP}/bazelisk" "${BAZEL_APT_CACHE}"
 
+      # Cache keys are immutable, so each incomplete attempt saves under its own
+      # key. Restores prefix-match the primary key, so the next attempt resumes
+      # from the newest incomplete archive.
       - name: Save Bazel APT downloads
         if: steps.setup.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/bazel-apt-cache/content_addressable
-          key: ${{ steps.setup.outputs.cache-key }}
+          key: >-
+            ${{ steps.warm.outputs.complete == 'true' && steps.setup.outputs.cache-key ||
+              format('{0}-partial-{1}-{2}', steps.setup.outputs.cache-key, github.run_id, github.run_attempt) }}
+
+      - name: Require every APT download
+        if: steps.setup.outputs.cache-hit != 'true' && steps.warm.outputs.complete != 'true'
+        run: |
+          echo "::error::Some APT downloads failed. Rerun this job to resume from the saved partial cache."
+          exit 1
 
   verify-apt-cache:
     name: Verify APT downloads without Ubuntu Snapshot
