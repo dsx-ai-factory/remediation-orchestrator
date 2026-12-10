@@ -5,9 +5,9 @@
  * Reusable Pie Chart component using Chart.js
  */
 
+import type { Tooltip as NveTooltipElement } from '@nvidia-elements/core/tooltip'
 import type Chart from 'chart.js/auto'
 import type { ChartConfiguration } from 'chart.js'
-import type { Tooltip as NveTooltipElement } from '@nvidia-elements/core/tooltip'
 import { BaseChart, type BaseChartOptions } from './base-chart'
 
 type ArcElement = {

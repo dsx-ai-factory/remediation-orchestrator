@@ -5,8 +5,10 @@ package screentest
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -75,6 +77,23 @@ func TestScreenTestRunActionsKeepTheTenant(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestScreenTestCancelConfirmKeepsWorkflowIDAsJSString(t *testing.T) {
+	workflowID := `wf');alert(1);('`
+	out := string(screenTestRunActions("", "", "")(map[string]any{
+		"workflow_id":     workflowID,
+		"run_id":          "run-1",
+		"workflow_status": ScreenTestRunStatusRunning,
+	}))
+	match := regexp.MustCompile(`onsubmit="([^"]*)"`).FindStringSubmatch(out)
+	if match == nil {
+		t.Fatalf("actions cell has no onsubmit handler\n%s", out)
+	}
+	want := `return confirm("Are you sure you want to cancel this workflow (wf');alert(1);(')?")`
+	if got := html.UnescapeString(match[1]); got != want {
+		t.Errorf("onsubmit = %s, want %s", got, want)
 	}
 }
 

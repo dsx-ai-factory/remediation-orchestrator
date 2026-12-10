@@ -16,6 +16,22 @@ The caller must verify the returned lifecycle and node identity before changing
 external state. Scheduler state and a cleared inventory mapping are insufficient
 proof that the provider completed termination.
 
+### Customer-reported host status
+
+Both `ocicompute.get_instance` and `ocicompute.get_instance_strict` expose
+`customer_reported_host_status_tag` on the returned instance. The attribute is a
+dictionary for the `ComputeInstanceHostActions.CustomerReportedHostStatus`
+defined tag.
+
+| Condition | `present` | `value` |
+| --- | --- | --- |
+| `get_instance` returns an empty instance | `None` | `None` |
+| The instance has no such tag | `False` | `None` |
+| The tag contains a string | `True` | The original string, including `""` |
+| The tag contains `null` or another non-string value | `True` | `None` |
+
+`get_instance_strict` returns lookup failures as errors.
+
 ## Continuous observations
 
 `ocisr.observe_termination(instance_id, state, observed_at)` records a verified

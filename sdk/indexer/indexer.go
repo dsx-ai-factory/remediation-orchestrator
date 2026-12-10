@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/contrib/opentelemetry"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -609,19 +609,7 @@ func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) (bool
 // here — the history is still present; what's broken is the replayer, and
 // those runs should flow through the normal retry path to INDEXING_ERROR.
 func (idx *Indexer) IsWorkflowNotFoundError(err error) bool {
-	if err == nil {
-		return false
-	}
-
-	var notFound *serviceerror.NotFound
-	if errors.As(err, &notFound) {
-		return true
-	}
-
-	// "invalid runid" surfaces as InvalidArgument, which is too broad for
-	// errors.As. Fall back to a narrow substring match — no internal code
-	// path produces this string ambiguously.
-	return strings.Contains(strings.ToLower(err.Error()), "invalid runid")
+	return core.IsUnresolvedWorkflowTarget(err)
 }
 
 // IsTerminalStatus checks if a workflow status is terminal (won't change).
