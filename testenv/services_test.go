@@ -161,8 +161,68 @@ func TestServicesRejectInvalidConfiguration(t *testing.T) {
 	}
 	for _, cfg := range []Config{{MockDB: true}, {FastScheduling: true}, {UseDynamicModuleLoading: true}} {
 		cfg.Services = &Services{}
-		if _, err := New(t.Context(), slogt.New(t), cfg); err == nil {
-			t.Fatal("conflicting application configuration succeeded")
+		if _, err := New(t.Context(), slogt.New(t), cfg); err == nil || !strings.Contains(err.Error(), "persistent services require static modules and cannot combine mock database or application-owned Temporal settings") {
+			t.Fatalf("configuration conflict error = %v", err)
 		}
+	}
+}
+
+func TestServicesRetryFailedInitializationCleanup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	pg, err := dbtest.PostgresConfig(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	services, err := NewServices(ctx, slogt.New(t), ServicesConfig{TestName: t.Name(), PostgreSQL: pg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := services.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	startupErr := errors.New("injected startup failure")
+	cleanupErr := errors.New("transient simulator cleanup failure")
+	attempts := 0
+	var failed *Environment
+	env, err := New(ctx, slogt.New(t), Config{
+		TestName: t.Name(), Services: services,
+		SetupEnvBeforeWorkerStartHook: func(e *Environment) error {
+			failed = e
+			e.cleanups = append(e.cleanups, func() error {
+				attempts++
+				if attempts < 3 {
+					return cleanupErr
+				}
+				return nil
+			})
+			return startupErr
+		},
+	})
+	if env != nil || !errors.Is(err, startupErr) || !errors.Is(err, cleanupErr) {
+		t.Fatalf("New returned env=%v error=%v", env, err)
+	}
+	if attempts != 1 || services.applications != 1 {
+		t.Fatalf("initial cleanup attempts=%d leases=%d", attempts, services.applications)
+	}
+	if err := services.Close(); !errors.Is(err, cleanupErr) {
+		t.Fatalf("retry cleanup = %v", err)
+	}
+	if attempts != 2 || services.applications != 1 || services.closing {
+		t.Fatalf("failed retry: attempts=%d leases=%d closing=%v", attempts, services.applications, services.closing)
+	}
+	if _, err := services.TemporalService.GetClient().CheckHealth(ctx, nil); err != nil {
+		t.Fatalf("dependencies closed before application cleanup: %v", err)
+	}
+	if err := services.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 3 || services.applications != 0 || !failed.closed || !services.closing {
+		t.Fatalf("successful retry: attempts=%d leases=%d application closed=%v services closing=%v", attempts, services.applications, failed.closed, services.closing)
+	}
+	if err := services.Close(); err != nil || attempts != 3 {
+		t.Fatalf("repeated close: attempts=%d error=%v", attempts, err)
 	}
 }

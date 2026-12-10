@@ -15,9 +15,11 @@ owned and is stopped with that application.
 Services refuses to close while an application borrows it. Close applications
 first, then services, then a caller-supplied Temporal server. Failed application
 initialization releases its borrow only if cleanup succeeds. If cleanup fails,
-`New` returns no Environment and Services continues refusing shutdown; the failed
-cleanup is returned to the caller. Existing configurations without Services retain
-the original isolated-environment lifecycle.
+`New` returns the error and transfers the retryable application cleanup to Services.
+`Services.Close` retries that cleanup before checking leases or closing persistent
+dependencies; another failure keeps both the cleanup and lease for the next retry.
+Existing configurations without Services retain the original isolated-environment
+lifecycle.
 
 This exercises application recreation inside the test process. It does not
 establish operating-system process death, pod rollout or hardware recovery.

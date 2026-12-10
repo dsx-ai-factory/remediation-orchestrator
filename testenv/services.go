@@ -27,13 +27,15 @@ type ServicesConfig struct {
 // Close each borrowing Environment before closing Services. It never restarts a worker
 // or replays application setup on behalf of its caller.
 type Services struct {
-	TemporalService temporaltest.TemporalInstance
-	connectionURL   string
-	server          *temporaltest.Server
-	mu              sync.Mutex
-	applications    int
-	closing         bool
-	cleanups        []func() error
+	TemporalService     temporaltest.TemporalInstance
+	connectionURL       string
+	server              *temporaltest.Server
+	mu                  sync.Mutex
+	closeMu             sync.Mutex
+	pendingApplications []func() error
+	applications        int
+	closing             bool
+	cleanups            []func() error
 }
 
 // NewServices creates isolated persistent dependencies. A supplied TemporalServer is
@@ -98,16 +100,40 @@ func (s *Services) acquire() (func() error, error) {
 	return func() error { once.Do(func() { s.mu.Lock(); defer s.mu.Unlock(); s.applications-- }); return nil }, nil
 }
 
+// retainApplicationCleanup keeps a failed constructor's cleanup reachable even
+// though New cannot return a usable Environment.
+func (s *Services) retainApplicationCleanup(cleanup func() error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pendingApplications = append(s.pendingApplications, cleanup)
+}
+
 // Close refuses to tear down dependencies still borrowed by an application.
 // A failed cleanup can be retried; new applications are refused once cleanup begins.
 func (s *Services) Close() error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	s.mu.Lock()
+	pending := s.pendingApplications
+	s.pendingApplications = nil
+	s.mu.Unlock()
+	var errs []error
+	for _, cleanup := range pending {
+		// Environment.Close releases its lease through s.mu on success.
+		if err := cleanup(); err != nil {
+			errs = append(errs, err)
+			s.retainApplicationCleanup(cleanup)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(errs) != 0 {
+		return errors.Join(errs...)
+	}
 	if s.applications != 0 {
 		return fmt.Errorf("persistent services still have %d applications", s.applications)
 	}
 	s.closing = true
-	var errs []error
 	for i := len(s.cleanups) - 1; i >= 0; i-- {
 		if s.cleanups[i] == nil {
 			continue

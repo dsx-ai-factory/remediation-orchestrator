@@ -7,7 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,9 +21,13 @@ import (
 	"go.temporal.io/sdk/contrib/opentelemetry"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestTracingAcrossApplicationClients(t *testing.T) {
@@ -198,5 +205,98 @@ register_workflow(outer)
 	}
 	if after != count {
 		t.Fatalf("replay exported %d additional function spans", after-count)
+	}
+}
+
+func TestScriptFunctionTracingBalancesRejectedCalls(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	tracing, err := opentelemetry.NewTracingInterceptor(opentelemetry.TracerOptions{Tracer: provider.Tracer("testenv"), SpanStarter: telemetry.TemporalSpanStarter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var armed atomic.Bool
+	guard := scriptrt.ModuleFunc("Rejection control for trace lifecycle testing.", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
+		return scriptrt.StarDict{
+			"arm": scriptrt.MakeStarFn("arm", nil, nil, func(thread *starlark.Thread) error {
+				wctx, ok := scriptrt.TemporalWorkflowContextFromThread(thread)
+				if !ok {
+					return errors.New("guard requires workflow context")
+				}
+				temporalutil.EscalateIncident(wctx, errors.New("injected unsafe outcome"))
+				armed.Store(true)
+				return nil
+			}),
+		}
+	})
+	script := `def blocked():
+    return "must not run"
+
+def inner():
+    guard.arm()
+    return blocked()
+
+def outer():
+    """Attempt a guarded nested call.
+
+    Returns:
+        str: Unreachable when the guard rejects the nested call.
+    """
+    return inner()
+
+register_workflow(outer)
+`
+	env, err := New(ctx, slogt.New(t), Config{
+		TestName: t.Name(), MockDB: true, TracingInterceptor: tracing, TraceScriptFunctions: true,
+		Scripts:           map[string]string{"rejected.star": script},
+		AdditionalModules: []scriptrt.ModuleOptions{scriptrt.WithModule("guard", guard)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := env.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	run, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx,
+		client.StartWorkflowOptions{TaskQueue: env.TemporalWorker.TaskQueue()}, core.ScriptWorkflowName,
+		&core.ScriptWorkflowArgs{ScriptName: "rejected.star", FunctionName: "outer", FunctionArgs: &scriptrt.Args{}, BoundHistory: true},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Get(ctx, nil); err == nil || !strings.Contains(err.Error(), "retain claim") || !armed.Load() {
+		t.Fatalf("guard was not exercised: armed=%v error=%v", armed.Load(), err)
+	}
+	if err := provider.ForceFlush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	spans := map[string]tracetest.SpanStub{}
+	for _, span := range exporter.GetSpans() {
+		if strings.HasPrefix(span.Name, "Starlark:") {
+			if _, exists := spans[span.Name]; exists {
+				t.Fatalf("duplicate function span: %s", span.Name)
+			}
+			spans[span.Name] = span
+		}
+	}
+	for _, name := range []string{"Starlark:outer", "Starlark:inner", "Starlark:guard.arm"} {
+		if _, ok := spans[name]; !ok {
+			t.Fatalf("missing ended span %s: %v", name, spans)
+		}
+	}
+	if _, exists := spans["Starlark:blocked"]; exists {
+		t.Fatal("a rejected call exported a function span")
+	}
+	if spans["Starlark:inner"].Parent.SpanID() != spans["Starlark:outer"].SpanContext.SpanID() {
+		t.Fatal("rejected call corrupted the parent span")
 	}
 }

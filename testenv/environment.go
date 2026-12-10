@@ -250,6 +250,9 @@ func New(parent context.Context, logger *slog.Logger, cfg Config, opts ...Option
 		// Fatal/Skip use Goexit, and panics do not set the returned error.
 		if !initialized {
 			closeErr := env.Close()
+			if closeErr != nil && env.releaseServices != nil {
+				env.Config.Services.retainApplicationCleanup(env.Close)
+			}
 			if resultErr == nil && closeErr != nil {
 				logger.Error("cleanup after aborted initialization", "error", closeErr)
 			}

@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"testing"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
+	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
@@ -32,7 +34,9 @@ func readCorrelationLogs(t *testing.T, data []byte) []map[string]any {
 
 func TestRegistryLogCorrelation(t *testing.T) {
 	var output bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	logger := slogt.New(t, slogt.Factory(func(w io.Writer) slog.Handler {
+		return slog.NewJSONHandler(io.MultiWriter(w, &output), nil)
+	}))
 	ctx := temporalutil.WithClient(t.Context(), &mockTemporalClient{})
 	var identities []string
 	for i := range 2 {
@@ -91,7 +95,10 @@ func TestRegistryLogCorrelation(t *testing.T) {
 
 func TestFailedConnectionGetsDistinctRegistryIdentity(t *testing.T) {
 	var output bytes.Buffer
-	runtime := newRuntime(&ModuleConfig{BrokerURL: "tcp://broker.example:1883"}, &mockSignalstoreClient{}, slog.New(slog.NewJSONHandler(&output, nil)))
+	logger := slogt.New(t, slogt.Factory(func(w io.Writer) slog.Handler {
+		return slog.NewJSONHandler(io.MultiWriter(w, &output), nil)
+	}))
+	runtime := newRuntime(&ModuleConfig{BrokerURL: "tcp://broker.example:1883"}, &mockSignalstoreClient{}, logger)
 	ctx := temporalutil.WithClient(t.Context(), &mockTemporalClient{})
 	attempts := 0
 	runtime.connectFunc = func(*ModuleConfig, pahomqtt.OnConnectHandler, pahomqtt.MessageHandler, *slog.Logger) (pahomqtt.Client, error) {

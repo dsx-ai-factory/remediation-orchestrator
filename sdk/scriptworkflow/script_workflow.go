@@ -551,10 +551,6 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			if args.BoundHistory {
 				functionHooks = append(functionHooks, incidentHistoryGuard)
 			}
-			if wr.traceFunctions {
-				traceCall, traceReturn := functionTracingHooks(ctx)
-				tm = append(tm, scriptrt.WithFunctionHooks(traceCall), scriptrt.WithFunctionReturnHooks(traceReturn))
-			}
 
 			// Always collect a call-count metric per Starlark function invocation
 			functionHooks = append(functionHooks, CreateFunctionCallMetricHook())
@@ -593,6 +589,11 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 			if len(functionHooks) > 0 {
 				tm = append(tm, scriptrt.WithFunctionHooks(functionHooks...))
+			}
+			// A rejecting before-hook must not leave a span without a matching return.
+			if wr.traceFunctions {
+				traceCall, traceReturn := functionTracingHooks(ctx)
+				tm = append(tm, scriptrt.WithFunctionHooks(traceCall), scriptrt.WithFunctionReturnHooks(traceReturn))
 			}
 			// Always install error metric handler
 			tm = append(tm, scriptrt.WithFunctionReturnHooks(CreateFunctionErrorMetricHook()))
