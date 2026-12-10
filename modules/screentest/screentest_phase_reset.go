@@ -17,7 +17,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
@@ -26,7 +25,7 @@ func (sta *screentestActivities) resetNodesFromPhase(ctx context.Context, args p
 	if actor := identity.FromContext(ctx); actor.Valid() {
 		args.CreatedBy = actor.ActorID
 	}
-	phases, err := pipeline.ResetPipelineNodesFromPhase(ctx, sta.module.pool, args, resetPhasesFromSpec)
+	phases, err := pipeline.ResetPipelineNodesFromPhase(ctx, sta.module.pool, args)
 	if errors.Is(err, pipeline.ErrResetValidation) {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
@@ -34,18 +33,6 @@ func (sta *screentestActivities) resetNodesFromPhase(ctx context.Context, args p
 		return nil, err
 	}
 	return &phases, nil
-}
-
-func resetPhasesFromSpec(raw map[string]any, target pipeline.PhaseType) ([]pipeline.PhaseValidator, error) {
-	chain, err := touchless.PipelinePhaseChain(raw)
-	if err != nil {
-		return nil, err
-	}
-	start := slices.IndexFunc(chain, func(phase pipeline.PhaseValidator) bool { return phase.Phase == target })
-	if start < 0 {
-		return nil, fmt.Errorf("pipeline declares no phase %q", target)
-	}
-	return chain[start:], nil
 }
 
 // The general-purpose Slurm enumerator skips empty elements. An operator's
