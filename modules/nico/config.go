@@ -204,6 +204,10 @@ type DataHallConfig struct {
 	// the caller's optional site_id to NICo.
 	SiteID string `toml:"site_id"`
 
+	// RESTSiteID is the NICo REST site UUID used to validate preserving DPU
+	// repair and recovery. It defaults to SiteID. Agent call-home uses SiteID.
+	RESTSiteID string `toml:"rest_site_id"`
+
 	// MaestroVPCID is the authoritative Remediation Orchestrator/Agent VPC for this data hall.
 	// Dynamic break-fix peering connects this VPC to the site's deterministic
 	// Break-Fix VPC.
@@ -350,6 +354,11 @@ func (c ModuleConfig) validateDataHall(idx int, dh DataHallConfig) error {
 	prefix := fmt.Sprintf("data_halls[%d]", idx)
 	if dh.Cluster == "" {
 		return fmt.Errorf("%s: cluster is required", prefix)
+	}
+	if dh.RESTSiteID != "" {
+		if _, err := uuid.Parse(dh.RESTSiteID); err != nil {
+			return fmt.Errorf("%s: invalid rest_site_id: %w", prefix, err)
+		}
 	}
 	if dh.MaestroVPCID != "" {
 		if _, err := uuid.Parse(dh.MaestroVPCID); err != nil {

@@ -53,10 +53,14 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 		dispatchError                                                                 error
 		preflightDelay                                                                time.Duration
 		changedTenantID, changedTenantOrg, missingTenant, embeddedTenantChanged       bool
+		splitSites, routeAsRESTSite, mismatchedHostSite                               bool
 		want                                                                          string
 		dispatches                                                                    int
 	}{
 		{name: "accepted", dispatches: 1},
+		{name: "separate REST and call-home sites", splitSites: true, dispatches: 1},
+		{name: "call-home ID cannot be used as REST site", splitSites: true, routeAsRESTSite: true, want: "preserving repair site mismatch"},
+		{name: "different REST host site is rejected", splitSites: true, mismatchedHostSite: true, want: "REST host or site mismatch"},
 		{name: "disabled", disabled: true, want: "disabled"},
 		{name: "expired approval", expired: true, want: "expire"},
 		{name: "approval valid immediately before expiry", preflightDelay: time.Hour - time.Nanosecond, dispatches: 1},
@@ -127,6 +131,9 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 					classifications = []string{"PreventAllocations"}
 				}
 				host := &Machine{ID: "host-1", SiteID: "site-1", InstanceID: "instance-1", TenantID: "11111111-1111-4111-8111-111111111111", Tenant: &TenantSummary{Org: "tenant-org-1"}, Health: &Health{Alerts: []*Alert{{ID: "HostUpdateInProgress", Classifications: classifications}}}}
+				if scenario.mismatchedHostSite {
+					host.SiteID = "other-site"
+				}
 				if scenario.changedTenantID {
 					host.TenantID = "22222222-2222-4222-8222-222222222222"
 				}
@@ -147,8 +154,17 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 			if scenario.expired {
 				c.ExpiresAt = now.Add(-time.Second)
 			}
-			a := &activities{dpuRemediationEnabled: !scenario.disabled, halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", admin: admin, client: rest}}}
-			result, err := a.dpuPreservingRepair(t.Context(), dpuPreservingRepairArgs{DataHall: "dh1", SiteID: "site-1", HostMachineID: "host-1", DpuMachineID: "dpu-1", IncidentKey: "incident-1", HostStateVersion: "failed-version", Contract: c}, func() time.Time { return clockNow })
+			hall := dataHallEntry{cluster: "dh1", siteID: "site-1", admin: admin, client: rest}
+			requestSiteID := "site-1"
+			if scenario.splitSites {
+				hall.siteID = "call-home-site"
+				hall.restSiteID = "site-1"
+			}
+			if scenario.routeAsRESTSite {
+				requestSiteID = hall.siteID
+			}
+			a := &activities{dpuRemediationEnabled: !scenario.disabled, halls: []dataHallEntry{hall}}
+			result, err := a.dpuPreservingRepair(t.Context(), dpuPreservingRepairArgs{DataHall: "dh1", SiteID: requestSiteID, HostMachineID: "host-1", DpuMachineID: "dpu-1", IncidentKey: "incident-1", HostStateVersion: "failed-version", Contract: c}, func() time.Time { return clockNow })
 			if scenario.want != "" {
 				if err == nil || !strings.Contains(err.Error(), scenario.want) {
 					t.Fatalf("error=%v want=%s", err, scenario.want)

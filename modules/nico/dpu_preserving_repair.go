@@ -138,7 +138,7 @@ func (a *activities) dpuPreservingRepair(ctx context.Context, args dpuPreserving
 	if err != nil {
 		return nil, err
 	}
-	if entry.siteID != args.SiteID {
+	if entry.dpuSiteID() != args.SiteID {
 		return nil, dpuSafetyError("preserving repair site mismatch")
 	}
 	admin, err := entry.grpcClient()
