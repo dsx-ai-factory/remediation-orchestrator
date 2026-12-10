@@ -49,6 +49,7 @@ export function participants(
 export function reportVerdict(
     summaryCount: number,
     loaded: number,
+    loading: number,
     recordedAttention: boolean,
     hasEffectiveAttention: boolean
 ): Verdict {
@@ -58,7 +59,14 @@ export function reportVerdict(
         return { status: 'danger', text: 'FAILED' }
     if (loaded === summaryCount)
         return { status: 'success', text: 'ALL PASSED' }
+    if (loading > 0) return { status: 'unknown', text: 'LOADING RESULTS' }
     return { status: 'unknown', text: 'RESULTS NOT LOADED' }
+}
+
+// A summary is loading until its read settles. The page requests every summary
+// when it mounts.
+function isLoading(state: SummaryState | undefined): boolean {
+    return state === undefined || state.kind === 'loading'
 }
 
 // Worst first. The failure breakdown lists statuses in this order.
@@ -138,6 +146,7 @@ export function headerFacts(
         unavailable: 0,
     }
     let recordedAttention = false
+    let loading = 0
     const schemas = new Set<string>()
     for (const summary of overview.sources) {
         recordedAttention ||= hasStoredAttention(summary)
@@ -145,8 +154,8 @@ export function headerFacts(
         const state = states.get(summary.summary_id)
         if (state?.kind !== 'loaded' || !state.matched) {
             facts.storedAttention += summary.flagged_results.length
-            if (state?.kind === 'error' || state?.kind === 'loaded')
-                facts.unavailable++
+            if (isLoading(state)) loading++
+            else facts.unavailable++
             continue
         }
         facts.loaded++
@@ -166,6 +175,7 @@ export function headerFacts(
     const verdict = reportVerdict(
         summaryCount,
         facts.loaded,
+        loading,
         recordedAttention,
         attentionByStatus.length > 0
     )
@@ -254,9 +264,12 @@ export function phaseVerdict(
     states: ReadonlyMap<number, SummaryState>
 ): Verdict {
     let loaded = 0
+    let loading = 0
     let failed = false
     for (const summary of summaries) {
-        const records = matchedRecords(states.get(summary.summary_id))
+        const state = states.get(summary.summary_id)
+        if (isLoading(state)) loading++
+        const records = matchedRecords(state)
         if (!records) continue
         loaded++
         failed ||= records.some(({ status }) => {
@@ -266,6 +279,7 @@ export function phaseVerdict(
     const verdict = reportVerdict(
         summaries.length,
         loaded,
+        loading,
         summaries.some(hasStoredAttention),
         failed
     )

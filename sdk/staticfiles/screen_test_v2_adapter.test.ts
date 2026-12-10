@@ -225,19 +225,20 @@ describe('headerFacts', () => {
 
 describe('reportVerdict', () => {
     test.each([
-        [0, 0, false, false, 'unknown', 'NO RESULTS RECORDED'],
-        [1, 0, false, false, 'unknown', 'RESULTS NOT LOADED'],
-        [1, 1, false, false, 'success', 'ALL PASSED'],
-        [1, 0, true, false, 'danger', 'FAILED'],
-        [1, 1, true, false, 'danger', 'FAILED'],
-        [2, 1, false, true, 'danger', 'FAILED'],
+        [0, 0, 0, false, false, 'unknown', 'NO RESULTS RECORDED'],
+        [1, 0, 1, false, false, 'unknown', 'LOADING RESULTS'],
+        [2, 0, 1, false, false, 'unknown', 'LOADING RESULTS'],
+        [1, 0, 0, false, false, 'unknown', 'RESULTS NOT LOADED'],
+        [1, 1, 0, false, false, 'success', 'ALL PASSED'],
+        [1, 0, 1, true, false, 'danger', 'FAILED'],
+        [1, 1, 0, true, false, 'danger', 'FAILED'],
+        [2, 1, 1, false, true, 'danger', 'FAILED'],
     ] as const)(
-        '%i summaries, %i loaded, recorded failure %s, effective failure %s',
-        (count, loaded, recorded, effective, status, text) => {
-            expect(reportVerdict(count, loaded, recorded, effective)).toEqual({
-                status,
-                text,
-            })
+        '%i summaries, %i loaded, %i loading, recorded failure %s, effective failure %s',
+        (count, loaded, loading, recorded, effective, status, text) => {
+            expect(
+                reportVerdict(count, loaded, loading, recorded, effective)
+            ).toEqual({ status, text })
         }
     )
 })
@@ -377,14 +378,8 @@ describe('phaseVerdict', () => {
     const unmatched = loadedSummary(document, { ...analysis, results: [] })
 
     test.each([
-        ['not requested', passing, undefined, 'unknown', 'RESULTS NOT LOADED'],
-        [
-            'loading',
-            passing,
-            { kind: 'loading' },
-            'unknown',
-            'RESULTS NOT LOADED',
-        ],
+        ['not requested', passing, undefined, 'unknown', 'LOADING RESULTS'],
+        ['loading', passing, { kind: 'loading' }, 'unknown', 'LOADING RESULTS'],
         [
             'unavailable',
             passing,
@@ -416,7 +411,7 @@ describe('phaseVerdict', () => {
         const second = { ...passing, summary_id: 2 }
         const states = new Map([[1, passed]])
         expect(phaseVerdict([passing, second], states).text).toBe(
-            'RESULTS NOT LOADED'
+            'LOADING RESULTS'
         )
         states.set(2, passed)
         expect(phaseVerdict([passing, second], states).text).toBe('PASSED')
