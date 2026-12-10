@@ -71,6 +71,10 @@ type cdcProbeResult struct {
 	RunID          string `json:"run_id"`
 	SlotExists     bool   `json:"slot_exists"`
 	SlotLost       bool   `json:"slot_lost"`
+	// Epoch is the manifest's repair epoch, zero for a run that was never
+	// repaired in place. A result recorded without the field decodes it as
+	// zero; only a resume-only manager's first probe reads it.
+	Epoch int `json:"epoch,omitempty"`
 }
 
 type cdcSlotRecordResult struct {
@@ -87,6 +91,24 @@ type cdcSlotRecordResult struct {
 type cdcManagerInput struct {
 	State      wdState `json:"state"`
 	SeededOnce bool    `json:"seeded_once"`
+	// ResumeOnly is set by a start that means to continue an existing run
+	// (cdc_resume). A manager that then finds nothing to continue, where it
+	// would bootstrap a new run, fails before the first bootstrap command
+	// (cdcResumeOnlyError). The flag is carried into continue-as-new, so a
+	// successor does not bootstrap either: a seed that never completes hands
+	// over with SeededOnce false, and a slot lost after that reads as a first
+	// bootstrap to a manager without the flag. An input recorded without the
+	// field decodes it as false.
+	ResumeOnly bool `json:"resume_only,omitempty"`
+	// ResumeRunID and ResumeEpoch are the run and the repair epoch a
+	// resume-only start read (cdc_resume). While ResumeRunID is set, the first
+	// probe that answers must show that run at that epoch with a slot the
+	// manager continues on; otherwise the manager fails before the slot-loss
+	// cleanup and before any bootstrap command (cdcResumeTargetError). A probe
+	// that matches clears both, so a slot lost later takes the regular stop
+	// path; they are carried into continue-as-new only while no probe answered.
+	ResumeRunID string `json:"resume_run_id,omitempty"`
+	ResumeEpoch int    `json:"resume_epoch,omitempty"`
 }
 
 // cdcManagerOutput is empty — the manager never completes normally (it
@@ -97,13 +119,13 @@ type cdcManagerOutput struct{}
 // cdcManagerWorkflow is the dynamic-loader-compliant wrapper around the
 // eternal reconciler.
 func (mod *Service) cdcManagerWorkflow(ctx workflow.Context, in cdcManagerInput) (*cdcManagerOutput, error) {
-	return nil, mod.cdcManagerRun(ctx, in.State, in.SeededOnce)
+	return nil, mod.cdcManagerRun(ctx, in.State, in.SeededOnce, in.ResumeOnly, in.ResumeRunID, in.ResumeEpoch)
 }
 
 // cdcManagerRun is the eternal reconciler. wdState carries the watchdog memory
 // across continue-as-new. Stopping is external workflow cancellation (POST
 // /cdc/stop) — the loop just exits on ctx cancellation.
-func (mod *Service) cdcManagerRun(ctx workflow.Context, state wdState, seededOnce bool) error {
+func (mod *Service) cdcManagerRun(ctx workflow.Context, state wdState, seededOnce, resumeOnly bool, resumeRunID string, resumeEpoch int) error {
 	logger := workflow.GetLogger(ctx)
 
 	ensured := false
@@ -208,6 +230,22 @@ func (mod *Service) cdcManagerRun(ctx workflow.Context, state wdState, seededOnc
 			continue
 		}
 
+		// A resume-only start names the run and the epoch it read. The first
+		// probe that answers must still show that run, at that epoch, with a
+		// slot the manager continues on; otherwise the manager fails here,
+		// before the slot-loss cleanup below and before any bootstrap command.
+		// A probe that matches ends the check: a slot lost after it takes the
+		// regular stop path.
+		if resumeOnly && resumeRunID != "" {
+			if !cdcResumeTargetIntact(resumeRunID, resumeEpoch, probe) {
+				logger.Error("cdc manager: started resume-only and its first probe does not show the run it was started for with a usable slot — failing without cleanup or bootstrap",
+					"resume_run_id", resumeRunID, "resume_epoch", resumeEpoch, "run_id", probe.RunID, "epoch", probe.Epoch,
+					"manifest_exists", probe.ManifestExists, "slot_exists", probe.SlotExists, "slot_lost", probe.SlotLost)
+				return cdcResumeTargetError(resumeRunID, resumeEpoch, probe)
+			}
+			resumeRunID, resumeEpoch = "", 0
+		}
+
 		// Once a run has been seeded, treat a vanished/invalidated slot as a STOP,
 		// not an auto-re-seed (see the stop-on-slot-loss note up top). Clean up,
 		// cancel the consumers, alert, and Complete. Only the first bootstrap
@@ -286,6 +324,11 @@ func (mod *Service) cdcManagerRun(ctx workflow.Context, state wdState, seededOnc
 
 		default:
 			// Needs bootstrap (no/lost slot or no manifest).
+			if resumeOnly {
+				logger.Error("cdc manager: started resume-only and found no run to continue — failing instead of bootstrapping",
+					"manifest_exists", probe.ManifestExists, "has_c", probe.HasC, "slot_exists", probe.SlotExists, "slot_lost", probe.SlotLost)
+				return cdcResumeOnlyError(probe)
+			}
 			viewsEnsured = false
 			iter += 40 // a bootstrap attempt is worth ~dozens of ticks of history
 			if berr := mod.cdcManagerBootstrap(ctx, ensureChildren); berr != nil {
@@ -304,7 +347,7 @@ func (mod *Service) cdcManagerRun(ctx workflow.Context, state wdState, seededOnc
 		return nil
 	}
 	return workflow.NewContinueAsNewError(ctx, CDCManagerWorkflowName,
-		cdcManagerInput{State: state, SeededOnce: seededOnce})
+		cdcManagerInput{State: state, SeededOnce: seededOnce, ResumeOnly: resumeOnly, ResumeRunID: resumeRunID, ResumeEpoch: resumeEpoch})
 }
 
 // cdcManagerBootstrap runs one RO-seed bootstrap attempt:
@@ -393,6 +436,43 @@ func (mod *Service) cdcWorkflowIDInWorkflow(ctx workflow.Context, logicalID stri
 	return mod.tenantExecutor.ResolveIDInWorkflow(ctx, workflowexec.LogicalID(logicalID))
 }
 
+// cdcResumeOnlyErrType marks the failure of a resume-only manager that found
+// no run to continue.
+const cdcResumeOnlyErrType = "cdcResumeOnlyNothingToContinue"
+
+// cdcResumeOnlyError is what a resume-only manager (cdcManagerInput.ResumeOnly)
+// fails with where it would bootstrap: the run its caller meant to continue is
+// gone, and a bootstrap truncates the raw tables, which that caller did not
+// ask for. Non-retryable: a retry would find the same state.
+func cdcResumeOnlyError(p *cdcProbeResult) error {
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+		"cdc manager was started resume-only and found no run to continue (manifest=%t, consistent point=%t, slot=%t, slot lost=%t): it does not bootstrap a new run; a full start (POST /lakehouse/cdc/start) does",
+		p.ManifestExists, p.HasC, p.SlotExists, p.SlotLost), cdcResumeOnlyErrType, nil)
+}
+
+// cdcResumeTargetIntact reports whether a probe shows the run a resume-only
+// start read in a state the manager continues without cleanup or bootstrap:
+// the manifest of that run at that repair epoch, a slot that exists and is
+// not lost, and a complete seed or a consistent point to finish it from.
+// These are the states the guard of cdc_resume allows (resumeRefusal). A
+// manifest of another run, or of the same run after a repair, is a different
+// run to continue than the one the start reported to its caller.
+func cdcResumeTargetIntact(runID string, epoch int, p *cdcProbeResult) bool {
+	return p.ManifestExists && p.RunID == runID && p.Epoch == epoch && p.SlotExists && !p.SlotLost && (p.SeedComplete || p.HasC)
+}
+
+// cdcResumeTargetError is what a resume-only manager fails with when its first
+// probe does not show the run it was started for (cdcManagerInput.ResumeRunID,
+// ResumeEpoch) with a usable slot: the run was torn down, replaced or
+// repaired, or its slot was lost, after the start read it. The manager has
+// changed nothing before it, so the slot and the manifest are as the probe
+// found them. Non-retryable: a retry would find the same state.
+func cdcResumeTargetError(runID string, epoch int, p *cdcProbeResult) error {
+	return temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+		"cdc manager was started resume-only for run %s (epoch %d) and its first probe does not show that run with a usable slot (manifest=%t, run=%q, epoch=%d, seed complete=%t, consistent point=%t, slot=%t, slot lost=%t): it drops nothing and does not bootstrap; read the state again before the next start",
+		runID, epoch, p.ManifestExists, p.RunID, p.Epoch, p.SeedComplete, p.HasC, p.SlotExists, p.SlotLost), cdcResumeOnlyErrType, nil)
+}
+
 // cdcSlotLostAfterSeed reports whether a previously-seeded run has lost its slot
 // (gone, or invalidated to wal_status='lost') and should STOP rather than
 // auto-re-seed. Before the first successful seed (seededOnce=false) a missing
@@ -416,6 +496,7 @@ func (mod *Service) cdcProbeActivity(ctx context.Context, _ cdcNoArgs) (*cdcProb
 		res.HasC = m.ConsistentLSN != ""
 		res.SeedComplete = m.SeedComplete
 		res.RunID = m.RunID
+		res.Epoch = m.Epoch
 	}
 	pool, err := mod.cdcQueryPool(ctx)
 	if err != nil {
