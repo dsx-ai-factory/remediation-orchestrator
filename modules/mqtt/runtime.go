@@ -116,13 +116,13 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 	if connect == nil {
 		connect = defaultConnect
 	}
-	mqttClient, err := connect(&cfg, onConnect, defaultHandler, r.logger)
+	mqttClient, err := connect(&cfg, onConnect, defaultHandler, registry.logger)
 	if err != nil {
 		r.registry = nil
 		return nil, err
 	}
 
-	r.logger.Info("connected to MQTT broker", "broker_url", r.cfg.BrokerURL)
+	registry.logger.Info("connected to MQTT broker", "broker_url", r.cfg.BrokerURL)
 
 	r.registry.setClient(mqttClient)
 	r.registry.resubscribeAll()

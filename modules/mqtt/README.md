@@ -79,6 +79,21 @@ scope = "mqtt"
 If the broker is exposed with `ssl://` or `tls://`, also configure
 `root_ca_path`.
 
+## Registry log correlation
+
+Registry-owned logs carry an opaque `registry` attribute, including initial
+connection, subscription rebuild, stale-row cleanup and reconnect resubscription
+records. This identity stays the same across repeated activity calls and broker
+reconnects. A newly initialized registry gets a different identity, including
+after application replacement or a failed connection attempt. It is a log
+correlation value, not an MQTT client ID, tenant identity or metric label.
+
+Rebuild runs during registry initialization before the initial broker connection.
+A failed connection attempt can therefore have a rebuild record without a
+successful connection record. Broker reconnects reuse the live registry and
+resubscribe its in-memory topics. Correlate records by `registry`; shared broker
+settings or nearby timestamps cannot identify the owning registry.
+
 ## Known Gaps
 
 MQTT is push-based and depends on a long-lived broker connection. Static module

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	enums "go.temporal.io/api/enums/v1"
@@ -70,12 +71,14 @@ func newTopicRegistry(mqttClient pahomqtt.Client, tc client.Client, sc signalsto
 		return nil, errors.New("define MQTT machine-state dispatch attempt counter: instrument is nil")
 	}
 	return &topicRegistry{
-		subs:                         make(map[string][]subscription),
-		machineStateSubs:             make(map[string]machineStateSubscription),
-		client:                       mqttClient,
-		tc:                           tc,
-		sc:                           sc,
-		logger:                       logger,
+		subs:             make(map[string][]subscription),
+		machineStateSubs: make(map[string]machineStateSubscription),
+		client:           mqttClient,
+		tc:               tc,
+		sc:               sc,
+		// Correlate one registry's lifecycle without exposing connection settings
+		// or reusing its identity after an application or failed attempt is replaced.
+		logger:                       logger.With("registry", uuid.NewString()),
 		machineStateDispatchAttempts: dispatchAttempts,
 	}, nil
 }
