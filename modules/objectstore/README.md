@@ -25,9 +25,9 @@ the JWT before it expires so a valid token is available for each STS exchange.
 The role also needs permissions for the destination bucket.
 
 The AWS SDK reads the JWT file when it requests temporary credentials from STS
-using `AssumeRoleWithWebIdentity`. Remediation Orchestrator caches the credentials
-for up to 20 minutes, or one third of the remaining session lifetime if that is
-shorter. The next request after that interval rereads the JWT and exchanges it
+using `AssumeRoleWithWebIdentity`. Remediation Orchestrator caches the
+credentials and sets the refresh point before their STS expiration. The next
+S3 request after the refresh point rereads the JWT file and exchanges the token
 for fresh credentials. S3 requests use the temporary credentials for signing.
 
 When using Web Identity, choose a presigned download or upload duration that
