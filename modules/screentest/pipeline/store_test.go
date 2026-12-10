@@ -4258,7 +4258,8 @@ func TestMarkUsedAndInvalidateOverridesAlsoMarkDangling(t *testing.T) {
 // specReads answers the first allowed spec reads and fails every later one
 type specReads struct {
 	txBeginner
-	allowed int
+	allowed    int
+	beforeRead func()
 }
 
 func (d *specReads) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -4267,6 +4268,9 @@ func (d *specReads) Query(ctx context.Context, sql string, args ...any) (pgx.Row
 			return nil, errors.New("simulated spec read failure")
 		}
 		d.allowed--
+		if d.beforeRead != nil {
+			d.beforeRead()
+		}
 	}
 	return d.txBeginner.Query(ctx, sql, args...)
 }

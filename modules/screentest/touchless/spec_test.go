@@ -1252,18 +1252,3 @@ func TestParseSuiteInvocationCriterionThresholdValues(t *testing.T) {
 		})
 	}
 }
-
-func TestPipelinePhaseChain(t *testing.T) {
-	t.Parallel()
-	raw := rootDict()
-	phases := raw["phases"].([]any)
-	phases[0], phases[1] = phases[1], phases[0]
-	got, err := PipelinePhaseChain(raw)
-	want := []pipeline.PhaseValidator{
-		{Phase: pipeline.PhaseSNST, Validator: pipeline.Validator{ScriptName: "st", WorkflowName: "screen_test_snst"}},
-		{Phase: pipeline.PhaseMNST, Validator: pipeline.Validator{ScriptName: "st", WorkflowName: "screen_test_mnst"}},
-	}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("phase chain = %+v, err = %v, want %+v", got, err, want)
-	}
-}

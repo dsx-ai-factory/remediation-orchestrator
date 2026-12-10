@@ -5,6 +5,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -126,21 +127,45 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 	return rewindNodeStateFromPhase(ctx, tx, tenant, reset.scope, args.DatacenterNodeIDs, reset.phases, args.ResetAt)
 }
 
-// ResetPipelineNodesFromPhase prepares cutoffs from the registered spec before opening the write transaction.
-// The caller supplies the phase parser because the touchless spec package depends on pipeline.
-func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs, resolvePhasesToReset func(map[string]any, PhaseType) ([]PhaseValidator, error)) ([]string, error) {
-	scope, spec, err := RegisteredSpecByName(ctx, db, args.PipelineName)
+// resetPhasesFrom follows pass edges because declaration order can differ from execution order.
+func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]PhaseValidator, error) {
+	byName := make(map[PhaseType]SpecPhase, len(phases))
+	for _, phase := range phases {
+		byName[phase.Name] = phase
+	}
+	var chain []PhaseValidator
+	next := target
+	for range phases {
+		phase, ok := byName[next]
+		if !ok {
+			return nil, fmt.Errorf("%w: pipeline declares no phase %q", ErrResetValidation, next)
+		}
+		chain = append(chain, PhaseValidator{Phase: phase.Name, Validator: phase.Validator})
+		if phase.Successor == "" {
+			return chain, nil
+		}
+		next = phase.Successor
+	}
+	return nil, fmt.Errorf("%w: pass chain from %s never reached a terminal phase", ErrResetValidation, target)
+}
+
+// ResetPipelineNodesFromPhase prepares cutoffs from the registered phases before opening the write transaction.
+func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs) ([]string, error) {
+	p, err := GetPipeline(ctx, db, args.PipelineName)
+	if errors.Is(err, errUnknownPipeline) {
+		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if spec == nil {
+	if p.Phases == nil {
 		return nil, fmt.Errorf("%w: no registered spec for pipeline %q", ErrResetValidation, args.PipelineName)
 	}
-	phases, err := resolvePhasesToReset(spec, args.Phase)
+	phases, err := resetPhasesFrom(p.Phases, args.Phase)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
+		return nil, err
 	}
-	reset, err := preparePhaseReset(args, scope, phases)
+	reset, err := preparePhaseReset(args, p.Pipeline.Scope, phases)
 	if err != nil {
 		return nil, err
 	}

@@ -42,48 +42,6 @@ var (
 // the spec's platform block; identity is not resolved here, so a spec loads
 // without a registered identity
 func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, error) {
-	spec, err := parsePipelineShape(raw)
-	if err != nil {
-		return nil, err
-	}
-	// bindings parse last: coverage validates against the role set every
-	// earlier step derived
-	if spec.bindings, err = parseBindings(raw, spec, platform); err != nil {
-		return nil, err
-	}
-	return spec, nil
-}
-
-// PipelinePhaseChain follows the passing edges from entry to terminal without
-// requiring the platform bindings used to execute the pipeline.
-func PipelinePhaseChain(raw map[string]any) ([]pipeline.PhaseValidator, error) {
-	spec, err := parsePipelineShape(raw)
-	if err != nil {
-		return nil, err
-	}
-	entry, err := spec.entryPhase()
-	if err != nil {
-		return nil, err
-	}
-	phases := make([]pipeline.PhaseValidator, 0, len(spec.Phases))
-	for phase, err := range spec.passChainFrom(entry.Name) {
-		if err != nil {
-			return nil, err
-		}
-		test := phase.Suite
-		phases = append(phases, pipeline.PhaseValidator{
-			Phase: phase.Name,
-			Validator: pipeline.Validator{
-				ScriptName:   test.ScriptName,
-				WorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
-				PhaseName:    recordedPhaseName(phase.Name, test),
-			},
-		})
-	}
-	return phases, nil
-}
-
-func parsePipelineShape(raw map[string]any) (*pipelineSpec, error) {
 	if err := rejectUnknownKeys(raw, rootSpecKeys, "pipeline spec"); err != nil {
 		return nil, err
 	}
@@ -147,6 +105,11 @@ func parsePipelineShape(raw map[string]any) (*pipelineSpec, error) {
 	// the walk root is spec structure, so its uniqueness is a load question:
 	// several independent chains would make every node's owed phase ambiguous
 	if _, err = spec.entryPhase(); err != nil {
+		return nil, err
+	}
+	// bindings parse last: coverage validates against the role set every
+	// earlier step derived
+	if spec.bindings, err = parseBindings(raw, spec, platform); err != nil {
 		return nil, err
 	}
 	return spec, nil

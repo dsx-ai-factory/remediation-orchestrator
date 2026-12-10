@@ -329,34 +329,3 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		t.Fatalf("retried reset: got %d cutoffs for the new version's validator, %v, want two", n, err)
 	}
 }
-
-func TestResetFromPhaseSharedValidator(t *testing.T) {
-	t.Parallel()
-	raw := map[string]any{
-		"name":   "test",
-		"suites": map[string]any{},
-		"phases": []any{
-			map[string]any{"name": "SNST", "role": "screening", "suite": "SMOKE", "min_nodes": 1, "launch": map[string]any{"unit": "domain"}, "on_pass": map[string]any{"to": "MNST", "via": "history"}},
-			map[string]any{"name": "MNST", "role": "screening", "suite": "burn-in", "min_nodes": 1, "launch": map[string]any{"unit": "domain"}, "on_pass": map[string]any{"to_role": "screening"}},
-		},
-	}
-	suites := raw["suites"].(map[string]any)
-	for _, name := range []string{"smoke", "burn-in"} {
-		wf := "dispatch"
-		if name == "burn-in" {
-			wf = "screen_test_dispatch"
-		}
-		suites[name] = map[string]any{"script_name": "test.star", "workflow_name": wf, "invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}}}}
-	}
-	got, err := resetPhasesFromSpec(raw, "MNST")
-	if err != nil || len(got) != 1 || got[0].Phase != pipeline.PhaseMNST || got[0].Validator != (pipeline.Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}) {
-		t.Fatalf("shared dispatch cutoff: %+v, %v", got, err)
-	}
-	if _, err := resetPhasesFromSpec(raw, "MISSING"); err == nil {
-		t.Fatal("accepted undeclared reset phase")
-	}
-	delete(suites["smoke"].(map[string]any), "invocations")
-	if _, err := resetPhasesFromSpec(raw, "MNST"); err == nil || !strings.Contains(err.Error(), "needs its validator to itself") {
-		t.Fatalf("ambiguous legacy validator: %v", err)
-	}
-}

@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -428,24 +426,11 @@ type GetPipelineResult struct {
 // files. A name no tick has registered stays unknown on retry, so the refusal
 // is not retried
 func (a *Activities) GetPipeline(ctx context.Context, args GetPipelineArgs) (*GetPipelineResult, error) {
-	pipelines, err := ListPipelineRegistrations(ctx, a.pool)
-	if err != nil {
-		return nil, err
+	result, err := GetPipeline(ctx, a.pool, args.Name)
+	if errors.Is(err, errUnknownPipeline) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
-	i := slices.IndexFunc(pipelines, func(p PipelineRegistration) bool { return p.Name == args.Name })
-	if i < 0 {
-		names := make([]string, len(pipelines))
-		for j, p := range pipelines {
-			names[j] = p.Name
-		}
-		unknown := fmt.Errorf("unknown pipeline %q; registered pipelines: [%s]", args.Name, strings.Join(names, ", "))
-		return nil, temporal.NewNonRetryableApplicationError(unknown.Error(), "InvalidArgument", unknown)
-	}
-	phases, err := RegisteredSpecPhases(ctx, a.pool, pipelines[i].Scope)
-	if err != nil {
-		return nil, err
-	}
-	return &GetPipelineResult{Pipeline: pipelines[i], Phases: phases}, nil
+	return result, err
 }
 
 type GetOrCreatePipelineRunActivityArgs struct {

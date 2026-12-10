@@ -5,6 +5,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -130,7 +131,7 @@ func TestPipelineRegistry(t *testing.T) {
 		"two tenants register one name independently":        testRegisterPipelineTwoTenantsRegisterOneNameIndependently,
 		"spec phases read the active script's spec":          testSpecPhasesReadsTheActiveScriptsSpec,
 		"spec phases of an unregistered scope are nil":       testRegisteredSpecPhasesOfAnUnregisteredScopeAreNil,
-		"looks up the registered spec by name":               testRegisteredSpecByName,
+		"reads the most recent distinct spec":                testReadRegisteredSpec,
 		"phase reset uses the originally resolved pipeline":  testPhaseResetUsesOriginallyResolvedPipeline,
 		"failed registry read is not a validation error":     testFailedRegistryReadIsNotAValidationError,
 		"threshold override phases come from the spec":       testThresholdOverridePhasesComeFromTheSpec,
@@ -506,7 +507,7 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 	}
 }
 
-func testRegisteredSpecByName(t *testing.T, f *registryFixture) {
+func testReadRegisteredSpec(t *testing.T, f *registryFixture) {
 	f.activeTenant(t)
 	scope := PipelineScope{ScriptName: "versioned.star", EntrypointName: "main"}
 	register := func(id uuid.UUID, knob string) {
@@ -515,16 +516,22 @@ func testRegisteredSpecByName(t *testing.T, f *registryFixture) {
 	}
 	register(f.script(t, scope.ScriptName), "old")
 	active := f.script(t, scope.ScriptName)
-	if got, spec, err := RegisteredSpecByName(f.ctx, f.pool, "versioned"); err != nil || got != scope || spec["knob"] != "old" {
-		t.Fatalf("before the active version registers: got %v, %v, %v; want the last registered spec", got, spec, err)
+	checkKnob := func(want string) {
+		t.Helper()
+		raw, err := ReadRegisteredSpec(f.ctx, f.pool, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var spec struct{ Knob string }
+		if err := json.Unmarshal(raw, &spec); err != nil || spec.Knob != want {
+			t.Fatalf("registered spec knob = %q, %v; want %q", spec.Knob, err, want)
+		}
 	}
+	checkKnob("old")
 	register(active, "first")
 	register(active, "second")
 	register(active, "first")
-	got, spec, err := RegisteredSpecByName(f.ctx, f.pool, "versioned")
-	if err != nil || got != scope || spec["knob"] != "second" {
-		t.Fatalf("active version: got %v, %v, %v; want the newest spec", got, spec, err)
-	}
+	checkKnob("second")
 }
 
 func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixture) {
@@ -537,21 +544,30 @@ func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixtu
 		DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"},
 		DomainByHostname: map[string]string{"host": "domain"},
 	}
-	beforeWrite := &failNthBegin{txBeginner: f.pool, failOn: 1}
-	_, err := ResetPipelineNodesFromPhase(f.ctx, beforeWrite, args, func(_ map[string]any, phase PhaseType) ([]PhaseValidator, error) {
-		return []PhaseValidator{{Phase: phase, Validator: Validator{ScriptName: "test.star"}}}, nil
-	})
-	if !errors.Is(err, ErrResetValidation) || beforeWrite.calls != 0 {
-		t.Fatalf("invalid validator: got %v and %d transactions, want validation before Begin", err, beforeWrite.calls)
+	unknown := args
+	unknown.PipelineName = "missing"
+	if _, err := ResetPipelineNodesFromPhase(f.ctx, f.pool, unknown); !errors.Is(err, ErrResetValidation) ||
+		!strings.Contains(err.Error(), `unknown pipeline "missing"; registered pipelines: [reset]`) {
+		t.Fatalf("unknown reset pipeline: got %v, want a validation error listing reset", err)
 	}
-	resolve := func(spec map[string]any, phase PhaseType) ([]PhaseValidator, error) {
+	beforeWrite := &failNthBegin{txBeginner: f.pool, failOn: 1}
+	_, err := ResetPipelineNodesFromPhase(f.ctx, beforeWrite, args)
+	if !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "MNST") || beforeWrite.calls != 0 {
+		t.Fatalf("unknown phase: got %v and %d transactions, want validation before Begin", err, beforeWrite.calls)
+	}
+	args.Phase = PhaseSNST
+	db := &specReads{txBeginner: f.pool, allowed: 1, beforeRead: func() {
 		f.register(t, tick(t, version, scope, "renamed", "first"))
 		other := PipelineScope{ScriptName: "other.star", EntrypointName: "other"}
-		f.register(t, tick(t, f.script(t, other.ScriptName), other, "reset", "second"))
-		return []PhaseValidator{{Phase: phase, Validator: Validator{ScriptName: "test.star", WorkflowName: spec["knob"].(string)}}}, nil
-	}
-	if _, err = ResetPipelineNodesFromPhase(f.ctx, f.pool, args, resolve); err != nil {
+		replacement := tick(t, f.script(t, other.ScriptName), other, "reset", "second")
+		replacement.Spec = testSpec(t, "reset", []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
+		f.register(t, replacement)
+	}}
+	if _, err = ResetPipelineNodesFromPhase(f.ctx, db, args); err != nil {
 		t.Fatal(err)
+	}
+	if got := f.pipeline(t, scope).Name; got != "renamed" {
+		t.Fatalf("pipeline name = %q, want the name reassigned before reading its spec", got)
 	}
 	rows, err := f.pool.Query(f.ctx, `
 		SELECT script_name, entrypoint_name, test_workflow_name FROM screentest_pipeline_resets
@@ -561,7 +577,7 @@ func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixtu
 	}
 	type cutoff struct{ Script, Entrypoint, Workflow string }
 	got, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[cutoff])
-	if err != nil || got != (cutoff{scope.ScriptName, scope.EntrypointName, "screen_test_first"}) {
+	if err != nil || got != (cutoff{scope.ScriptName, scope.EntrypointName, "screen_test_smoke"}) {
 		t.Fatalf("cutoff = %+v, %v; want the originally resolved pipeline and validator", got, err)
 	}
 }
@@ -614,5 +630,32 @@ func TestCompareSpecPhases(t *testing.T) {
 				t.Errorf("registration error = %v, want shape conflict containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestResetPhasesFromFollowsSuccessors(t *testing.T) {
+	encoded := []byte(`{
+		"suites": {
+			"early":{"script_name":"test.star","workflow_name":"early"},
+			"multi":{"script_name":"test.star","workflow_name":"dispatch","invocations":[{}]},
+			"late":{"script_name":"test.star","workflow_name":"screen_test_dispatch","invocations":[{}]}
+		},
+		"phases":[
+			{"name":"WLST","suite":"late"},
+			{"name":"SNST","suite":"early","on_pass":{"to":"MNST"}},
+			{"name":"MNST","suite":"MULTI","on_pass":{"to":"WLST"}}
+		]
+	}`)
+	phases, err := DecodeSpecPhases(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := resetPhasesFrom(phases, PhaseMNST)
+	want := []PhaseValidator{
+		{Phase: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}},
+		{Phase: PhaseWLST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "WLST"}},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("reset from MNST = %+v, %v; want %+v", got, err, want)
 	}
 }
