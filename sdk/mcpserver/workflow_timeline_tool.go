@@ -115,7 +115,7 @@ var workflowTimelineEventTypes = []string{
 // It replays the run like GET /api/v1/script/debug and returns one page of its
 // events, without arguments and results unless include_details is set.
 func handleWorkflowTimeline(analyzer workflowAnalyzer) func(context.Context, *mcp.CallToolRequest, *WorkflowTimelineParams) (*mcp.CallToolResult, any, error) {
-	return func(ctx context.Context, req *mcp.CallToolRequest, params *WorkflowTimelineParams) (*mcp.CallToolResult, any, error) {
+	return func(ctx context.Context, req *mcp.CallToolRequest, params *WorkflowTimelineParams) (result *mcp.CallToolResult, structured any, err error) {
 		if params.WorkflowID == "" {
 			return nil, nil, errors.New("workflow_id is required")
 		}
@@ -146,7 +146,12 @@ func handleWorkflowTimeline(analyzer workflowAnalyzer) func(context.Context, *mc
 		if err != nil {
 			return nil, nil, err
 		}
-		defer func() { _ = analysisLog.Close() }()
+		defer func() {
+			if closeErr := analysisLog.Close(); closeErr != nil {
+				result, structured = nil, nil
+				err = errors.Join(err, fmt.Errorf("close workflow analysis: %w", closeErr))
+			}
+		}()
 
 		out := WorkflowTimelineResult{
 			WorkflowID: params.WorkflowID,
