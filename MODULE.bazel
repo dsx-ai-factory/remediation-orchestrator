@@ -148,6 +148,7 @@ use_repo(
     "com_github_nvidia_infra_controller_rest_api",
     "com_github_nvidia_nvsentinel_data_models",
     "com_github_oklog_run",
+    "com_github_open_policy_agent_opa",
     "com_github_oracle_oci_go_sdk_v65",
     "com_github_peterbourgon_ff_v3",
     "com_github_pkg_sftp",
@@ -221,6 +222,64 @@ use_repo(
 # Dependency overrides belong to the consuming root module. Keep Remediation Orchestrator's
 # own build settings out of transitive extension usages.
 go_deps_root = use_extension("@gazelle//:extensions.bzl", "go_deps", dev_dependency = True)
+go_deps_root.gazelle_override(
+    # The generated protobuf packages (v1/ir/v1pb, v1/bundle/v1pb) ship their .pb.go files;
+    # without this gazelle turns the .proto beside them into proto rules and the importing
+    # packages find no dependency.
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/open-policy-agent/opa",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/blackmagic",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/dsig",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/dsig-secp256k1",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/httpcc",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/httprc/v3",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/jwx/v3",
+)
+go_deps_root.gazelle_override(
+    # Ships its own BUILD files that load @rules_go by a name this module graph does not
+    # expose; drop and regenerate them (pulled in by github.com/open-policy-agent/opa, the agent
+    # module's policy engine).
+    build_file_generation = "clean",
+    path = "github.com/lestrrat-go/option/v2",
+)
 go_deps_root.gazelle_override(
     directives = [
         "gazelle:proto disable_global",

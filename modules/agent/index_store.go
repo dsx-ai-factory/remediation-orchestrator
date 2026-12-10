@@ -38,6 +38,7 @@ type AgentRunRow struct {
 	TimeoutSeconds     *int64          `db:"timeout_seconds"`
 	MaxIterations      *int            `db:"max_iterations"`
 	RequireApproval    *bool           `db:"require_approval"`
+	StartedBy          *string         `db:"started_by"`
 	Status             string          `db:"status"`
 	CurrentIteration   int             `db:"current_iteration"`
 	WaitingForApproval bool            `db:"waiting_for_approval"`
@@ -49,6 +50,8 @@ type AgentRunRow struct {
 	FinalChoice        *string         `db:"final_choice"`
 	FinalDescription   *string         `db:"final_description"`
 	TotalErrors        *int            `db:"total_errors"`
+	Model              *string         `db:"model"`
+	PendingCodeHash    *string         `db:"pending_code_hash"`
 	IndexedByVersion   int             `db:"indexed_by_version"`
 	CreatedAt          time.Time       `db:"created_at"`
 	UpdatedAt          time.Time       `db:"updated_at"`
@@ -77,6 +80,44 @@ type AgentToolCallRow struct {
 	Error      *string   `db:"error"`
 	DurationMs *int      `db:"duration_ms"`
 	CreatedAt  time.Time `db:"created_at"`
+	// Approval and policy records; nil when the call needed neither.
+	ApprovalResult   *string    `db:"approval_result"`
+	ApprovedBy       *string    `db:"approved_by"`
+	ApprovedAt       *time.Time `db:"approved_at"`
+	ApprovalCodeHash *string    `db:"approval_code_hash"`
+	PolicyDecision   *string    `db:"policy_decision"`
+	PolicyReasons    []string   `db:"policy_reasons"`
+	PolicyDecisionID *string    `db:"policy_decision_id"`
+	PolicyBundleRev  *string    `db:"policy_bundle_rev"`
+	// The choice the person made on this call, and the remembered approval the
+	// call ran on instead of a question.
+	ApprovalChoice  *string `db:"approval_choice"`
+	ApprovalGrantID *int64  `db:"approval_grant_id"`
+}
+
+// ToolCallRecord is one tool invocation to persist, with its approval and
+// policy records when the call required them.
+type ToolCallRecord struct {
+	WorkflowID string
+	RunID      string
+	SequenceID int
+	Iteration  int
+	ToolName   string
+	ToolInput  *string
+	ToolOutput *string
+	Error      *string
+	DurationMs *int
+
+	ApprovalResult   *string
+	ApprovedBy       *string
+	ApprovedAt       *time.Time
+	ApprovalCodeHash *string
+	PolicyDecision   *string
+	PolicyReasons    []string
+	PolicyDecisionID *string
+	PolicyBundleRev  *string
+	ApprovalChoice   *string
+	ApprovalGrantID  *int64
 }
 
 type IterationSummary struct {
@@ -91,10 +132,10 @@ type IterationSummary struct {
 
 // Shared by every read that scans AgentRunRow; a field added without a column here fails all of them.
 const agentRunSelectColumns = `id, workflow_id, run_id, parent_workflow_id, parent_run_id, parent_host, agent_label,
-       initial_prompt, choices, tools, debug_metadata, timeout_seconds, max_iterations, require_approval,
+       initial_prompt, choices, tools, debug_metadata, timeout_seconds, max_iterations, require_approval, started_by,
        status, current_iteration, waiting_for_approval, last_error,
        started_at, completed_at, last_activity_at, elapsed_seconds,
-       final_choice, final_description, total_errors,
+       final_choice, final_description, total_errors, model, pending_code_hash,
        indexed_by_version, created_at, updated_at`
 
 // AgentIndexStore handles persistence for self-indexed agent workflows.
@@ -104,6 +145,14 @@ type AgentIndexStore struct {
 
 func NewAgentIndexStore(pool *pgxpool.Pool) *AgentIndexStore {
 	return &AgentIndexStore{pool: pool}
+}
+
+// optionalString turns an empty string into a NULL-able pointer for the index.
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // Pool returns the underlying database pool for direct queries.
@@ -120,12 +169,12 @@ func (s *AgentIndexStore) InsertRun(ctx context.Context, rec AgentRunRow) error 
 	query := `
 INSERT INTO agent_runs (
     tenant_uuid, workflow_id, run_id, parent_workflow_id, parent_run_id, parent_host, agent_label,
-    initial_prompt, choices, tools, debug_metadata, timeout_seconds, max_iterations, require_approval,
+    initial_prompt, choices, tools, debug_metadata, timeout_seconds, max_iterations, require_approval, started_by,
     status, current_iteration, waiting_for_approval,
     started_at, indexed_by_version, created_at, updated_at
 ) VALUES (
     @tenant_uuid, @workflow_id, @run_id, @parent_workflow_id, @parent_run_id, @parent_host, @agent_label,
-    @initial_prompt, @choices, @tools, @debug_metadata, @timeout_seconds, @max_iterations, @require_approval,
+    @initial_prompt, @choices, @tools, @debug_metadata, @timeout_seconds, @max_iterations, @require_approval, @started_by,
     @status, @current_iteration, @waiting_for_approval,
     @started_at, @indexed_by_version, NOW(), NOW()
 ) ON CONFLICT (tenant_uuid, workflow_id, run_id) DO UPDATE
@@ -148,6 +197,7 @@ WHERE agent_runs.parent_host IS NULL AND EXCLUDED.parent_host IS NOT NULL`
 		"timeout_seconds":      rec.TimeoutSeconds,
 		"max_iterations":       rec.MaxIterations,
 		"require_approval":     rec.RequireApproval,
+		"started_by":           rec.StartedBy,
 		"status":               rec.Status,
 		"current_iteration":    rec.CurrentIteration,
 		"waiting_for_approval": rec.WaitingForApproval,
@@ -160,7 +210,7 @@ WHERE agent_runs.parent_host IS NULL AND EXCLUDED.parent_host IS NOT NULL`
 }
 
 // UpdateRunState updates iteration state during execution.
-func (s *AgentIndexStore) UpdateRunState(ctx context.Context, workflowID, runID string, iteration int, waitingForApproval bool, lastError *string) error {
+func (s *AgentIndexStore) UpdateRunState(ctx context.Context, workflowID, runID string, iteration int, waitingForApproval bool, lastError *string, pendingCodeHash string) error {
 	if s.pool == nil {
 		return fmt.Errorf("agent index store not configured")
 	}
@@ -170,10 +220,15 @@ UPDATE agent_runs SET
     current_iteration = @iteration,
     waiting_for_approval = @waiting_for_approval,
     last_error = @last_error,
+    pending_code_hash = @pending_code_hash,
     last_activity_at = NOW(),
     updated_at = NOW()
 WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @run_id`
 
+	var pending *string
+	if pendingCodeHash != "" {
+		pending = &pendingCodeHash
+	}
 	args := pgx.NamedArgs{
 		"tenant_uuid":          tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
 		"workflow_id":          workflowID,
@@ -181,6 +236,7 @@ WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @ru
 		"iteration":            iteration,
 		"waiting_for_approval": waitingForApproval,
 		"last_error":           lastError,
+		"pending_code_hash":    pending,
 	}
 
 	_, err := s.pool.Exec(ctx, query, args)
@@ -188,7 +244,7 @@ WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @ru
 }
 
 // UpdateRunCompletion updates completion fields for an existing run.
-func (s *AgentIndexStore) UpdateRunCompletion(ctx context.Context, workflowID, runID string, status string, completedAt time.Time, elapsedSeconds *int64, finalChoice, finalDescription *string, totalErrors *int) error {
+func (s *AgentIndexStore) UpdateRunCompletion(ctx context.Context, workflowID, runID string, status string, completedAt time.Time, elapsedSeconds *int64, finalChoice, finalDescription *string, totalErrors *int, model *string) error {
 	if s.pool == nil {
 		return fmt.Errorf("agent index store not configured")
 	}
@@ -202,6 +258,8 @@ UPDATE agent_runs SET
     final_choice = @final_choice,
     final_description = @final_description,
     total_errors = @total_errors,
+    model = COALESCE(@model, model),
+    pending_code_hash = NULL,
     updated_at = NOW()
 WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @run_id`
 
@@ -215,6 +273,7 @@ WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @ru
 		"final_choice":      finalChoice,
 		"final_description": finalDescription,
 		"total_errors":      totalErrors,
+		"model":             model,
 	}
 
 	_, err := s.pool.Exec(ctx, query, args)
@@ -371,30 +430,56 @@ VALUES (
 	return err
 }
 
-// InsertToolCall inserts a tool invocation record.
-func (s *AgentIndexStore) InsertToolCall(ctx context.Context, workflowID, runID string, sequenceID, iteration int, toolName string, toolInput, toolOutput, toolError *string, durationMs *int) error {
+// InsertToolCall inserts a tool invocation record with its approval and policy
+// records.
+func (s *AgentIndexStore) InsertToolCall(ctx context.Context, rec ToolCallRecord) error {
 	if s.pool == nil {
 		return fmt.Errorf("agent index store not configured")
 	}
 
 	query := `
-INSERT INTO agent_tool_calls (agent_run_id, sequence_id, iteration, tool_name, tool_input, tool_output, error, duration_ms, created_at)
+INSERT INTO agent_tool_calls (agent_run_id, sequence_id, iteration, tool_name, tool_input, tool_output, error, duration_ms,
+    approval_result, approved_by, approved_at, approval_code_hash,
+    policy_decision, policy_reasons, policy_decision_id, policy_bundle_rev,
+    approval_choice, approval_grant_id, created_at)
 VALUES (
     (SELECT id FROM agent_runs WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @run_id),
-    @sequence_id, @iteration, @tool_name, @tool_input, @tool_output, @error, @duration_ms, NOW()
+    @sequence_id, @iteration, @tool_name, @tool_input, @tool_output, @error, @duration_ms,
+    @approval_result, @approved_by, @approved_at, @approval_code_hash,
+    @policy_decision, @policy_reasons, @policy_decision_id, @policy_bundle_rev,
+    @approval_choice, @approval_grant_id, NOW()
 ) ON CONFLICT (agent_run_id, sequence_id) DO NOTHING`
 
+	var policyReasons any
+	if rec.PolicyReasons != nil {
+		b, err := json.Marshal(rec.PolicyReasons)
+		if err != nil {
+			return fmt.Errorf("encode policy reasons: %w", err)
+		}
+		policyReasons = b
+	}
+
 	args := pgx.NamedArgs{
-		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-		"workflow_id": workflowID,
-		"run_id":      runID,
-		"sequence_id": sequenceID,
-		"iteration":   iteration,
-		"tool_name":   toolName,
-		"tool_input":  toolInput,
-		"tool_output": toolOutput,
-		"error":       toolError,
-		"duration_ms": durationMs,
+		"tenant_uuid":        tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
+		"workflow_id":        rec.WorkflowID,
+		"run_id":             rec.RunID,
+		"sequence_id":        rec.SequenceID,
+		"iteration":          rec.Iteration,
+		"tool_name":          rec.ToolName,
+		"tool_input":         rec.ToolInput,
+		"tool_output":        rec.ToolOutput,
+		"error":              rec.Error,
+		"duration_ms":        rec.DurationMs,
+		"approval_result":    rec.ApprovalResult,
+		"approved_by":        rec.ApprovedBy,
+		"approved_at":        rec.ApprovedAt,
+		"approval_code_hash": rec.ApprovalCodeHash,
+		"policy_decision":    rec.PolicyDecision,
+		"policy_reasons":     policyReasons,
+		"policy_decision_id": rec.PolicyDecisionID,
+		"policy_bundle_rev":  rec.PolicyBundleRev,
+		"approval_choice":    rec.ApprovalChoice,
+		"approval_grant_id":  rec.ApprovalGrantID,
 	}
 
 	_, err := s.pool.Exec(ctx, query, args)
@@ -730,7 +815,10 @@ func (s *AgentIndexStore) GetToolCalls(ctx context.Context, agentRunID int64) ([
 
 	query := `
 SELECT tc.id, tc.agent_run_id, tc.sequence_id, tc.iteration, tc.tool_name,
-       tc.tool_input, tc.tool_output, tc.error, tc.duration_ms, tc.created_at
+       tc.tool_input, tc.tool_output, tc.error, tc.duration_ms, tc.created_at,
+       tc.approval_result, tc.approved_by, tc.approved_at, tc.approval_code_hash,
+       tc.policy_decision, tc.policy_reasons, tc.policy_decision_id, tc.policy_bundle_rev,
+       tc.approval_choice, tc.approval_grant_id
 FROM agent_tool_calls tc
 JOIN agent_runs r ON r.id = tc.agent_run_id
 WHERE tc.agent_run_id = @agent_run_id
@@ -1121,4 +1209,27 @@ ORDER BY bucket, choice`
 	}
 
 	return stats, nil
+}
+
+// GetDecisionRecord returns the run's row of the decision_records view as JSON,
+// scoped to the caller's tenant: who decided, what it saw (by reference), what
+// it concluded and what it caused.
+func (s *AgentIndexStore) GetDecisionRecord(ctx context.Context, workflowID, runID string) (json.RawMessage, error) {
+	if s.pool == nil {
+		return nil, fmt.Errorf("agent index store not configured")
+	}
+	query := `
+SELECT row_to_json(d)::text
+FROM decision_records d
+WHERE d.tenant_uuid = @tenant_uuid AND d.workflow_id = @workflow_id AND d.run_id = @run_id`
+	var doc string
+	err := s.pool.QueryRow(ctx, query, pgx.NamedArgs{
+		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
+		"workflow_id": workflowID,
+		"run_id":      runID,
+	}).Scan(&doc)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(doc), nil
 }
