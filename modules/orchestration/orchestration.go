@@ -32,10 +32,13 @@ type Module interface {
 	OrchestrationController() *Controller
 }
 
-// LaunchLifecycle is implemented by a fact-driven workflow module. It builds the
-// workflow arguments before each fact-triggered launch, and the controller calls
-// FactLaunchSucceeded or FactLaunchFailed once the start's outcome is known.
+// LaunchLifecycle is implemented by a fact-driven workflow module. It validates
+// registration and builds workflow arguments before each fact-triggered launch.
+// The controller reports the start's outcome through the launch hooks.
 type LaunchLifecycle interface {
+	// ValidateRegistration rejects incompatible workflow inputs before on_fact
+	// saves the entrypoint. Return nil when no module-specific checks are needed.
+	ValidateRegistration(*scriptrt.Session, *scriptrt.Workflow) error
 	// PrepareFactLaunch reads and validates data to build Args for the workflow
 	// with ID workflowID. Return nil, nil to skip the launch. It runs before the
 	// Temporal start; each blocked retry prepares again without a cleanup hook. Do not
@@ -74,16 +77,19 @@ type Trigger struct {
 // execution for a fact-driven workflow module. LaunchLifecycle supplies the
 // module-specific preparation before a Temporal start.
 type Controller struct {
-	orchestrationType string
-	lifecycle         LaunchLifecycle
-	worker            worker.Worker
-	config            ControllerConfig
-	reconcileFn       temporalutil.ExecuteActivityFunc[struct{}, struct{}]
+	orchestrationType      string
+	lifecycle              LaunchLifecycle
+	worker                 worker.Worker
+	config                 ControllerConfig
+	runtime                *ControllerRuntime
+	reconcileFn            temporalutil.ExecuteActivityFunc[struct{}, struct{}]
+	setIngestionDecisionFn temporalutil.ExecuteActivityFunc[ingestionDecisionArgs, Run]
 }
 
 // NewController binds the orchestration type and lifecycle implementation
-// to shared mechanics. Scripts cannot override the type through on_fact arguments.
-func NewController(orchestrationType string, lifecycle LaunchLifecycle, w worker.Worker, config ControllerConfig) (*Controller, error) {
+// to shared mechanics. A nil runtime supports registration-only loading.
+// Scripts cannot override the type through on_fact arguments.
+func NewController(orchestrationType string, lifecycle LaunchLifecycle, w worker.Worker, config ControllerConfig, runtime *ControllerRuntime) (*Controller, error) {
 	if strings.TrimSpace(orchestrationType) == "" {
 		return nil, fmt.Errorf("orchestration type must not be empty")
 	}
@@ -96,16 +102,23 @@ func NewController(orchestrationType string, lifecycle LaunchLifecycle, w worker
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
+	if runtime != nil {
+		if err := runtime.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	config.applyDefaults()
 	c := &Controller{orchestrationType: orchestrationType, lifecycle: lifecycle, worker: w, config: config}
-	if config.Runtime != nil {
-		runtime := *config.Runtime
-		c.config.Runtime = &runtime
+	if runtime != nil {
+		snapshot := *runtime
+		c.runtime = &snapshot
 	}
 	// Both execution and registration-only builds must expose the same handlers.
 	c.reconcileFn = temporalutil.RegisterActivity(w, c.orchestrationType,
 		"reconcile_fact_triggers", c.activityReconcileFactTriggers,
 		temporalutil.Timeout{StartToClose: config.ActivityTimeout, ScheduleToClose: config.ActivityTimeout})
+	c.setIngestionDecisionFn = temporalutil.RegisterActivity(w, c.orchestrationType,
+		"transition_ingestion", c.activitySetIngestionDecision, temporalutil.DefaultFastTimeout)
 	w.RegisterWorkflow(c.pollWorkflowName(), c.reconcileFactTriggersWorkflow)
 	return c, nil
 }
@@ -119,11 +132,6 @@ func (c *Controller) OrchestrationController() *Controller {
 // Doc describes the shared bindings inherited by fact-driven workflow modules.
 func (c *Controller) Doc() string {
 	return "Registers fact-triggered workflows for " + c.orchestrationType + "."
-}
-
-// StarTypes allows fact-driven workflow modules to consume provider Knowledge Graph selectors.
-func (c *Controller) StarTypes() []scriptrt.StarType {
-	return knowledgestar.StarTypes()
 }
 
 // ToStarDict exposes on_fact under the fact-driven workflow module's namespace.
@@ -206,6 +214,9 @@ func (c *Controller) OnFact(s *scriptrt.Session, callbackName string, wf *workfl
 	}
 	if wf == nil || wf.Spec == nil || wf.Spec.MainFn == nil {
 		return fmt.Errorf("on_fact workflow must be registered with register_workflow")
+	}
+	if err := c.lifecycle.ValidateRegistration(s, wf.Spec); err != nil {
+		return fmt.Errorf("%s.on_fact: %w", c.orchestrationType, err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(trigger.Match)) {
 		if strings.TrimSpace(key) == "" {

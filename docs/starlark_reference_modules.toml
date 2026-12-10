@@ -10,6 +10,8 @@ workflow_logs_base_url = "https://logs.example.com/"
 max_iterations = 3
 require_approval = false
 
+[modules.breakfix]
+
 [modules.command]
 default_timeout = "30s"
 execution_method = "ssh"

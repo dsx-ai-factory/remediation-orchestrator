@@ -1,0 +1,36 @@
+---
+title: "slurm.Fact"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A named Knowledge Graph selector.
+
+## Members
+
+- [name](#name)
+- [properties](#properties)
+- [system](#system)
+
+## name
+
+<StarlarkMember signature="slurm.Fact.name" type="string">
+Catalog label retained in run metadata.
+</StarlarkMember>
+
+## properties
+
+<StarlarkMember signature="slurm.Fact.properties" type="dict[string:list[string]]">
+Fixed property values required by this selector.
+</StarlarkMember>
+
+## system
+
+<StarlarkMember signature="slurm.Fact.system" type="string">
+Provider publishing matching observations.
+</StarlarkMember>

@@ -16,6 +16,7 @@ go_library(
         "//modules/archive",
         "//modules/atlassian/jira",
         "//modules/bcm",
+        "//modules/breakfix",
         "//modules/builtins",
         "//modules/causalgraph",
         "//modules/childworkflows",

@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "breakfix",
+    srcs = [
+        "breakfix.go",
+        "context.go",
+        "init.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules",
+        "//modules/orchestration",
+        "//sdk/core",
+        "//sdk/knowledge",
+        "//sdk/scriptrt",
+        "//sdk/worker",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "breakfix_test",
+    srcs = ["breakfix_test.go"],
+    embed = [":breakfix"],
+    tags = ["cpu:2"],
+    deps = [
+        "//modules",
+        "//modules/orchestration",
+        "//modules/workflows",
+        "//sdk/core",
+        "//sdk/dbtest",
+        "//sdk/knowledge",
+        "//sdk/knowledge/starlark",
+        "//sdk/scriptrt",
+        "//sdk/store/mockstore",
+        "//sdk/temporalutil",
+        "//sdk/tenantcontext",
+        "//sdk/worker/workertest",
+        "//sdk/workflowexec",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

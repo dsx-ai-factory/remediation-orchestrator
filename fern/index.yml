@@ -170,6 +170,9 @@ navigation:
               - page: "archive"
                 slug: "archive"
                 path: ./pages/reference/starlark/modules/archive.mdx
+              - page: "breakfix"
+                slug: "breakfix"
+                path: ./pages/reference/starlark/modules/breakfix.mdx
               - page: "childworkflow"
                 slug: "childworkflow"
                 path: ./pages/reference/starlark/modules/childworkflow.mdx
@@ -282,6 +285,9 @@ navigation:
               - page: "archive.ArchiveReader"
                 slug: "archive.archivereader"
                 path: ./pages/reference/starlark/types/archive.archivereader.mdx
+              - page: "breakfix.RepairContext"
+                slug: "breakfix.repaircontext"
+                path: ./pages/reference/starlark/types/breakfix.repaircontext.mdx
               - page: "childworkflow.ChildWorkflowHandle"
                 slug: "childworkflow.childworkflowhandle"
                 path: ./pages/reference/starlark/types/childworkflow.childworkflowhandle.mdx
@@ -660,6 +666,12 @@ navigation:
               - page: "slurm.BulkSetSlurmStateSummary"
                 slug: "slurm.bulksetslurmstatesummary"
                 path: ./pages/reference/starlark/types/slurm.bulksetslurmstatesummary.mdx
+              - page: "slurm.Fact"
+                slug: "slurm.fact"
+                path: ./pages/reference/starlark/types/slurm.fact.mdx
+              - page: "slurm.FactCatalog"
+                slug: "slurm.factcatalog"
+                path: ./pages/reference/starlark/types/slurm.factcatalog.mdx
               - page: "slurm.Node"
                 slug: "slurm.node"
                 path: ./pages/reference/starlark/types/slurm.node.mdx

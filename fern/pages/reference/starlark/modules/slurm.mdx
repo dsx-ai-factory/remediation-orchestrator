@@ -44,6 +44,7 @@ This module provides functionality for interacting with slurm.
 
 ## Members
 
+- [facts](#facts)
 - [add_node_to_reservation](#add_node_to_reservation)
 - [add_tag_to_drain_reason](#add_tag_to_drain_reason)
 - [bulk_drain](#bulk_drain)
@@ -71,6 +72,12 @@ This module provides functionality for interacting with slurm.
 - [wait_for_node_has_active_reservations](#wait_for_node_has_active_reservations)
 - [wait_for_node_state](#wait_for_node_state)
 - [wait_for_slurm_update](#wait_for_slurm_update)
+
+## facts
+
+<StarlarkMember signature="slurm.facts" type="slurm.FactCatalog">
+Knowledge Graph selectors for published Slurm observations.
+</StarlarkMember>
 
 ## add_node_to_reservation
 

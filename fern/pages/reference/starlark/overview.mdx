@@ -22,6 +22,7 @@ Modules that scripts call by name, such as `slurm.drain_node(...)`. Some modules
 - [time](./modules/time.mdx)
 - [agent](./modules/agent.mdx)
 - [archive](./modules/archive.mdx)
+- [breakfix](./modules/breakfix.mdx)
 - [childworkflow](./modules/childworkflow.mdx)
 - [command](./modules/command.mdx)
 - [cycletracker](./modules/cycletracker.mdx)
@@ -63,6 +64,7 @@ Types returned by Remediation Orchestrator globals and modules.
 - [agent.AgentWorkflowResults](./types/agent.agentworkflowresults.mdx): The result of an agent workflow execution.
 - [archive.ArchiveCreator](./types/archive.archivecreator.mdx): A file archive creator.
 - [archive.ArchiveReader](./types/archive.archivereader.mdx): A file archive reader and extractor.
+- [breakfix.RepairContext](./types/breakfix.repaircontext.mdx): The provider observation supplied to a repair workflow.
 - [childworkflow.ChildWorkflowHandle](./types/childworkflow.childworkflowhandle.mdx): A handle to a running child workflow. Use get() to block for the result, or pass as a key to patterns.select() for event-driven composition.
 - [childworkflow.ParentClosePolicy](./types/childworkflow.parentclosepolicy.mdx): Temporal parent-close policies for child workflows.
 - [childworkflow.WorkflowResult](./types/childworkflow.workflowresult.mdx): Result of a completed child workflow execution.
@@ -189,6 +191,8 @@ Types returned by Remediation Orchestrator globals and modules.
 - [slurm.BulkSetSlurmStateNodeResult](./types/slurm.bulksetslurmstatenoderesult.mdx): Per-node result for a bulk Slurm state update.
 - [slurm.BulkSetSlurmStateResult](./types/slurm.bulksetslurmstateresult.mdx): Bulk Slurm state update result.
 - [slurm.BulkSetSlurmStateSummary](./types/slurm.bulksetslurmstatesummary.mdx): Summary counts for a bulk Slurm state update.
+- [slurm.Fact](./types/slurm.fact.mdx): A named Knowledge Graph selector.
+- [slurm.FactCatalog](./types/slurm.factcatalog.mdx): A provider's named Knowledge Graph selectors.
 - [slurm.Node](./types/slurm.node.mdx): A slurm node object.
 - [slurm.ParsedDrainReason](./types/slurm.parseddrainreason.mdx): A parsed drain reason object containing tags and cleaned reason.
 - [ssh.ExecuteResult](./types/ssh.executeresult.mdx): Represents the result of an SSH command execution (stdout, stderr, exit_code).

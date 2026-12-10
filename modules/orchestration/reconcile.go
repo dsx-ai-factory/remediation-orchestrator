@@ -29,7 +29,7 @@ func queryContext(ctx context.Context) (context.Context, context.CancelFunc) {
 
 func (c *Controller) reconcileRuns(ctx context.Context) error {
 	queryCtx, cancel := queryContext(ctx)
-	runs, err := c.config.Runtime.Runs.ListPending(queryCtx, c.orchestrationType)
+	runs, err := c.runtime.Runs.ListPending(queryCtx, c.orchestrationType)
 	cancel()
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func (c *Controller) reconcileRuns(ctx context.Context) error {
 }
 
 func (c *Controller) reconcileRun(ctx context.Context, run *Run) error {
-	runtime := c.config.Runtime
+	runtime := c.runtime
 	if run.LaunchAttemptedAt == nil && run.TemporalRunID == nil {
 		if run.IngestionState == Ingesting && !time.Now().Before(run.IngestionDeadline) {
 			return c.expireIngestion(ctx, run)
@@ -111,7 +111,7 @@ func (c *Controller) expireIngestion(ctx context.Context, run *Run) error {
 func (c *Controller) transitionPending(ctx context.Context, run *Run, state IngestionState, reason string) error {
 	queryCtx, cancel := queryContext(ctx)
 	defer cancel()
-	_, _, err := c.config.Runtime.Runs.TransitionIngestion(queryCtx, c.orchestrationType, run.WorkflowID, state, reason)
+	_, _, err := c.runtime.Runs.TransitionIngestion(queryCtx, c.orchestrationType, run.WorkflowID, state, reason)
 	// A committed acceptance or skip wins a race with the reconciler.
 	if errors.Is(err, ErrRunConflict) {
 		return nil

@@ -14,6 +14,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows"
