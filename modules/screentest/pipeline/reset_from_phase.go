@@ -17,12 +17,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 )
 
-// PhaseValidator pairs a pipeline phase with the validator whose history counts toward it.
-type PhaseValidator struct {
-	Phase     PhaseType
-	Validator Validator
-}
-
 // ResetNodesFromPhaseArgs keeps the node selection and cutoff stable across activity attempts.
 type ResetNodesFromPhaseArgs struct {
 	PipelineName            string
@@ -36,7 +30,7 @@ type ResetNodesFromPhaseArgs struct {
 
 // ResetNodesFromPhase records one phase reset across all selected nodes and suites.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
-func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidator) error {
+func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []SpecPhase) error {
 	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
 		return err
@@ -52,7 +46,7 @@ type preparedPhaseReset struct {
 	nodesByDomain map[string][]string
 }
 
-func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases []PhaseValidator) (*preparedPhaseReset, error) {
+func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases []SpecPhase) (*preparedPhaseReset, error) {
 	if err := scope.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
@@ -68,19 +62,19 @@ func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases
 		}
 		reset.nodesByDomain[domain] = append(reset.nodesByDomain[domain], id)
 	}
-	for _, part := range phases {
-		if !part.Phase.Valid() || part.Phase == PhaseNone {
-			return nil, fmt.Errorf("%w: invalid reset phase %q", ErrResetValidation, part.Phase)
+	for _, phase := range phases {
+		if !phase.Name.Valid() || phase.Name == PhaseNone {
+			return nil, fmt.Errorf("%w: invalid reset phase %q", ErrResetValidation, phase.Name)
 		}
-		reset.phases = append(reset.phases, string(part.Phase))
-		validator := part.Validator
+		reset.phases = append(reset.phases, string(phase.Name))
+		validator := phase.Validator
 		if strings.TrimSpace(validator.ScriptName) == "" || strings.TrimSpace(validator.WorkflowName) == "" {
-			return nil, fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, part.Phase)
+			return nil, fmt.Errorf("%w: incomplete validator in phase %s", ErrResetValidation, phase.Name)
 		}
 		reset.cutoffs = append(reset.cutoffs, insertScreentestResetsArgs{
 			Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ResetAt: args.ResetAt,
 			TestScriptName: validator.ScriptName, TestWorkflowName: testnames.NormalizeTestWorkflowName(validator.WorkflowName),
-			SuiteName: validator.PhaseName, ResetPhase: part.Phase,
+			SuiteName: validator.PhaseName, ResetPhase: phase.Name,
 		})
 	}
 	return reset, nil
@@ -128,19 +122,19 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 }
 
 // resetPhasesFrom follows pass edges because declaration order can differ from execution order.
-func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]PhaseValidator, error) {
+func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]SpecPhase, error) {
 	byName := make(map[PhaseType]SpecPhase, len(phases))
 	for _, phase := range phases {
 		byName[phase.Name] = phase
 	}
-	var chain []PhaseValidator
+	var chain []SpecPhase
 	next := target
 	for range phases {
 		phase, ok := byName[next]
 		if !ok {
 			return nil, fmt.Errorf("%w: pipeline declares no phase %q", ErrResetValidation, next)
 		}
-		chain = append(chain, PhaseValidator{Phase: phase.Name, Validator: phase.Validator})
+		chain = append(chain, phase)
 		if phase.Successor == "" {
 			return chain, nil
 		}
