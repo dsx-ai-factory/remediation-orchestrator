@@ -236,7 +236,8 @@ func TestModuleRegisterAuthorizedRoutes(t *testing.T) {
 }
 
 // The remembered approvals page joins the System menu only with policy_first
-// on. Without it no approval can be remembered, and the menu stays as it was.
+// on, which by default is a deployment with require_approval on. Without it
+// no approval can be remembered, and the menu stays as it was.
 func TestRegisterUIListsRememberedApprovalsOnlyWithPolicyFirst(t *testing.T) {
 	systemItems := func(mod *Module) string {
 		var ids []string
@@ -254,9 +255,21 @@ func TestRegisterUIListsRememberedApprovalsOnlyWithPolicyFirst(t *testing.T) {
 	if got, want := systemItems(&Module{}), "system-agents"; got != want {
 		t.Errorf("policy_first off: System items = %q, want %q", got, want)
 	}
-	on := &Module{config: ModuleConfig{PolicyFirst: true}}
+	on := &Module{config: ModuleConfig{PolicyFirst: policyFirstSet(true)}}
 	if got, want := systemItems(on), "system-agents,system-agent-approvals"; got != want {
 		t.Errorf("policy_first on: System items = %q, want %q", got, want)
+	}
+	byDefault := &Module{config: (ModuleConfig{RequireApproval: true}).WithDefaults()}
+	if got, want := systemItems(byDefault), "system-agents,system-agent-approvals"; got != want {
+		t.Errorf("require_approval on, policy_first unset: System items = %q, want %q", got, want)
+	}
+	approvalOff := &Module{config: (ModuleConfig{}).WithDefaults()}
+	if got, want := systemItems(approvalOff), "system-agents"; got != want {
+		t.Errorf("require_approval off, policy_first unset: System items = %q, want %q", got, want)
+	}
+	namedOff := &Module{config: (ModuleConfig{RequireApproval: true, PolicyFirst: policyFirstSet(false)}).WithDefaults()}
+	if got, want := systemItems(namedOff), "system-agents"; got != want {
+		t.Errorf("require_approval on, policy_first off: System items = %q, want %q", got, want)
 	}
 }
 

@@ -7,7 +7,7 @@ an HTTP fake that answers each step with the next call.
 | File | What |
 |---|---|
 | `tests/approval_choices.star` | a stand-in program: one tool marked `approval_required` and two workflows that call it |
-| `tests/approval_choices_test.star` | the tests: the four choices of an approval with no policy file, a remembered approval that is revoked, a permission in the policy data, and a rules directory in place of the default rules |
+| `tests/approval_choices_test.star` | the tests: the four choices of an approval with no policy setting, a remembered approval that is revoked, a permission in the policy data, and a rules directory in place of the default rules |
 
 Run them from this directory:
 

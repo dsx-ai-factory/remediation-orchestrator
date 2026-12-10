@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# End to end: the choices of an approval. The policy is asked before any person (policy_first), and the
-# default rules need no policy file. A person who is asked may approve the one call, or have the approval
+# End to end: the choices of an approval. The policy is asked before any person (policy_first, which
+# follows require_approval), and the default rules need no policy file. A person who is asked may approve the one call, or have the approval
 # remembered for the rest of the workflow run, for the workflow on the cluster, or for the cluster. A
 # remembered approval lets a later call run without a question. One item in the policy data lets a tool run
 # with nobody asked at all, and a rules directory puts a deployment's own rules in place of the default.
@@ -11,7 +11,8 @@
 
 load("maestro_test", "assert", "test")
 
-# No policy file and no rules directory: policy_first alone turns the choices on.
+# No policy setting at all: with require_approval on, policy_first is on by default, and that alone turns
+# the choices on.
 CONFIG = """
 [modules.llm]
 base_url = "%s"
@@ -22,7 +23,6 @@ default_model = "scripted"
 
 [modules.agent]
 require_approval = true
-policy_first = true
 approval_timeout = "2m"
 """
 

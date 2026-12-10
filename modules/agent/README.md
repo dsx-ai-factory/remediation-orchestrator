@@ -229,8 +229,8 @@ The decision is bound to the call that waits:
 - **The record.** The workflow keeps who decided (the signed-in caller the route saw), when, and the hash of the
   code decided on, on the tool-call row (`approval_result`, `approved_by`, `approved_at`, `approval_code_hash`).
 
-The wait expires after `approval_timeout`. When a policy setting is present (`policy_first`, `policy_data_file`
-or `policy_rules_dir`), the approved call is evaluated by the embedded policy engine (`agentpolicy/`: OPA as a
+The wait expires after `approval_timeout`. When the policy is on (`policy_first` on, or `policy_data_file`
+or `policy_rules_dir` set), the approved call is evaluated by the embedded policy engine (`agentpolicy/`: OPA as a
 library; the default rules are compiled in and need no data document, `policy_data_file` names one, and
 `policy_rules_dir` names a directory of `.rego` files that replaces the compiled-in rules, for a deployment
 that must run other rules) before it runs and executes only on an explicit allow (`policy_decision`,
@@ -253,12 +253,19 @@ was claimed: the tool-call row reads `approval_result = expired`, beside the pol
 was consulted, and the model is told. A call that the policy allowed only after `workflow_timeout` passed does
 not start, and the run ends with `TIMEOUT`.
 
-**Policy first, and the choices of an approval.** With `policy_first = true`, a marked call is put to the
+**Policy first, and the choices of an approval.** With `policy_first` on, a marked call is put to the
 policy before anyone is asked, with the live remembered approvals for the tool in its input (`grants`), and
 the policy's `answer` decides what happens next. The switch needs no other policy setting: with no data
 document the compiled-in rules ask a person about every marked call and offer the choices below, and a
 remembered approval covers the next matching call. One item in the data document lets a tool run without a
 question at all (`agentpolicy/README.md`, "Permissions").
+
+`policy_first` follows `require_approval` unless the configuration names it. A deployment with
+`require_approval = true` and no policy setting therefore asks the policy first and offers the choices, and a
+deployment with `require_approval` off makes no policy call. `policy_first = false` keeps approval per call
+without the policy: Approve or Deny, no policy call, nothing remembered. `policy_first = true` with
+`require_approval` off puts every marked call to the policy with nobody to ask, so only a permission lets one
+run.
 
 | Answer | What the engine does | The tool-call row |
 |---|---|---|
@@ -343,12 +350,13 @@ policy_data_file = ""                                     # the policy engine's 
 policy_timeout = "5s"                                     # one policy evaluation; the default, 20s at most
 policy_rules_dir = ""                                     # a directory of .rego files that replaces the compiled-in rules
 policy_query = ""                                         # the decision to evaluate; empty = data.maestro.agent.decision
-policy_first = false                                      # ask the policy before any person and offer the choices of an approval; see "Policy first"
+# policy_first = true                                     # ask the policy before any person and offer the choices of an approval; unset, it follows require_approval; see "Policy first"
 approval_notify = ""                                      # a Slack channel or user id for the request, the decision and the verdict; needs [modules.slack]
 ```
 
-The policy engine is consulted when `policy_first`, `policy_data_file` or `policy_rules_dir` is set; with none
-of the three a run makes no policy call. The compiled-in rules need no data document and no
+The policy engine is consulted when `policy_first` is on, or when `policy_data_file` or `policy_rules_dir` is
+set; otherwise a run makes no policy call. `policy_first` is on when the configuration says so and, when the
+configuration does not name it, whenever `require_approval` is on. The compiled-in rules need no data document and no
 `approval_timeout`: an approval that carries no expiry holds as long as the run waits, and one that carries
 an expiry ends at it. `policy_timeout` is at most 20s, the time one attempt of the policy evaluation may run;
 a larger value is rejected at start. A deployment whose programs mark tools `approval_required` sets

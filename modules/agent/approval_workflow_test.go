@@ -216,7 +216,7 @@ func TestAgentCallApprovalCancellationHasNoEffects(t *testing.T) {
 // that waited for a person would end in a timeout instead.
 func TestAgentPolicyFirstConsultFailureRefusesWithoutAsking(t *testing.T) {
 	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
-	f.mod.config.PolicyFirst = true
+	f.mod.config.PolicyFirst = policyFirstSet(true)
 	f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
 	loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
 		return &loadGrantsResult{}, nil
@@ -320,7 +320,7 @@ func TestAgentRunWithoutTenantIdentityFailsOnlyWithAPolicy(t *testing.T) {
 			// A multitenant executor finds no tenant in the test environment's context.
 			f.mod.tenantWorkflowExecutor = workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
 			f.mod.config.PolicyDataFile = tc.dataFile
-			f.mod.config.PolicyFirst = tc.first
+			f.mod.config.PolicyFirst = policyFirstSet(tc.first)
 			result := f.execute()
 			if result.Choice != tc.want {
 				t.Fatalf("result=%+v, want %s", result, tc.want)
@@ -512,7 +512,7 @@ func TestAgentRememberedApprovalThatEndsAfterItsClaimDoesNotRun(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
 			f.env.SetStartTime(start)
-			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyFirst = policyFirstSet(true)
 			f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
 			grant := policyGrant{ID: "7", Scope: "workflow", Tool: "act", GrantedBy: "operator", GrantedAt: start.Add(-time.Hour).Format(time.RFC3339), ExpiresAt: start.Add(10 * time.Second).Format(time.RFC3339)}
 			loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
@@ -557,7 +557,7 @@ func TestAgentPolicyThatNamesARememberedApprovalWithNoKnownEndIsRefused(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
 			f.env.SetStartTime(start)
-			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyFirst = policyFirstSet(true)
 			f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
 			loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
 				return &loadGrantsResult{Grants: []policyGrant{tc.given}}, nil
@@ -606,7 +606,7 @@ func TestAgentRememberedApprovalStoreFailureRefusesWithoutAsking(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
 			f.env.SetStartTime(start)
-			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyFirst = policyFirstSet(true)
 			f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
 			loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
 				if tc.readErr != nil {
@@ -647,7 +647,7 @@ func TestAgentRememberedApprovalNoLongerLiveAtItsCountAsksAPerson(t *testing.T) 
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
 	f.env.SetStartTime(start)
-	f.mod.config.PolicyFirst = true
+	f.mod.config.PolicyFirst = policyFirstSet(true)
 	f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
 	grant := policyGrant{ID: "7", Scope: "workflow", Tool: "act", GrantedBy: "operator", GrantedAt: start.Add(-time.Hour).Format(time.RFC3339), ExpiresAt: start.Add(time.Hour).Format(time.RFC3339)}
 	loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
@@ -828,7 +828,7 @@ func (f *approvalWorkflowFixture) question() ApprovalRequest {
 func TestAgentPolicyFirstNeedsNoPolicyFileToRememberAnApproval(t *testing.T) {
 	f := newApprovalWorkflowFixture(t, "act()", "act()", `choose("DONE", "Done")`)
 	f.env.SetStartTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	f.mod.config.PolicyFirst = true
+	f.mod.config.PolicyFirst = policyFirstSet(true)
 	f.args.ToolParams = map[string]map[string]*scriptrt.DurableValue{"ctx": {"cluster": {Value: "c1"}}}
 	f.realPolicy()
 	store := f.grantStore()
@@ -857,7 +857,7 @@ func TestAgentPolicyFirstNeedsNoPolicyFileToRememberAnApproval(t *testing.T) {
 // for nothing wider: the default rules offer the one call and the run.
 func TestAgentPolicyFirstOffersTheRunForACallThatNamesNoCluster(t *testing.T) {
 	f := newApprovalWorkflowFixture(t, "act()", "act()", `choose("DONE", "Done")`)
-	f.mod.config.PolicyFirst = true
+	f.mod.config.PolicyFirst = policyFirstSet(true)
 	f.realPolicy()
 	store := f.grantStore()
 	var asked ApprovalRequest
@@ -899,7 +899,7 @@ func TestAgentPermissionRunsAMarkedCallWithoutAQuestion(t *testing.T) {
 			if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyFirst = policyFirstSet(true)
 			f.mod.config.PolicyDataFile = file
 			f.mod.config.WorkflowTimeout = 5 * time.Second
 			f.realPolicy()

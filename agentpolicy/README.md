@@ -9,7 +9,7 @@ approver, time, hash and expiry) and evaluates `data.maestro.agent.decision` in-
 ## The default is empty
 
 The default rules name no tool, tenant or environment, and they need no data document. With
-`require_approval = true` and `policy_first = true` in the agent module, and no other policy setting:
+`require_approval = true` in the agent module and no policy setting (`policy_first` is then on by default):
 
 - every call of a marked tool asks a person;
 - the question offers four choices: this call only, the rest of the workflow run, this workflow on the call's
@@ -43,14 +43,15 @@ A call that runs on a permission is recorded with `approval_result = not_require
 and a reason that names the item: `ran on permission 0 of the policy data (tool create_table, workflow *,
 cluster *); nobody was asked`. The number is the item's place in the list.
 
-Permissions act before a person is asked, so they need `policy_first = true`. With `require_approval` off a
+Permissions act before a person is asked, so they need `policy_first` on: it is on by default with
+`require_approval = true`, and `policy_first = true` turns it on without. With `require_approval` off a
 marked call does not wait for a person; with a policy setting present the default rules then refuse it for
 want of an approval, and a permission is the one thing that lets it run.
 
 ## When the policy is asked
 
-The agent module consults the policy when one of its policy settings is present (`policy_first`,
-`policy_data_file` or `policy_rules_dir`), at two points:
+The agent module consults the policy when `policy_first` is on (the default with `require_approval = true`)
+or when `policy_data_file` or `policy_rules_dir` is set, at two points:
 
 - Before a person is asked, when `policy_first` is on. The input carries no approval, only the live
   remembered approvals for the tool. The answer is `refuse`, `allow` or `ask`. On `refuse` the call ends

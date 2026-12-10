@@ -20,6 +20,41 @@ func TestModuleConfig_WithDefaultsLeavesModelUnset(t *testing.T) {
 	}
 }
 
+// policyFirstSet is a policy_first that the configuration names.
+func policyFirstSet(on bool) *bool { return &on }
+
+// An unset policy_first follows require_approval: a deployment that asks a
+// person about marked calls offers the choices of an approval with no second
+// switch, and a deployment that leaves approval off makes no policy call. A
+// policy_first that the configuration names holds either way.
+func TestModuleConfig_WithDefaultsPolicyFirstFollowsRequireApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  ModuleConfig
+		want bool
+	}{
+		{name: "nothing set", cfg: ModuleConfig{}},
+		{name: "require_approval on", cfg: ModuleConfig{RequireApproval: true}, want: true},
+		{name: "require_approval on, policy_first off", cfg: ModuleConfig{RequireApproval: true, PolicyFirst: policyFirstSet(false)}},
+		{name: "require_approval off, policy_first on", cfg: ModuleConfig{PolicyFirst: policyFirstSet(true)}, want: true},
+		{name: "require_approval off, policy_first off", cfg: ModuleConfig{PolicyFirst: policyFirstSet(false)}},
+	} {
+		cfg := tc.cfg.WithDefaults()
+		if got := cfg.policyFirst(); got != tc.want {
+			t.Errorf("%s: policyFirst() = %v, want %v", tc.name, got, tc.want)
+		}
+		settings := approvalPolicySettings{PolicyFirst: cfg.policyFirst()}
+		if got := settings.policyOn(); got != tc.want {
+			t.Errorf("%s: policyOn() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// A configuration that did not pass through WithDefaults reads an unset
+	// switch as off.
+	if (ModuleConfig{RequireApproval: true}).policyFirst() {
+		t.Error("an unset policy_first read as on before WithDefaults")
+	}
+}
+
 // A policy timeout longer than one attempt of the policy activity could not
 // take effect and is rejected at start. The rules compiled into the binary
 // allow an approval that has no expiry, so a policy needs no approval_timeout.
@@ -35,7 +70,7 @@ func TestModuleConfig_ValidateRejectsPolicySettingsThatCannotWork(t *testing.T) 
 		{name: "policy timeout above the limit", cfg: ModuleConfig{PolicyTimeout: policyActivityStartToClose + time.Second}, wantErr: "policy_timeout"},
 		{name: "embedded rules with an approval timeout", cfg: ModuleConfig{PolicyDataFile: dataFile, ApprovalTimeout: 30 * time.Minute}},
 		{name: "embedded rules without an approval timeout", cfg: ModuleConfig{PolicyDataFile: dataFile}},
-		{name: "policy first with no file and no approval timeout", cfg: ModuleConfig{PolicyFirst: true}},
+		{name: "policy first with no file and no approval timeout", cfg: ModuleConfig{PolicyFirst: policyFirstSet(true)}},
 		{name: "own rules directory without an approval timeout", cfg: ModuleConfig{PolicyDataFile: dataFile, PolicyRulesDir: "/etc/config/agent-policy/rules"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

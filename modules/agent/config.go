@@ -47,13 +47,14 @@ type ModuleConfig struct {
 	// (package agentpolicy) and needs no document: empty means the rules run on
 	// an empty one. The file is re-read whenever it changes.
 	//
-	// The policy is consulted when this file, PolicyRulesDir or PolicyFirst is
-	// set (policyOn). A tool call is then put to the policy before it executes
-	// and runs only on an explicit allow, in two cases: a call that required
-	// approval is evaluated after the approval, and, with RequireApproval off, a
-	// call of a tool marked approval_required is evaluated with no approval in
-	// its input, which the default rules refuse unless a permission covers the
-	// call. With none of the three set there is no policy consult.
+	// The policy is consulted when this file or PolicyRulesDir is set, or when
+	// PolicyFirst is on (policyOn). A tool call is then put to the policy before
+	// it executes and runs only on an explicit allow, in two cases: a call that
+	// required approval is evaluated after the approval, and, with
+	// RequireApproval off, a call of a tool marked approval_required is
+	// evaluated with no approval in its input, which the default rules refuse
+	// unless a permission covers the call. With none of the three there is no
+	// policy consult.
 	//
 	// The policy settings (this one, PolicyRulesDir, PolicyTimeout, PolicyQuery
 	// and PolicyFirst) are not on the onboarding form: they name files that the
@@ -91,7 +92,14 @@ type ModuleConfig struct {
 	// call's cluster, or the cluster, and a remembered approval covers the next
 	// matching call. One item in the data document (PolicyDataFile) lets a tool
 	// run without a question at all.
-	PolicyFirst bool `toml:"policy_first" form:"-"`
+	//
+	// Unset, it follows RequireApproval (WithDefaults): a deployment that asks a
+	// person about marked calls offers the choices with no second switch, and a
+	// deployment that leaves approval off makes no policy call. Set it to false
+	// to keep approval per call without the policy and without remembered
+	// approvals. Set it to true to put marked calls to the policy with
+	// RequireApproval off, where only a permission lets one run.
+	PolicyFirst *bool `toml:"policy_first" form:"-"`
 
 	// ApprovalNotify is a Slack channel or user id that receives a message when
 	// a tool call starts waiting for approval, when that wait ends, when the
@@ -146,7 +154,20 @@ func (c ModuleConfig) WithDefaults() ModuleConfig {
 		c.PolicyTimeout = 5 * time.Second
 	}
 
+	if c.PolicyFirst == nil {
+		first := c.RequireApproval
+		c.PolicyFirst = &first
+	}
+
 	return c
+}
+
+// policyFirst reports whether the policy is asked before any person. The
+// switch is a pointer so that an unset one can follow RequireApproval, which
+// WithDefaults does; a configuration that did not pass through it reads an
+// unset switch as off.
+func (c ModuleConfig) policyFirst() bool {
+	return c.PolicyFirst != nil && *c.PolicyFirst
 }
 
 func (c *ModuleConfig) GetMaxIterations(ctx workflow.Context) (int, error) {
@@ -208,7 +229,7 @@ func (s approvalPolicySettings) policyOn() bool {
 func (c *ModuleConfig) GetApprovalPolicySettings(ctx workflow.Context) (approvalPolicySettings, error) {
 	var settings approvalPolicySettings
 	encoded := workflow.SideEffect(ctx, func(ctx workflow.Context) any {
-		return approvalPolicySettings{ApprovalTimeout: c.ApprovalTimeout, PolicyDataFile: c.PolicyDataFile, PolicyRulesDir: c.PolicyRulesDir, PolicyTimeout: c.PolicyTimeout, ApprovalNotify: c.ApprovalNotify, PolicyQuery: c.PolicyQuery, PolicyFirst: c.PolicyFirst}
+		return approvalPolicySettings{ApprovalTimeout: c.ApprovalTimeout, PolicyDataFile: c.PolicyDataFile, PolicyRulesDir: c.PolicyRulesDir, PolicyTimeout: c.PolicyTimeout, ApprovalNotify: c.ApprovalNotify, PolicyQuery: c.PolicyQuery, PolicyFirst: c.policyFirst()}
 	})
 	if err := encoded.Get(&settings); err != nil {
 		return settings, fmt.Errorf("failed to get approval and policy settings from SideEffect: %w", err)
