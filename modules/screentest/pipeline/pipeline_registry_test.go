@@ -209,8 +209,10 @@ func testConcurrentSpecRegistration(t *testing.T, f *registryFixture) {
 	}
 	args.ScriptID = f.script(t, registryScope.ScriptName)
 	args.Spec = testSpec(t, "nightly", []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
+	f.register(t, args)
+	args.ScriptID = version
 	if err := RegisterPipeline(f.ctx, f.pool, args); !errors.Is(err, ErrPipelineSpecShape) {
-		t.Fatalf("new version changed the phase chain: got %v, want a shape conflict", err)
+		t.Fatalf("older version adopted the newer version's shape: got %v, want a shape conflict", err)
 	}
 	args.Scope.EntrypointName = "other"
 	args.Name = "other"
@@ -389,7 +391,7 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	older := f.script(t, registryScope.ScriptName)
 	active := f.script(t, registryScope.ScriptName)
 	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_snst"}}
-	olderPhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_snst"}}
+	olderPhases := []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_mnst"}}
 	f.registerPhases(t, active, activePhases)
 	f.registerPhases(t, older, olderPhases)
 	// the older script's spec is the newer record, so the fallback below
