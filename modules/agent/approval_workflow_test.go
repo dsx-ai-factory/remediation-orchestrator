@@ -6,6 +6,13 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +25,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 type queriedApprovalState struct {
@@ -40,6 +48,14 @@ type approvalWorkflowFixture struct {
 
 func newApprovalWorkflowFixture(t *testing.T, codes ...string) *approvalWorkflowFixture {
 	t.Helper()
+	return newApprovalWorkflowFixtureAt(t, workflow.DefaultVersion, codes...)
+}
+
+// newApprovalWorkflowFixtureAt builds the fixture with the run's own indexing
+// at the given version: workflow.DefaultVersion leaves it off, 1 turns it on
+// (see indexing).
+func newApprovalWorkflowFixtureAt(t *testing.T, indexingVersion workflow.Version, codes ...string) *approvalWorkflowFixture {
+	t.Helper()
 	f := &approvalWorkflowFixture{t: t, env: (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()}
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithBuiltin(scriptrt.ModuleFunc("effect counter", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
 		return scriptrt.StarDict{"effect": scriptrt.MakeStarFn("Count actual tool executions", nil, nil, func(_ workflow.Context) error { f.effects++; return nil })}
@@ -51,7 +67,7 @@ func newApprovalWorkflowFixture(t *testing.T, codes ...string) *approvalWorkflow
 	}
 	f.mod.generateCode = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_generate", generate, temporalutil.DefaultFastTimeout)
 	f.env.RegisterActivityWithOptions(generate, activity.RegisterOptions{Name: ModuleName + "/approval_test_generate"})
-	f.env.OnGetVersion("agent-self-indexing", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	f.env.OnGetVersion("agent-self-indexing", workflow.DefaultVersion, 1).Return(indexingVersion)
 	f.env.OnGetVersion(agentAmbientFeatureFlagsVersionKey, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 	f.args = AgentWorkflowArgs{Choices: map[string]string{"DONE": "Done"}, Tools: []RegisteredTool{{Name: "act", ToolType: ToolTypeFunction, ApprovalRequired: true, Source: "def act():\n    effect()\n"}}}
 	return f
@@ -195,6 +211,127 @@ func TestAgentCallApprovalCancellationHasNoEffects(t *testing.T) {
 	}
 }
 
+// Asked first, a policy that cannot be consulted refuses the call and nobody is
+// asked: the run goes on to its next iteration. Nobody votes here, so a run
+// that waited for a person would end in a timeout instead.
+func TestAgentPolicyFirstConsultFailureRefusesWithoutAsking(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+	f.mod.config.PolicyFirst = true
+	f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+	loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
+		return &loadGrantsResult{}, nil
+	}
+	f.mod.loadApprovalGrants = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_load_grants", loadGrants, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(loadGrants, activity.RegisterOptions{Name: ModuleName + "/approval_test_load_grants"})
+	evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+		return nil, temporal.NewNonRetryableApplicationError("policy engine unreachable", "PolicyUnavailable", nil)
+	}
+	f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+	result := f.execute()
+	if result.Choice != "DONE" || f.effects != 0 || result.TotalErrors != 1 {
+		t.Fatalf("result=%+v effects=%d; want DONE after one refused call that did not execute", result, f.effects)
+	}
+}
+
+// allowingPolicy makes the fixture's policy consult an activity that allows the
+// call and takes the given time, as a consult does that waits in a queue or is
+// retried.
+func (f *approvalWorkflowFixture) allowingPolicy(consult time.Duration) {
+	f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+	evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+		return &policyEvalResult{Allow: true}, nil
+	}
+	f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+	f.env.OnActivity(ModuleName+"/approval_test_evaluate_policy", mock.Anything, mock.Anything).Return(&policyEvalResult{Allow: true}, nil).After(consult)
+}
+
+// The policy consult runs after the deadline check that follows the approval
+// gate. A call the policy allows only after the run's deadline has passed does
+// not start. The tool is marked and require_approval is off, so the call goes
+// to the policy without waiting for a person.
+func TestAgentCallDeadlineDuringPolicyConsultBlocksExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		consult time.Duration
+		choice  string
+		effects int
+	}{
+		{name: "the consult returns before the deadline", consult: time.Second, choice: "DONE", effects: 1},
+		{name: "the deadline passes during the consult", consult: 6 * time.Second, choice: "TIMEOUT", effects: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+			f.mod.config.RequireApproval = false
+			f.mod.config.WorkflowTimeout = 5 * time.Second
+			f.allowingPolicy(tc.consult)
+			result := f.execute()
+			if result.Choice != tc.choice || f.effects != tc.effects {
+				t.Fatalf("result=%+v effects=%d; want %s with %d executed calls", result, f.effects, tc.choice, tc.effects)
+			}
+		})
+	}
+}
+
+// The policy compares an approval's expiry with the clock at the time the
+// consult was scheduled. An approval for the one call that ends before the
+// consult returns does not run the call: the run goes on to its next iteration
+// with one refused call.
+func TestAgentApprovalThatEndsDuringThePolicyConsultDoesNotRun(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		consult time.Duration
+		effects int
+		errors  int
+	}{
+		{name: "the consult returns within the approval's life", consult: time.Second, effects: 1},
+		{name: "the approval ends during the consult", consult: 15 * time.Second, effects: 0, errors: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+			f.mod.config.ApprovalTimeout = 10 * time.Second
+			f.allowingPolicy(tc.consult)
+			f.env.RegisterDelayedCallback(func() { f.vote(f.state().Pending.CallID, "approve") }, time.Second)
+			result := f.execute()
+			if result.Choice != "DONE" || f.effects != tc.effects || result.TotalErrors != tc.errors {
+				t.Fatalf("result=%+v effects=%d; want DONE with %d executed calls and %d errors", result, f.effects, tc.effects, tc.errors)
+			}
+		})
+	}
+}
+
+// The policy decides on the tenant, so a run that cannot resolve its tenant
+// ends with an error when a policy is configured. Without a policy the tenant
+// only labels notifications and the run goes on.
+func TestAgentRunWithoutTenantIdentityFailsOnlyWithAPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		dataFile string
+		first    bool
+		want     string
+	}{
+		{name: "policy configured", dataFile: "/etc/config/agent-policy/data.json", want: "ERROR"},
+		{name: "policy first with no data file", first: true, want: "ERROR"},
+		{name: "no policy", want: "DONE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, `choose("DONE", "Done")`)
+			// A multitenant executor finds no tenant in the test environment's context.
+			f.mod.tenantWorkflowExecutor = workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
+			f.mod.config.PolicyDataFile = tc.dataFile
+			f.mod.config.PolicyFirst = tc.first
+			result := f.execute()
+			if result.Choice != tc.want {
+				t.Fatalf("result=%+v, want %s", result, tc.want)
+			}
+			if tc.want == "ERROR" && !strings.Contains(result.Description, "tenant identity") {
+				t.Fatalf("the error must name its cause, got %q", result.Description)
+			}
+		})
+	}
+}
+
 func TestAgentCallApprovalExemptToolExecutesWithoutVote(t *testing.T) {
 	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
 	f.args.Tools[0].ApprovalRequired = false
@@ -300,5 +437,505 @@ func TestAgentCallApprovalDeadlineAfterGenerationBlocksExemptAndChoose(t *testin
 				t.Fatalf("result=%+v effects=%d", result, f.effects)
 			}
 		})
+	}
+}
+
+// stubIndexActivity registers an index write of the fixture as an activity that
+// succeeds at once.
+func stubIndexActivity[A any](f *approvalWorkflowFixture, name string) temporalutil.ExecuteActivityFunc[A, struct{}] {
+	write := func(context.Context, A) (*struct{}, error) { return &struct{}{}, nil }
+	f.env.RegisterActivityWithOptions(write, activity.RegisterOptions{Name: ModuleName + "/" + name})
+	return temporalutil.NewExecuteActivityFunc(ModuleName, name, write, temporalutil.DefaultFastTimeout)
+}
+
+// indexing gives a fixture built with indexing on its index writes. Each one
+// succeeds at once, except the row update that clears the waiting state after
+// a person's decision, which takes the given time, as an update does that
+// waits in a queue or is retried.
+func (f *approvalWorkflowFixture) indexing(clear time.Duration) {
+	f.mod.indexRun = stubIndexActivity[indexRunArgs](f, "approval_test_index_run")
+	f.mod.indexMessage = stubIndexActivity[indexMessageArgs](f, "approval_test_index_message")
+	f.mod.indexToolCall = stubIndexActivity[indexToolCallArgs](f, "approval_test_index_tool_call")
+	f.mod.indexStateUpdate = stubIndexActivity[indexStateUpdateArgs](f, "approval_test_index_state_update")
+	f.mod.indexComplete = stubIndexActivity[indexCompleteArgs](f, "approval_test_index_complete")
+	f.mod.indexReflections = stubIndexActivity[indexReflectionsArgs](f, "approval_test_index_reflections")
+	cleared := mock.MatchedBy(func(args indexStateUpdateArgs) bool {
+		return !args.WaitingForApproval && args.PendingCodeHash == "" && args.LastError == nil
+	})
+	f.env.OnActivity(ModuleName+"/approval_test_index_state_update", mock.Anything, cleared).Return(&struct{}{}, nil).After(clear)
+	f.env.OnActivity(ModuleName+"/approval_test_index_state_update", mock.Anything, mock.Anything).Return(&struct{}{}, nil)
+}
+
+// Without a policy the approval is still compared with the clock right before
+// the call. The row update that follows a person's decision is an activity,
+// and an approval for the one call that ends while it runs does not run the
+// call: the run goes on to its next iteration with one refused call.
+func TestAgentApprovalThatEndsBeforeTheCallDoesNotRunWithoutAPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		clear   time.Duration
+		effects int
+		errors  int
+	}{
+		{name: "the row update returns within the approval's life", clear: time.Second, effects: 1},
+		{name: "the approval ends during the row update", clear: 15 * time.Second, effects: 0, errors: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixtureAt(t, 1, "act()", `choose("DONE", "Done")`)
+			f.mod.config.ApprovalTimeout = 10 * time.Second
+			f.indexing(tc.clear)
+			f.env.RegisterDelayedCallback(func() { f.vote(f.state().Pending.CallID, "approve") }, time.Second)
+			result := f.execute()
+			if result.Choice != "DONE" || f.effects != tc.effects || result.TotalErrors != tc.errors {
+				t.Fatalf("result=%+v effects=%d; want DONE with %d executed calls and %d errors", result, f.effects, tc.effects, tc.errors)
+			}
+		})
+	}
+}
+
+// A call that runs on a remembered approval is compared with that approval's
+// end right before it runs. The claim is an activity: an approval that was
+// live when it was claimed and ended before the claim returned does not run
+// the call, and the run goes on to its next iteration with one refused call.
+// Nobody votes here, so a run that waited for a person would end in a timeout.
+func TestAgentRememberedApprovalThatEndsAfterItsClaimDoesNotRun(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		claim   time.Duration
+		effects int
+		errors  int
+	}{
+		{name: "the claim returns within the approval's life", claim: time.Second, effects: 1},
+		{name: "the approval ends during the claim", claim: 15 * time.Second, effects: 0, errors: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+			f.env.SetStartTime(start)
+			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+			grant := policyGrant{ID: "7", Scope: "workflow", Tool: "act", GrantedBy: "operator", GrantedAt: start.Add(-time.Hour).Format(time.RFC3339), ExpiresAt: start.Add(10 * time.Second).Format(time.RFC3339)}
+			loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
+				return &loadGrantsResult{Grants: []policyGrant{grant}}, nil
+			}
+			f.mod.loadApprovalGrants = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_load_grants", loadGrants, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(loadGrants, activity.RegisterOptions{Name: ModuleName + "/approval_test_load_grants"})
+			evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+				return &policyEvalResult{Allow: true, Answer: policyAnswerAllow, GrantLayer: grantLayerRemembered, GrantID: grant.ID, GrantScope: grant.Scope, GrantedBy: grant.GrantedBy, GrantedAt: grant.GrantedAt, GrantExpiresAt: grant.ExpiresAt}, nil
+			}
+			f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+			claim := func(context.Context, useGrantArgs) (*useGrantResult, error) {
+				return &useGrantResult{Used: true}, nil
+			}
+			f.mod.useApprovalGrant = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_use_grant", claim, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(claim, activity.RegisterOptions{Name: ModuleName + "/approval_test_use_grant"})
+			f.env.OnActivity(ModuleName+"/approval_test_use_grant", mock.Anything, mock.Anything).Return(&useGrantResult{Used: true}, nil).After(tc.claim)
+			result := f.execute()
+			if result.Choice != "DONE" || f.effects != tc.effects || result.TotalErrors != tc.errors {
+				t.Fatalf("result=%+v effects=%d; want DONE with %d executed calls and %d errors", result, f.effects, tc.effects, tc.errors)
+			}
+		})
+	}
+}
+
+// A call runs only on a remembered approval that the policy was given and whose
+// end can be read: that end is what is compared with the clock before the call.
+// A policy that names any other row is refused before a use is counted on it,
+// and the run goes on to its next iteration with one refused call. Nobody
+// votes here, so a run that waited for a person would end in a timeout.
+func TestAgentPolicyThatNamesARememberedApprovalWithNoKnownEndIsRefused(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		given policyGrant
+		named string
+	}{
+		{name: "the row is not among those the policy was given", given: policyGrant{ID: "7", Scope: "workflow", Tool: "act", ExpiresAt: start.Add(time.Hour).Format(time.RFC3339)}, named: "9"},
+		{name: "the row's end cannot be read", given: policyGrant{ID: "7", Scope: "workflow", Tool: "act", ExpiresAt: "soon"}, named: "7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+			f.env.SetStartTime(start)
+			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+			loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
+				return &loadGrantsResult{Grants: []policyGrant{tc.given}}, nil
+			}
+			f.mod.loadApprovalGrants = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_load_grants", loadGrants, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(loadGrants, activity.RegisterOptions{Name: ModuleName + "/approval_test_load_grants"})
+			evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+				return &policyEvalResult{Allow: true, Answer: policyAnswerAllow, GrantLayer: grantLayerRemembered, GrantID: tc.named, GrantScope: "workflow", GrantedBy: "operator"}, nil
+			}
+			f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+			var claims atomic.Int32
+			claim := func(context.Context, useGrantArgs) (*useGrantResult, error) {
+				claims.Add(1)
+				return &useGrantResult{Used: true}, nil
+			}
+			f.mod.useApprovalGrant = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_use_grant", claim, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(claim, activity.RegisterOptions{Name: ModuleName + "/approval_test_use_grant"})
+			result := f.execute()
+			if result.Choice != "DONE" || f.effects != 0 || result.TotalErrors != 1 || claims.Load() != 0 {
+				t.Fatalf("result=%+v effects=%d claims=%d; want DONE after one refused call that neither executed nor counted a use", result, f.effects, claims.Load())
+			}
+		})
+	}
+}
+
+// A store of remembered approvals that fails refuses the call like a consult
+// that failed: a read that fails does not reach the policy, a count of a use
+// that fails does not run the call, and in both the run goes on to its next
+// iteration with one refused call. Nobody votes here, so a run that waited for
+// a person would end in a timeout.
+func TestAgentRememberedApprovalStoreFailureRefusesWithoutAsking(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	grant := policyGrant{ID: "7", Scope: "workflow", Tool: "act", GrantedBy: "operator", GrantedAt: start.Add(-time.Hour).Format(time.RFC3339), ExpiresAt: start.Add(time.Hour).Format(time.RFC3339)}
+	unreachable := temporal.NewNonRetryableApplicationError("index store unreachable", "StoreUnavailable", nil)
+	for _, tc := range []struct {
+		name     string
+		readErr  error
+		countErr error
+		consults int32
+		counts   int32
+	}{
+		{name: "the remembered approvals cannot be read", readErr: unreachable},
+		{name: "the use cannot be counted", countErr: unreachable, consults: 1, counts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+			f.env.SetStartTime(start)
+			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+			loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
+				if tc.readErr != nil {
+					return nil, tc.readErr
+				}
+				return &loadGrantsResult{Grants: []policyGrant{grant}}, nil
+			}
+			f.mod.loadApprovalGrants = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_load_grants", loadGrants, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(loadGrants, activity.RegisterOptions{Name: ModuleName + "/approval_test_load_grants"})
+			var consults, counts atomic.Int32
+			evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+				consults.Add(1)
+				return &policyEvalResult{Allow: true, Answer: policyAnswerAllow, GrantLayer: grantLayerRemembered, GrantID: grant.ID, GrantScope: grant.Scope, GrantedBy: grant.GrantedBy, GrantedAt: grant.GrantedAt, GrantExpiresAt: grant.ExpiresAt}, nil
+			}
+			f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+			count := func(context.Context, useGrantArgs) (*useGrantResult, error) {
+				counts.Add(1)
+				if tc.countErr != nil {
+					return nil, tc.countErr
+				}
+				return &useGrantResult{Used: true}, nil
+			}
+			f.mod.useApprovalGrant = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_use_grant", count, temporalutil.DefaultFastTimeout)
+			f.env.RegisterActivityWithOptions(count, activity.RegisterOptions{Name: ModuleName + "/approval_test_use_grant"})
+			result := f.execute()
+			if result.Choice != "DONE" || f.effects != 0 || result.TotalErrors != 1 || consults.Load() != tc.consults || counts.Load() != tc.counts {
+				t.Fatalf("result=%+v effects=%d consults=%d counts=%d; want DONE after one refused call that did not execute, with %d consults and %d counts", result, f.effects, consults.Load(), counts.Load(), tc.consults, tc.counts)
+			}
+		})
+	}
+}
+
+// A count that answers "not used" is not a failure: the remembered approval
+// was revoked or ended since it was read. The call does not run on it and a
+// person is asked, whose approval runs the call.
+func TestAgentRememberedApprovalNoLongerLiveAtItsCountAsksAPerson(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+	f.env.SetStartTime(start)
+	f.mod.config.PolicyFirst = true
+	f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+	grant := policyGrant{ID: "7", Scope: "workflow", Tool: "act", GrantedBy: "operator", GrantedAt: start.Add(-time.Hour).Format(time.RFC3339), ExpiresAt: start.Add(time.Hour).Format(time.RFC3339)}
+	loadGrants := func(context.Context, loadGrantsArgs) (*loadGrantsResult, error) {
+		return &loadGrantsResult{Grants: []policyGrant{grant}}, nil
+	}
+	f.mod.loadApprovalGrants = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_load_grants", loadGrants, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(loadGrants, activity.RegisterOptions{Name: ModuleName + "/approval_test_load_grants"})
+	// Asked first, the policy names the remembered approval; asked again with
+	// the person's approval in its input, it allows the call.
+	evaluate := func(_ context.Context, args policyEvalArgs) (*policyEvalResult, error) {
+		if args.Request.Approval.Result == approvalResultApproved {
+			return &policyEvalResult{Allow: true}, nil
+		}
+		return &policyEvalResult{Allow: true, Answer: policyAnswerAllow, GrantLayer: grantLayerRemembered, GrantID: grant.ID, GrantScope: grant.Scope, GrantedBy: grant.GrantedBy, GrantedAt: grant.GrantedAt, GrantExpiresAt: grant.ExpiresAt}, nil
+	}
+	f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+	count := func(context.Context, useGrantArgs) (*useGrantResult, error) {
+		return &useGrantResult{}, nil
+	}
+	f.mod.useApprovalGrant = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_use_grant", count, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(count, activity.RegisterOptions{Name: ModuleName + "/approval_test_use_grant"})
+	asked := false
+	f.env.RegisterDelayedCallback(func() {
+		state := f.state()
+		if state.Pending == nil || f.effects != 0 {
+			t.Fatalf("state=%+v effects=%d; want a pending question and no executed call", state, f.effects)
+		}
+		asked = true
+		f.vote(state.Pending.CallID, "approve")
+	}, time.Second)
+	result := f.execute()
+	if result.Choice != "DONE" || f.effects != 1 || result.TotalErrors != 0 || !asked {
+		t.Fatalf("result=%+v effects=%d asked=%v; want DONE after a person approved the one call", result, f.effects, asked)
+	}
+}
+
+// A policy that refuses an approved call writes the refusal's message and state
+// only when the run indexes itself. A run from before that marker has no rows
+// to write to, and the refusal issues no index activity: the fixture registers
+// none, so a write would fail the run.
+func TestAgentPolicyRefusalAfterApprovalWritesNoIndexRowsWithoutIndexing(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+	f.mod.config.PolicyDataFile = "/etc/config/agent-policy/data.json"
+	evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+		return &policyEvalResult{DenyReasons: []string{"not a reviewed operation"}}, nil
+	}
+	f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+	f.env.RegisterDelayedCallback(func() { f.vote(f.state().Pending.CallID, "approve") }, time.Second)
+	result := f.execute()
+	if result.Choice != "DONE" || f.effects != 0 || result.TotalErrors != 1 {
+		t.Fatalf("result=%+v effects=%d; want DONE after one approved call the policy refused", result, f.effects)
+	}
+}
+
+// approvalEnded compares the right end with the clock: the remembered
+// approval's when the call runs on one, the wait's otherwise, and none when no
+// end is known.
+func TestApprovalEndedComparesTheEndTheCallRunsOn(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		expires  time.Time
+		grantEnd time.Time
+		want     string
+	}{
+		{name: "a call that waited for nobody carries no end"},
+		{name: "the wait's end is ahead", expires: now.Add(time.Second)},
+		{name: "the wait's end is now", expires: now, want: "the approval ended before the call could run"},
+		{name: "the wait's end has passed", expires: now.Add(-time.Second), want: "the approval ended before the call could run"},
+		{name: "a remembered approval that is live covers a wait that ended", expires: now.Add(-time.Second), grantEnd: now.Add(time.Hour)},
+		{name: "a remembered approval that ended", grantEnd: now.Add(-time.Second), want: "the remembered approval ended before the call could run"},
+	} {
+		if got := approvalEnded(approvalOutcome{Result: approvalResultApproved, ExpiresAt: tc.expires}, tc.grantEnd, now); got != tc.want {
+			t.Errorf("%s: approvalEnded = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	grants := []policyGrant{{ID: "7", ExpiresAt: "2026-01-02T03:04:05Z"}, {ID: "8", ExpiresAt: "soon"}}
+	if got := grantEndOf(grants, "7"); !got.Equal(now) {
+		t.Errorf("grantEndOf(7) = %v, want %v", got, now)
+	}
+	for _, id := range []string{"8", "9", ""} {
+		if got := grantEndOf(grants, id); !got.IsZero() {
+			t.Errorf("grantEndOf(%q) = %v, want no end", id, got)
+		}
+	}
+}
+
+// realPolicy makes the fixture's policy consult the module's own activity, so
+// the rules compiled into the binary decide and nothing stands in for them.
+func (f *approvalWorkflowFixture) realPolicy() {
+	f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", f.mod.evaluatePolicyActivity, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(f.mod.evaluatePolicyActivity, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+}
+
+// grantStore keeps remembered approvals in memory for a fixture, in place of
+// the table: what the loop writes is what it reads at the next call.
+type grantStore struct {
+	mu    sync.Mutex
+	kept  []policyGrant
+	reads int
+	uses  int
+}
+
+func (s *grantStore) snapshot() (kept []policyGrant, reads, uses int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.kept), s.reads, s.uses
+}
+
+func (f *approvalWorkflowFixture) grantStore() *grantStore {
+	s := &grantStore{}
+	load := func(_ context.Context, args loadGrantsArgs) (*loadGrantsResult, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.reads++
+		var live []policyGrant
+		for _, g := range s.kept {
+			if g.Tool == args.Tool {
+				live = append(live, g)
+			}
+		}
+		return &loadGrantsResult{Grants: live}, nil
+	}
+	f.mod.loadApprovalGrants = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_load_grants", load, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(load, activity.RegisterOptions{Name: ModuleName + "/approval_test_load_grants"})
+	save := func(_ context.Context, args saveGrantArgs) (*saveGrantResult, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		id := len(s.kept) + 1
+		s.kept = append(s.kept, policyGrant{
+			ID: strconv.Itoa(id), Scope: args.Scope, Tool: args.Tool, Cluster: args.Cluster, Workflow: args.Workflow,
+			RunWorkflowID: args.RunWorkflowID, RunRunID: args.RunRunID, CodeHash: args.CodeHash, GrantedBy: args.GrantedBy,
+			GrantedAt: args.GrantedAt.UTC().Format(time.RFC3339), ExpiresAt: args.ExpiresAt.UTC().Format(time.RFC3339),
+		})
+		return &saveGrantResult{ID: int64(id)}, nil
+	}
+	f.mod.saveApprovalGrant = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_save_grant", save, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(save, activity.RegisterOptions{Name: ModuleName + "/approval_test_save_grant"})
+	use := func(context.Context, useGrantArgs) (*useGrantResult, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.uses++
+		return &useGrantResult{Used: true}, nil
+	}
+	f.mod.useApprovalGrant = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_use_grant", use, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(use, activity.RegisterOptions{Name: ModuleName + "/approval_test_use_grant"})
+	return s
+}
+
+// question reads the pending proposal with the choices it offers.
+func (f *approvalWorkflowFixture) question() ApprovalRequest {
+	f.t.Helper()
+	value, err := f.env.QueryWorkflow(approvalStateQueryName)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var state struct {
+		Pending *ApprovalRequest `json:"pending"`
+	}
+	if err := value.Get(&state); err != nil {
+		f.t.Fatal(err)
+	}
+	if state.Pending == nil {
+		f.t.Fatal("no question is pending")
+	}
+	return *state.Pending
+}
+
+// policy_first needs no other policy setting. With no data file and no rules
+// directory the rules compiled into the binary run on an empty document: the
+// question about a marked call offers every choice for the cluster the call
+// names, an approval for the workflow is kept, and the next call of the tool
+// runs on it with nobody asked. The policy consult is the module's own
+// activity; only the store of remembered approvals is in memory. One person
+// votes once, so a second question would end the run in a timeout.
+func TestAgentPolicyFirstNeedsNoPolicyFileToRememberAnApproval(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "act()", "act()", `choose("DONE", "Done")`)
+	f.env.SetStartTime(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	f.mod.config.PolicyFirst = true
+	f.args.ToolParams = map[string]map[string]*scriptrt.DurableValue{"ctx": {"cluster": {Value: "c1"}}}
+	f.realPolicy()
+	store := f.grantStore()
+	var asked ApprovalRequest
+	f.env.RegisterDelayedCallback(func() {
+		asked = f.question()
+		f.env.SignalWorkflow(approveCallSignalName, ApprovalDecision{CallID: asked.CallID, Decision: approvalDecisionApprove, Approver: "operator", Choice: approvalChoiceWorkflow})
+	}, time.Second)
+	result := f.execute()
+	if result.Choice != "DONE" || f.effects != 2 || result.TotalErrors != 0 {
+		t.Fatalf("result=%+v effects=%d; want DONE after two executed calls and one question", result, f.effects)
+	}
+	if want := []string{approvalChoiceOnce, approvalChoiceRun, approvalChoiceWorkflow, approvalChoiceCluster}; !slices.Equal(asked.Offer, want) || asked.Cluster != "c1" || asked.MaxTTLHours != 24 {
+		t.Fatalf("the question offered %v on cluster %q for %d hours; want %v on c1 for 24", asked.Offer, asked.Cluster, asked.MaxTTLHours, want)
+	}
+	kept, reads, uses := store.snapshot()
+	if len(kept) != 1 || kept[0].Scope != approvalChoiceWorkflow || kept[0].Tool != "act" || kept[0].Cluster != "c1" || kept[0].Workflow != asked.Workflow || kept[0].GrantedBy != "operator" || kept[0].CodeHash != codeHash("act()") {
+		t.Fatalf("kept = %+v; want the one approval for the workflow %q on c1", kept, asked.Workflow)
+	}
+	if reads != 2 || uses != 1 {
+		t.Fatalf("the remembered approvals were read %d times and used %d times; want 2 and 1", reads, uses)
+	}
+}
+
+// A call that names no cluster is still remembered for the rest of its run and
+// for nothing wider: the default rules offer the one call and the run.
+func TestAgentPolicyFirstOffersTheRunForACallThatNamesNoCluster(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, "act()", "act()", `choose("DONE", "Done")`)
+	f.mod.config.PolicyFirst = true
+	f.realPolicy()
+	store := f.grantStore()
+	var asked ApprovalRequest
+	f.env.RegisterDelayedCallback(func() {
+		asked = f.question()
+		f.env.SignalWorkflow(approveCallSignalName, ApprovalDecision{CallID: asked.CallID, Decision: approvalDecisionApprove, Approver: "operator", Choice: approvalChoiceRun})
+	}, time.Second)
+	result := f.execute()
+	if result.Choice != "DONE" || f.effects != 2 || result.TotalErrors != 0 {
+		t.Fatalf("result=%+v effects=%d; want DONE after two executed calls and one question", result, f.effects)
+	}
+	if want := []string{approvalChoiceOnce, approvalChoiceRun}; !slices.Equal(asked.Offer, want) || asked.Cluster != "" {
+		t.Fatalf("the question offered %v on cluster %q; want %v and no cluster", asked.Offer, asked.Cluster, want)
+	}
+	if kept, _, uses := store.snapshot(); len(kept) != 1 || kept[0].Scope != approvalChoiceRun || kept[0].Cluster != "" || uses != 1 {
+		t.Fatalf("kept = %+v, used %d times; want the one approval for the run, used once", kept, uses)
+	}
+}
+
+// One item in the policy data lets a marked call run without a question: the
+// policy, asked first, names the permission, so nobody is asked, nothing is
+// remembered and no use is counted. An item for another tool changes nothing:
+// the call waits for a person, and nobody votes here, so that run ends in a
+// timeout with no executed call.
+func TestAgentPermissionRunsAMarkedCallWithoutAQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tool    string
+		choice  string
+		effects int
+	}{
+		{name: "an item for the tool", tool: "act", choice: "DONE", effects: 1},
+		{name: "an item for another tool", tool: "other", choice: "TIMEOUT", effects: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newApprovalWorkflowFixture(t, "act()", `choose("DONE", "Done")`)
+			file := filepath.Join(t.TempDir(), "data.json")
+			doc := `{"agent":{"permissions":[{"tool":"` + tc.tool + `","workflow":"*","cluster":"*"}]}}`
+			if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.mod.config.PolicyFirst = true
+			f.mod.config.PolicyDataFile = file
+			f.mod.config.WorkflowTimeout = 5 * time.Second
+			f.realPolicy()
+			store := f.grantStore()
+			result := f.execute()
+			if result.Choice != tc.choice || f.effects != tc.effects {
+				t.Fatalf("result=%+v effects=%d; want %s with %d executed calls", result, f.effects, tc.choice, tc.effects)
+			}
+			if kept, _, uses := store.snapshot(); len(kept) != 0 || uses != 0 {
+				t.Fatalf("kept = %+v, used %d times; a permission keeps and uses nothing", kept, uses)
+			}
+		})
+	}
+}
+
+// The record of a call says on what it ran: a permission is named with its
+// place in the policy data and what it covers.
+func TestConsultPolicyRecordNamesThePermission(t *testing.T) {
+	f := newApprovalWorkflowFixture(t, `choose("DONE", "Done")`)
+	evaluate := func(context.Context, policyEvalArgs) (*policyEvalResult, error) {
+		return &policyEvalResult{Allow: true, Answer: policyAnswerAllow, GrantLayer: grantLayerPermission, GrantID: "0", GrantScope: "tool act, workflow *, cluster *", DecisionID: "d1", Revision: "policy:a data:b"}, nil
+	}
+	f.mod.evaluatePolicy = temporalutil.NewExecuteActivityFunc(ModuleName, "approval_test_evaluate_policy", evaluate, temporalutil.DefaultFastTimeout)
+	f.env.RegisterActivityWithOptions(evaluate, activity.RegisterOptions{Name: ModuleName + "/approval_test_evaluate_policy"})
+	var rec *policyRecord
+	consult := func(ctx workflow.Context) error {
+		rec = f.mod.consultPolicy(ctx, approvalPolicySettings{PolicyFirst: true}, policyInputBuilder{Tool: "act"})
+		return nil
+	}
+	f.env.RegisterWorkflow(consult)
+	f.env.ExecuteWorkflow(consult)
+	if err := f.env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	want := "ran on permission 0 of the policy data (tool act, workflow *, cluster *); nobody was asked"
+	if rec == nil || rec.Decision != policyDecisionAllow || rec.GrantLayer != grantLayerPermission || !slices.Equal(rec.Reasons, []string{want}) {
+		t.Fatalf("record = %+v; want an allow that names the permission", rec)
 	}
 }

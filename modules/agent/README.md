@@ -23,6 +23,8 @@ result = agent.execute(prompt, choices, tools, tool_params)
 - `choices`: Dict of possible outcomes (key: choice ID, value: description)
 - `tools`: List of tools (functions or inline expressions)
 - `tool_params`: Parameters accessible to tools via `param()`
+- `label` (optional): name of this agent in the run index
+- `reflect_gaps`, `reflect_handoff` (optional): best-effort reflection passes after the choice
 
 ## Defining Tools
 
@@ -201,14 +203,112 @@ def good_tool():  #No parameters
     return ssh.execute(hostname, "ls")
 ```
 
-### Approval Required (not currently in use)
-Set `approval_required: true` for sensitive operations:
+### Approval Required
+Set `approval_required: true` on a tool that changes something:
 
 ```starlark
 tools = [
     {"tool": "reboot", "source": 'power.reboot(param("sys", "host"))', "approval_required": True},
 ]
 ```
+
+Such a call waits for a person when `require_approval` in `[modules.agent]` is on. The module's switch decides
+whether calls wait at all; the mark says which tools do, and a tool without it never waits. With the switch off
+a marked call does not wait. The person answers on the run page's Approve/Deny panel, or with
+`POST /system/agents/{workflowID}/approve` and `run_id`, `decision` and `call_id`.
+
+The decision is bound to the call that waits:
+
+- **The call is `name()` and nothing else.** Tools take no arguments, so the validator refuses an argument or
+  anything nested in a tool call: Starlark would evaluate it beside the tool and under the tool's name, outside
+  the wait and the policy check.
+- **The decision names the call.** Every proposal that waits has a call ID. The route reads the pending proposal
+  from the workflow and answers 409 when the run is not waiting or the decision names another call (the page
+  showed an earlier request). The workflow takes only the decision that names the pending call, so a second
+  click, a second approver or an answer that arrives after its request expired cannot answer the next call.
+- **The record.** The workflow keeps who decided (the signed-in caller the route saw), when, and the hash of the
+  code decided on, on the tool-call row (`approval_result`, `approved_by`, `approved_at`, `approval_code_hash`).
+
+The wait expires after `approval_timeout`. When a policy setting is present (`policy_first`, `policy_data_file`
+or `policy_rules_dir`), the approved call is evaluated by the embedded policy engine (`agentpolicy/`: OPA as a
+library; the default rules are compiled in and need no data document, `policy_data_file` names one, and
+`policy_rules_dir` names a directory of `.rego` files that replaces the compiled-in rules, for a deployment
+that must run other rules) before it runs and executes only on an explicit allow (`policy_decision`,
+`policy_reasons`, `policy_decision_id`). The default rules allow an approved call when the approval is for
+this code, names its approver and has not ended. A marked call that did not wait, because `require_approval`
+is off, is put to the policy as well, with no approval in its input: rules that ask for one, as the compiled-in
+rules do unless a permission in the policy data covers the call, refuse it. A call whose parameter groups pass
+one key with different values is refused before the rules are asked, with the keys in the reasons: the rules
+read one flat view of the parameters, and a key left out of it could let a rule that refuses on its value
+pass. With neither the switch nor a policy setting, a marked tool runs like any other. When
+`approval_notify` names a Slack channel or user id, the engine posts the request, its outcome and the verdict
+there. The setting needs the slack module: the agent module does not start when it is set and `[modules.slack]`
+is not configured.
+
+Steps that take time lie between a decision and the call: the row update and the notices after a person's
+decision, the policy consult, the write of a remembered approval and the claim of one. The workflow therefore
+looks at its clock again right before the call runs, with or without a policy. An approval for the one call
+that ended in the meantime does not run the call, and neither does a remembered approval that ended after it
+was claimed: the tool-call row reads `approval_result = expired`, beside the policy's `allow` when a policy
+was consulted, and the model is told. A call that the policy allowed only after `workflow_timeout` passed does
+not start, and the run ends with `TIMEOUT`.
+
+**Policy first, and the choices of an approval.** With `policy_first = true`, a marked call is put to the
+policy before anyone is asked, with the live remembered approvals for the tool in its input (`grants`), and
+the policy's `answer` decides what happens next. The switch needs no other policy setting: with no data
+document the compiled-in rules ask a person about every marked call and offer the choices below, and a
+remembered approval covers the next matching call. One item in the data document lets a tool run without a
+question at all (`agentpolicy/README.md`, "Permissions").
+
+| Answer | What the engine does | The tool-call row |
+|---|---|---|
+| `refuse` | does not run the call, nobody is asked, and the reasons go back to the model | `approval_result = not_required`, `policy_decision = deny`, the reasons, and the refusal as the call's error |
+| `allow`, naming a remembered approval | counts one use of that approval and runs the call; nobody is asked | `approval_result = approved` with the person and the time of the remembered approval, `approval_grant_id`, `policy_decision = allow` and a reason that names the approval |
+| `allow`, naming a permission of the policy data | runs the call; nobody is asked, nothing is counted and the policy is not asked a second time | `approval_result = not_required`, `policy_decision = allow` and a reason that names the permission |
+| any other (`ask`, none) | waits for a person as described above, offering the choices the policy named (`offer`); the approved call is then put to the policy again, with the approval in its input | as described above, plus `approval_choice` |
+
+A call runs only on a remembered approval that is among the `grants` the policy was given and whose end can be
+read, because that end is what the workflow compares with its clock before the call. An `allow` that names any
+other approval is refused like a consult that failed: no use is counted, nobody is asked, and the row reads
+`policy_decision = error` with the reason. A read of the remembered approvals that fails, or a count of a use
+that fails, is refused the same way; the policy is not asked without the rows. A count that answers that the
+approval was revoked or ended since it was read is not a failure: the call does not run on it, and a person is
+asked.
+
+A person who is asked approves the one call, as before, or picks a wider choice when the policy offered one:
+
+| Choice | The approval then also covers |
+|---|---|
+| `once` | nothing more: the next call asks again |
+| `run` | later calls of the same tool in the same workflow run, in every agent that run starts |
+| `workflow` | later calls of the same tool by the same workflow on the same cluster or environment |
+| `cluster` | later calls of the same tool by any workflow on that cluster or environment |
+
+The compiled-in rules take the cluster from the call's tool parameters: `cluster`, else `cluster_id`, else
+`env`. A call that names none is offered `once` and `run` only.
+
+A wider choice is kept as a row of `agent_approval_grants`, written after the policy allowed the approved call,
+with the life the policy named (`max_ttl_hours`, 24 hours when it names none). The row is only what a person
+chose. Whether it covers a later call is the policy's decision at every use, on the input of that call: the
+compiled-in rules ask for the same tool, the same cluster and the same code, a life that has not ended, and
+a reach the policy data still admits. The approve route refuses a
+choice the pending question did not offer. `GET /system/agent-approvals` lists the remembered approvals with
+their uses, and `POST /system/agent-approvals/{id}/revoke` ends one; the next call it covered asks a person again.
+The page shows up to 200 rows: the approvals still in force first, then the ended and the revoked ones, each
+newest first. A tenant with more than 200 in force sees the newest 200 of them and no ended row; the table
+`agent_approval_grants` holds them all.
+
+`policy_query` names the decision the engine evaluates; empty means the compiled-in default,
+`data.maestro.agent.decision`. Rules that give no `answer` send every marked call to the wait, as before. Both
+settings are read once at the start of a run, with the other approval settings, so a run keeps the order it
+started with, and with `policy_first` off nothing changes: no question is asked earlier, no row is read or written.
+
+### Decision record
+Every run has one row in the `decision_records` view (who decided: label, model, `started_by`, approver; what it
+saw: the run's context and the ids of its messages and tool calls; what it concluded: status, final choice, verdict text,
+the handoff reflection as the recommendation; what it caused: the mutating calls with approval time, code hash, policy
+decision id and bundle revision, whether each reached the tool (`executed`), finished without an error (`succeeded`) and the recorded error or refusal reason). The run page links to it;
+`GET /system/agents/{workflowID}/decision_record?run_id=...` returns it as JSON for the caller's tenant.
 
 ### Tool Results
 The agent receives tool results and uses them for decision-making. Structure your returns for clarity:
@@ -236,7 +336,24 @@ default_model = ""
 max_iterations = 20
 workflow_timeout = "4h"
 require_approval = false
+
+# Approval and policy for tools flagged approval_required (see "Approval Required"); all optional.
+approval_timeout = "30m"                                  # how long a call waits for a person; 0 = until the workflow times out
+policy_data_file = ""                                     # the policy engine's data document (for example /etc/config/agent-policy/data.json); empty = no document
+policy_timeout = "5s"                                     # one policy evaluation; the default, 20s at most
+policy_rules_dir = ""                                     # a directory of .rego files that replaces the compiled-in rules
+policy_query = ""                                         # the decision to evaluate; empty = data.maestro.agent.decision
+policy_first = false                                      # ask the policy before any person and offer the choices of an approval; see "Policy first"
+approval_notify = ""                                      # a Slack channel or user id for the request, the decision and the verdict; needs [modules.slack]
 ```
+
+The policy engine is consulted when `policy_first`, `policy_data_file` or `policy_rules_dir` is set; with none
+of the three a run makes no policy call. The compiled-in rules need no data document and no
+`approval_timeout`: an approval that carries no expiry holds as long as the run waits, and one that carries
+an expiry ends at it. `policy_timeout` is at most 20s, the time one attempt of the policy evaluation may run;
+a larger value is rejected at start. A deployment whose programs mark tools `approval_required` sets
+`require_approval = true`: with it off those calls do not wait, and with a policy setting present the
+compiled-in rules then refuse them for want of an approval, unless a permission covers the call.
 
 ## How it works
 

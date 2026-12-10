@@ -23,6 +23,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -207,6 +208,8 @@ func TestModuleRegisterAuthorizedRoutes(t *testing.T) {
 		{name: "choice over time stats", method: http.MethodGet, path: "/dashboards/agents/choice_over_time_stats", wantScope: rbac.ScopeWorkflowView},
 		{name: "agent detail", method: http.MethodGet, path: "/system/agents/workflow-id", wantScope: rbac.ScopeWorkflowView},
 		{name: "approve agent", method: http.MethodPost, path: "/system/agents/workflow-id/approve", wantScope: rbac.ScopeWorkflowAdmin},
+		{name: "remembered approvals", method: http.MethodGet, path: "/system/agent-approvals", wantScope: rbac.ScopeWorkflowView},
+		{name: "revoke a remembered approval", method: http.MethodPost, path: "/system/agent-approvals/7/revoke", wantScope: rbac.ScopeWorkflowAdmin},
 	}
 
 	for _, test := range tests {
@@ -232,6 +235,31 @@ func TestModuleRegisterAuthorizedRoutes(t *testing.T) {
 	}
 }
 
+// The remembered approvals page joins the System menu only with policy_first
+// on. Without it no approval can be remembered, and the menu stays as it was.
+func TestRegisterUIListsRememberedApprovalsOnlyWithPolicyFirst(t *testing.T) {
+	systemItems := func(mod *Module) string {
+		var ids []string
+		for _, group := range mod.RegisterUI().NavItems {
+			if group.ID != tenant.NavGroupSystem {
+				continue
+			}
+			for _, child := range group.Children {
+				ids = append(ids, child.ID)
+			}
+		}
+		return strings.Join(ids, ",")
+	}
+
+	if got, want := systemItems(&Module{}), "system-agents"; got != want {
+		t.Errorf("policy_first off: System items = %q, want %q", got, want)
+	}
+	on := &Module{config: ModuleConfig{PolicyFirst: true}}
+	if got, want := systemItems(on), "system-agents,system-agent-approvals"; got != want {
+		t.Errorf("policy_first on: System items = %q, want %q", got, want)
+	}
+}
+
 func TestAgentDetailApprovalControlsRequireWorkflowAdmin(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	store := NewAgentIndexStore(pool)
@@ -242,7 +270,7 @@ func TestAgentDetailApprovalControlsRequireWorkflowAdmin(t *testing.T) {
 		RunID:              "approval-run",
 		AgentLabel:         "test-agent",
 		InitialPrompt:      "test prompt",
-		Choices:            []byte("{}"),
+		Choices:            []byte(`{"DONE":"the task is finished"}`),
 		Tools:              []byte("[]"),
 		Status:             "RUNNING",
 		WaitingForApproval: false,
@@ -288,11 +316,11 @@ func TestAgentDetailApprovalControlsRequireWorkflowAdmin(t *testing.T) {
 			if response.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
 			}
-			hasControls := strings.Contains(response.Body.String(), "sendApproval('approve')")
+			body := response.Body.String()
+			hasControls := strings.Contains(body, "sendApproval('approve')")
 			if hasControls != test.wantControls {
 				t.Errorf("approval controls present = %t, want %t", hasControls, test.wantControls)
 			}
-			body := response.Body.String()
 			if test.queryErr != nil && !strings.Contains(body, "Approval is temporarily unavailable") {
 				t.Error("approval unavailable message missing")
 			}
@@ -305,10 +333,65 @@ func TestAgentDetailApprovalControlsRequireWorkflowAdmin(t *testing.T) {
 			if test.wantControls && strings.Contains(test.state, `"protocol_version":1`) && !strings.Contains(body, `data-approval-call-id="live-call-token"`) {
 				t.Error("live proposal token missing")
 			}
+			if test.wantControls {
+				// The controls lead the left panel: an approver must not have to
+				// scroll past the choices and the tools to find them.
+				choices := strings.Index(body, "Available Choices")
+				if choices < 0 {
+					t.Fatal("choices card missing; the order check needs it")
+				}
+				if strings.Index(body, "sendApproval('approve')") > choices {
+					t.Error("approval controls render after the choices card")
+				}
+			}
 			if !strings.Contains(body, "call_id") {
 				t.Error("approval submission omits call_id")
 			}
 		})
+	}
+}
+
+// The tool-call rows hold who approved what and what the policy answered. A
+// run page without them would read as if nothing had been decided, so a load
+// that fails is an error and not a page with the records missing.
+func TestAgentDetailIsAnErrorWhenToolCallsCannotBeLoaded(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	mod := &Module{indexStore: NewAgentIndexStore(pool), logger: slogt.New(t)}
+	tenantUUID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	insertAgentRun(t, pool, tenantUUID, AgentRunRow{
+		WorkflowID:       "record-workflow",
+		RunID:            "record-run",
+		AgentLabel:       "test-agent",
+		InitialPrompt:    "test prompt",
+		Choices:          []byte(`{"DONE":"the task is finished"}`),
+		Tools:            []byte("[]"),
+		Status:           "RUNNING",
+		StartedAt:        time.Now().UTC(),
+		IndexedByVersion: AgentIndexerVersion,
+		CreatedAt:        time.Now().UTC(),
+	})
+
+	request := func() *httptest.ResponseRecorder {
+		ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantUUID}})
+		ctx = temporalutil.WithClient(ctx, &recordingApprovalClient{state: `{"protocol_version":1}`})
+		ctx = rbac.ContextWithScopeChecker(ctx, func(context.Context, string) bool { return false })
+		req := httptest.NewRequest(http.MethodGet, "/system/agents/record-workflow?run_id=record-run", nil).WithContext(ctx)
+		req.SetPathValue("workflowID", "record-workflow")
+		response := httptest.NewRecorder()
+		mod.getAgentDetailHandler(response, req)
+		return response
+	}
+	if response := request(); response.Code != http.StatusOK {
+		t.Fatalf("with the records readable: status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+
+	// The test database is this test's own, so the table can be taken away to
+	// make the load fail.
+	if _, err := pool.Exec(t.Context(), `ALTER TABLE agent_tool_calls RENAME TO agent_tool_calls_unavailable`); err != nil {
+		t.Fatal(err)
+	}
+	if response := request(); response.Code != http.StatusInternalServerError {
+		t.Fatalf("with the records unreadable: status = %d, want %d: %s", response.Code, http.StatusInternalServerError, response.Body.String())
 	}
 }
 
@@ -393,6 +476,33 @@ func TestSendApprovalHandlerScopesSignalsToTenantOwnedRun(t *testing.T) {
 		query := temporalClient.queries[0]
 		if query.WorkflowID != "shared-workflow" || query.RunID != "tenant-a-run" || query.QueryType != "agent-approval-state" || query.QueryRejectCondition != enumspb.QUERY_REJECT_CONDITION_NOT_OPEN {
 			t.Fatalf("query = %+v", query)
+		}
+	})
+
+	// The call ID binds the decision; the route also says who sent it and when,
+	// which the workflow keeps for the run's record. Without a signed-in caller
+	// the approver is recorded as anonymous.
+	t.Run("the decision carries the signed-in approver and the time", func(t *testing.T) {
+		for _, test := range []struct{ email, want string }{{"approver@example.com", "approver@example.com"}, {"", "anonymous"}} {
+			temporalClient := &recordingApprovalClient{state: `{"protocol_version":1,"pending":{"call_id":"pending-call","tool_name":"bash","code":"run()"}}`}
+			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantA}})
+			ctx = temporalutil.WithClient(ctx, temporalClient)
+			if test.email != "" {
+				ctx = token.ContextWithClaims(ctx, &token.Claims{Subject: "user-1", Email: test.email})
+			}
+			values := url.Values{"decision": {"approve"}, "run_id": {"tenant-a-run"}, "call_id": {"pending-call"}}
+			req := httptest.NewRequest(http.MethodPost, "/system/agents/shared-workflow/approve", strings.NewReader(values.Encode())).WithContext(ctx)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.SetPathValue("workflowID", "shared-workflow")
+			response := httptest.NewRecorder()
+			mod.sendApprovalHandler(response, req)
+			if response.Code != http.StatusOK || len(temporalClient.signals) != 1 {
+				t.Fatalf("status = %d, signals = %d: %s", response.Code, len(temporalClient.signals), response.Body.String())
+			}
+			decision, ok := temporalClient.signals[0].arg.(ApprovalDecision)
+			if !ok || decision.CallID != "pending-call" || decision.Approver != test.want || decision.ApprovedAt.IsZero() {
+				t.Fatalf("approval payload = %+v, want approver %q with a time", temporalClient.signals[0].arg, test.want)
+			}
 		}
 	})
 

@@ -7,6 +7,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflownames"
@@ -30,6 +31,16 @@ func construct(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w work
 	metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
 	if err != nil {
 		return nil, err
+	}
+	// Approval notifications go through the slack module when it is configured;
+	// a nil *slack.Module must not be stored in the interface (see screentest).
+	// The option goes first so that an explicit one from opts wins.
+	slackMod, slackConfigured, err := modules.LoadOptionalDependency[*slack.Module](l, "slack")
+	if err != nil {
+		return nil, err
+	}
+	if slackConfigured {
+		opts = append([]ModuleOption{WithApprovalNotifier(slackMod, infra.Config.MaestroHostname)}, opts...)
 	}
 	workflowName := workflownames.DynamicAgentWorkflow
 	if infra.Core != nil {
