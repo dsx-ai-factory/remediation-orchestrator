@@ -1247,6 +1247,10 @@ func (ss *ScriptServer) startBulkOperationWorkflow(w http.ResponseWriter, r *htt
 		}
 		if err != nil {
 			ss.logger.Warn("Unable to verify bulk workflow target ownership", "operation", opType, "workflow_id", target.WorkflowID, "run_id", target.RunID, "error", err)
+			if !core.IsUnresolvedWorkflowTarget(err) {
+				http.Error(w, fmt.Sprintf("Failed to describe workflow: %v", err), http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 
