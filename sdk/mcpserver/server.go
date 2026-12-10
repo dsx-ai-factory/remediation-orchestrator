@@ -47,6 +47,7 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	nodeEventQuerier   nodeEventQuerier
 	meterProvider      metric.MeterProvider
 	logger             *slog.Logger
 }
@@ -64,6 +65,12 @@ func WithRecidivismChecker(c RecidivismChecker) ServerOption {
 func WithNodeHistoryAdapter(a nodeHistoryAdapter) ServerOption {
 	return func(o *serverOptions) {
 		o.nodeHistoryAdapter = a
+	}
+}
+
+func WithNodeEventQuerier(q nodeEventQuerier) ServerOption {
+	return func(o *serverOptions) {
+		o.nodeEventQuerier = q
 	}
 }
 
@@ -142,6 +149,9 @@ func NewMcpServer(reg ModuleRegistry) *McpServer {
 			}
 		}
 		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
+		if historyMod != nil {
+			o.nodeEventQuerier = historyMod
+		}
 	}
 	return &McpServer{handler: newStreamableHTTPHandler(o)}
 }
@@ -178,6 +188,9 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	if o.nodeHistoryAdapter != nil {
 		registerTool(server, &toolNames, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
 		registerTool(server, &toolNames, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+	}
+	if o.nodeEventQuerier != nil {
+		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
 	}
 
 	meterProvider := o.meterProvider

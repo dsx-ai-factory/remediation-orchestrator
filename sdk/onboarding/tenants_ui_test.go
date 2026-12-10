@@ -6,8 +6,10 @@ package onboarding
 import (
 	"context"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -105,6 +107,32 @@ default_role = "no-access"
 	}
 	if strings.Contains(body, `href="/tenants/`+deniedUUID.String()+`"`) {
 		t.Errorf("table contains configuration link for inaccessible tenant %q", deniedID)
+	}
+}
+
+func TestTenantsTableSwitchKeepsTenantIDAsJSString(t *testing.T) {
+	store := tenantstore.NewMockTenantStore()
+	tenantUUID := uuid.MustParse("123e4567-e89b-12d3-a456-426614174000")
+	tenantID := `bad');alert(1);('`
+	store.Tenants[tenantUUID] = &tenantstore.Tenant{UUID: tenantUUID, ID: &tenantID, Status: tenantstore.TenantStatusActive}
+
+	server := NewServer(slogt.New(t), store)
+	server.authorizer = authz.NewAllowAllAuthorizer()
+	table, err := server.createTenantsTable()
+	if err != nil {
+		t.Fatalf("createTenantsTable() error = %v", err)
+	}
+	rendered, err := table.RenderWithRequest(httptest.NewRequest(http.MethodGet, "/tenants", nil))
+	if err != nil {
+		t.Fatalf("RenderWithRequest() error = %v", err)
+	}
+	match := regexp.MustCompile(`onclick="(sessionStorage[^"]*)"`).FindStringSubmatch(string(rendered))
+	if match == nil {
+		t.Fatalf("table has no tenant switch handler\n%s", rendered)
+	}
+	want := `sessionStorage.setItem('selectedTenantUUID',"123e4567-e89b-12d3-a456-426614174000");sessionStorage.setItem('selectedTenantID',"bad');alert(1);('")`
+	if got := html.UnescapeString(match[1]); got != want {
+		t.Errorf("onclick = %s, want %s", got, want)
 	}
 }
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect, takeScreenshot } from '@/utils/fixtures'
+import { withExpectedConsoleErrors } from '@/utils/expect-console-errors'
 
 test('MNST ready count excludes a node that left its slurm reservation', async ({
     page,
@@ -114,14 +115,14 @@ const mockMetrics = {
             nodeIds: hostnames('breakfix', 'handoff', 32),
         },
         {
-            handoffId: 'unhealthy',
-            count: 18,
-            nodeIds: hostnames('unhealthy', 'handoff', 18),
-        },
-        {
             handoffId: 'healthy',
             count: 98,
             nodeIds: hostnames('healthy', 'handoff', 98),
+        },
+        {
+            handoffId: 'failed',
+            count: 18,
+            nodeIds: hostnames('failed', 'handoff', 18),
         },
     ],
     updatedAt: '2026-05-17T17:24:53.000Z',
@@ -146,77 +147,112 @@ const mockOverviewStats = {
     missingCount: 7,
 }
 
-const mockTopology = {
-    pipeline: 'e2e_touchless_pipeline',
-    phases: [
-        {
-            id: 'SNST',
-            label: 'SNST',
-            reservationName: 'oos_val_screentest_reservation',
-            order: 1,
-        },
-        {
-            id: 'MNST',
-            label: 'MNST',
-            reservationName: 'oos_val_screentest_reservation',
-            order: 2,
-        },
-        {
-            id: 'MRST',
-            label: 'MRST',
-            reservationName: 'MRST_WLST_RESERVATION',
-            order: 3,
-        },
-        {
-            id: 'WLST',
-            label: 'WLST',
-            reservationName: 'MRST_WLST_RESERVATION',
-            order: 4,
-        },
+type MockPhase = {
+    id: string
+    role: string
+    pass?: { to: string; via: 'HISTORY' | 'MOVE' }
+}
+
+type MockRole = {
+    id: string
+    class:
+        | 'testing'
+        | 'graduation_target'
+        | 'awaited_failure'
+        | 'unhealthy_failure'
+    binding?: string
+    release?: boolean
+    waitSeconds?: number
+    sourcePhaseIds?: string[]
+}
+
+// mockSpecTopology builds the state-summary topology the backend derives from a
+// registered spec: phases in declaration order, on_pass edges, one handoff per role
+function mockSpecTopology(phases: MockPhase[], roles: MockRole[]) {
+    const bindingByRole = new Map(
+        roles.map(function indexRole(role) {
+            return [role.id, role.binding]
+        })
+    )
+    return {
+        touchlessConfigured: true,
+        specRegistered: true,
+        pipeline: 'e2e_touchless_pipeline',
+        phases: phases.map(function toPhase(phase, index) {
+            return {
+                id: phase.id,
+                label: phase.id,
+                role: phase.role,
+                binding: bindingByRole.get(phase.role),
+                order: index + 1,
+            }
+        }),
+        edges: phases.flatMap(function toEdge(phase) {
+            return phase.pass
+                ? [
+                      {
+                          id: `${phase.id}-${phase.pass.to}`,
+                          fromPhaseId: phase.id,
+                          toPhaseId: phase.pass.to,
+                          relationship: phase.pass.via,
+                      },
+                  ]
+                : []
+        }),
+        handoffs: roles.map(function toHandoff(role) {
+            return {
+                label: role.id,
+                sourcePhaseIds: [],
+                ...role,
+            }
+        }),
+    }
+}
+
+// four phases moving between two testing roles, failures from the entry phase
+// to an awaited breakfix role, graduating to a bound role
+// four phases moving between two testing roles: entry-phase failures go to an
+// awaited role, multirack failures to a never-hold role, and passing nodes
+// graduate to a release role, so every role class and both failure kinds render
+const mockTopology = mockSpecTopology(
+    [
+        { id: 'SNST', role: 'screening', pass: { to: 'MNST', via: 'HISTORY' } },
+        { id: 'MNST', role: 'screening', pass: { to: 'MRST', via: 'MOVE' } },
+        { id: 'MRST', role: 'multirack', pass: { to: 'WLST', via: 'HISTORY' } },
+        { id: 'WLST', role: 'multirack' },
     ],
-    edges: [
+    [
         {
-            id: 'SNST-MNST',
-            fromPhaseId: 'SNST',
-            toPhaseId: 'MNST',
-            relationship: 'SAME_RESERVATION',
+            id: 'screening',
+            class: 'testing',
+            binding: 'screening_reservation',
         },
         {
-            id: 'MNST-MRST',
-            fromPhaseId: 'MNST',
-            toPhaseId: 'MRST',
-            relationship: 'PHYSICAL_MOVE',
-        },
-        {
-            id: 'MRST-WLST',
-            fromPhaseId: 'MRST',
-            toPhaseId: 'WLST',
-            relationship: 'SAME_RESERVATION',
-        },
-    ],
-    handoffs: [
-        {
-            id: 'breakfix',
-            label: 'Breakfix',
-            kind: 'BREAKFIX',
-            reservationName: 'oos_val_screentest_failed_reservation',
-            sourceId: 'SNST-MNST',
-            targetId: 'oos_val_screentest_reservation',
-        },
-        {
-            id: 'unhealthy',
-            label: 'Unhealthy',
-            kind: 'UNHEALTHY',
-            reservationName: 'oos_val_screentest_unhealthy_node_reservation',
+            id: 'multirack',
+            class: 'testing',
+            binding: 'multirack_reservation',
         },
         {
             id: 'healthy',
-            label: 'Healthy',
-            kind: 'HEALTHY',
-            reservationName: 'oos_val_screentest_healthy_node_reservation',
+            class: 'graduation_target',
+            release: true,
+            sourcePhaseIds: ['WLST'],
         },
-    ],
-}
+        {
+            id: 'breakfix',
+            class: 'awaited_failure',
+            binding: 'breakfix_reservation',
+            waitSeconds: 10800,
+            sourcePhaseIds: ['SNST'],
+        },
+        {
+            id: 'failed',
+            class: 'unhealthy_failure',
+            binding: 'failed_reservation',
+            sourcePhaseIds: ['MRST'],
+        },
+    ]
+)
 
 test('touchless pipeline page renders mock graph structure', async ({
     page,
@@ -251,18 +287,71 @@ test('touchless pipeline page renders mock graph structure', async ({
         await expect(page.getByRole('img', { name: /pipeline/i })).toBeVisible()
     })
 
+    const handoffRoles = mockTopology.handoffs.filter(function notTesting(h) {
+        return h.class !== 'testing'
+    })
+    const countByHandoff = new Map(
+        mockMetrics.handoffMetrics.map(function indexCount(m) {
+            return [m.handoffId, m.count]
+        })
+    )
+
     await test.step('every pipeline phase renders as a tank', async () => {
-        for (const phase of ['SNST', 'MNST', 'MRST', 'WLST']) {
-            await expect.soft(page.getByLabel(`phase ${phase}`)).toBeVisible()
+        for (const phase of mockTopology.phases) {
+            await expect
+                .soft(page.getByLabel(`phase ${phase.id}`, { exact: true }))
+                .toBeVisible()
         }
     })
 
-    await test.step('every handoff drain is labeled', async () => {
-        for (const handoff of ['Breakfix', 'Unhealthy', 'Healthy']) {
+    await test.step('every testing role boxes its phases', async () => {
+        for (const role of mockTopology.handoffs) {
+            if (role.class === 'testing') {
+                await expect
+                    .soft(page.getByLabel(`bucket ${role.id}`, { exact: true }))
+                    .toBeVisible()
+            }
+        }
+    })
+
+    await test.step('every handoff role renders as a drain with its count', async () => {
+        for (const role of handoffRoles) {
+            const drain = page.getByLabel(`handoff ${role.id}`, {
+                exact: true,
+            })
+            await expect.soft(drain).toBeVisible()
             await expect
-                .soft(page.getByLabel(`handoff ${handoff}`))
+                .soft(
+                    drain.getByText(String(countByHandoff.get(role.id)), {
+                        exact: true,
+                    })
+                )
                 .toBeVisible()
         }
+    })
+
+    await test.step('each declared route renders once', async () => {
+        for (const role of handoffRoles) {
+            for (const phaseId of role.sourcePhaseIds) {
+                const label =
+                    role.class === 'graduation_target'
+                        ? `edge ${phaseId}-${role.id}`
+                        : `routing route-${phaseId}-${role.id}`
+                await expect
+                    .soft(page.getByLabel(label, { exact: true }))
+                    .toHaveCount(1)
+            }
+        }
+    })
+
+    await test.step('release roles say they bind no placement', async () => {
+        await expect
+            .soft(
+                page
+                    .getByLabel('handoff healthy', { exact: true })
+                    .getByText('release (no placement)')
+            )
+            .toBeVisible()
     })
 
     await test.step('handoff waffle cells link to touchless logs', async () => {
@@ -303,20 +392,20 @@ test('touchless pipeline page renders mock graph structure', async ({
             .toBeVisible()
     })
 
-    await test.step('Healthy handoff renders in tank row above Breakfix and Unhealthy', async () => {
+    await test.step('graduation target renders in tank row above the failure roles', async () => {
         const healthyBox = await page
-            .getByLabel('handoff Healthy')
+            .getByLabel('handoff healthy')
             .boundingBox()
         const breakfixBox = await page
-            .getByLabel('handoff Breakfix')
+            .getByLabel('handoff breakfix')
             .boundingBox()
         expect(healthyBox).not.toBeNull()
         expect(breakfixBox).not.toBeNull()
-        // Healthy moved to the tank row — it must appear above the handoff row
+        // a graduation target sits beside the last tank, above the failure row
         expect(healthyBox!.y).toBeLessThan(breakfixBox!.y)
     })
 
-    await test.step('WLST to Healthy pipe edge renders', async () => {
+    await test.step('WLST to healthy pipe edge renders', async () => {
         // horizontal SVG paths have zero geometric height — check presence not visibility
         await expect
             .soft(page.getByLabel('edge WLST-healthy', { exact: true }))
@@ -565,11 +654,6 @@ test('polling updates pipeline metrics after 30 minutes', async ({
                 nodeIds: hostnames('breakfix', 'handoff', 3),
             },
             {
-                handoffId: 'unhealthy',
-                count: 2,
-                nodeIds: hostnames('unhealthy', 'handoff', 2),
-            },
-            {
                 handoffId: 'healthy',
                 count: 6,
                 nodeIds: hostnames('healthy', 'handoff', 6),
@@ -635,12 +719,90 @@ test('polling updates pipeline metrics after 30 minutes', async ({
 
     await test.step('handoff counts update after poll', async () => {
         await expect
-            .soft(page.getByLabel('handoff Breakfix').getByText('3'))
+            .soft(
+                page
+                    .getByLabel('handoff breakfix')
+                    .getByText('3', { exact: true })
+            )
             .toBeVisible()
         await expect
-            .soft(page.getByLabel('handoff Healthy').getByText('6'))
+            .soft(
+                page
+                    .getByLabel('handoff healthy')
+                    .getByText('6', { exact: true })
+            )
             .toBeVisible()
     })
 
     await takeScreenshot(page, testInfo)
+})
+
+test('renders the no-registered-spec state', async ({ page }, testInfo) => {
+    await page.route(
+        '**/screen-test/pipeline/touchless/state-summary**',
+        async function (route) {
+            await route.fulfill({
+                json: {
+                    touchlessConfigured: true,
+                    specRegistered: false,
+                    pipeline: '',
+                    phases: [],
+                    edges: [],
+                    handoffs: [],
+                    phaseMetrics: [],
+                    handoffMetrics: [],
+                    updatedAt: '2026-05-17T17:24:53.000Z',
+                },
+            })
+        }
+    )
+    await page.route(
+        '**/screen-test/pipeline/touchless/overview**',
+        async function (route) {
+            await route.fulfill({ json: mockOverviewStats })
+        }
+    )
+    await page.goto('/screen-test/pipeline/touchless?tenant=default')
+
+    await expect(page.getByTestId('no-registered-spec')).toContainText(
+        'No registered spec for this pipeline yet'
+    )
+    await expect(page.getByRole('img', { name: /pipeline/i })).toHaveCount(0)
+    await takeScreenshot(page, testInfo)
+})
+
+test('a failed first state-summary load shows an error', async ({
+    page,
+}, testInfo) => {
+    await page.route(
+        '**/screen-test/pipeline/touchless/state-summary**',
+        async function (route) {
+            await route.fulfill({ status: 500, body: 'spec does not resolve' })
+        }
+    )
+    await page.route(
+        '**/screen-test/pipeline/touchless/overview**',
+        async function (route) {
+            await route.fulfill({ json: mockOverviewStats })
+        }
+    )
+    await withExpectedConsoleErrors(
+        page,
+        async function verifyStateSummaryError() {
+            await page.goto('/screen-test/pipeline/touchless?tenant=default')
+            await expect(
+                page.getByTestId('touchless-state-summary-error')
+            ).toContainText('Could not load the pipeline state. (HTTP 500)')
+            await expect(
+                page.getByRole('img', { name: /pipeline/i })
+            ).toHaveCount(0)
+            await takeScreenshot(page, testInfo)
+        },
+        {
+            expectedErrors: [
+                /Failed to load resource: the server responded with a status of 500/,
+                /touchless pipeline state-summary failed/,
+            ],
+        }
+    )
 })
