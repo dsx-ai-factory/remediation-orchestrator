@@ -140,12 +140,19 @@ func init() {
 				return nil, fmt.Errorf("touchless bcm_module %q is unavailable: %w", cfg.BCMModule, err)
 			}
 		}
-		return touchless.NewPipeline(*cfg, platformMod, touchless.PlatformDeps{
+		pipelineMod, err := touchless.NewPipeline(*cfg, platformMod, touchless.PlatformDeps{
 			ScreenTest: seam,
 			Registry:   registryMod,
 			Metrics:    metricsMod,
 			History:    historyMod,
 			ResolveBCM: touchless.NewBCMResolver(bcmMod),
 		})
+		if err != nil {
+			return nil, err
+		}
+		// the pipeline page reports touchless available from this platform, so
+		// it is recorded only once the tenant's touchless module exists
+		screentestMod.setTouchlessPlatform(cfg.Platform)
+		return pipelineMod, nil
 	})
 }

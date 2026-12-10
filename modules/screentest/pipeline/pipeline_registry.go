@@ -158,6 +158,49 @@ func requireRegisteredPipeline(ctx context.Context, db pgConn, tenantUUID uuid.U
 	return registered, nil
 }
 
+// PipelineRegistration is a pipeline as the registry lists it. Name is the
+// label pages show and the tag its runs carry
+type PipelineRegistration struct {
+	Name  string
+	Scope PipelineScope
+}
+
+// ListPipelineRegistrations lists the tenant's registered pipelines by name,
+// so pages offer them in one order on every request
+func ListPipelineRegistrations(ctx context.Context, db pgConn) ([]PipelineRegistration, error) {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipelines: %w", err)
+	}
+	rows, err := db.Query(ctx, `
+		SELECT name, script_name, entrypoint_name FROM screentest_pipelines
+		WHERE tenant_uuid = @tenant_uuid
+		ORDER BY name`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID})
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipelines: %w", err)
+	}
+	registrations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PipelineRegistration, error) {
+		var r PipelineRegistration
+		return r, row.Scan(&r.Name, &r.Scope.ScriptName, &r.Scope.EntrypointName)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list registered pipelines: %w", err)
+	}
+	return registrations, nil
+}
+
+// RegisteredSpecPhases is scope's phases as the store validates against
+// them, so a page offers exactly the phases a write accepts. An unregistered
+// scope reads as nil
+func RegisteredSpecPhases(ctx context.Context, db pgConn, scope PipelineScope) ([]SpecPhase, error) {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read pipeline %s/%s spec: %w", scope.ScriptName, scope.EntrypointName, err)
+	}
+	return specPhases(ctx, db, tenantUUID, scope)
+}
+
 // SpecPhase is a registered spec's phase as far as the store reads it
 type SpecPhase struct {
 	Name PhaseType
@@ -165,12 +208,21 @@ type SpecPhase struct {
 	ScopeLevel ScopeLevel
 }
 
-// specPhases reads scope's phases from the spec the tenant's active script
-// ticks with, so a spec change reaches the store with the release that ships
-// it. A script that has not ticked since its activation has no row yet, so
-// the newest recorded spec answers until it does. A scope no tick has registered
-// has no spec and reads as nil
-func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
+// ReadRegisteredSpec is the spec scope ticks with, as EncodeSpec recorded it;
+// nil when no tick has registered scope
+func ReadRegisteredSpec(ctx context.Context, db pgConn, scope PipelineScope) ([]byte, error) {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read pipeline %s/%s spec: %w", scope.ScriptName, scope.EntrypointName, err)
+	}
+	return readSpec(ctx, db, tenantUUID, scope)
+}
+
+// readSpec reads the spec the tenant's active script ticks with, so a spec
+// change reaches readers with the release that ships it. A script that has not
+// ticked since its activation has no row yet, so the newest recorded spec
+// answers until it does. A scope no tick has registered reads as nil
+func readSpec(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]byte, error) {
 	rows, err := db.Query(ctx, `
 		SELECT spec.spec
 		FROM screentest_pipeline_specs spec
@@ -191,6 +243,16 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline %s/%s spec: %w", scope.ScriptName, scope.EntrypointName, err)
+	}
+	return raw, nil
+}
+
+// specPhases reads scope's phases from the spec readSpec picks. A scope no
+// tick has registered has no spec and reads as nil
+func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope PipelineScope) ([]SpecPhase, error) {
+	raw, err := readSpec(ctx, db, tenantUUID, scope)
+	if err != nil || raw == nil {
+		return nil, err
 	}
 	phases, err := DecodeSpecPhases(raw)
 	if err != nil {

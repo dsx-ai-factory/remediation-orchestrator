@@ -29,9 +29,8 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rack is required", http.StatusBadRequest)
 		return
 	}
-	resultsView, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	resultsView, ok := m.screenTestResultsViewFromRequest(w, r)
+	if !ok {
 		return
 	}
 
@@ -50,15 +49,22 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hostnames := topologyScopeHostnames(rackScope)
+	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
+	if err != nil {
+		m.logger.ErrorContext(r.Context(), "failed to read phase columns for rack detail", "error", err, "domain", domain, "rack", rack)
+		htmlutil.WriteInternalServerError(w, r, "failed to read registered pipeline phases")
+		return
+	}
 	table, err := m.newTopologyNodesTable(topologyNodesTableOptions{
-		ID:          "screentest-rack-detail-table",
-		Title:       "Nodes",
-		Subtitle:    "Nodes contained in " + rack,
-		BasePath:    rackDetailPath(domain, rack),
-		ScopeType:   "rack",
-		ScopeName:   domain + "/" + rack,
-		Hostnames:   hostnames,
-		ResultsView: resultsView,
+		ID:           "screentest-rack-detail-table",
+		Title:        "Nodes",
+		Subtitle:     "Nodes contained in " + rack,
+		BasePath:     rackDetailPath(domain, rack),
+		ScopeType:    "rack",
+		ScopeName:    domain + "/" + rack,
+		Hostnames:    hostnames,
+		ResultsView:  resultsView,
+		PhaseColumns: phaseColumns,
 	})
 	if err != nil {
 		m.logger.ErrorContext(r.Context(), "failed to create rack detail table", "error", err, "domain", domain, "rack", rack)
@@ -71,13 +77,13 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 			Title:      "Screen Test Rack " + rack,
 			ScopeLabel: "Rack",
 			Breadcrumbs: []topologyDetailBreadcrumb{
-				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, resultsView, showPreResetRuns)},
-				{Label: "Domain " + domain, Path: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain), resultsView, showPreResetRuns)},
+				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, resultsView.Name, showPreResetRuns)},
+				{Label: "Domain " + domain, Path: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain), resultsView.Name, showPreResetRuns)},
 				{Label: "Rack " + rack},
 			},
 			Description:      "Domain " + domain,
 			ResultsView:      newScreenTestResultsViewSelector(r, resultsView),
-			Notifications:    &topologyNotificationsPanelView{Endpoint: resultsViewPath(rackDetailPath(domain, rack)+"/notifications", resultsView, false)},
+			Notifications:    &topologyNotificationsPanelView{Endpoint: resultsViewPath(rackDetailPath(domain, rack)+"/notifications", resultsView.Name, false)},
 			Table:            tableHTML,
 			HistoryTableID:   "screentest-rack-detail-table",
 			ShowPreResetRuns: showPreResetRuns,

@@ -62,8 +62,7 @@ func (b groupBatch) conditionKeys() []string {
 type dueLaunches struct {
 	cohort []NodeRef
 	// waiting is the cohort's due members, the only ones a wait names
-	waiting   []NodeRef
-	testNames map[string]bool
+	waiting []NodeRef
 	// groups' cohorts are disjoint, so the maps merge without collision
 	launchReasons map[string]string
 }
@@ -107,6 +106,8 @@ type tickRun struct {
 	// batch's member-group fan-out: a pair's refusal reaches every member
 	// group's raise, but the launch itself refused once
 	refusedLaunchCount int
+	// unknownLaunchCount counts one per launch whose start may have happened
+	unknownLaunchCount int
 	// failures collects what could not be performed; they leave the tick as
 	// outcome data, never as the primitive's error
 	failures    []error

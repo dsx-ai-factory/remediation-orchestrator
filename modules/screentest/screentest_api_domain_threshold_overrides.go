@@ -8,6 +8,7 @@ package screentest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,23 +39,32 @@ type revokeDomainThresholdOverrideConflictResponse struct {
 	InvalidatedReason string `json:"invalidated_reason,omitempty"`
 }
 
-func thresholdOverrideScopeFromRequest(r *http.Request) (pipeline.PipelineScope, error) {
-	view, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		return pipeline.PipelineScope{}, err
+// thresholdOverrideScopeFromRequest answers the request itself when it names
+// no registered pipeline. The caller must name one: an override changes which
+// cohorts a pipeline launches, so landing on a default the way the views do
+// would write to a pipeline the caller never chose
+func (m *Module) thresholdOverrideScopeFromRequest(w http.ResponseWriter, r *http.Request) (pipeline.PipelineScope, bool) {
+	ctx := r.Context()
+	query := r.URL.Query()
+	if name := query.Get(screenTestPipelineQueryParam); name != "" {
+		view, err := m.resolveScreenTestResultsView(ctx, name, query.Get(screenTestResultsViewParam))
+		if err != nil && !errors.Is(err, errUnknownResultsView) {
+			m.logger.ErrorContext(ctx, "failed to resolve pipeline for threshold override", "error", err)
+			http.Error(w, "failed to read registered pipelines", http.StatusInternalServerError)
+			return pipeline.PipelineScope{}, false
+		}
+		if scope, ok := view.pipelineScope(); ok {
+			return scope, true
+		}
 	}
-	scope, ok := view.pipelineScope()
-	if !ok {
-		return pipeline.PipelineScope{}, fmt.Errorf("threshold overrides require a pipeline")
-	}
-	return scope, nil
+	http.Error(w, "threshold overrides require a registered pipeline", http.StatusBadRequest)
+	return pipeline.PipelineScope{}, false
 }
 
 func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	scope, err := thresholdOverrideScopeFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	scope, ok := m.thresholdOverrideScopeFromRequest(w, r)
+	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxDomainThresholdOverrideRequestBytes)
@@ -62,7 +72,7 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 	var req createDomainThresholdOverrideRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&req); err != nil {
+	if err := decoder.Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -117,9 +127,8 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 }
 
 func (m *Module) handleRevokeDomainThresholdOverride(w http.ResponseWriter, r *http.Request) {
-	scope, err := thresholdOverrideScopeFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	scope, ok := m.thresholdOverrideScopeFromRequest(w, r)
+	if !ok {
 		return
 	}
 	overrideID, err := strconv.ParseInt(r.PathValue("overrideID"), 10, 64)
