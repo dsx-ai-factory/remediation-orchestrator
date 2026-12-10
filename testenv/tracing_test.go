@@ -27,7 +27,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestTracingAcrossApplicationClients(t *testing.T) {
@@ -38,14 +37,16 @@ func TestTracingAcrossApplicationClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	services, err := NewServices(ctx, slogt.New(t), ServicesConfig{TestName: t.Name(), PostgreSQL: postgres})
+	if services != nil {
+		t.Cleanup(func() {
+			if closeErr := services.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := services.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	for _, mode := range []string{"owned-server", "borrowed-server", "first-application", "replacement-application"} {
 		t.Run(mode, func(t *testing.T) {
 			exporter := tracetest.NewInMemoryExporter()
@@ -225,11 +226,7 @@ func TestScriptFunctionTracingBalancesRejectedCalls(t *testing.T) {
 	var armed atomic.Bool
 	guard := scriptrt.ModuleFunc("Rejection control for trace lifecycle testing.", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 		return scriptrt.StarDict{
-			"arm": scriptrt.MakeStarFn("arm", nil, nil, func(thread *starlark.Thread) error {
-				wctx, ok := scriptrt.TemporalWorkflowContextFromThread(thread)
-				if !ok {
-					return errors.New("guard requires workflow context")
-				}
+			"arm": scriptrt.MakeStarFn("arm", nil, nil, func(wctx workflow.Context) error {
 				temporalutil.EscalateIncident(wctx, errors.New("injected unsafe outcome"))
 				armed.Store(true)
 				return nil

@@ -28,14 +28,16 @@ func TestMetricsHandlerAcrossApplicationClients(t *testing.T) {
 		t.Fatal(configErr)
 	}
 	services, servicesErr := NewServices(ctx, slogt.New(t), ServicesConfig{TestName: t.Name(), PostgreSQL: postgres})
+	if services != nil {
+		t.Cleanup(func() {
+			if err := services.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	if servicesErr != nil {
 		t.Fatal(servicesErr)
 	}
-	t.Cleanup(func() {
-		if err := services.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	for _, mode := range []string{"owned-server", "borrowed-server", "first-application", "replacement-application"} {
 		t.Run(mode, func(t *testing.T) {
 			reader := sdkmetric.NewManualReader()

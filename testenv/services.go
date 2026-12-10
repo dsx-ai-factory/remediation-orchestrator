@@ -40,7 +40,9 @@ type Services struct {
 
 // NewServices creates isolated persistent dependencies. A supplied TemporalServer is
 // borrowed; the namespace client and database remain owned by Services.
-func NewServices(ctx context.Context, logger *slog.Logger, cfg ServicesConfig) (_ *Services, resultErr error) {
+// On initialization error, a non-nil result is a cleanup-only handle: retry Close
+// until it succeeds. No applications may borrow that handle.
+func NewServices(ctx context.Context, logger *slog.Logger, cfg ServicesConfig) (result *Services, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -51,7 +53,7 @@ func NewServices(ctx context.Context, logger *slog.Logger, cfg ServicesConfig) (
 	ready := false
 	defer func() {
 		if !ready {
-			resultErr = errors.Join(resultErr, s.Close())
+			result, resultErr = s.closeAfterInitializationFailure(resultErr)
 		}
 	}()
 	if s.server == nil {
@@ -87,6 +89,14 @@ func NewServices(ctx context.Context, logger *slog.Logger, cfg ServicesConfig) (
 	}
 	ready = true
 	return s, nil
+}
+
+// Preserve a retry handle when constructor cleanup cannot finish.
+func (s *Services) closeAfterInitializationFailure(startErr error) (*Services, error) {
+	if closeErr := s.Close(); closeErr != nil {
+		return s, errors.Join(startErr, closeErr)
+	}
+	return nil, startErr
 }
 
 func (s *Services) acquire() (func() error, error) {

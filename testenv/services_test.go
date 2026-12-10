@@ -28,14 +28,16 @@ func TestServicesPreserveExecutionAcrossApplications(t *testing.T) {
 		t.Fatal(configErr)
 	}
 	s, servicesErr := NewServices(ctx, slogt.New(t), ServicesConfig{TestName: t.Name(), PostgreSQL: cfg})
+	if s != nil {
+		t.Cleanup(func() {
+			if err := s.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	if servicesErr != nil {
 		t.Fatal(servicesErr)
 	}
-	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	var calls atomic.Int32
 	start := func(identity string) *Environment {
 		env, startErr := New(ctx, slogt.New(t), Config{
@@ -175,14 +177,16 @@ func TestServicesRetryFailedInitializationCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	services, err := NewServices(ctx, slogt.New(t), ServicesConfig{TestName: t.Name(), PostgreSQL: pg})
+	if services != nil {
+		t.Cleanup(func() {
+			if closeErr := services.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := services.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
 	startupErr := errors.New("injected startup failure")
 	cleanupErr := errors.New("transient simulator cleanup failure")
 	attempts := 0
@@ -224,5 +228,57 @@ func TestServicesRetryFailedInitializationCleanup(t *testing.T) {
 	}
 	if err := services.Close(); err != nil || attempts != 3 {
 		t.Fatalf("repeated close: attempts=%d error=%v", attempts, err)
+	}
+}
+
+func TestServicesRetainFailedConstructorCleanup(t *testing.T) {
+	for _, failCleanup := range []bool{false, true} {
+		name := "cleanup-succeeds"
+		if failCleanup {
+			name = "cleanup-requires-retry"
+		}
+		t.Run(name, func(t *testing.T) {
+			startupErr := errors.New("injected migration failure")
+			cleanupErr := errors.New("transient database cleanup failure")
+			attempts, completed := 0, 0
+			s := &Services{cleanups: []func() error{
+				func() error { completed++; return nil },
+				func() error {
+					attempts++
+					if failCleanup && attempts == 1 {
+						return cleanupErr
+					}
+					return nil
+				},
+			}}
+			handle, err := s.closeAfterInitializationFailure(startupErr)
+			if !errors.Is(err, startupErr) || errors.Is(err, cleanupErr) != failCleanup {
+				t.Fatalf("initialization error = %v", err)
+			}
+			if attempts != 1 || completed != 1 {
+				t.Fatalf("cleanup attempts=%d completed=%d", attempts, completed)
+			}
+			if !failCleanup {
+				if handle != nil {
+					t.Fatal("successful cleanup returned a handle")
+				}
+				return
+			}
+			if handle != s {
+				t.Fatal("failed cleanup lost its retry handle")
+			}
+			if _, err := handle.acquire(); err == nil {
+				t.Fatal("cleanup-only handle accepted an application")
+			}
+			if err := handle.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if attempts != 2 || completed != 1 {
+				t.Fatalf("retry attempts=%d completed=%d", attempts, completed)
+			}
+			if err := handle.Close(); err != nil || attempts != 2 || completed != 1 {
+				t.Fatalf("repeated Close: error=%v attempts=%d completed=%d", err, attempts, completed)
+			}
+		})
 	}
 }

@@ -98,7 +98,6 @@ go_test(
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/workflowexec",
-        "//third_party/starlark-go/starlark",
         "@com_github_neilotoole_slogt//:slogt",
         "@io_opentelemetry_go_otel_sdk//trace",
         "@io_opentelemetry_go_otel_sdk//trace/tracetest",
