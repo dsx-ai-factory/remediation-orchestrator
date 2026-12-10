@@ -183,9 +183,9 @@ The event types are `FunctionCall`, `FunctionReturn`, `FunctionError`, `Activity
 
 ### Response
 
-- **Workflow metadata:** `workflow_id`, `run_id`, `workflow_type`, `status`, `start_time`, `close_time`, `script_id`, `script_name`.
-- **total_events:** The number of events that match `event_types`.
-- **events:** One page of events. Each event has `sequence_id`, `type`, `timestamp`, `name` (function, activity or child workflow type) and, when they apply, `message` (the text of a `print()` call), `error`, `start_sequence_id` (the event that started this one), `child_workflow_id` and `child_run_id`. `details` is present only when `include_details` is true.
+- **Workflow metadata:** `workflow_id`, `run_id` and `status`. The response can also have `workflow_type`, `start_time`, `close_time`, `script_id` and `script_name`. The response includes these fields only when they have a value.
+- **total_events:** The number of events that match `event_types` or `prints_only`.
+- **events:** One page of events. Each event has `sequence_id` and `type`. An event can also have `timestamp`, `name` (function, activity or child workflow type), `message` (the text of a `print()` call), `error`, `start_sequence_id` (the event that started this one), `child_workflow_id` and `child_run_id`. The event includes these fields only when they have a value. `details` is present only when `include_details` is true.
 - **more:** `true` when more events match after this page.
 - **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
 

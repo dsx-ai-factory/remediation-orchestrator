@@ -151,7 +151,7 @@ func TestHandleWorkflowTimeline(t *testing.T) {
 			}
 			got := decodeWorkflowTimelineResult(t, res)
 			if tt.outputBytes > 0 {
-				// Events 1 and 2 fit; event 3 carries the large output and starts the next page.
+				// Events 1 and 2 fit. Event 3 carries the large output and starts the next page.
 				if len(got.Events) != 2 || !got.More || got.NextOffset != 2 || got.Events[0].Details == nil {
 					t.Errorf("got %d events, more=%v, next_offset=%d, details=%s; want 2 events with details, more, next_offset 2",
 						len(got.Events), got.More, got.NextOffset, got.Events[0].Details)

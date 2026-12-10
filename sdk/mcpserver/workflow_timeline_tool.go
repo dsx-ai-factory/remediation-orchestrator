@@ -30,13 +30,13 @@ const (
 
 var workflowTimelineTool = &mcp.Tool{
 	Name:        "workflow_timeline",
-	Description: "Get the timeline of one workflow run: function calls, activities, child workflows and errors, in execution order. Use the workflow_id and run_id of a node_status event. Request: workflow_id (required), run_id (optional, default: latest run), event_types (optional filter: FunctionCall, FunctionReturn, FunctionError, ActivityStart, ActivityComplete, ActivityFail, ChildWorkflowStart, ChildWorkflowComplete, ChildWorkflowFail, OnFailureHandlerStarted), prints_only (default false: true returns only the print() messages of the script), include_details (default false: no arguments or results), limit (1 to 1000, default 100), offset (default 0). Response: workflow metadata, total_events, events, more, next_offset. The events of one response are at most 256 KB. When more is true, send next_offset as offset to get the next events.",
+	Description: "Get the timeline of one workflow run in execution order: function calls, activities, child workflows and errors. The events of one response are at most 256 KB. When more is true, send next_offset as offset to get the next events.",
 }
 
 type WorkflowTimelineParams struct {
-	WorkflowID     string   `json:"workflow_id" jsonschema:"Workflow ID, for example from a node_status event. Required."`
+	WorkflowID     string   `json:"workflow_id" jsonschema:"Workflow ID. Required."`
 	RunID          string   `json:"run_id,omitempty" jsonschema:"Run ID. Default: the latest run of the workflow."`
-	EventTypes     []string `json:"event_types,omitempty" jsonschema:"Return only these event types. Default: all event types."`
+	EventTypes     []string `json:"event_types,omitempty" jsonschema:"Return only these event types: FunctionCall, FunctionReturn, FunctionError, ActivityStart, ActivityComplete, ActivityFail, ChildWorkflowStart, ChildWorkflowComplete, ChildWorkflowFail, OnFailureHandlerStarted. Default: all event types."`
 	PrintsOnly     bool     `json:"prints_only,omitempty" jsonschema:"Return only the print() calls of the script, each with its message. Do not use with event_types. Default false."`
 	IncludeDetails bool     `json:"include_details,omitempty" jsonschema:"Include the arguments, results and other details of each event. Default false."`
 	Limit          *int     `json:"limit,omitempty" jsonschema:"Number of events to return, from 1 to 1000. Default 100."`
@@ -60,9 +60,9 @@ type WorkflowTimelineEvent struct {
 }
 
 // WorkflowTimelineResult is the MCP response for the workflow_timeline tool.
-// TotalEvents counts the events that match event_types. More is true when
-// events after the returned ones match; NextOffset is then the offset of the
-// next page.
+// TotalEvents counts the events that match event_types or prints_only. More is
+// true when events after the returned ones match. NextOffset is then the
+// offset of the next page.
 type WorkflowTimelineResult struct {
 	WorkflowID   string                  `json:"workflow_id"`
 	RunID        string                  `json:"run_id"`
