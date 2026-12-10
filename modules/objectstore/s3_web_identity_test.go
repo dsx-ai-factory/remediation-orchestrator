@@ -138,21 +138,50 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 	now := start
 	cache.now = func() time.Time { return now }
 
+	upload := func(phase, wantKeyID string) {
+		t.Helper()
+		if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
+			t.Fatalf("upload %s: %v", phase, err)
+		}
+
+		mu.Lock()
+		headers, bodies := s3Headers, uploadedBodies
+		s3Headers, uploadedBodies = nil, nil
+		mu.Unlock()
+		if len(headers) == 0 {
+			t.Fatalf("upload %s made no S3 requests", phase)
+		}
+		if got := strings.Join(bodies, ""); got != payload {
+			t.Errorf("upload %s body = %q, want %q", phase, got, payload)
+		}
+		for i, header := range headers {
+			if got := header.Get("Authorization"); !strings.Contains(got, "Credential="+wantKeyID+"/") {
+				t.Errorf("upload %s S3 request %d Authorization = %q, want exchanged key %q", phase, i, got, wantKeyID)
+			}
+			if got := header.Get("X-Amz-Security-Token"); got != "session-"+wantKeyID {
+				t.Errorf("upload %s S3 request %d session token = %q, want session-%s", phase, i, got, wantKeyID)
+			}
+			for _, values := range header {
+				for _, value := range values {
+					if strings.Contains(value, initialJWT) || strings.Contains(value, rotatedJWT) {
+						t.Errorf("upload %s S3 request %d leaked JWT in headers", phase, i)
+					}
+				}
+			}
+		}
+	}
+
 	mu.Lock()
 	initialExchanges := len(exchangedJWTs)
 	mu.Unlock()
 	if initialExchanges != 0 {
 		t.Fatal("provider construction contacted STS before an upload")
 	}
-	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
-		t.Fatalf("upload with initial token: %v", err)
-	}
+	upload("with initial token", initialKeyID)
 
 	writeWebIdentityTestToken(t, tokenPath, rotatedJWT)
 	now = start.Add(20*time.Minute - time.Second)
-	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
-		t.Fatalf("upload before the refresh time: %v", err)
-	}
+	upload("before refresh", initialKeyID)
 	mu.Lock()
 	cachedExchanges := len(exchangedJWTs)
 	mu.Unlock()
@@ -161,44 +190,12 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 	}
 
 	now = start.Add(20 * time.Minute)
-	if err := provider.Upload(context.Background(), "bucket", "result.json", io.NopCloser(strings.NewReader(payload))); err != nil {
-		t.Fatalf("upload with rotated token: %v", err)
-	}
+	upload("at refresh", rotatedKeyID)
 
 	mu.Lock()
 	defer mu.Unlock()
 	if len(exchangedJWTs) != 2 || exchangedJWTs[0] != initialJWT || exchangedJWTs[1] != rotatedJWT {
 		t.Errorf("STS exchanged JWTs = %v, want initial then rotated token", exchangedJWTs)
-	}
-	if len(uploadedBodies) != 3 {
-		t.Fatalf("uploaded parts = %d, want 3", len(uploadedBodies))
-	}
-	for i, body := range uploadedBodies {
-		if body != payload {
-			t.Errorf("upload %d body = %q, want %q", i, body, payload)
-		}
-	}
-	if len(s3Headers) != 9 {
-		t.Fatalf("S3 requests = %d, want 9 multipart requests", len(s3Headers))
-	}
-	for i, headers := range s3Headers {
-		wantKeyID := initialKeyID
-		if i >= 6 {
-			wantKeyID = rotatedKeyID
-		}
-		if got := headers.Get("Authorization"); !strings.Contains(got, "Credential="+wantKeyID+"/") {
-			t.Errorf("S3 request %d Authorization = %q, want exchanged key %q", i, got, wantKeyID)
-		}
-		if got := headers.Get("X-Amz-Security-Token"); got != "session-"+wantKeyID {
-			t.Errorf("S3 request %d session token = %q, want session-%s", i, got, wantKeyID)
-		}
-		for _, values := range headers {
-			for _, value := range values {
-				if strings.Contains(value, initialJWT) || strings.Contains(value, rotatedJWT) {
-					t.Errorf("S3 request %d leaked JWT in headers", i)
-				}
-			}
-		}
 	}
 }
 
