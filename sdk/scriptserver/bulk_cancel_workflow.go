@@ -11,6 +11,8 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 )
 
 const BulkCancelWorkflowName = "bulk-cancel-workflow"
@@ -109,7 +111,7 @@ func (a *BulkCancelActivity) Execute(ctx context.Context, args BulkCancelActivit
 		}
 
 		// Check workflow status before attempting to cancel
-		desc, err := activity.GetClient(ctx).DescribeWorkflowExecution(ctx, wf.WorkflowID, wf.RunID)
+		info, err := core.DescribeWorkflowForTenant(ctx, activity.GetClient(ctx), wf.WorkflowID, wf.RunID)
 		if err != nil {
 			result.FailedCount++
 			errorMsg := "Failed to describe workflow"
@@ -125,7 +127,7 @@ func (a *BulkCancelActivity) Execute(ctx context.Context, args BulkCancelActivit
 		}
 
 		// Check if workflow is already in a terminal state
-		status := desc.WorkflowExecutionInfo.Status.String()
+		status := info.Status.String()
 		if status != "Running" {
 			result.FailedCount++
 			errorMsg := fmt.Sprintf("workflow already %s - cannot cancel", strings.ToLower(status))

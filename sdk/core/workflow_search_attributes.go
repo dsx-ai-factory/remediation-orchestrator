@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -114,6 +115,14 @@ func DescribeWorkflowForTenant(ctx context.Context, temporalClient client.Client
 		return nil, ErrWorkflowNotInTenant
 	}
 	return resp.WorkflowExecutionInfo, nil
+}
+
+// IsUnresolvedWorkflowTarget reports a describe failure that resolved no
+// execution, so the target cannot belong to another tenant.
+func IsUnresolvedWorkflowTarget(err error) bool {
+	var notFound *serviceerror.NotFound
+	var invalidArgument *serviceerror.InvalidArgument
+	return errors.As(err, &notFound) || errors.As(err, &invalidArgument)
 }
 
 // WorkflowTenantVisibilityQueryClause omits the default-tenant predicate because default

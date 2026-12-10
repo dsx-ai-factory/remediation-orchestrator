@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
 )
 
@@ -119,6 +120,20 @@ func (a *BulkRestartSignalActivity) Execute(ctx context.Context, args BulkRestar
 				WorkflowID: wf.WorkflowID,
 				RunID:      wf.RunID,
 				Error:      "Empty workflow ID",
+			})
+			continue
+		}
+
+		if _, err := core.DescribeWorkflowForTenant(ctx, activity.GetClient(ctx), wf.WorkflowID, wf.RunID); err != nil {
+			result.FailedCount++
+			errorMsg := "Failed to describe workflow"
+			if strings.Contains(err.Error(), "not found") {
+				errorMsg = "workflow or run not found"
+			}
+			result.Errors = append(result.Errors, WorkflowError{
+				WorkflowID: wf.WorkflowID,
+				RunID:      wf.RunID,
+				Error:      errorMsg,
 			})
 			continue
 		}
