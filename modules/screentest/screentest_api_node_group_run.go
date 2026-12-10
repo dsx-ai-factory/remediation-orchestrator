@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -34,27 +35,37 @@ type nodeGroupRunResponse struct {
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/node-group-runs/{runID} [get]
 func (m *Module) apiNodeGroupRun(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	runID := strings.TrimSpace(r.PathValue("runID"))
-	if runID == "" {
-		http.Error(w, "runID path segment is required", http.StatusBadRequest)
+	run, err := m.NodeGroupRun(r.Context(), r.PathValue("runID"))
+	if err != nil {
+		m.writeAPIError(w, r, err)
 		return
+	}
+	m.writeJSON(w, r, run)
+}
+
+// NodeGroupRunIDs is the workflow ID and run ID of one node group run.
+type NodeGroupRunIDs = nodeGroupRunResponse
+
+// NodeGroupRun returns the workflow ID of the node group run with the given
+// Temporal run ID. The errors are those of
+// GET /api/v1/screen-test/node-group-runs/{runID}.
+func (m *Module) NodeGroupRun(ctx context.Context, runID string) (NodeGroupRunIDs, error) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return NodeGroupRunIDs{}, badRequest(errors.New("runID path segment is required"))
 	}
 
 	run, err := GetNodeGroupRunByRunID(ctx, m.pool, runID)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		http.Error(w, "no such node group run", http.StatusNotFound)
-		return
+		return NodeGroupRunIDs{}, &apiError{httpStatus: http.StatusNotFound, message: "no such node group run"}
 	case err != nil:
 		m.logger.Error("failed to look up screen test node group run", "error", err, "run_id", runID)
-		http.Error(w, "failed to look up screen test node group run", http.StatusInternalServerError)
-		return
+		return NodeGroupRunIDs{}, internalError("failed to look up screen test node group run")
 	}
 
-	m.writeJSON(w, r, nodeGroupRunResponse{
+	return NodeGroupRunIDs{
 		WorkflowID: run.WorkflowID,
 		ChildRunID: run.RunID,
-	})
+	}, nil
 }
