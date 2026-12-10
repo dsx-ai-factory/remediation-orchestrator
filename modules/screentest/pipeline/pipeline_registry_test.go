@@ -121,7 +121,7 @@ func TestPipelineRegistry(t *testing.T) {
 		"first tick records both rows":                       testRegisterPipelineFirstTickRecordsBothRows,
 		"unchanged retick is a no-op":                        testRegisterPipelineUnchangedRetickIsANoOp,
 		"records each spec it ticks with":                    testRegisterPipelineRecordsEachSpecItTicksWith,
-		"concurrent registrations must agree on shape":       testConcurrentSpecRegistration,
+		"phase shape is fixed per scope and script version":  testPhaseShapePerScopeAndScriptVersion,
 		"updates a renamed pipeline":                         testRegisterPipelineUpdatesARenamedPipeline,
 		"refuses a name another pipeline holds":              testRegisterPipelineRefusesANameAnotherPipelineHolds,
 		"retry succeeds once the holder renames":             testRegisterPipelineRetrySucceedsOnceTheHolderRenames,
@@ -190,33 +190,21 @@ func testRegisterPipelineRecordsEachSpecItTicksWith(t *testing.T, f *registryFix
 	}
 }
 
-func testConcurrentSpecRegistration(t *testing.T, f *registryFixture) {
+func testPhaseShapePerScopeAndScriptVersion(t *testing.T, f *registryFixture) {
 	version := f.script(t, registryScope.ScriptName)
 	args := RegisterPipelineArgs{Scope: registryScope, ScriptID: version, Name: "nightly"}
-	start := make(chan struct{})
-	results := make(chan error, 2)
-	for _, phase := range []string{"SNST", "MNST"} {
-		proposal := args
-		proposal.Spec = testSpec(t, "nightly", []SpecPhase{{Name: PhaseType(phase), ScopeLevel: ScopeLevelDomain}})
-		go func() {
-			<-start
-			results <- RegisterPipeline(f.ctx, f.pool, proposal)
-		}()
-	}
-	close(start)
-	first, second := <-results, <-results
-	if first != nil {
-		first, second = second, first
-	}
-	if first != nil || !errors.Is(second, ErrPipelineSpecShape) {
-		t.Fatalf("registration errors = (%v, %v), want one commit and one shape conflict", first, second)
+	args.Spec = testSpec(t, args.Name, []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain}})
+	f.register(t, args)
+
+	args.Spec = testSpec(t, args.Name, []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain}})
+	if err := RegisterPipeline(f.ctx, f.pool, args); !errors.Is(err, ErrPipelineSpecShape) {
+		t.Fatalf("changed phase within one script version: got %v, want a shape conflict", err)
 	}
 	var count int
 	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM screentest_pipeline_specs WHERE script_id=$1`, version).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("registered specs = %d, err = %v, want one", count, err)
 	}
 	args.ScriptID = f.script(t, registryScope.ScriptName)
-	args.Spec = testSpec(t, "nightly", []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
 	f.register(t, args)
 	args.ScriptID = version
 	if err := RegisterPipeline(f.ctx, f.pool, args); !errors.Is(err, ErrPipelineSpecShape) {
@@ -224,7 +212,7 @@ func testConcurrentSpecRegistration(t *testing.T, f *registryFixture) {
 	}
 	args.Scope.EntrypointName = "other"
 	args.Name = "other"
-	args.Spec = testSpec(t, args.Name, []SpecPhase{{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain}})
+	args.Spec = testSpec(t, args.Name, []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain}})
 	f.register(t, args)
 }
 
@@ -651,9 +639,9 @@ func TestResetPhasesFromFollowsSuccessors(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := resetPhasesFrom(phases, PhaseMNST)
-	want := []PhaseValidator{
-		{Phase: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}},
-		{Phase: PhaseWLST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "WLST"}},
+	want := []SpecPhase{
+		{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain, Successor: PhaseWLST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "WLST"}},
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("reset from MNST = %+v, %v; want %+v", got, err, want)

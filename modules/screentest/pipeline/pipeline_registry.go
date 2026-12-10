@@ -131,8 +131,7 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 	// the digest names the exact bytes stored beside it
 	sum := sha256.Sum256(args.Spec)
 	digest := hex.EncodeToString(sum[:])
-	// The pipeline upsert locks the scope row even when its WHERE clause skips
-	// the update. A concurrent registration therefore sees the committed winner.
+	// A changed spec must preserve the phase shape registered for this script version.
 	var previous []byte
 	err = tx.QueryRow(ctx, `
 		SELECT CASE WHEN spec_digest <> @digest THEN spec END
