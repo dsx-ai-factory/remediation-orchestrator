@@ -30,7 +30,7 @@ const (
 
 var workflowTimelineTool = &mcp.Tool{
 	Name:        "workflow_timeline",
-	Description: "Get the timeline of one workflow run in execution order: function calls, activities, child workflows and errors. The events of one response are at most 256 KB. When more is true, send next_offset as offset to get the next events.",
+	Description: "Get the timeline of one workflow run in execution order: function calls, activities, child workflows and errors. The events of one response are at most 256 KB. When more is true, send next_offset as offset and the run_id of the response to get the next events.",
 }
 
 type WorkflowTimelineParams struct {

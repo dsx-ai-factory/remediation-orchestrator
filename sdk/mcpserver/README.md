@@ -187,7 +187,7 @@ The event types are `FunctionCall`, `FunctionReturn`, `FunctionError`, `Activity
 - **total_events:** The number of events that match `event_types` or `prints_only`.
 - **events:** One page of events. Each event has `sequence_id` and `type`. An event can also have `timestamp`, `name` (function, activity or child workflow type), `message` (the text of a `print()` call), `error`, `start_sequence_id` (the event that started this one), `child_workflow_id` and `child_run_id`. The event includes these fields only when they have a value. `details` is present only when `include_details` is true.
 - **more:** `true` when more events match after this page.
-- **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
+- **next_offset:** The `offset` for the next page. It is present only when `more` is `true`. For the next page, send `next_offset` as `offset` and the `run_id` of the response as `run_id`. If you do not send `run_id`, the next page can come from a newer run.
 
 A `print()` call in a script runs the `builtins/print` activity. Its `ActivityStart` event has the printed text in `message`. With `prints_only`, the tool returns only these events, so `total_events` is the number of `print()` calls in the run.
 
