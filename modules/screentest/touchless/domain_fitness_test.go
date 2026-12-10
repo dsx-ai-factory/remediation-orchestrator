@@ -212,6 +212,9 @@ func TestExecuteTestRoundsDecidesFitnessForTheWholeDomainItMoves(t *testing.T) {
 	if call.policy != (fitnessPolicyRef{PolicyID: "domain.screen", PolicyVersion: "v1"}) {
 		t.Errorf("policy = %+v, want domain.screen v1", call.policy)
 	}
+	if want := (fitnessProcess{ScriptName: pipeline.TouchlessPipelineScriptName, EntrypointName: pipeline.TouchlessPipelineEntrypointName, Phase: "SNST"}); call.process != want {
+		t.Errorf("process = %+v, want the registered pipeline and its phase: %+v", call.process, want)
+	}
 	if want := testDomainSubject("dom1", "d-gone", "d-n1", "d-n2"); !reflect.DeepEqual(call.subject, want) {
 		t.Errorf("subject = %+v, want dom1 with every node it holds, the failed one included: %+v", call.subject, want)
 	}
@@ -355,11 +358,14 @@ func TestSharedStoreFitnessSendsTheSubjectInTheStoresShape(t *testing.T) {
 	if configured, err := fitness.FitnessStoreConfigured(nil); err != nil || !configured {
 		t.Errorf("FitnessStoreConfigured = %t, %v; want the module's answer", configured, err)
 	}
-	recordID, verdict, err := fitness.DecideFitness(nil, fitnessPolicyRef{PolicyID: "domain.screen", PolicyVersion: "v1"}, testDomainSubject("dom1", "d-n1", "d-n2"))
-	if err != nil || recordID != "fdr-1" || verdict != v3.FitnessVerdictFit {
-		t.Fatalf("DecideFitness = %q, %q, %v; want the module's kept decision", recordID, verdict, err)
+	process := fitnessProcess{ScriptName: "pipeline.star", EntrypointName: "main", Phase: "SNST"}
+	policy := fitnessPolicyRef{PolicyID: "domain.screen", PolicyVersion: "v1"}
+	decision, err := fitness.DecideFitness(nil, process, policy, testDomainSubject("dom1", "d-n1", "d-n2"))
+	if err != nil || decision != (DomainFitness{RecordID: "fdr-1", Verdict: v3.FitnessVerdictFit}) {
+		t.Fatalf("DecideFitness = %+v, %v; want the module's kept decision", decision, err)
 	}
-	want := fitnessRequest{policyID: "domain.screen", policyVersion: "v1", subject: sharedresultstore.FitnessSubject{
+	sender := sharedresultstore.EventProcess{Sender: dispatchSenderTouchless, ScriptName: "pipeline.star", EntrypointName: "main", Phase: "SNST"}
+	want := fitnessRequest{process: sender, policyID: "domain.screen", policyVersion: "v1", subject: sharedresultstore.FitnessSubject{
 		Target: testDomainSubject("dom1").Target,
 		Members: []sharedresultstore.FitnessSubject{
 			{Target: testMemberTarget("d-n1")},
@@ -368,5 +374,55 @@ func TestSharedStoreFitnessSendsTheSubjectInTheStoresShape(t *testing.T) {
 	}}
 	if len(screentest.fitnessRequests) != 1 || !reflect.DeepEqual(screentest.fitnessRequests[0], want) {
 		t.Errorf("requests = %+v, want %+v", screentest.fitnessRequests, want)
+	}
+
+	// an envelope destination answers with the published event's id alone
+	screentest.fitnessMessageID = "msg-1"
+	decision, err = fitness.DecideFitness(nil, process, policy, testDomainSubject("dom1", "d-n1"))
+	if err != nil || decision != (DomainFitness{MessageID: "msg-1"}) {
+		t.Fatalf("DecideFitness = %+v, %v; want only the event's message id", decision, err)
+	}
+}
+
+// a requested decision shows the script its message id, with no record or
+// verdict
+func TestFitnessDecisionsByDomainShowsARequestByItsMessageID(t *testing.T) {
+	outcome := PhaseOutcome{FitnessDecisions: []DomainFitness{
+		{Domain: "dom1", RecordID: "fdr-1", Verdict: v3.FitnessVerdictFit},
+		{Domain: "dom2", MessageID: "msg-2"},
+	}}
+	want := map[string]map[string]string{
+		"dom1": {"record_id": "fdr-1", "verdict": v3.FitnessVerdictFit},
+		"dom2": {"message_id": "msg-2"},
+	}
+	if got := outcome.fitnessDecisionsByDomain(); !reflect.DeepEqual(got, want) {
+		t.Errorf("fitnessDecisionsByDomain = %v, want %v", got, want)
+	}
+}
+
+// the tick's print names a kept decision by its verdict and record, and a
+// published event by its message id
+func TestPrintNamesTheFitnessDecisionOrTheEventAskingForIt(t *testing.T) {
+	for _, test := range []struct {
+		name, messageID, want string
+	}{
+		{"kept decision", "", "  decided fitness of domain dom1: FIT (record fdr-1)"},
+		{"published event", "msg-1", "  requested fitness of domain dom1 (message msg-1)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cluster := newFakeCluster()
+			cluster.fitnessMessageID = test.messageID
+			fitnessTick(t, cluster)
+			var lines []string
+			for _, print := range cluster.prints {
+				lines = append(lines, strings.Split(print, "\n")...)
+			}
+			if !slices.Contains(lines, test.want) {
+				t.Errorf("prints = %v, want the line %q", cluster.prints, test.want)
+			}
+			if fitness := slices.DeleteFunc(lines, func(line string) bool { return !strings.Contains(line, "fitness of domain") }); len(fitness) != 1 {
+				t.Errorf("fitness lines = %v, want exactly one", fitness)
+			}
+		})
 	}
 }

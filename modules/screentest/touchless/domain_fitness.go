@@ -23,12 +23,21 @@ type fitnessSubject struct {
 	Members []v3.Target
 }
 
-// DomainFitness pairs a kept decision with the domain it judged, since the
-// store answers with only the record's id and verdict
+// fitnessProcess names the registered pipeline and the phase asking for a
+// decision, which a published event carries
+type fitnessProcess struct {
+	ScriptName     string
+	EntrypointName string
+	Phase          string
+}
+
+// DomainFitness pairs a decision with the domain it judges. An event
+// published for a reader to decide carries only its MessageID
 type DomainFitness struct {
-	Domain   string
-	RecordID string
-	Verdict  string
+	Domain    string
+	RecordID  string
+	Verdict   string
+	MessageID string
 }
 
 // movedDomains names, sorted, the domains any of whose nodes a performed move

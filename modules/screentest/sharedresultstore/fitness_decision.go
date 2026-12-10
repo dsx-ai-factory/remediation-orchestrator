@@ -27,11 +27,13 @@ type FitnessSubject struct {
 	Members []FitnessSubject `json:"members,omitempty"`
 }
 
-// FitnessDecision is what a workflow keeps of a decision the store kept: the
-// record's id and its verdict. The record itself stays in the store.
+// FitnessDecision is what a workflow keeps of a decision it asked for: the
+// kept record's id and verdict, or only the MessageID of the event published
+// for a reader to decide.
 type FitnessDecision struct {
-	RecordID string
-	Verdict  string
+	RecordID  string
+	Verdict   string
+	MessageID string
 }
 
 // Configured reports whether the recorded configuration enables the shared
@@ -44,15 +46,11 @@ func (p *Publisher) Configured(ctx workflow.Context) (bool, error) {
 	return config.Enabled, nil
 }
 
-// DecideFitness asks the store to decide the subject's fitness under the kept
-// policy and keep the decision. The store reads the evidence from the runs it
-// holds, so only the policy reference and the subject are sent. The request
-// goes through the HTTP module's own activity, which retries a failed
-// connection; any answer but a kept decision fails it. The store keeps a
-// record per request, so a request retried after its answer was lost keeps a
-// second decision. That is harmless, since each decision is a point-in-time
-// document, and the caller keeps the last.
-func (p *Publisher) DecideFitness(ctx workflow.Context, policyID, policyVersion string, subject FitnessSubject) (FitnessDecision, error) {
+// DecideFitness asks for a decision on the subject's fitness under the kept
+// policy. With the envelope format it publishes a process subject event that
+// names the policy, for a reader to decide. Otherwise it asks the store
+// directly, and the process goes unused.
+func (p *Publisher) DecideFitness(ctx workflow.Context, process EventProcess, policyID, policyVersion string, subject FitnessSubject) (FitnessDecision, error) {
 	config, err := p.configuration(ctx)
 	if err != nil {
 		return FitnessDecision{}, err
@@ -62,6 +60,16 @@ func (p *Publisher) DecideFitness(ctx workflow.Context, policyID, policyVersion 
 	}
 	if p.client == nil {
 		return FitnessDecision{}, errors.New("shared result-store fitness decisions require the HTTP module")
+	}
+	// An execution that recorded the direct request keeps it on replay.
+	if config.Config.publicationFormat() == "envelope" &&
+		workflow.GetVersion(ctx, subjectEventChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+		policies := []FitnessPolicyRef{{PolicyID: policyID, PolicyVersion: policyVersion}}
+		messageID, publishErr := p.publishSubjectEvent(ctx, config, process, ProcessStatusFinished, policies, subject)
+		if publishErr != nil {
+			return FitnessDecision{}, publishErr
+		}
+		return FitnessDecision{MessageID: messageID}, nil
 	}
 	endpoint, err := url.JoinPath(config.Config.BaseURL, routes.FitnessDecisionsPath)
 	if err != nil {
@@ -79,6 +87,7 @@ func (p *Publisher) DecideFitness(ctx workflow.Context, policyID, policyVersion 
 	if err != nil {
 		return FitnessDecision{}, fmt.Errorf("encode the fitness decision request: %w", err)
 	}
+	// A retry after a lost answer keeps a second decision; the caller keeps the last.
 	response, err := p.client.Post(ctx, endpoint, string(body), nil, config.Config.AuthProfile, "application/json", true)
 	if err == nil && response == nil {
 		err = errors.New("the HTTP module returned no response")

@@ -40,7 +40,7 @@ func (envelopePublicationAdapter) Accepted(response *httpmodule.Response) bool {
 type publicationEnvelope struct {
 	Kind          string `json:"s_document_kind"`
 	DocumentID    string `json:"s_document_id"`
-	CorrelationID string `json:"s_correlation_id"`
+	CorrelationID string `json:"s_correlation_id,omitempty"`
 	SchemaVersion string `json:"s_schema_version"`
 	ContentHash   string `json:"s_content_hash,omitempty"`
 	PublishedAt   int64  `json:"ts_published"`
@@ -110,7 +110,9 @@ func encodePublicationEnvelope(body []byte, kind, documentID string, publishedAt
 		PublishedAt:   publishedAt,
 		Payload:       compact.String(),
 	}
-	if envelope.Kind == "" || envelope.DocumentID == "" || envelope.CorrelationID == "" || envelope.SchemaVersion == "" {
+	// A process subject event belongs to no run, so it alone carries no correlation_id.
+	uncorrelated := envelope.CorrelationID == "" && kind != ProcessSubjectEventKind
+	if envelope.Kind == "" || envelope.DocumentID == "" || uncorrelated || envelope.SchemaVersion == "" {
 		return nil, fmt.Errorf("document kind, identity, correlation_id, and schema_version are required")
 	}
 	encoded, err := json.Marshal(envelope)

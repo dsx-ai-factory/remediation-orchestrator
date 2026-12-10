@@ -28,13 +28,20 @@ var testDomainSubject = FitnessSubject{
 	}}},
 }
 
+// directConfig posts to the store itself, so a decision is made when asked
+func directConfig() Config {
+	config := validConfig()
+	config.Format = "raw"
+	return config
+}
+
 func decideTest(t *testing.T, config *Config, client *fakeFilePoster) (FitnessDecision, error) {
 	t.Helper()
 	publisher, env := newTestPublisher(t, config, client)
 	var decision FitnessDecision
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		var err error
-		decision, err = publisher.DecideFitness(ctx, "domain.screen", "v1", testDomainSubject)
+		decision, err = publisher.DecideFitness(ctx, testProcess, "domain.screen", "v1", testDomainSubject)
 		return err
 	})
 	return decision, env.GetWorkflowError()
@@ -43,7 +50,7 @@ func decideTest(t *testing.T, config *Config, client *fakeFilePoster) (FitnessDe
 // The store gathers the evidence itself, so the request carries only the
 // policy reference and the subject
 func TestDecideFitnessPostsThePolicyAndSubject(t *testing.T) {
-	config := validConfig()
+	config := directConfig()
 	client := &fakeFilePoster{responses: []httpmodule.Response{{StatusCode: http.StatusCreated, Body: `{"record_id":"fdr-1","fitness_verdict":"NOT_FIT"}`}}}
 	decision, err := decideTest(t, &config, client)
 	if err != nil {
@@ -97,7 +104,7 @@ func TestConfiguredReadsTheRecordedConfiguration(t *testing.T) {
 // An error lands in workflow history, so a refusal carries the store's own
 // reason and never the response body, which can be a proxy's HTML page
 func TestDecideFitnessFailsWithoutAKeptDecision(t *testing.T) {
-	config := validConfig()
+	config := directConfig()
 	answering := func(status int, body string) *fakeFilePoster {
 		return &fakeFilePoster{responses: []httpmodule.Response{{StatusCode: status, Body: body}}}
 	}
@@ -131,11 +138,11 @@ func TestDecideFitnessFailsWithoutAKeptDecision(t *testing.T) {
 // A worker replaying a history that recorded the store as enabled may have no
 // HTTP module; the decision then fails before any request
 func TestDecideFitnessWithoutTheHTTPModule(t *testing.T) {
-	config := validConfig()
+	config := directConfig()
 	publisher, env := newTestPublisher(t, &config, &fakeFilePoster{})
 	publisher.client = nil
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		_, err := publisher.DecideFitness(ctx, "domain.screen", "v1", testDomainSubject)
+		_, err := publisher.DecideFitness(ctx, testProcess, "domain.screen", "v1", testDomainSubject)
 		return err
 	})
 	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "require the HTTP module") {

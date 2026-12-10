@@ -96,7 +96,7 @@ var plannerImports = map[string][]string{
 		"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline",
 		"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0",
 	},
-	"fitness.go":         {"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"},
+	"domain_fitness.go":  {"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"},
 	"gate_conditions.go": {},
 	"gates.go":           {"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"},
 	"graph.go":           {"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"},

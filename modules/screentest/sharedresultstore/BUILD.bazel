@@ -9,7 +9,8 @@ go_library(
     srcs = [
         "dispatch_contract.go",
         "document_identity.go",
-        "fitness.go",
+        "fitness_decision.go",
+        "process_subject_event.go",
         "publication_envelope.go",
         "publication_raw.go",
         "publisher.go",
@@ -33,7 +34,8 @@ go_test(
     name = "sharedresultstore_test",
     srcs = [
         "dispatch_contract_test.go",
-        "fitness_test.go",
+        "fitness_decision_test.go",
+        "process_subject_event_test.go",
         "publication_envelope_test.go",
         "publication_raw_test.go",
         "publisher_replay_test.go",
@@ -42,6 +44,7 @@ go_test(
         "retry_test.go",
         "verified_publication_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":sharedresultstore"],
     deps = [
         "//modules/http",
