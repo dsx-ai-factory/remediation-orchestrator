@@ -54,6 +54,7 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	registry := newMockNodeRegistryProvider().AddNode("", "h1", "dcn-1").AddNode("", "h2", "dcn-2")
 	registry.AddNode("", "remote", "dcn-3")
+	registry.AddNode("", "other-block", "dcn-4")
 	members := []string{"h1", "h2", "overlap", "unregistered"}
 	for i := 1; i <= 18; i++ {
 		host := fmt.Sprintf("d1r1T-%02d", i)
@@ -63,6 +64,9 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	readFn := func(_ context.Context, args getHostnamesInDomainArgs) (*getHostnamesInDomainResult, error) {
 		run.domainReads = append(run.domainReads, args)
 		result := &getHostnamesInDomainResult{Hostnames: members, DomainName: "d1"}
+		if args.Hostname == "other-block" {
+			return &getHostnamesInDomainResult{Hostnames: []string{"other-block"}, DomainName: "d1"}, nil
+		}
 		if args.Hostname == "remote" {
 			return &getHostnamesInDomainResult{Hostnames: []string{"remote", "remote-peer"}, DomainName: "d2"}, nil
 		}
@@ -238,9 +242,14 @@ func TestResetFromPhaseBinding(t *testing.T) {
 	if run.err != nil || len(run.phasesReset) != 1 || len(run.phasesReset[0].DatacenterNodeIDs) != 1 {
 		t.Fatalf("subset: %+v", run)
 	}
+	run = call("h1,other-block")
+	if run.err != nil || len(run.phasesReset) != 1 || !slices.Equal(run.phasesReset[0].DatacenterNodeIDs, []string{"dcn-1", "dcn-4"}) {
+		t.Fatalf("two blocks in domain d1: %+v", run)
+	}
 	for _, tc := range []struct{ nodes, want string }{
 		{"h1,overlap", `selection spans domains "d1" and "d2" (host "overlap"), but a phase reset allows only one domain`},
-		{"h1,elsewhere", `a phase reset allows only one domain, and host "elsewhere" is outside domain "d1"`},
+		{"h1,remote", `a phase reset allows only one domain, and host "remote" is outside domain "d1"`},
+		{"h1,elsewhere", `host "elsewhere" is outside its reported domain "d1"`},
 	} {
 		run := call(tc.nodes)
 		if run.err == nil || !strings.Contains(run.err.Error(), tc.want) || len(run.phasesReset) != 0 {
@@ -252,6 +261,19 @@ func TestResetFromPhaseBinding(t *testing.T) {
 		if run.err == nil || len(run.phasesReset) != 0 {
 			t.Errorf("%q: %+v", nodes, run)
 		}
+	}
+}
+
+func TestResetFromPhaseRejectsExcessiveExpansion(t *testing.T) {
+	t.Parallel()
+	// Each group doubles the expansion while producing the same hostname.
+	nodes := "node" + strings.Repeat("[1,1]", 13)
+	run := runResetStarlark(t, fmt.Sprintf("def main():\n    screentest.pipeline_reset_from_phase('test', 'MNST', %q)\n", nodes))
+	if run.err == nil || !strings.Contains(run.err.Error(), "node list expansion exceeds limit") {
+		t.Fatalf("expected expansion limit error, got %v", run.err)
+	}
+	if len(run.domainReads) != 0 || len(run.phasesReset) != 0 {
+		t.Fatal("oversized expansion reached topology or reset activities")
 	}
 }
 

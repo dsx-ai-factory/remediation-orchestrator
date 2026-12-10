@@ -17,7 +17,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
@@ -80,20 +79,16 @@ func (m *Module) selectResetHosts(ctx workflow.Context, nodeList string, allowCr
 	if emptyHostlistElement.MatchString(nodeList) {
 		return nil, nil, fmt.Errorf("node_list must be a nonempty hostlist without empty elements")
 	}
-	seq, err := slurmutil.EnumerateNodeList(nodeList)
+	expanded, _, err := pipeline.ExpandPipelineEligibleNodeFilter(nodeList)
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid node_list: %w", err)
 	}
-	// Bound expansion by known topology members so a mistyped range fails
-	// on its first unknown host. Only explicit hosts become reset targets.
 	var firstDomain string
 	members := map[string]bool{}
 	selected := map[string]string{}
-	for host := range seq {
+	for _, host := range expanded {
 		if !members[host] {
-			if firstDomain != "" && !allowCrossDomain {
-				return nil, nil, fmt.Errorf("a phase reset allows only one domain, and host %q is outside domain %q", host, firstDomain)
-			}
+			// A flat Slurm domain can span several blocks, each with its own membership list.
 			res, domainErr := m.getHostnamesInDomainFn(ctx, getHostnamesInDomainArgs{Hostname: host, RequireDomainName: true}).Get(ctx)
 			if domainErr != nil {
 				return nil, nil, fmt.Errorf("resolve domain for %q: %w", host, domainErr)
@@ -103,6 +98,8 @@ func (m *Module) selectResetHosts(ctx workflow.Context, nodeList string, allowCr
 			}
 			if firstDomain == "" {
 				firstDomain = res.DomainName
+			} else if !allowCrossDomain && res.DomainName != firstDomain {
+				return nil, nil, fmt.Errorf("a phase reset allows only one domain, and host %q is outside domain %q", host, firstDomain)
 			}
 			for _, member := range res.Hostnames {
 				members[member] = true
