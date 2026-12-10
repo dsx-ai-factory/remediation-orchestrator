@@ -17,7 +17,7 @@ import (
 func specPhaseFixture(name, role string, onPass, onFail map[string]any) map[string]any {
 	phase := map[string]any{
 		"name": name, "role": role, "on_pass": onPass,
-		"suites":   []any{strings.ToLower(strings.TrimSpace(name))},
+		"suite":    strings.ToLower(strings.TrimSpace(name)),
 		"grouping": map[string]any{"unit": "node"},
 		"launch":   map[string]any{"unit": "node"},
 	}

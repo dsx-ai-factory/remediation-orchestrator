@@ -202,7 +202,7 @@ func registerTouchlessReconciliationSpec(ctx context.Context, env *integration.T
 		suite := strings.ToLower(name)
 		suites[suite] = map[string]any{"script_name": "screen.star", "workflow_name": suite}
 		return map[string]any{
-			"name": name, "role": role, "on_pass": onPass, "suites": []any{suite},
+			"name": name, "role": role, "on_pass": onPass, "suite": suite,
 			"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"},
 		}
 	}
