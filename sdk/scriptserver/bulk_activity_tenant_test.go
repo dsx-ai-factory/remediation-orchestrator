@@ -40,6 +40,7 @@ type bulkActivityClient struct {
 	currentRunID string
 	status       enums.WorkflowExecutionStatus
 	describeErr  error
+	omitRunID    bool
 	actionErr    error
 	actions      []string
 }
@@ -50,6 +51,9 @@ func (c *bulkActivityClient) DescribeWorkflowExecution(_ context.Context, workfl
 	}
 	if runID == "" {
 		runID = c.currentRunID
+	}
+	if c.omitRunID {
+		runID = ""
 	}
 	status := c.status
 	if status == enums.WORKFLOW_EXECUTION_STATUS_UNSPECIFIED {
@@ -145,6 +149,7 @@ func TestBulkActivitiesActOnCheckedRun(t *testing.T) {
 			{name: "missing", fake: bulkActivityClient{describeErr: serviceerror.NewNotFound("missing")}, target: WorkflowIdentifier{WorkflowID: "target", RunID: bulkRequestRunID}, wantFailure: "workflow or run not found"},
 			{name: "malformed run ID", fake: bulkActivityClient{describeErr: serviceerror.NewInvalidArgument("Invalid RunId.")}, target: WorkflowIdentifier{WorkflowID: "target", RunID: "run-1"}, wantFailure: "workflow or run not found"},
 			{name: "describe unavailable", fake: bulkActivityClient{describeErr: serviceerror.NewUnavailable("frontend unavailable")}, target: WorkflowIdentifier{WorkflowID: "target", RunID: bulkRequestRunID}, wantFailure: "Failed to describe workflow"},
+			{name: "describe without run ID", fake: bulkActivityClient{ownerUUID: bulkTenantA, omitRunID: true}, target: WorkflowIdentifier{WorkflowID: "target"}, wantFailure: "Failed to describe workflow"},
 			{name: "empty workflow ID", fake: bulkActivityClient{ownerUUID: bulkTenantA}, target: WorkflowIdentifier{RunID: bulkRequestRunID}, wantFailure: "Empty workflow ID"},
 		} {
 			t.Run(op.name+"/"+tc.name, func(t *testing.T) {

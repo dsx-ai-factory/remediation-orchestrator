@@ -120,7 +120,8 @@ func DescribeWorkflowForTenant(ctx context.Context, temporalClient client.Client
 // IsUnresolvedWorkflowTarget reports a Temporal error that resolved no
 // execution, so the target cannot belong to another tenant. Temporal also
 // returns InvalidArgument for existing runs, so only its malformed run ID
-// message counts.
+// message counts. The message is matched on any error type so that an error
+// rebuilt from a stored indexing error still classifies.
 func IsUnresolvedWorkflowTarget(err error) bool {
 	if err == nil {
 		return false
