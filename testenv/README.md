@@ -21,10 +21,13 @@ dependencies; another failure keeps both the cleanup and lease for the next retr
 Existing configurations without Services retain the original isolated-environment
 lifecycle.
 
-If `NewServices` itself fails, its result is nil when cleanup succeeds. If cleanup
-also fails, it returns a non-nil cleanup-only handle together with the joined
+If `NewServices` itself fails, it attempts the cleanup callbacks already registered
+with Services. Its result is nil when those callbacks succeed. If a registered
+callback fails, it returns a non-nil cleanup-only handle together with the joined
 initialization and cleanup errors. Retry `Close` on that handle until it succeeds;
-never pass it to `Config.Services`.
+never pass it to `Config.Services`. A dependency constructor's internal cleanup is
+outside this retry handle when it returns no dependency; for example, a failed
+`postgres.Start` does not register `pg.Close` with Services.
 
 This exercises application recreation inside the test process. It does not
 establish operating-system process death, pod rollout or hardware recovery.
