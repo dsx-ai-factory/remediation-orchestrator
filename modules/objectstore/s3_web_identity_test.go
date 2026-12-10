@@ -52,6 +52,9 @@ func TestS3WebIdentityUploadAndTokenRotation(t *testing.T) {
 		if got := r.PostForm.Get("RoleSessionName"); got != "nro-session" {
 			t.Errorf("STS session name = %q, want nro-session", got)
 		}
+		if r.PostForm.Has("DurationSeconds") {
+			t.Errorf("STS DurationSeconds = %q, want omitted with default configuration", r.PostForm.Get("DurationSeconds"))
+		}
 		if got := r.Header.Get("Authorization"); got != "" {
 			t.Errorf("Web Identity exchange included Authorization header %q", got)
 		}
@@ -305,11 +308,37 @@ func TestS3WebIdentityInitializationIgnoresAmbientIdentity(t *testing.T) {
 }
 
 func TestS3WebIdentityPresignLifetime(t *testing.T) {
+	tests := []struct {
+		name            string
+		session         time.Duration
+		allowedPresign  time.Duration
+		rejectedPresign time.Duration
+	}{
+		{"requested duration granted", 2 * time.Hour, time.Hour, 3 * time.Hour},
+		{"granted session is shorter than requested", 20 * time.Minute, 10 * time.Minute, time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testS3WebIdentityPresignLifetime(t, tt.session, tt.allowedPresign, tt.rejectedPresign)
+		})
+	}
+}
+
+func testS3WebIdentityPresignLifetime(t *testing.T, session, duration, rejectedPresign time.Duration) {
+	t.Helper()
 	setWebIdentityTestEnv(t)
 	const sessionToken = "web-identity-test-session"
 	var mu sync.Mutex
 	var exchanges int
 	stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse STS request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if got := r.PostForm.Get("DurationSeconds"); got != "7200" {
+			t.Errorf("STS DurationSeconds = %q, want 7200", got)
+		}
 		mu.Lock()
 		exchanges++
 		mu.Unlock()
@@ -321,7 +350,7 @@ func TestS3WebIdentityPresignLifetime(t *testing.T) {
     <SessionToken>%s</SessionToken>
     <Expiration>%s</Expiration>
   </Credentials></AssumeRoleWithWebIdentityResult>
-</AssumeRoleWithWebIdentityResponse>`, sessionToken, time.Now().Add(20*time.Minute).UTC().Format(time.RFC3339))
+</AssumeRoleWithWebIdentityResponse>`, sessionToken, time.Now().Add(session).UTC().Format(time.RFC3339))
 	}))
 	defer stsServer.Close()
 	t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
@@ -330,22 +359,21 @@ func TestS3WebIdentityPresignLifetime(t *testing.T) {
 	writeWebIdentityTestToken(t, tokenPath, "workload-jwt")
 	ctx := t.Context()
 	provider, err := newS3ObjectStoreProviderFromConfig(ctx, &ModuleConfig{
-		BucketName:           "bucket",
-		BaseEndpoint:         "https://s3.example.invalid",
-		Region:               "us-east-2",
-		RoleArn:              "arn:aws:iam::123456789012:role/result-writer",
-		WebIdentityTokenFile: tokenPath,
+		BucketName:                 "bucket",
+		BaseEndpoint:               "https://s3.example.invalid",
+		Region:                     "us-east-2",
+		RoleArn:                    "arn:aws:iam::123456789012:role/result-writer",
+		WebIdentityTokenFile:       tokenPath,
+		WebIdentitySessionDuration: 2 * time.Hour,
 	})
 	assertNoErr(t, err)
 	logger := slogt.New(t)
 
-	// The requested duration exceeds the cache refresh interval for the 20-minute session.
-	const duration = 10 * time.Minute
 	request, err := provider.CreateReadOnlyPresignedURL(ctx, "bucket", "result.json", duration, logger)
 	assertNoErr(t, err)
 	readURL, err := url.Parse(request.URL)
 	assertNoErr(t, err)
-	if query := readURL.Query(); query.Get("X-Amz-Expires") != "600" || query.Get("X-Amz-Security-Token") != sessionToken {
+	if query := readURL.Query(); query.Get("X-Amz-Expires") != fmt.Sprintf("%d", duration/time.Second) || query.Get("X-Amz-Security-Token") != sessionToken {
 		t.Fatal("GET signature did not preserve the requested duration and STS session")
 	}
 
@@ -366,7 +394,7 @@ func TestS3WebIdentityPresignLifetime(t *testing.T) {
 		t.Errorf("POST policy duration = %s, want %s", got, duration)
 	}
 
-	for _, tooLong := range []time.Duration{time.Hour, MaxPresignedDuration} {
+	for _, tooLong := range []time.Duration{rejectedPresign, MaxPresignedDuration} {
 		request, err := provider.CreateReadOnlyPresignedURL(ctx, "bucket", "result.json", tooLong, logger)
 		if request != nil || !errors.Is(err, errWebIdentityPresignExpiry) {
 			t.Errorf("GET with duration %s = (request returned: %t, %v), want expiry error", tooLong, request != nil, err)

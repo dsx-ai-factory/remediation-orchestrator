@@ -58,6 +58,14 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 					}},
 					{Fields: []modules.FormField{
 						{
+							JSONPath: "web_identity_session_duration",
+							Label:    "Web Identity Session Duration",
+							Type:     "duration",
+							HelpText: "The requested AWS STS session lifetime. Leave it unset to use the STS default. Requires web_identity_token_file.",
+						},
+					}},
+					{Fields: []modules.FormField{
+						{
 							JSONPath: "bucket_name",
 							Label:    "Bucket Name",
 							Type:     "text",

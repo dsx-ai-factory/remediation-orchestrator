@@ -31,6 +31,11 @@ S3 request after the refresh point rereads the JWT file and exchanges the token
 for fresh credentials. S3 requests use the temporary credentials for signing.
 Web Identity sessions use the role session name `nro-session`.
 
+Set `web_identity_session_duration` to request a specific lifetime from STS,
+for example `web_identity_session_duration = "2h"`. When omitted, STS selects
+its default. The IAM role must allow the requested duration. The identity
+provider can further limit the actual session lifetime.
+
 If the exchange fails, Remediation Orchestrator returns the refresh error to
 the requesting S3 operation. A later request can retry the exchange.
 
@@ -38,9 +43,9 @@ A Web Identity presign must fit within the actual remaining lifetime of the
 session that signs it. A longer requested duration returns `InvalidDuration`.
 Refreshing credentials does not extend previously issued URLs or upload forms.
 
-`filetransfer.upload_directory` requests a one-hour upload form. This operation
-requires a signing session with at least one hour remaining, which a default
-one-hour STS session may fail to provide. Workflows that require 168-hour
+`filetransfer.upload_directory` requests a one-hour upload form. Request a
+longer STS session so the signing credentials have at least one hour remaining
+when the form is created. Workflows that require 168-hour
 presigns can continue to use a module that signs directly with long-lived S3
 access keys.
 

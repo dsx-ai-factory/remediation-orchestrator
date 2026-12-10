@@ -52,6 +52,9 @@ type ModuleConfig struct {
 	// keys, using an absolute non-root path. Requires role_arn and region.
 	// The SDK rereads the file when it refreshes the temporary credentials.
 	WebIdentityTokenFile string `toml:"web_identity_token_file"`
+	// WebIdentitySessionDuration is the requested AWS STS session lifetime.
+	// Leave it unset to use the STS default. Requires web_identity_token_file.
+	WebIdentitySessionDuration time.Duration `toml:"web_identity_session_duration"`
 
 	// BucketName is the bucket the module reads and writes.
 	BucketName string `toml:"bucket_name" form:"required"`
@@ -78,6 +81,15 @@ type ModuleConfig struct {
 func (mc ModuleConfig) Validate() error {
 	if mc.BucketName == "" {
 		return errors.New("bucket name must be specified")
+	}
+
+	if duration := mc.WebIdentitySessionDuration; duration != 0 {
+		if mc.backend() != backendS3 || mc.WebIdentityTokenFile == "" {
+			return errors.New("web_identity_session_duration requires S3 web_identity_token_file")
+		}
+		if duration < 15*time.Minute || duration > 12*time.Hour || duration%time.Second != 0 {
+			return errors.New("web_identity_session_duration must be a whole number of seconds between 15m and 12h")
+		}
 	}
 
 	switch mc.backend() {

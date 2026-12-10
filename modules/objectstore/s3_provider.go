@@ -103,6 +103,7 @@ func s3CredentialsProvider(cfg aws.Config, mc *ModuleConfig) aws.CredentialsProv
 				stscreds.IdentityTokenFile(mc.WebIdentityTokenFile),
 				func(o *stscreds.WebIdentityRoleOptions) {
 					o.RoleSessionName = "nro-session"
+					o.Duration = mc.WebIdentitySessionDuration
 				},
 			),
 			now: time.Now,

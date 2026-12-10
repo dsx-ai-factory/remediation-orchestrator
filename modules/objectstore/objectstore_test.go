@@ -231,6 +231,33 @@ func TestModuleConfigWebIdentityValidation(t *testing.T) {
 	}{
 		{name: "web identity without static keys"},
 		{
+			name:   "explicit STS session duration",
+			change: func(c *ModuleConfig) { c.WebIdentitySessionDuration = 2 * time.Hour },
+		},
+		{
+			name:    "STS session duration below minimum",
+			change:  func(c *ModuleConfig) { c.WebIdentitySessionDuration = 14 * time.Minute },
+			wantErr: "between 15m and 12h",
+		},
+		{
+			name:    "STS session duration above maximum",
+			change:  func(c *ModuleConfig) { c.WebIdentitySessionDuration = 13 * time.Hour },
+			wantErr: "between 15m and 12h",
+		},
+		{
+			name:    "fractional STS session seconds",
+			change:  func(c *ModuleConfig) { c.WebIdentitySessionDuration = time.Hour + time.Millisecond },
+			wantErr: "whole number of seconds",
+		},
+		{
+			name: "STS session duration without web identity",
+			change: func(c *ModuleConfig) {
+				c.WebIdentityTokenFile = ""
+				c.WebIdentitySessionDuration = 2 * time.Hour
+			},
+			wantErr: "web_identity_session_duration requires S3 web_identity_token_file",
+		},
+		{
 			name:   "default s3 backend",
 			change: func(c *ModuleConfig) { c.Backend = "" },
 		},
@@ -331,6 +358,9 @@ func TestWebIdentityOnboardingConfiguration(t *testing.T) {
 	if got := fields["web_identity_token_file"].Placeholder; got != "" {
 		t.Errorf("Web Identity token path placeholder = %q, want no default", got)
 	}
+	if field := fields["web_identity_session_duration"]; field.Type != "duration" || field.Required || field.Placeholder != "" {
+		t.Errorf("Web Identity session duration field = %+v, want optional duration without a default", field)
+	}
 	for _, key := range []string{"access_key_id", "secret_access_key"} {
 		if !strings.Contains(fields[key].HelpText, "unless web_identity_token_file is set") {
 			t.Errorf("onboarding help for %q does not explain Web Identity credentials", key)
@@ -343,6 +373,7 @@ base_endpoint = "https://s3.us-east-2.amazonaws.com"
 region = "us-east-2"
 role_arn = "arn:aws:iam::123456789012:role/example-writer"
 web_identity_token_file = "/var/run/objectstore/jwt_svid"
+web_identity_session_duration = "2h"
 `)
 	if err != nil {
 		t.Fatalf("parse onboarding TOML: %v", err)
@@ -353,6 +384,9 @@ web_identity_token_file = "/var/run/objectstore/jwt_svid"
 	}
 	if cfg.WebIdentityTokenFile != "/var/run/objectstore/jwt_svid" || cfg.RoleArn != "arn:aws:iam::123456789012:role/example-writer" || cfg.Region != "us-east-2" {
 		t.Fatalf("onboarding payload lost Web Identity configuration: %+v", cfg)
+	}
+	if cfg.WebIdentitySessionDuration != 2*time.Hour {
+		t.Errorf("onboarding session duration = %s, want 2h", cfg.WebIdentitySessionDuration)
 	}
 	if cfg.AccessKeyID != "" || cfg.SecretAccessKey != "" {
 		t.Fatal("onboarding payload populated omitted static credentials")
