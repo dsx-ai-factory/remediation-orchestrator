@@ -70,7 +70,7 @@ func PipelinePhaseChain(raw map[string]any) ([]pipeline.PhaseValidator, error) {
 		if err != nil {
 			return nil, err
 		}
-		test := phase.Suites[0]
+		test := phase.Suite
 		phases = append(phases, pipeline.PhaseValidator{
 			Phase: phase.Name,
 			Validator: pipeline.Validator{

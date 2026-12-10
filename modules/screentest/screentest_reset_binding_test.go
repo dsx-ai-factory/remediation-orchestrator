@@ -271,7 +271,7 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		VALUES (@tenant_uuid, @script_name, '# example') RETURNING id`, scriptArgs).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	spec := []byte(`{"name":"test","suites":{"a":{"script_name":"screens.star","workflow_name":"first"},"b":{"script_name":"screens.star","workflow_name":"second"}},"phases":[{"name":"SNST","role":"screening","suites":["a"],"min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to":"MNST","via":"history"}},{"name":"MNST","role":"screening","suites":["b"],"min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to_role":"screening"}}]}`)
+	spec := []byte(`{"name":"test","suites":{"a":{"script_name":"screens.star","workflow_name":"first"},"b":{"script_name":"screens.star","workflow_name":"second"}},"phases":[{"name":"SNST","role":"screening","suite":"a","min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to":"MNST","via":"history"}},{"name":"MNST","role":"screening","suite":"b","min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to_role":"screening"}}]}`)
 	register := func(spec []byte) {
 		t.Helper()
 		if err := pipeline.RegisterPipeline(ctx, pool, pipeline.RegisterPipelineArgs{Scope: scope, ScriptID: version, Name: "test", Spec: spec}); err != nil {
@@ -338,8 +338,8 @@ func TestResetFromPhaseSharedValidator(t *testing.T) {
 		"name":   "test",
 		"suites": map[string]any{},
 		"phases": []any{
-			map[string]any{"name": "SNST", "role": "screening", "suites": []any{"SMOKE"}, "min_nodes": 1, "launch": map[string]any{"unit": "domain"}, "on_pass": map[string]any{"to": "MNST", "via": "history"}},
-			map[string]any{"name": "MNST", "role": "screening", "suites": []any{"burn-in"}, "min_nodes": 1, "launch": map[string]any{"unit": "domain"}, "on_pass": map[string]any{"to_role": "screening"}},
+			map[string]any{"name": "SNST", "role": "screening", "suite": "SMOKE", "min_nodes": 1, "launch": map[string]any{"unit": "domain"}, "on_pass": map[string]any{"to": "MNST", "via": "history"}},
+			map[string]any{"name": "MNST", "role": "screening", "suite": "burn-in", "min_nodes": 1, "launch": map[string]any{"unit": "domain"}, "on_pass": map[string]any{"to_role": "screening"}},
 		},
 	}
 	suites := raw["suites"].(map[string]any)
