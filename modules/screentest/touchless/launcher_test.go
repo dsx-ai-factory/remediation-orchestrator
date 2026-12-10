@@ -6,6 +6,9 @@
 package touchless
 
 import (
+	"errors"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,8 +28,9 @@ func launchInWorkflow(t *testing.T, l *screentestLauncher, req LaunchRequest) (*
 	var launchErr error
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		test := suite{SuiteName: req.SuiteName, ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName, Invocations: req.Invocations}
-		if err := l.ResolveTests(ctx, req.Phase, []suite{test}); err != nil {
+		// a dispatch launch mints its contract ids from the run id
+		workflow.GetInfo(ctx).WorkflowExecution.RunID = dispatchTestRunID
+		if err := l.ResolveTests(ctx, req.Phase, []suite{req.suite()}); err != nil {
 			return err
 		}
 		outcome, launchErr = l.Launch(ctx, liveScope(t), req)
@@ -203,11 +207,13 @@ func TestLauncherResolvesEachTestOncePerTick(t *testing.T) {
 	mnst := suite{ScriptName: "screen_test", WorkflowName: "mnst"}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		if err := launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{snst, mnst}); err != nil {
+		if err := launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{snst}); err != nil {
 			return err
 		}
-		if err := launcher.ResolveTests(ctx, pipeline.PhaseMNST, []suite{mnst}); err != nil {
-			return err
+		for range 2 {
+			if err := launcher.ResolveTests(ctx, pipeline.PhaseMNST, []suite{mnst}); err != nil {
+				return err
+			}
 		}
 		for range 3 {
 			if _, err := launcher.Launch(ctx, liveScope(t), launchRequest()); err != nil {
@@ -342,46 +348,279 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 
 // the launcher hands the request's domain and rack and its nodes' ids and
 // hostnames to the store under the engine's identity, and scopes a dispatch
-// suite's cutoff to the suite name its history records
+// suite's cutoff to the phase name its history records
 func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
-	fake := &fakeScreentest{}
-	launcher := newScreentestLauncher(fake, validBindings())
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	var resetErr error
-	wf := func(ctx workflow.Context) error {
-		resetErr = launcher.ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
-			Phase: pipeline.PhaseSNST, Tests: []suite{
-				{ScriptName: "st", WorkflowName: "snst"},
-				{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
-			},
-			Nodes: []NodeRef{
-				{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1", Rack: "r1"},
-				{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1", Rack: "r1"},
-			},
-			DomainName: "dom1", RackName: "r1",
+	for _, tc := range []struct {
+		name  string
+		phase pipeline.PhaseType
+		test  suite
+		want  pipeline.ResetTest
+	}{
+		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.ResetTest{ScriptName: "st", WorkflowName: "snst"}},
+		{
+			"dispatch suite", pipeline.PhaseMNST,
+			suite{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
+			pipeline.ResetTest{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeScreentest{}
+			launcher := newScreentestLauncher(fake, validBindings())
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var resetErr error
+			wf := func(ctx workflow.Context) error {
+				resetErr = launcher.ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
+					Phase: tc.phase, Tests: []suite{tc.test},
+					Nodes: []NodeRef{
+						{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1", Rack: "r1"},
+						{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1", Rack: "r1"},
+					},
+					DomainName: "dom1", RackName: "r1",
+				})
+				return nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if err := env.GetWorkflowError(); err != nil || resetErr != nil {
+				t.Fatalf("reset: %v / %v", err, resetErr)
+			}
+			if len(fake.storeResetCalls) != 1 {
+				t.Fatalf("resets = %+v, want one", fake.storeResetCalls)
+			}
+			got := fake.storeResetCalls[0]
+			if got.DomainName != "dom1" || got.RackName != "r1" || got.CreatedBy != touchlessEngineIdentity {
+				t.Errorf("reset = %+v, want domain dom1 rack r1 under the engine's identity", got)
+			}
+			if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
+				t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
+			}
+			if wantTests := []pipeline.ResetTest{tc.want}; !slices.Equal(got.Tests, wantTests) {
+				t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
+			}
 		})
+	}
+}
+
+// launchAllInWorkflow resolves every request's test, then sends each batch
+// as its own LaunchAll call within one tick
+func launchAllInWorkflow(t *testing.T, l *screentestLauncher, batches ...[]LaunchRequest) [][]LaunchAnswer {
+	t.Helper()
+	var answers [][]LaunchAnswer
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	testWf := func(ctx workflow.Context) error {
+		for _, reqs := range batches {
+			for _, req := range reqs {
+				if err := l.ResolveTests(ctx, req.Phase, []suite{req.suite()}); err != nil {
+					return err
+				}
+			}
+			answers = append(answers, l.LaunchAll(ctx, liveScope(t), reqs, 5, false))
+		}
 		return nil
 	}
-	env.RegisterWorkflow(wf)
-	env.ExecuteWorkflow(wf)
-	if err := env.GetWorkflowError(); err != nil || resetErr != nil {
-		t.Fatalf("reset: %v / %v", err, resetErr)
+	env.RegisterWorkflow(testWf)
+	env.ExecuteWorkflow(testWf)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("test workflow: %v", err)
 	}
-	if len(fake.storeResetCalls) != 1 {
-		t.Fatalf("resets = %+v, want one", fake.storeResetCalls)
+	return answers
+}
+
+// every writer of a run's recorded phase name and every reader of it answer
+// through recordedPhaseName: both launch paths, the evidence reads and the
+// reset key agree, for a dispatch suite keyed apart from its phase and for a
+// plain suite
+func TestRecordedPhaseNameWritersMatchReaders(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		req  LaunchRequest
+		fake func() *fakeScreentest
+		want string
+	}{
+		{"dispatch suite keyed apart from its phase", dispatchRequest("BURN"), dispatchFake, string(pipeline.PhaseSNST)},
+		{"plain suite", launchRequest(), func() *fakeScreentest { return &fakeScreentest{} }, ""},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := recordedPhaseName(tc.req.Phase, tc.req.suite()); got != tc.want {
+				t.Fatalf("recordedPhaseName = %q, want %q", got, tc.want)
+			}
+			serial := tc.fake()
+			if _, err := launchInWorkflow(t, newScreentestLauncher(serial, validBindings()), tc.req); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			if len(serial.started) != 1 || serial.started[0].PhaseName != tc.want {
+				t.Errorf("serial launches = %+v, want phase name %q", serial.started, tc.want)
+			}
+			batch := tc.fake()
+			launchAllInWorkflow(t, newScreentestLauncher(batch, validBindings()), []LaunchRequest{tc.req})
+			if len(batch.batchCalls) != 1 || len(batch.batchCalls[0].Requests) != 1 || batch.batchCalls[0].Requests[0].PhaseName != tc.want {
+				t.Errorf("batch calls = %+v, want phase name %q", batch.batchCalls, tc.want)
+			}
+			reads := &fakeScreentest{}
+			reader := newPipelineEvidence(reads, fakeHistoryModule{}, locateByName)
+			if _, err := reader.ReadTestStatuses(nil, liveScope(t), tc.req.Phase, tc.req.suite(), tc.req.Nodes); err != nil {
+				t.Fatalf("ReadTestStatuses: %v", err)
+			}
+			if _, err := reader.RunParticipants(nil, liveScope(t), tc.req.Phase, tc.req.suite()); err != nil {
+				t.Fatalf("RunParticipants: %v", err)
+			}
+			if len(reads.statusCalls) != 1 || reads.statusCalls[0].PhaseName != tc.want ||
+				len(reads.participantCalls) != 1 || reads.participantCalls[0].PhaseName != tc.want {
+				t.Errorf("reads = %+v / %+v, want phase name %q", reads.statusCalls, reads.participantCalls, tc.want)
+			}
+			resets := &fakeScreentest{}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var resetErr error
+			wf := func(ctx workflow.Context) error {
+				resetErr = newScreentestLauncher(resets, validBindings()).ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
+					Phase: tc.req.Phase, Tests: []suite{tc.req.suite()}, Nodes: tc.req.Nodes, DomainName: "d001",
+				})
+				return nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if err := env.GetWorkflowError(); err != nil || resetErr != nil {
+				t.Fatalf("reset: %v / %v", err, resetErr)
+			}
+			if len(resets.storeResetCalls) != 1 || len(resets.storeResetCalls[0].Tests) != 1 || resets.storeResetCalls[0].Tests[0].SuiteName != tc.want {
+				t.Errorf("resets = %+v, want key %q", resets.storeResetCalls, tc.want)
+			}
+		})
 	}
-	got := fake.storeResetCalls[0]
-	if got.DomainName != "dom1" || got.RackName != "r1" || got.CreatedBy != touchlessEngineIdentity {
-		t.Errorf("reset = %+v, want domain dom1 rack r1 under the engine's identity", got)
+}
+
+func dispatchRequest(suiteName string) LaunchRequest {
+	test := sharedValidatorTest(suiteName)
+	req := launchRequest()
+	req.TestScriptName, req.TestWorkflowName = test.ScriptName, test.WorkflowName
+	req.SuiteName, req.Invocations, req.Group = test.SuiteName, test.Invocations, "rack-a"
+	return req
+}
+
+func dispatchFake() *fakeScreentest {
+	return &fakeScreentest{declaredLaunchArgs: map[testIdentity][]string{
+		{scriptName: "example.star", workflowName: "dispatch"}: {sharedresultstore.DispatchContractLaunchArg},
+	}}
+}
+
+// every request names its phase and the pipeline, and a dispatch request its
+// suite and a launch sequence that keeps counting across the tick's calls
+func TestLauncherLaunchAllBuildsTheBatchCall(t *testing.T) {
+	t.Parallel()
+	fake := dispatchFake()
+	launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()),
+		[]LaunchRequest{dispatchRequest("smoke"), dispatchRequest("full")},
+		[]LaunchRequest{dispatchRequest("smoke")},
+	)
+
+	if len(fake.batchCalls) != 2 {
+		t.Fatalf("batch calls = %d, want one per LaunchAll", len(fake.batchCalls))
 	}
-	if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
-		t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
+	first := fake.batchCalls[0]
+	if first.StaggerSeconds != 5 || first.StartedEarlier || first.DispatchSender != dispatchSenderTouchless {
+		t.Errorf("call = %+v, want the stagger, start and sender relayed", first)
 	}
-	wantTests := []pipeline.ResetTest{
-		{ScriptName: "st", WorkflowName: "snst"},
-		{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "burn"},
+	if len(first.DispatchInvocations["smoke"]) == 0 || len(first.DispatchInvocations["full"]) == 0 {
+		t.Errorf("invocations = %v, want one set per suite", first.DispatchInvocations)
 	}
-	if !slices.Equal(got.Tests, wantTests) {
-		t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
+	var sequences []uint64
+	for _, call := range fake.batchCalls {
+		for _, req := range call.Requests {
+			if req.Phase != pipeline.PhaseSNST || req.Group != "rack-a" || req.WorkflowIDPipelineName != liveScope(t).RunSelectionTag() {
+				t.Errorf("request = %+v, want its phase, group and the pipeline's registry name", req)
+			}
+			if req.MaxParallelTests != defaultMaxParallelTests || !slices.Equal(req.Tags, []string{liveScope(t).RunSelectionTag(), string(pipeline.PhaseSNST), "d001", "tick-tag"}) {
+				t.Errorf("request = %+v, want the parallelism and tags the serial launch carries", req)
+			}
+			// the run records its phase's name; the suite key only joins the request to its invocations
+			if req.Dispatch == nil || req.PhaseName != string(req.Phase) || len(call.DispatchInvocations[req.Dispatch.InvocationsKey]) == 0 ||
+				!slices.Equal(req.Dispatch.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) {
+				t.Errorf("request = %+v, want a dispatch recording its phase and naming its suite's invocations and node IDs", req)
+				continue
+			}
+			sequences = append(sequences, req.Dispatch.LaunchSequence)
+		}
+	}
+	if !slices.Equal(sequences, []uint64{1, 2, 3}) {
+		t.Errorf("launch sequences = %v, want them unique across the tick's calls", sequences)
+	}
+}
+
+func TestLauncherLaunchAllLeavesAPlainLaunchUnscoped(t *testing.T) {
+	t.Parallel()
+	fake := &fakeScreentest{}
+	launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()), []LaunchRequest{launchRequest()})
+
+	req := fake.batchCalls[0].Requests[0]
+	if req.Dispatch != nil || req.PhaseName != "" || fake.batchCalls[0].DispatchInvocations != nil {
+		t.Errorf("request = %+v, want no dispatch or suite on a plain launch", req)
+	}
+}
+
+func TestLauncherLaunchAllMapsEachResultKind(t *testing.T) {
+	t.Parallel()
+	fake := &fakeScreentest{batchResults: []pipeline.LaunchScreenTestResult{
+		{Kind: pipeline.LaunchScreenTestLaunched, WorkflowID: "w1"},
+		{Kind: pipeline.LaunchScreenTestPartial, Accepted: []string{"n1"}, WorkflowID: "w2"},
+		{Kind: pipeline.LaunchScreenTestRefused, Accepted: []string{"n1"}},
+		{Kind: pipeline.LaunchScreenTestRefused},
+		{Kind: pipeline.LaunchScreenTestErrored, Error: "gate failed"},
+		{Kind: pipeline.LaunchScreenTestUnknown, Error: "start timed out"},
+		{Kind: "later"},
+	}}
+	reqs := make([]LaunchRequest, len(fake.batchResults))
+	for i := range reqs {
+		reqs[i] = launchRequest()
+	}
+	answers := launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()), reqs)[0]
+
+	both := []string{"n1", "n2"}
+	for i, want := range []LaunchAnswer{
+		{Outcome: LaunchOutcome{WorkflowID: "w1", Launched: both}},
+		{Outcome: LaunchOutcome{WorkflowID: "w2", Launched: []string{"n1"}}},
+		{Outcome: refusedOutcome(both, []string{"n1"})},
+		{Outcome: refusedOutcome(both, nil)},
+		{Err: errors.New("gate failed")},
+		{Outcome: LaunchOutcome{Unknown: true, Launched: both, Reason: "start timed out"}},
+		{Outcome: LaunchOutcome{Unknown: true, Launched: both, Reason: `launch answered unrecognized result kind "later"`}},
+	} {
+		got := answers[i]
+		if !reflect.DeepEqual(got.Outcome, want.Outcome) || fmt.Sprint(got.Err) != fmt.Sprint(want.Err) {
+			t.Errorf("answer %d = %+v, want %+v", i, got, want)
+		}
+	}
+	if blocked := answers[3].Outcome.Blocked; !slices.Equal(blocked, both) {
+		t.Errorf("refusal with no accepted nodes blocked %v, want every requested node", blocked)
+	}
+}
+
+func TestLauncherLaunchAllTreatsACountMismatchAsUnknown(t *testing.T) {
+	t.Parallel()
+	fake := &fakeScreentest{batchResults: []pipeline.LaunchScreenTestResult{{Kind: pipeline.LaunchScreenTestLaunched}}}
+	answers := launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()), []LaunchRequest{launchRequest(), launchRequest()})[0]
+
+	for i, answer := range answers {
+		if !answer.Outcome.Unknown || len(answer.Outcome.Launched) != 2 {
+			t.Errorf("answer %d = %+v, want unknown on every requested node", i, answer)
+		}
+	}
+}
+
+// a request the wrapper refuses never reaches the call, and its neighbours still do
+func TestLauncherLaunchAllAnswersARefusedRequestWithoutSendingIt(t *testing.T) {
+	t.Parallel()
+	fake := &fakeScreentest{}
+	unnamed := launchRequest()
+	unnamed.Phase = ""
+	answers := launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()), []LaunchRequest{unnamed, launchRequest()})[0]
+
+	if answers[0].Err == nil || answers[1].Err != nil || len(answers[1].Outcome.Launched) != 2 {
+		t.Errorf("answers = %+v, want the phaseless request refused and the other launched", answers)
+	}
+	if len(fake.batchCalls) != 1 || len(fake.batchCalls[0].Requests) != 1 {
+		t.Errorf("batch calls = %+v, want only the valid request sent", fake.batchCalls)
 	}
 }

@@ -106,10 +106,10 @@ var ErrResetValidation = errors.New("reset validation failed")
 
 // ResetTest names one screen test a reset clears. WorkflowName may be given with or without
 // the screen test entrypoint prefix; the reset normalizes it before matching history or
-// writing the cutoff. SuiteName, when set, is the suite whose runs the reset clears; it is
-// matched against the history phase_name, since each dispatch suite runs as its own phase named
-// after the suite. The cutoff then applies to that suite alone, since several suites can share
-// one validator
+// writing the cutoff. SuiteName, when set, is the recorded phase name whose runs the reset
+// clears; it is matched exactly against the history phase_name, which for a touchless dispatch
+// run is its pipeline phase's name. The cutoff then applies to that phase alone, since several
+// phases can share one validator
 type ResetTest struct {
 	ScriptName   string
 	WorkflowName string
@@ -162,14 +162,17 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 	if len(args.DatacenterNodeIDs) == 0 {
 		return nil, nil
 	}
-	domainName := strings.TrimSpace(args.DomainName)
-	if IsRegisteredPipelineScope(args.Scope) && domainName == "" {
-		return nil, fmt.Errorf("reset pipeline test: %w: domain_name is required for registered pipeline scope", ErrResetValidation)
-	}
-
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reset pipeline test: %w", err)
+	}
+	domainName := strings.TrimSpace(args.DomainName)
+	registered, err := specPhases(ctx, db, tenantUUID, args.Scope)
+	if err != nil {
+		return nil, fmt.Errorf("reset pipeline test: %w", err)
+	}
+	if registered != nil && domainName == "" {
+		return nil, fmt.Errorf("reset pipeline test: %w: domain_name is required for registered pipeline scope", ErrResetValidation)
 	}
 
 	var resettable, unrun []ResetTest
@@ -335,11 +338,11 @@ func InsertResetTransitions(ctx context.Context, db pgConn, scope PipelineScope,
 	if len(datacenterNodeIDs) == 0 {
 		return nil
 	}
-	hostnames, err := resetTransitionHostnames(scope, datacenterNodeIDs, datacenterNodeHostnames)
+	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return fmt.Errorf("insert reset transitions: %w", err)
 	}
-	tenantUUID, err := resolveTenantFromContext(ctx)
+	hostnames, err := resetTransitionHostnames(datacenterNodeIDs, datacenterNodeHostnames)
 	if err != nil {
 		return fmt.Errorf("insert reset transitions: %w", err)
 	}
@@ -377,7 +380,7 @@ func InsertResetTransitions(ctx context.Context, db pgConn, scope PipelineScope,
 	return nil
 }
 
-func resetTransitionHostnames(scope PipelineScope, datacenterNodeIDs []string, datacenterNodeHostnames map[string]string) ([]string, error) {
+func resetTransitionHostnames(datacenterNodeIDs []string, datacenterNodeHostnames map[string]string) ([]string, error) {
 	hostnames := make([]string, len(datacenterNodeIDs))
 	if datacenterNodeHostnames == nil {
 		// Reset activities scheduled before hostname reset markers existed deserialize
@@ -390,12 +393,12 @@ func resetTransitionHostnames(scope PipelineScope, datacenterNodeIDs []string, d
 	for i, id := range datacenterNodeIDs {
 		hostname := strings.TrimSpace(datacenterNodeHostnames[id])
 		hostnames[i] = hostname
-		if IsRegisteredPipelineScope(scope) && hostname == "" {
+		if hostname == "" {
 			missing = append(missing, id)
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("%w: hostnames are required for registered pipeline reset markers: %s", ErrResetValidation, strings.Join(missing, ", "))
+		return nil, fmt.Errorf("%w: hostnames are required for reset markers: %s", ErrResetValidation, strings.Join(missing, ", "))
 	}
 	return hostnames, nil
 }
@@ -567,13 +570,17 @@ func ResetPipelineDomain(ctx context.Context, db txBeginner, createdBy string, a
 	if strings.TrimSpace(createdBy) == "" {
 		return fmt.Errorf("reset pipeline domain: %w: created_by is required; a caller with no user identity must supply it", ErrResetValidation)
 	}
-	domainName := strings.TrimSpace(args.DomainName)
-	if IsRegisteredPipelineScope(args.Scope) && domainName == "" {
-		return fmt.Errorf("reset pipeline domain: %w: domain_name is required for registered pipeline scope", ErrResetValidation)
-	}
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return fmt.Errorf("reset pipeline domain: %w", err)
+	}
+	domainName := strings.TrimSpace(args.DomainName)
+	registered, err := specPhases(ctx, db, tenantUUID, args.Scope)
+	if err != nil {
+		return fmt.Errorf("reset pipeline domain: %w", err)
+	}
+	if registered != nil && domainName == "" {
+		return fmt.Errorf("reset pipeline domain: %w: domain_name is required for registered pipeline scope", ErrResetValidation)
 	}
 
 	tx, err := db.Begin(ctx)
@@ -599,9 +606,10 @@ func ResetPipelineDomain(ctx context.Context, db txBeginner, createdBy string, a
 	if err != nil {
 		return fmt.Errorf("reset pipeline domain: %w", err)
 	}
-	// Reset is generic pipeline history cleanup, but threshold overrides only
-	// exist for registered pipeline scopes.
-	if domainName != "" && IsRegisteredPipelineScope(args.Scope) {
+	// rows filed before the registry outlive it for a scope that has not
+	// ticked since, and a reset must not leave them approving a fresh run; the
+	// update matches nothing where the scope has none
+	if domainName != "" {
 		_, err = invalidatePipelineDomainThresholdOverrides(ctx, tx, tenantUUID, pipelineDomainThresholdOverrideInvalidationArgs{
 			mode:          pipelineDomainThresholdOverrideInvalidationByDomains,
 			scope:         args.Scope,
@@ -888,8 +896,11 @@ type PhaseActivityInfo struct {
 	AvgRunningSeconds        float64  `db:"avg_running_seconds"`
 }
 
+// HandoffStateInfo is one handoff's nodes: those delivered to ToReservation,
+// or, when that is empty, to a release role by ReleaseTransition
 type HandoffStateInfo struct {
-	TransitionType    NodeTransitionType `db:"transition_type" json:"transition_type"`
+	ToReservation     string             `db:"to_reservation" json:"to_reservation"`
+	ReleaseTransition NodeTransitionType `db:"release_transition" json:"release_transition"`
 	Hostnames         []string           `db:"hostnames" json:"hostnames"`
 	DatacenterNodeIDs []string           `db:"datacenter_node_ids" json:"datacenter_node_ids"`
 }
@@ -968,7 +979,7 @@ func ApplyNodeTransition(ctx context.Context, db txBeginner, transitionArgs Node
 		return nil, nil, fmt.Errorf("transition and state must reference the same node: transition=%s state=%s",
 			transitionArgs.DatacenterNodeID, stateArgs.DatacenterNodeID)
 	}
-	// Resolved via db (not a transaction) so phase validation below is scope-aware
+	// Resolved via db (not a transaction) so a missing or malformed run is refused
 	// before any write begins -- pgConn is satisfied before Begin().
 	scope, err := resolvePipelineScope(ctx, db, tenantUUID, transitionArgs.PipelineRunID)
 	if err != nil {
@@ -981,7 +992,7 @@ func ApplyNodeTransition(ctx context.Context, db txBeginner, transitionArgs Node
 		return nil, nil, fmt.Errorf("apply node transition (pipeline_run_id=%d, datacenter_node_id=%s): %w",
 			transitionArgs.PipelineRunID, transitionArgs.DatacenterNodeID, scopeErr)
 	}
-	if validateErr := validateTransitionAndStateFields(scope, transitionArgs, stateArgs); validateErr != nil {
+	if validateErr := validateTransitionAndStateFields(transitionArgs, stateArgs); validateErr != nil {
 		return nil, nil, validateErr
 	}
 
@@ -1047,15 +1058,19 @@ func BatchApplyNodeTransition(ctx context.Context, db txBeginner, args []ApplyNo
 
 	pipelineRunID := args[0].Transition.PipelineRunID
 
-	// Resolved once for the batch, before validation, rather than inside each transaction:
-	// every entry shares a pipeline_run_id, so N lookups would return the same row N times,
-	// and phase validation below needs scope to be scope-aware.
+	// Resolved once for the batch rather than inside each transaction: every entry shares a
+	// pipeline_run_id, so N lookups would return the same row N times.
 	scope, err := resolvePipelineScope(ctx, db, tenantUUID, pipelineRunID)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("apply node transition batch (pipeline_run_id=%d, node_count=%d): %w",
 			pipelineRunID, len(args), err)
 	}
-
+	// a blank scope comes only from a malformed run row; refused once here so
+	// no node's transaction writes under it
+	if err = scope.Validate(); err != nil {
+		return nil, nil, nil, fmt.Errorf("apply node transition batch (pipeline_run_id=%d, node_count=%d): %w",
+			pipelineRunID, len(args), err)
+	}
 	return batchApplyNodeTransitionInScope(ctx, db, tenantUUID, scope, args)
 }
 
@@ -1085,7 +1100,7 @@ func batchApplyNodeTransitionInScope(
 		}
 		// a node may repeat (a pass and the move after it); the transition upsert keys on
 		// (run, node, type, phase), so a re-emitted fact collapses to one row
-		if validateErr := validateTransitionAndStateFields(scope, item.Transition, item.State); validateErr != nil {
+		if validateErr := validateTransitionAndStateFields(item.Transition, item.State); validateErr != nil {
 			return nil, nil, nil, validateErr
 		}
 	}
@@ -1187,9 +1202,6 @@ func mutatePipelineEligibleNodesFilter(ctx context.Context, db txBeginner, creat
 	if err := scope.Validate(); err != nil {
 		return nil, pipelineEligibleNodesFilterValidationError(fmt.Errorf("%s: %w", errPrefix, err))
 	}
-	if err := validateRegisteredPipelineScope(scope); err != nil {
-		return nil, pipelineEligibleNodesFilterValidationError(fmt.Errorf("%s: %w", errPrefix, err))
-	}
 	if createdBy == "" {
 		return nil, pipelineEligibleNodesFilterValidationError(fmt.Errorf("%s: created_by is required", errPrefix))
 	}
@@ -1205,6 +1217,9 @@ func mutatePipelineEligibleNodesFilter(ctx context.Context, db txBeginner, creat
 
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
+		return nil, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+	if _, err = requireRegisteredPipeline(ctx, db, tenantUUID, scope, pipelineEligibleNodesFilterValidationError); err != nil {
 		return nil, fmt.Errorf("%s: %w", errPrefix, err)
 	}
 
@@ -1300,9 +1315,6 @@ func CreatePipelineDomainThresholdOverride(ctx context.Context, db txBeginner, c
 	if err := args.Scope.Validate(); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: %w", errPrefix, err))
 	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: %w", errPrefix, err))
-	}
 	if createdBy == "" {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: created_by is required", errPrefix))
 	}
@@ -1315,29 +1327,21 @@ func CreatePipelineDomainThresholdOverride(ctx context.Context, db txBeginner, c
 	if args.CreatedAt.IsZero() {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: created_at is required", errPrefix))
 	}
-	phases, err := normalizePipelineDomainThresholdOverridePhases(args.Scope, args.Phases)
-	if err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: %w", errPrefix, err))
-	}
-	// scope_level is derived from each phase's registered ScopeLevel here, never
-	// accepted from the caller -- normalizePipelineDomainThresholdOverridePhases already
-	// proved every phase is registered for args.Scope, so this lookup cannot fail on an
-	// unregistered phase; it can still fail if the registry has no unit for a phase it
-	// does register, which is a registry bug, not a caller error.
-	scopeLevels := make([]ScopeLevel, len(phases))
-	for i, phase := range phases {
-		unit, unitErr := ScopeLevelForPhase(args.Scope, phase)
-		if unitErr != nil {
-			return nil, fmt.Errorf("%s: %w", errPrefix, unitErr)
-		}
-		scopeLevels[i] = unit
-	}
-	createdAt := args.CreatedAt.UTC()
-
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", errPrefix, err)
 	}
+	registered, err := requireRegisteredPipeline(ctx, db, tenantUUID, args.Scope, pipelineDomainThresholdOverrideValidationError)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", errPrefix, err)
+	}
+	// scope_level comes from the spec, never from the caller, so a fresh
+	// override is never born dangling
+	phases, scopeLevels, err := normalizePipelineDomainThresholdOverridePhases(args.Scope, registered, args.Phases)
+	if err != nil {
+		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: %w", errPrefix, err))
+	}
+	createdAt := args.CreatedAt.UTC()
 
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -1405,7 +1409,6 @@ func CreatePipelineDomainThresholdOverride(ctx context.Context, db txBeginner, c
 	if err != nil {
 		return nil, fmt.Errorf("%s: commit transaction: %w", errPrefix, err)
 	}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
 	return &CreatePipelineDomainThresholdOverrideResult{
 		Overrides: overrides,
 	}, nil
@@ -1416,9 +1419,6 @@ func CreatePipelineDomainThresholdOverride(ctx context.Context, db txBeginner, c
 // can safely re-submit the same IDs without reactivating anything.
 func MarkPipelineDomainThresholdOverridesUsed(ctx context.Context, db pgConn, args MarkPipelineDomainThresholdOverridesUsedArgs) (*MarkPipelineDomainThresholdOverridesUsedResult, error) {
 	if err := args.Scope.Validate(); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("mark pipeline domain threshold overrides used: %w", err))
-	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("mark pipeline domain threshold overrides used: %w", err))
 	}
 	if len(args.OverrideIDs) == 0 {
@@ -1432,11 +1432,15 @@ func MarkPipelineDomainThresholdOverridesUsed(ctx context.Context, db pgConn, ar
 	if err != nil {
 		return nil, fmt.Errorf("mark pipeline domain threshold overrides used: %w", err)
 	}
+	registered, err := requireRegisteredPipeline(ctx, db, tenantUUID, args.Scope, pipelineDomainThresholdOverrideValidationError)
+	if err != nil {
+		return nil, fmt.Errorf("mark pipeline domain threshold overrides used: %w", err)
+	}
 	overrides, err := markPipelineDomainThresholdOverridesUsed(ctx, db, tenantUUID, args.Scope, args.OverrideIDs, usedAt)
 	if err != nil {
 		return nil, err
 	}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
+	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, registered, overrides)
 	return &MarkPipelineDomainThresholdOverridesUsedResult{Overrides: overrides}, nil
 }
 
@@ -1444,9 +1448,6 @@ func MarkPipelineDomainThresholdOverridesUsed(ctx context.Context, db pgConn, ar
 // ID with a free-form reason. Missing IDs and already terminal rows are ignored.
 func InvalidatePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, args InvalidatePipelineDomainThresholdOverridesArgs) (*InvalidatePipelineDomainThresholdOverridesResult, error) {
 	if err := args.Scope.Validate(); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("invalidate pipeline domain threshold overrides: %w", err))
-	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("invalidate pipeline domain threshold overrides: %w", err))
 	}
 	if len(args.OverrideIDs) == 0 {
@@ -1460,6 +1461,10 @@ func InvalidatePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, 
 	if err != nil {
 		return nil, fmt.Errorf("invalidate pipeline domain threshold overrides: %w", err)
 	}
+	registered, err := requireRegisteredPipeline(ctx, db, tenantUUID, args.Scope, pipelineDomainThresholdOverrideValidationError)
+	if err != nil {
+		return nil, fmt.Errorf("invalidate pipeline domain threshold overrides: %w", err)
+	}
 	overrides, err := invalidatePipelineDomainThresholdOverrides(ctx, db, tenantUUID, pipelineDomainThresholdOverrideInvalidationArgs{
 		mode:          pipelineDomainThresholdOverrideInvalidationByIDs,
 		scope:         args.Scope,
@@ -1470,7 +1475,7 @@ func InvalidatePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, 
 	if err != nil {
 		return nil, err
 	}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
+	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, registered, overrides)
 	return &InvalidatePipelineDomainThresholdOverridesResult{Overrides: overrides}, nil
 }
 
@@ -1479,9 +1484,6 @@ func InvalidatePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, 
 // not survive a fresh domain run.
 func InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx context.Context, db pgConn, args InvalidateActivePipelineDomainThresholdOverridesForDomainsArgs) (*InvalidateActivePipelineDomainThresholdOverridesForDomainsResult, error) {
 	if err := args.Scope.Validate(); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("invalidate active pipeline domain threshold overrides for domains: %w", err))
-	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("invalidate active pipeline domain threshold overrides for domains: %w", err))
 	}
 	domainNames := normalizeStringList(args.DomainNames)
@@ -1496,6 +1498,10 @@ func InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx context.Cont
 	if err != nil {
 		return nil, fmt.Errorf("invalidate active pipeline domain threshold overrides for domains: %w", err)
 	}
+	registered, err := requireRegisteredPipeline(ctx, db, tenantUUID, args.Scope, pipelineDomainThresholdOverrideValidationError)
+	if err != nil {
+		return nil, fmt.Errorf("invalidate active pipeline domain threshold overrides for domains: %w", err)
+	}
 	overrides, err := invalidatePipelineDomainThresholdOverrides(ctx, db, tenantUUID, pipelineDomainThresholdOverrideInvalidationArgs{
 		mode:          pipelineDomainThresholdOverrideInvalidationByDomains,
 		scope:         args.Scope,
@@ -1506,7 +1512,7 @@ func InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
+	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, registered, overrides)
 	return &InvalidateActivePipelineDomainThresholdOverridesForDomainsResult{Overrides: overrides}, nil
 }
 
@@ -1544,9 +1550,6 @@ func GetActivePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, a
 	if err := args.Scope.Validate(); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("get active pipeline domain threshold overrides: %w", err))
 	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("get active pipeline domain threshold overrides: %w", err))
-	}
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get active pipeline domain threshold overrides: %w", err)
@@ -1555,7 +1558,11 @@ func GetActivePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, a
 	if err != nil {
 		return nil, err
 	}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
+	registered, err := specPhases(ctx, db, tenantUUID, args.Scope)
+	if err != nil {
+		return nil, err
+	}
+	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, registered, overrides)
 	return &GetActivePipelineDomainThresholdOverridesResult{Overrides: overrides}, nil
 }
 
@@ -1565,9 +1572,6 @@ func GetActivePipelineDomainThresholdOverrides(ctx context.Context, db pgConn, a
 func GetLatestPipelineDomainThresholdOverridesForDomain(ctx context.Context, db pgConn, args GetLatestPipelineDomainThresholdOverridesForDomainArgs) (*GetLatestPipelineDomainThresholdOverridesForDomainResult, error) {
 	const errPrefix = "get latest pipeline domain threshold overrides for domain"
 	if err := args.Scope.Validate(); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: %w", errPrefix, err))
-	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("%s: %w", errPrefix, err))
 	}
 	domainName := strings.TrimSpace(args.DomainName)
@@ -1582,7 +1586,11 @@ func GetLatestPipelineDomainThresholdOverridesForDomain(ctx context.Context, db 
 	if err != nil {
 		return nil, err
 	}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
+	registered, err := specPhases(ctx, db, tenantUUID, args.Scope)
+	if err != nil {
+		return nil, err
+	}
+	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, registered, overrides)
 	return &GetLatestPipelineDomainThresholdOverridesForDomainResult{Overrides: overrides}, nil
 }
 
@@ -1591,9 +1599,6 @@ func GetLatestPipelineDomainThresholdOverridesForDomain(ctx context.Context, db 
 // pipeline scope.
 func GetPipelineDomainThresholdOverride(ctx context.Context, db pgConn, args GetPipelineDomainThresholdOverrideArgs) (*PipelineDomainThresholdOverride, error) {
 	if err := args.Scope.Validate(); err != nil {
-		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("get pipeline domain threshold override: %w", err))
-	}
-	if err := validateRegisteredPipelineScope(args.Scope); err != nil {
 		return nil, pipelineDomainThresholdOverrideValidationError(fmt.Errorf("get pipeline domain threshold override: %w", err))
 	}
 	if args.OverrideID <= 0 {
@@ -1607,26 +1612,34 @@ func GetPipelineDomainThresholdOverride(ctx context.Context, db pgConn, args Get
 	if err != nil || override == nil {
 		return override, err
 	}
+	registered, err := specPhases(ctx, db, tenantUUID, args.Scope)
+	if err != nil {
+		return nil, err
+	}
 	overrides := []PipelineDomainThresholdOverride{*override}
-	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, overrides)
+	annotateDanglingPipelineDomainThresholdOverrides(args.Scope, registered, overrides)
 	*override = overrides[0]
 	return override, nil
 }
 
 // annotateDanglingPipelineDomainThresholdOverrides sets Dangling on every override:
-// the stored phase is no longer registered for the scope, or its current scope level
+// the stored phase is no longer in the scope's spec, or its current scope level
 // no longer matches the scope_level stored at write time. Every function in this file
-// that returns override rows to a caller -- Starlark or HTTP -- calls this before
-// returning, so dangling status is surfaced everywhere an override is read, never
-// silently matched or deleted. There is no single choke point these calls funnel
-// through (some are Starlark-exposed, some are HTTP-only), so each caller is
-// responsible for calling this itself; a regression test covers each function that
-// can actually produce a stale row (Create cannot -- its scope_level is derived fresh
-// from the registry at insert time, so there is no stale state for it to return).
-func annotateDanglingPipelineDomainThresholdOverrides(scope PipelineScope, overrides []PipelineDomainThresholdOverride) {
+// that returns existing override rows to a caller -- Starlark or HTTP -- calls this
+// before returning, so dangling status is surfaced everywhere an override is read, never
+// silently matched or deleted. Create skips it: its rows take their scope_level from the
+// same spec phases moments earlier, so none can dangle. It takes the spec phases rather
+// than reading them so a writer reads the spec before its write: a read after the commit
+// could fail and report a committed write as failed, and the retry would write it twice
+func annotateDanglingPipelineDomainThresholdOverrides(scope PipelineScope, registered []SpecPhase, overrides []PipelineDomainThresholdOverride) {
+	// rows filed before the registry existed outlive it for a scope that has
+	// not ticked since, and there is no spec yet to judge them against
+	if registered == nil {
+		return
+	}
 	for i := range overrides {
-		unit, unitErr := ScopeLevelForPhase(scope, overrides[i].Phase)
-		overrides[i].Dangling = unitErr != nil || unit != overrides[i].ScopeLevel
+		level, levelErr := specPhaseLevel(scope, registered, overrides[i].Phase)
+		overrides[i].Dangling = levelErr != nil || level != overrides[i].ScopeLevel
 	}
 }
 
@@ -2204,6 +2217,9 @@ type GetPipelineOverviewStatsArgs struct {
 	// Optional; see GetPhaseActivityInfo. Non-empty gates in_pipeline_count/running on live
 	// placement too, so this stat can't drift the same way Ready used to.
 	Reservations PhaseReservations
+	// EntryPhase is the pipeline's first phase, where cycle time starts; required,
+	// since the pipeline's phases come from its spec
+	EntryPhase PhaseType
 }
 
 // shortWindow and longWindow define the two aggregation windows for the pipeline overview bar.
@@ -2230,6 +2246,9 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	if validateErr := args.Scope.Validate(); validateErr != nil {
 		return nil, fmt.Errorf("get pipeline overview stats: %w", validateErr)
 	}
+	if args.EntryPhase == "" {
+		return nil, fmt.Errorf("get pipeline overview stats: no entry phase to measure cycle time from")
+	}
 
 	cutoffShort := args.Now.Add(-shortWindow)
 	cutoffLong := args.Now.Add(-longWindow)
@@ -2240,7 +2259,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	// means exactly what the graph shows -- one classification and one placement check, not
 	// separately maintained copies.
 	//
-	// Cycle time uses the latest PHASE_STARTED(SNST) before each MOVED_TO_HEALTHY to
+	// Cycle time uses the latest PHASE_STARTED(entry phase) before each MOVED_TO_HEALTHY to
 	// handle nodes that reset and re-entered mid-pipeline.
 	phases, reservationNames := phaseReservationArgs(args.Reservations)
 	reservationsVerified := len(phases) > 0
@@ -2270,7 +2289,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		      AND created_at     >= @cutoff_long
 		  ),
 
-		  -- Latest PHASE_STARTED(SNST) before each MOVED_TO_HEALTHY in the current long window.
+		  -- Latest PHASE_STARTED(entry phase) before each MOVED_TO_HEALTHY in the current long window.
 		  exits_long AS (
 		    SELECT datacenter_node_id, created_at AS completed_at
 		    FROM screentest_pipeline_node_transitions
@@ -2288,7 +2307,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		      AND t.script_name        = @script_name
 		      AND t.entrypoint_name    = @entrypoint_name
 		      AND t.transition_type    = @t_phase_started
-		      AND t.phase              = @phase_snst
+		      AND t.phase              = @entry_phase
 		      AND t.created_at         < e.completed_at
 		    ORDER BY t.datacenter_node_id, e.completed_at, t.created_at DESC
 		  ),
@@ -2311,7 +2330,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		      AND t.script_name        = @script_name
 		      AND t.entrypoint_name    = @entrypoint_name
 		      AND t.transition_type    = @t_phase_started
-		      AND t.phase              = @phase_snst
+		      AND t.phase              = @entry_phase
 		      AND t.created_at         < e.completed_at
 		    ORDER BY t.datacenter_node_id, e.completed_at, t.created_at DESC
 		  )
@@ -2359,7 +2378,7 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 		"status_errored":            PhaseStatusErrored,
 		"status_skipped":            PhaseStatusSkipped,
 		"phase_none":                PhaseNone,
-		"phase_snst":                PhaseSNST,
+		"entry_phase":               args.EntryPhase,
 		"t_healthy":                 NodeTransitionMovedToHealthy,
 		"t_breakfix":                NodeTransitionRoutedToBreakfix,
 		"t_unhealthy":               NodeTransitionRoutedToUnhealthy,
@@ -2409,100 +2428,61 @@ func GetPipelineOverviewStats(ctx context.Context, db pgConn, args GetPipelineOv
 	}, nil
 }
 
-// GetHandoffStateInfoBySlurmReservation returns the pipeline projection rows whose latest
-// transition points at a handoff reservation, requiring the node's recorded handoff
-// transition to agree with its slurm reservation placement. Only usable when the slurm
-// module is loaded and slurm_nodes_reservations is maintained; see
-// GetHandoffStateInfoByTransitionType for the slurm-less read path
-//
-// Callers that render live views should still verify the projected identities against the
-// current inventory.
-//
-// HandoffReservations names the slurm reservation backing each drain. Reservation names are
-// cluster-specific so callers supply them; empty fields skip that drain
-func GetHandoffStateInfoBySlurmReservation(ctx context.Context, db pgConn, scope PipelineScope, handoffs HandoffReservations) ([]HandoffStateInfo, error) {
-	tenantUUID, err := resolveTenantFromContext(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get handoff state info by slurm reservation: %w", err)
-	}
-	if validateErr := scope.Validate(); validateErr != nil {
-		return nil, fmt.Errorf("get handoff state info by slurm reservation: %w", validateErr)
-	}
-	transitionTypes, reservationNames := handoffReservationArgs(handoffs)
-	if len(transitionTypes) == 0 {
-		return []HandoffStateInfo{}, nil
-	}
-	query := `
-		WITH handoff_pairs AS (
-			SELECT
-				unnest(@transition_types::text[]) AS transition_type,
-				unnest(@reservation_names::text[]) AS reservation_name
-		)
-		SELECT
-			t.transition_type,
-			ARRAY_AGG(ns.hostname ORDER BY ns.hostname, ns.datacenter_node_id) AS hostnames,
-			ARRAY_AGG(ns.datacenter_node_id ORDER BY ns.hostname, ns.datacenter_node_id) AS datacenter_node_ids
-		FROM screentest_pipeline_node_state AS ns
-		JOIN screentest_pipeline_node_transitions AS t
-			ON t.id = ns.last_transition_id
-			AND t.tenant_uuid = ns.tenant_uuid
-		JOIN handoff_pairs AS hp ON hp.transition_type = t.transition_type::text
-		JOIN slurm_nodes_reservations AS snr
-			ON snr.node_id = ns.hostname
-			AND snr.reservation_name = hp.reservation_name
-			AND snr.tenant_uuid = @tenant_uuid
-		WHERE ns.tenant_uuid     = @tenant_uuid
-			AND ns.script_name     = @script_name
-			AND ns.entrypoint_name = @entrypoint_name
-			AND ns.hostname IS NOT NULL
-		GROUP BY t.transition_type
-	`
-	rows, err := db.Query(ctx, query, pgx.NamedArgs{
-		"tenant_uuid":       tenantUUID,
-		"script_name":       scope.ScriptName,
-		"entrypoint_name":   scope.EntrypointName,
-		"transition_types":  transitionTypes,
-		"reservation_names": reservationNames,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get handoff state info by slurm reservation: %w", err)
-	}
-	defer rows.Close()
-	stateInfo, err := pgx.CollectRows(rows, pgx.RowToStructByName[HandoffStateInfo])
-	if err != nil {
-		return nil, fmt.Errorf("failed to collect handoff state info by slurm reservation: %w", err)
-	}
-	return stateInfo, nil
+// GetHandoffStateInfoArgs names the handoffs to count: a node counts at the
+// handoff its last transition recorded delivering it to
+type GetHandoffStateInfoArgs struct {
+	Scope PipelineScope
+	// Bindings are the bound roles' bindings, matched against the binding the
+	// transition recorded in to_reservation
+	Bindings []string
+	// ReleaseTransitions are the transition types of deliveries to release
+	// roles: a release binds no placement, so its transition records no
+	// to_reservation and only its type says where the node went
+	ReleaseTransitions []NodeTransitionType
+	// VerifyPlacement also requires a bound handoff's node to still sit in
+	// that slurm reservation, so a node that left drops out instead of
+	// counting off its last record. Only meaningful when slurm_nodes_reservations
+	// is maintained
+	VerifyPlacement bool
 }
 
-// GetHandoffStateInfoByTransitionType buckets nodes into the three handoff types
-// (ROUTED_TO_BREAKFIX, ROUTED_TO_UNHEALTHY, MOVED_TO_HEALTHY) by their last recorded
-// transition alone, without the slurm_nodes_reservations membership join
+// GetHandoffStateInfo returns the pipeline projection rows whose last transition
+// delivered the node to one of args' handoffs, one row per binding
+// and one per release transition type
 //
-// Unlike GetHandoffStateInfoBySlurmReservation, which reports agreement between recorded intent and Slurm
-// placement, this reports recorded intent only: a node the pipeline routed to breakfix
-// stays in that bucket until its next recorded transition, whether or not anything
-// physically happened. This is the read path for deployments with no Slurm module loaded,
-// where slurm_nodes_reservations is not maintained and there is no second source of truth.
-//
-// Like the slurm variant, this returns raw projection rows; callers that render live views
-// still verify the projected identities against the current inventory.
-//
-// MOVED_TO_HEALTHY is terminal and the projection is scoped per pipeline, not per run, so
-// the healthy bucket accumulates every node the pipeline ever completed — across runs —
-// until a reset or re-entry rewrites the node's last transition. The slurm variant instead
-// drops a node once it leaves the healthy reservation.
-func GetHandoffStateInfoByTransitionType(ctx context.Context, db pgConn, scope PipelineScope) ([]HandoffStateInfo, error) {
+// Callers that render live views should still verify the projected identities
+// against the current inventory
+func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInfoArgs) ([]HandoffStateInfo, error) {
 	tenantUUID, err := resolveTenantFromContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get handoff state info by transition type: %w", err)
+		return nil, fmt.Errorf("get handoff state info: %w", err)
 	}
-	if validateErr := scope.Validate(); validateErr != nil {
-		return nil, fmt.Errorf("get handoff state info by transition type: %w", validateErr)
+	if validateErr := args.Scope.Validate(); validateErr != nil {
+		return nil, fmt.Errorf("get handoff state info: %w", validateErr)
+	}
+	if len(args.Bindings) == 0 && len(args.ReleaseTransitions) == 0 {
+		return []HandoffStateInfo{}, nil
+	}
+	releaseTransitions := make([]string, 0, len(args.ReleaseTransitions))
+	for _, transition := range args.ReleaseTransitions {
+		releaseTransitions = append(releaseTransitions, string(transition))
+	}
+	// TODO: replace with one placement check per platform, shared with the
+	// phase reads; this clause only knows slurm reservations
+	placement := ""
+	if args.VerifyPlacement {
+		placement = `
+			AND (t.to_reservation IS NULL OR EXISTS (
+				SELECT 1 FROM slurm_nodes_reservations AS snr
+				WHERE snr.tenant_uuid = @tenant_uuid
+					AND snr.node_id = ns.hostname
+					AND snr.reservation_name = t.to_reservation
+			))`
 	}
 	query := `
 		SELECT
-			t.transition_type,
+			COALESCE(t.to_reservation, '') AS to_reservation,
+			CASE WHEN t.to_reservation IS NULL THEN t.transition_type::text ELSE '' END AS release_transition,
 			ARRAY_AGG(ns.hostname ORDER BY ns.hostname, ns.datacenter_node_id) AS hostnames,
 			ARRAY_AGG(ns.datacenter_node_id ORDER BY ns.hostname, ns.datacenter_node_id) AS datacenter_node_ids
 		FROM screentest_pipeline_node_state AS ns
@@ -2513,27 +2493,25 @@ func GetHandoffStateInfoByTransitionType(ctx context.Context, db pgConn, scope P
 			AND ns.script_name     = @script_name
 			AND ns.entrypoint_name = @entrypoint_name
 			AND ns.hostname IS NOT NULL
-			AND t.transition_type::text = ANY(@transition_types::text[])
-		GROUP BY t.transition_type
+			AND (t.to_reservation = ANY(@bindings::text[])
+				OR (t.to_reservation IS NULL AND t.transition_type::text = ANY(@release_transitions::text[])))` + placement + `
+		GROUP BY 1, 2
+		ORDER BY 1, 2
 	`
-	transitionTypes := []string{
-		string(NodeTransitionRoutedToBreakfix),
-		string(NodeTransitionRoutedToUnhealthy),
-		string(NodeTransitionMovedToHealthy),
-	}
 	rows, err := db.Query(ctx, query, pgx.NamedArgs{
-		"tenant_uuid":      tenantUUID,
-		"script_name":      scope.ScriptName,
-		"entrypoint_name":  scope.EntrypointName,
-		"transition_types": transitionTypes,
+		"tenant_uuid":         tenantUUID,
+		"script_name":         args.Scope.ScriptName,
+		"entrypoint_name":     args.Scope.EntrypointName,
+		"bindings":            args.Bindings,
+		"release_transitions": releaseTransitions,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get handoff state info by transition type: %w", err)
+		return nil, fmt.Errorf("failed to get handoff state info: %w", err)
 	}
 	defer rows.Close()
 	stateInfo, err := pgx.CollectRows(rows, pgx.RowToStructByName[HandoffStateInfo])
 	if err != nil {
-		return nil, fmt.Errorf("failed to collect handoff state info by transition type: %w", err)
+		return nil, fmt.Errorf("failed to collect handoff state info: %w", err)
 	}
 	return stateInfo, nil
 }
@@ -2550,27 +2528,30 @@ func pipelineDomainThresholdOverrideValidationError(err error) error {
 	return fmt.Errorf("%w: %w", ErrPipelineDomainThresholdOverrideValidation, err)
 }
 
-func normalizePipelineDomainThresholdOverridePhases(scope PipelineScope, phases []PhaseType) ([]PhaseType, error) {
+func normalizePipelineDomainThresholdOverridePhases(scope PipelineScope, registered []SpecPhase, phases []PhaseType) ([]PhaseType, []ScopeLevel, error) {
 	if len(phases) == 0 {
-		return nil, fmt.Errorf("phases are required")
+		return nil, nil, fmt.Errorf("phases are required")
 	}
 	seen := make(map[PhaseType]bool, len(phases))
 	normalized := make([]PhaseType, 0, len(phases))
+	levels := make([]ScopeLevel, 0, len(phases))
 	for _, raw := range phases {
 		phase := NormalizePhaseToken(string(raw))
 		if phase == PhaseNone {
-			return nil, fmt.Errorf("phase %q is not a launch phase", phase)
+			return nil, nil, fmt.Errorf("phase %q is not a launch phase", phase)
 		}
-		if err := ValidatePhaseForScope(scope, phase); err != nil {
-			return nil, err
+		level, err := specPhaseLevel(scope, registered, phase)
+		if err != nil {
+			return nil, nil, err
 		}
 		if seen[phase] {
-			return nil, fmt.Errorf("phase %q is duplicated", phase)
+			return nil, nil, fmt.Errorf("phase %q is duplicated", phase)
 		}
 		seen[phase] = true
 		normalized = append(normalized, phase)
+		levels = append(levels, level)
 	}
-	return normalized, nil
+	return normalized, levels, nil
 }
 
 func phaseStrings(phases []PhaseType) []string {
@@ -3086,67 +3067,29 @@ func resolvePipelineScope(ctx context.Context, db pgConn, tenantUUID uuid.UUID, 
 	return scope, nil
 }
 
-func validateTransitionAndStateFields(scope PipelineScope, transitionArgs NodeTransitionArgs, stateArgs NodeStateArgs) error {
+// validateTransitionAndStateFields holds phases to token well-formedness only:
+// the engine validated its own spec, and checking against the current spec
+// would refuse an in-flight older run's transitions once a phase is removed
+func validateTransitionAndStateFields(transitionArgs NodeTransitionArgs, stateArgs NodeStateArgs) error {
 	if !transitionArgs.TransitionType.Valid() {
 		return fmt.Errorf("invalid transition_type: %q", transitionArgs.TransitionType)
 	}
-	if err := validatePhaseForScopeOrUnregistered(scope, transitionArgs.Phase); err != nil {
-		return fmt.Errorf("invalid transition.phase: %w", err)
+	if !transitionArgs.Phase.Valid() {
+		return fmt.Errorf("invalid transition.phase: invalid phase: %q", transitionArgs.Phase)
 	}
 	if !transitionArgs.ReasonCode.Valid() {
 		return fmt.Errorf("invalid transition.reason_code: %q", transitionArgs.ReasonCode)
 	}
-	if err := validatePhaseForScopeOrUnregistered(scope, stateArgs.CurrentPhase); err != nil {
-		return fmt.Errorf("invalid state.current_phase: %w", err)
+	if !stateArgs.CurrentPhase.Valid() {
+		return fmt.Errorf("invalid state.current_phase: invalid phase: %q", stateArgs.CurrentPhase)
 	}
 	if !stateArgs.CurrentPhaseStatus.Valid() {
 		return fmt.Errorf("invalid state.current_phase_status: %q", stateArgs.CurrentPhaseStatus)
 	}
-	if err := validatePhaseForScopeOrUnregistered(scope, stateArgs.NextStep); err != nil {
-		return fmt.Errorf("invalid state.next_step: %w", err)
+	if !stateArgs.NextStep.Valid() {
+		return fmt.Errorf("invalid state.next_step: invalid phase: %q", stateArgs.NextStep)
 	}
 	return nil
-}
-
-// validatePhaseForScopeOrUnregistered applies the registry's scope-aware check when
-// scope is in the pipeline catalog, and falls back to token well-formedness when it is
-// not. This is the one deliberate non-fail-fast branch in this area: the transitions
-// log accepts writes from any script workflow, including pipelines the registry does
-// not know about, and existing cross-pipeline-isolation tests depend on that. A
-// registered scope still gets the full scope-aware check -- this only widens the gate
-// for scopes outside the catalog, it never narrows it for scopes inside it.
-func validatePhaseForScopeOrUnregistered(scope PipelineScope, phase PhaseType) error {
-	if !IsRegisteredPipelineScope(scope) {
-		if !phase.Valid() {
-			return fmt.Errorf("invalid phase: %q", phase)
-		}
-		return nil
-	}
-	return ValidatePhaseForScope(scope, phase)
-}
-
-// handoffReservationArgs emits parallel (transition_type, reservation_name) arrays from the
-// HandoffReservations struct, one entry per non-empty field. Empty reservation strings are
-// skipped so callers can opt out of a drain by leaving the field zero
-func handoffReservationArgs(hr HandoffReservations) ([]string, []string) {
-	pairs := []struct {
-		transitionType  NodeTransitionType
-		reservationName string
-	}{
-		{NodeTransitionRoutedToBreakfix, hr.Breakfix},
-		{NodeTransitionRoutedToUnhealthy, hr.Unhealthy},
-		{NodeTransitionMovedToHealthy, hr.Healthy},
-	}
-	transitionTypes := make([]string, 0, len(pairs))
-	reservationNames := make([]string, 0, len(pairs))
-	for _, p := range pairs {
-		if p.reservationName == "" {
-			continue
-		}
-		transitionTypes = append(transitionTypes, string(p.transitionType))
-		reservationNames = append(reservationNames, p.reservationName)
-	}
-	return transitionTypes, reservationNames
 }
 
 // phaseReservationArgs converts a PhaseReservations map into parallel arrays for the SQL

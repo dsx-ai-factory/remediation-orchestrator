@@ -103,6 +103,8 @@ func (s TouchlessSeam) ListClaimedNodes(ctx workflow.Context, dataHall, status s
 // touchless registers here because it reaches screentest only through this
 // seam, which keeps the touchless package free of the screentest module.
 func init() {
+	// An empty registration offers touchless in onboarding.
+	modules.RegisterModuleDescriptor("touchless", modules.ModuleRegistration{})
 	modules.RegisterConstruct("touchless", func(cfg *touchless.ModuleConfig, l *modules.Loader, _ modules.Infra, _ worker.Worker) (scriptrt.Module, error) {
 		platformName, err := cfg.PlatformModule()
 		if err != nil {
@@ -138,12 +140,19 @@ func init() {
 				return nil, fmt.Errorf("touchless bcm_module %q is unavailable: %w", cfg.BCMModule, err)
 			}
 		}
-		return touchless.NewPipeline(*cfg, platformMod, touchless.PlatformDeps{
+		pipelineMod, err := touchless.NewPipeline(*cfg, platformMod, touchless.PlatformDeps{
 			ScreenTest: seam,
 			Registry:   registryMod,
 			Metrics:    metricsMod,
 			History:    historyMod,
 			ResolveBCM: touchless.NewBCMResolver(bcmMod),
 		})
+		if err != nil {
+			return nil, err
+		}
+		// the pipeline page reports touchless available from this platform, so
+		// it is recorded only once the tenant's touchless module exists
+		screentestMod.setTouchlessPlatform(cfg.Platform)
+		return pipelineMod, nil
 	})
 }

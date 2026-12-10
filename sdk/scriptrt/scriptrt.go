@@ -91,6 +91,17 @@ type Runtime struct {
 	starTypes       map[string]*customStarType
 	starTypesByName map[string]*customStarType
 	mu              sync.RWMutex
+
+	// programCache overrides sharedPrograms in tests that verify cache bounds
+	// or isolation without mutating process-wide state.
+	programCache *programCache
+}
+
+func (rt *Runtime) programs() *programCache {
+	if rt.programCache != nil {
+		return rt.programCache
+	}
+	return sharedPrograms
 }
 
 // Session is a runtime session for a script.
@@ -441,9 +452,10 @@ func WithAdditionalNamedModules(modules map[string]Module) SessionOption {
 
 // LoadScript creates a new runtime session for a script and loads its globals.
 func (rt *Runtime) LoadScript(script *Script, opts ...SessionOption) (*Session, error) {
-	err := parseScript(script)
-	if err != nil {
-		return nil, fmt.Errorf("error loading script: %w", err)
+	if !rt.programs().hasKey(script.Name, script.Contents) {
+		if err := parseScript(script); err != nil {
+			return nil, fmt.Errorf("error loading script: %w", err)
+		}
 	}
 
 	s := &Session{
@@ -540,8 +552,18 @@ func (s *Session) executeGlobal() error {
 			return
 		}
 
+		admit := !s.validation
+		var prog *starlark.Program
+		prog, err = s.rt.programs().getOrCompile(s.script.Name, s.script.Contents, builtIns, admit)
+		if err != nil {
+			err = fmt.Errorf("couldn't exec file: %w", err)
+			return
+		}
+
 		thread := s.getThread()
-		globals, err = starlark.ExecFileOptions(fileOptions, thread, s.script.Name, s.script.Contents, builtIns)
+		globals, err = prog.Init(thread, builtIns)
+		//workflowcheck:ignore freezing Starlark globals iterates a map in order-independent fashion, matching starlark.ExecFileOptions
+		globals.Freeze()
 		if err != nil {
 			err = fmt.Errorf("couldn't exec file: %w", err)
 			return
@@ -876,10 +898,18 @@ func ExecuteFn(wctx workflow.Context, rt *Runtime, fn *starlark.Function, argsMa
 }
 
 // ExecuteFnInActivity calls fn from an activity. fn keeps the globals of the
-// session that loaded it, so its script is not loaded again.
-func ExecuteFnInActivity(ctx context.Context, rt *Runtime, fn *starlark.Function, argsMap map[string]any) (*ExecuteHandle, error) {
+// session that loaded it, so its script is not loaded again. threadModifiers
+// apply after the activity's own, so a caller can opt into thread behaviour
+// such as cancellation without changing it for every caller
+func ExecuteFnInActivity(ctx context.Context, rt *Runtime, fn *starlark.Function, argsMap map[string]any, threadModifiers ...ThreadModifier) (*ExecuteHandle, error) {
 	logger := activity.GetLogger(ctx)
-	return executeFn(logger, activity.GetMetricsHandler(ctx), rt, fn, argsMap, activityThreadModifier(logger, fn))
+	base := activityThreadModifier(logger, fn)
+	return executeFn(logger, activity.GetMetricsHandler(ctx), rt, fn, argsMap, func(t *starlark.Thread) {
+		base(t)
+		for _, modify := range threadModifiers {
+			modify(t)
+		}
+	})
 }
 
 // ExecuteFnWithArgsInActivity calls fn from an activity with args that are

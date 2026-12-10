@@ -7,6 +7,7 @@ sidebar_position: 1
 Reference documentation for Remediation Orchestrator's Starlark globals, modules,
 and types, and for provider-specific module APIs.
 
+- [FAQ](./faq.md) for common workflow, configuration, and troubleshooting questions.
 - [OCI termination evidence](./oci-termination.md): the OCI Compute and Support
   module APIs for reading provider evidence and observing instance termination.
 - [Starlark reference](./starlark): the globals, modules, and types that Remediation

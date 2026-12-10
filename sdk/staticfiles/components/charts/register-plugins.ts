@@ -11,10 +11,16 @@
  * component that uses it.
  */
 
-import { Chart as ChartJS } from 'chart.js'
+import { Chart as ChartJS, CategoryScale, LinearScale, Tooltip } from 'chart.js'
 import {
     BoxPlotController,
     BoxAndWiskers,
 } from '@sgratzl/chartjs-chart-boxplot'
 
-ChartJS.register(BoxPlotController, BoxAndWiskers)
+ChartJS.register(
+    BoxPlotController,
+    BoxAndWiskers,
+    CategoryScale,
+    LinearScale,
+    Tooltip
+)

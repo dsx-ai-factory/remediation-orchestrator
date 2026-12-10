@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -229,7 +230,9 @@ func TestInsertResetTransitions_RecordsTheRack(t *testing.T) {
 	}
 }
 
-func TestInsertResetTransitions_RequiresHostnamesForRegisteredScope(t *testing.T) {
+// every producer builds reset node IDs from hostnames, so a missing one is a
+// producer bug whether or not a tick has registered the scope
+func TestInsertResetTransitions_RequiresHostnames(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), "00000000-0000-0000-0000-000000000001")
@@ -523,6 +526,7 @@ func TestResetPipelineDomainRetryPreservesPostResetState(t *testing.T) {
 func TestAppendPipelineEligibleNodesFilterAndRead(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	first, err := AppendPipelineEligibleNodesFilter(ctx, pool, "user@fixture.example.com", AppendPipelineEligibleNodesFilterArgs{
 		Scope:        testPipelineScope(),
@@ -587,6 +591,7 @@ func TestAppendPipelineEligibleNodesFilterAndRead(t *testing.T) {
 func TestAppendPipelineEligibleNodesFilterIsIdempotent(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	first, err := AppendPipelineEligibleNodesFilter(ctx, pool, "user@fixture.example.com", AppendPipelineEligibleNodesFilterArgs{
 		Scope:        testPipelineScope(),
@@ -654,6 +659,7 @@ func TestSetPipelineEligibleNodesFilterControlValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := ctxWithTenant(t, uuid.New())
+			registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 			result, err := SetPipelineEligibleNodesFilter(ctx, pool, "user@fixture.example.com", SetPipelineEligibleNodesFilterArgs{
 				Scope:        testPipelineScope(),
 				NodeIDFilter: tt.in,
@@ -679,6 +685,7 @@ func TestSetPipelineEligibleNodesFilterControlValues(t *testing.T) {
 func TestAppendPipelineEligibleNodesFilterAfterControlValues(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	if _, err := SetPipelineEligibleNodesFilter(ctx, pool, "user@fixture.example.com", SetPipelineEligibleNodesFilterArgs{
 		Scope:        testPipelineScope(),
@@ -768,6 +775,8 @@ func TestAppendPipelineEligibleNodesFilterTenantIsolation(t *testing.T) {
 	tenantB := uuid.New()
 	ctxA := ctxWithTenant(t, tenantA)
 	ctxB := ctxWithTenant(t, tenantB)
+	registerTestPipeline(t, ctxA, pool, testPipelineScope(), testLivePhases())
+	registerTestPipeline(t, ctxB, pool, testPipelineScope(), testLivePhases())
 
 	if _, err := AppendPipelineEligibleNodesFilter(ctxA, pool, "a@fixture.example.com", AppendPipelineEligibleNodesFilterArgs{
 		Scope:        testPipelineScope(),
@@ -893,6 +902,7 @@ func TestAppendPipelineEligibleNodesFilterWarnsWhenPipelineRunning(t *testing.T)
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 	run := createPipelineRun(t, ctx, pool, tenantUUID, "running-filter")
 	if _, err := pool.Exec(ctx, `
 		UPDATE script_workflow_runs
@@ -917,6 +927,7 @@ func TestAppendPipelineEligibleNodesFilterWarnsWhenPipelineRunning(t *testing.T)
 func TestPipelineDomainThresholdOverrideLifecycle(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 	createdAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
 
 	created, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
@@ -1065,6 +1076,7 @@ func TestCreatePipelineDomainThresholdOverrideSupersedesSameDomainPhase(t *testi
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 	createdAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
 
 	first, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
@@ -1189,16 +1201,22 @@ func TestCreatePipelineDomainThresholdOverrideSupersedesSameDomainPhase(t *testi
 }
 
 func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	// registered, so each phase case reaches its own check rather than the
+	// unregistered-scope refusal
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 	createdAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
 
 	tests := []struct {
 		name string
 		run  func() error
+		want string
 	}{
 		{
 			name: "missing created by",
+			want: "created_by is required",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), DomainName: "gpu-rack-b086", Phases: []PhaseType{PhaseMRST}, MinNodes: 15, CreatedAt: createdAt})
 				return err
@@ -1206,6 +1224,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "missing domain",
+			want: "domain_name is required",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), Phases: []PhaseType{PhaseMRST}, MinNodes: 15, CreatedAt: createdAt})
 				return err
@@ -1213,6 +1232,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "missing phases",
+			want: "phases are required",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), DomainName: "gpu-rack-b086", MinNodes: 15, CreatedAt: createdAt})
 				return err
@@ -1220,6 +1240,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "none is not a launch phase",
+			want: "phase \"NONE\" is not a launch phase",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), DomainName: "gpu-rack-b086", Phases: []PhaseType{PhaseNone}, MinNodes: 15, CreatedAt: createdAt})
 				return err
@@ -1227,6 +1248,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "duplicate phase",
+			want: "phase \"MRST\" is duplicated",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), DomainName: "gpu-rack-b086", Phases: []PhaseType{PhaseMRST, PhaseMRST}, MinNodes: 15, CreatedAt: createdAt})
 				return err
@@ -1234,6 +1256,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "invalid minimum",
+			want: "min_nodes must be greater than 0",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), DomainName: "gpu-rack-b086", Phases: []PhaseType{PhaseMRST}, CreatedAt: createdAt})
 				return err
@@ -1241,6 +1264,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "missing created at",
+			want: "created_at is required",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{Scope: testPipelineScope(), DomainName: "gpu-rack-b086", Phases: []PhaseType{PhaseMRST}, MinNodes: 15})
 				return err
@@ -1248,6 +1272,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "unregistered scope",
+			want: "unregistered pipeline scope other_pipeline.star/pipeline_main_live",
 			run: func() error {
 				_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 					Scope:      PipelineScope{ScriptName: "other_pipeline.star", EntrypointName: "pipeline_main_live"},
@@ -1261,6 +1286,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "mark used missing used at",
+			want: "used_at is required",
 			run: func() error {
 				_, err := MarkPipelineDomainThresholdOverridesUsed(ctx, pool, MarkPipelineDomainThresholdOverridesUsedArgs{
 					Scope:       testPipelineScope(),
@@ -1271,6 +1297,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "invalidate missing invalidated at",
+			want: "invalidated_at is required",
 			run: func() error {
 				_, err := InvalidatePipelineDomainThresholdOverrides(ctx, pool, InvalidatePipelineDomainThresholdOverridesArgs{
 					Scope:       testPipelineScope(),
@@ -1281,6 +1308,7 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 		},
 		{
 			name: "invalidate domains missing invalidated at",
+			want: "invalidated_at is required",
 			run: func() error {
 				_, err := InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx, pool, InvalidateActivePipelineDomainThresholdOverridesForDomainsArgs{
 					Scope:       testPipelineScope(),
@@ -1290,16 +1318,8 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 			},
 		},
 		{
-			name: "get active unregistered scope",
-			run: func() error {
-				_, err := GetActivePipelineDomainThresholdOverrides(ctx, pool, GetActivePipelineDomainThresholdOverridesArgs{
-					Scope: PipelineScope{ScriptName: "other_pipeline.star", EntrypointName: "pipeline_main_live"},
-				})
-				return err
-			},
-		},
-		{
 			name: "latest domain overrides missing domain",
+			want: "domain_name is required",
 			run: func() error {
 				_, err := GetLatestPipelineDomainThresholdOverridesForDomain(ctx, pool, GetLatestPipelineDomainThresholdOverridesForDomainArgs{
 					Scope: testPipelineScope(),
@@ -1310,13 +1330,12 @@ func TestPipelineDomainThresholdOverrideValidation(t *testing.T) {
 	}
 
 	for _, tt := range tests {
+		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			err := tt.run()
-			if err == nil {
-				t.Fatal("expected error, got nil")
-			}
-			if !IsPipelineDomainThresholdOverrideValidationError(err) {
-				t.Fatalf("error = %v, want domain threshold override validation error", err)
+			if !IsPipelineDomainThresholdOverrideValidationError(err) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want a validation error containing %q", err, tt.want)
 			}
 		})
 	}
@@ -1328,6 +1347,8 @@ func TestPipelineDomainThresholdOverrideTenantIsolation(t *testing.T) {
 	tenantB := uuid.New()
 	ctxA := ctxWithTenant(t, tenantA)
 	ctxB := ctxWithTenant(t, tenantB)
+	registerTestPipeline(t, ctxA, pool, testPipelineScope(), testLivePhases())
+	registerTestPipeline(t, ctxB, pool, testPipelineScope(), testLivePhases())
 	createdAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
 
 	if _, err := CreatePipelineDomainThresholdOverride(ctxA, pool, "a@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
@@ -1368,6 +1389,7 @@ func TestPipelineDomainThresholdOverrideTenantIsolation(t *testing.T) {
 func TestResetPipelineDomainRegisteredScopeRequiresDomainName(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	err := ResetPipelineDomain(ctx, pool, "user@fixture.example.com", ResetPipelineDomainArgs{
 		Scope:             testPipelineScope(),
@@ -1385,6 +1407,7 @@ func TestResetPipelineDomainRegisteredScopeRequiresDomainName(t *testing.T) {
 func TestResetPipelineDomainInvalidatesDomainThresholdOverrides(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 	createdAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
 
 	if _, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
@@ -1432,6 +1455,54 @@ func TestResetPipelineDomainInvalidatesDomainThresholdOverrides(t *testing.T) {
 		FROM screentest_pipeline_domain_threshold_overrides
 		WHERE domain_name = 'gpu-rack-b086'
 	`).Scan(&invalidatedAt, &invalidatedReason); err != nil {
+		t.Fatalf("query reset override: %v", err)
+	}
+	if invalidatedAt == nil || !invalidatedAt.Equal(resetAt) || invalidatedReason != "domain reset" {
+		t.Fatalf("reset invalidation = at %v reason %q, want at %s reason domain reset", invalidatedAt, invalidatedReason, resetAt)
+	}
+}
+
+// rows filed before the registry outlive it for a scope that has not ticked
+// since, so a reset still closes them rather than leave them approving a fresh
+// run
+func TestResetPipelineDomainInvalidatesUnregisteredScopeOverrides(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := ctxWithTenant(t, tenantUUID)
+	scope := testPipelineScope()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO screentest_pipeline_domain_threshold_overrides (
+			tenant_uuid, script_name, entrypoint_name, domain_name, phase, scope_level,
+			min_nodes, override_reason, created_by, created_at
+		) VALUES (@tenant_uuid, @script_name, @entrypoint_name, 'gpu-rack-b086', 'MRST', 'domain', 15, '', 'user@fixture.example.com', @created_at)`,
+		pgx.NamedArgs{
+			"tenant_uuid":     tenantUUID,
+			"script_name":     scope.ScriptName,
+			"entrypoint_name": scope.EntrypointName,
+			"created_at":      time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC),
+		}); err != nil {
+		t.Fatalf("insert pre-registry override: %v", err)
+	}
+
+	resetAt := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	if err := ResetPipelineDomain(ctx, pool, "user@fixture.example.com", ResetPipelineDomainArgs{
+		Scope:                   scope,
+		DomainName:              "gpu-rack-b086",
+		DatacenterNodeIDs:       []string{"dcn-reset-override"},
+		DatacenterNodeHostnames: map[string]string{"dcn-reset-override": "gpu-rack-b086-T01"},
+		ResetAt:                 resetAt,
+	}); err != nil {
+		t.Fatalf("ResetPipelineDomain: %v", err)
+	}
+
+	var invalidatedAt *time.Time
+	var invalidatedReason string
+	if err := pool.QueryRow(ctx, `
+		SELECT invalidated_at, invalidated_reason
+		FROM screentest_pipeline_domain_threshold_overrides
+		WHERE tenant_uuid = @tenant_uuid AND domain_name = 'gpu-rack-b086'
+	`, pgx.NamedArgs{"tenant_uuid": tenantUUID}).Scan(&invalidatedAt, &invalidatedReason); err != nil {
 		t.Fatalf("query reset override: %v", err)
 	}
 	if invalidatedAt == nil || !invalidatedAt.Equal(resetAt) || invalidatedReason != "domain reset" {
@@ -2862,263 +2933,143 @@ func TestGetPhaseActivityInfoEmptyReservationsMatchesUnverifiedReadPath(t *testi
 	assertNodeIDs(t, "MNST missing", got[PhaseMNST].MissingHostnames, nil)
 }
 
-// Test reservations: the test fixtures use these names, the
-// GetHandoffStateInfoBySlurmReservation caller passes them in via the
-// HandoffReservations map.
-const (
-	testBreakfixReservation  = "test_breakfix_reservation"
-	testUnhealthyReservation = "test_unhealthy_reservation"
-	testHealthyReservation   = "test_healthy_node_reservation"
-)
-
-func testHandoffReservations() HandoffReservations {
-	return HandoffReservations{
-		Breakfix:  testBreakfixReservation,
-		Unhealthy: testUnhealthyReservation,
-		Healthy:   testHealthyReservation,
-	}
+// handoffTransitionArgs is a transition that recorded delivering the node to
+// toReservation; nil is a delivery to a release role, which records none
+func handoffTransitionArgs(pipelineRunID int64, nodeID string, transitionType NodeTransitionType, phase PhaseType, toReservation *string) NodeTransitionArgs {
+	args := baseTransitionArgs(pipelineRunID, nodeID, transitionType, phase)
+	args.ToReservation = toReservation
+	return args
 }
 
-func TestGetHandoffStateInfoBySlurmReservationIntersectsPipelineRouteWithPlacement(t *testing.T) {
+// A node counts at the reservation its last transition recorded, whatever the
+// transition type: an unhealthy routing into the failed role's reservation counts
+// there, which no transition-type pairing could know
+func TestGetHandoffStateInfoJoinsTheRecordedReservation(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
+	tenantA, tenantB := uuid.New(), uuid.New()
+	ctxA, ctxB := ctxWithTenant(t, tenantA), ctxWithTenant(t, tenantB)
+	runA := createPipelineRun(t, ctxA, pool, tenantA, "handoff-join-a")
+	runOtherScope := createPipelineRunWithIdentity(t, ctxA, pool, tenantA, "handoff-join-other-scope", testOtherPipelineScriptName, testOtherPipelineEntrypointName)
+	failed, triage, screening := "failed_reservation", "triage_reservation", "screening_reservation"
 
-	tenantA := uuid.New()
-	tenantB := uuid.New()
-	ctxA := ctxWithTenant(t, tenantA)
-	ctxB := ctxWithTenant(t, tenantB)
-	runA := createPipelineRun(t, ctxA, pool, tenantA, "handoff-state-a")
-	runB := createPipelineRun(t, ctxB, pool, tenantB, "handoff-state-b")
-	runOtherScope := createPipelineRunWithIdentity(t, ctxA, pool, tenantA, "handoff-state-other-scope", testOtherPipelineScriptName, testOtherPipelineEntrypointName)
-
-	// Seed slurm reservations for both tenants so cross-tenant placement can be asserted.
-	for _, tenant := range []uuid.UUID{tenantA, tenantB} {
-		for _, res := range []string{testBreakfixReservation, testUnhealthyReservation, testHealthyReservation} {
-			insertSlurmReservation(t, pool, tenant, res)
-		}
-	}
-
-	// Tenant A: one node in each handoff state with matching slurm placement → all three appear.
 	for _, c := range []struct {
 		nodeID         string
 		transitionType NodeTransitionType
 		phase          PhaseType
-		statusBefore   PhaseStatusType
-		reservation    string
+		toReservation  *string
 	}{
-		{"dcn-breakfix-in", NodeTransitionRoutedToBreakfix, PhaseMNST, PhaseStatusFailed, testBreakfixReservation},
-		{"dcn-unhealthy-in", NodeTransitionRoutedToUnhealthy, PhaseMRST, PhaseStatusFailed, testUnhealthyReservation},
-		{"dcn-healthy-in", NodeTransitionMovedToHealthy, PhaseWLST, PhaseStatusPassed, testHealthyReservation},
+		{"dcn-failed-unhealthy", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed},
+		{"dcn-failed-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST, &failed},
+		{"dcn-triage", NodeTransitionRoutedToBreakfix, PhaseMNST, &triage},
+		{"dcn-released", NodeTransitionMovedToHealthy, PhaseWLST, nil},
+		// a finish-in-place completion names the testing role's reservation, which is no handoff
+		{"dcn-in-place", NodeTransitionMovedToHealthy, PhaseWLST, &screening},
+		// a release delivery of a type no release role takes is no handoff either
+		{"dcn-unbound-routing", NodeTransitionRoutedToBreakfix, PhaseMNST, nil},
 	} {
 		applyTransitionForTest(t, ctxA, pool,
-			baseTransitionArgs(runA.ID, c.nodeID, c.transitionType, c.phase),
-			baseStateArgs(c.nodeID, c.phase, c.statusBefore, PhaseNone),
+			handoffTransitionArgs(runA.ID, c.nodeID, c.transitionType, c.phase, c.toReservation),
+			baseStateArgs(c.nodeID, c.phase, PhaseStatusFailed, PhaseNone),
 		)
-		placeNodeInReservation(t, pool, tenantA, c.nodeID+"-host", c.reservation)
 	}
-
-	// Routed to breakfix by pipeline, but slurm has since moved the node out (breakfix returned
-	// it to a pipeline reservation faster than the next pipeline tick observed). Should NOT
-	// appear under BREAKFIX — slurm placement no longer matches.
+	// routed to failed, then completed: only the last transition counts
 	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runA.ID, "dcn-breakfix-gone", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-breakfix-gone", PhaseMNST, PhaseStatusFailed, PhaseNone),
+		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
+		baseStateArgs("dcn-moved-on", PhaseSNST, PhaseStatusFailed, PhaseNone),
 	)
-	placeNodeInReservation(t, pool, tenantA, "dcn-breakfix-gone-host", "some_other_reservation")
-
-	// Node has a pipeline projection AND sits in a handoff reservation, but its last
-	// transition is NOT a handoff (still running a phase). Exercises the last_transition_id
-	// filter directly: even with a matching slurm placement, a non-handoff projection must
-	// not appear.
 	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runA.ID, "dcn-running-in-healthy", NodeTransitionPhaseStarted, PhaseWLST),
-		baseStateArgs("dcn-running-in-healthy", PhaseWLST, PhaseStatusInProgress, PhaseWLST),
+		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionMovedToHealthy, PhaseWLST, nil),
+		baseStateArgs("dcn-moved-on", PhaseWLST, PhaseStatusPassed, PhaseNone),
 	)
-	placeNodeInReservation(t, pool, tenantA, "dcn-running-in-healthy-host", testHealthyReservation)
-
-	// Cross-tenant: same shape on tenant B (routed + placed in healthy reservation). Tenant A's
-	// query must not see it.
+	// another pipeline in the tenant, and another tenant, never count
+	applyTransitionForTest(t, ctxA, pool,
+		handoffTransitionArgs(runOtherScope.ID, "dcn-other-pipeline", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
+		baseStateArgs("dcn-other-pipeline", PhaseSNST, PhaseStatusFailed, PhaseNone),
+	)
+	runB := createPipelineRun(t, ctxB, pool, tenantB, "handoff-join-b")
 	applyTransitionForTest(t, ctxB, pool,
-		baseTransitionArgs(runB.ID, "dcn-other-tenant-healthy", NodeTransitionMovedToHealthy, PhaseWLST),
-		baseStateArgs("dcn-other-tenant-healthy", PhaseWLST, PhaseStatusPassed, PhaseNone),
+		handoffTransitionArgs(runB.ID, "dcn-other-tenant", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
+		baseStateArgs("dcn-other-tenant", PhaseSNST, PhaseStatusFailed, PhaseNone),
 	)
-	placeNodeInReservation(t, pool, tenantB, "dcn-other-tenant-healthy-host", testHealthyReservation)
 
-	// Same tenant, different pipeline identity: tenant filtering alone is not enough for
-	// SCADA readers because node_state is global per node.
-	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runOtherScope.ID, "dcn-other-pipeline-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-other-pipeline-breakfix", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-	placeNodeInReservation(t, pool, tenantA, "dcn-other-pipeline-breakfix-host", testBreakfixReservation)
-
-	nodeIDs, err := GetHandoffStateInfoBySlurmReservation(ctxA, pool, testPipelineScope(), testHandoffReservations())
+	info, err := GetHandoffStateInfo(ctxA, pool, GetHandoffStateInfoArgs{
+		Scope:              testPipelineScope(),
+		Bindings:           []string{failed, triage},
+		ReleaseTransitions: []NodeTransitionType{NodeTransitionMovedToHealthy},
+	})
 	if err != nil {
-		t.Fatalf("GetHandoffStateInfoBySlurmReservation: %v", err)
+		t.Fatalf("GetHandoffStateInfo: %v", err)
 	}
-	nodeIDsByTransition := handoffStateHostnamesByTransition(nodeIDs)
-	if len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]) != 1 {
-		t.Fatalf("ROUTED_TO_BREAKFIX node count = %d, want 1", len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]))
+	got := handoffStateHostnamesByKey(info)
+	want := map[string][]string{
+		"failed_reservation":                              {"dcn-failed-breakfix-host", "dcn-failed-unhealthy-host"},
+		"triage_reservation":                              {"dcn-triage-host"},
+		"release:" + string(NodeTransitionMovedToHealthy): {"dcn-moved-on-host", "dcn-released-host"},
 	}
-	if nodeIDsByTransition[NodeTransitionRoutedToBreakfix][0] != "dcn-breakfix-in-host" {
-		t.Fatalf("ROUTED_TO_BREAKFIX node = %q, want dcn-breakfix-in-host", nodeIDsByTransition[NodeTransitionRoutedToBreakfix][0])
-	}
-	if len(nodeIDsByTransition[NodeTransitionRoutedToUnhealthy]) != 1 {
-		t.Fatalf("ROUTED_TO_UNHEALTHY node count = %d, want 1", len(nodeIDsByTransition[NodeTransitionRoutedToUnhealthy]))
-	}
-	if nodeIDsByTransition[NodeTransitionRoutedToUnhealthy][0] != "dcn-unhealthy-in-host" {
-		t.Fatalf("ROUTED_TO_UNHEALTHY node = %q, want dcn-unhealthy-in-host", nodeIDsByTransition[NodeTransitionRoutedToUnhealthy][0])
-	}
-	if len(nodeIDsByTransition[NodeTransitionMovedToHealthy]) != 1 {
-		t.Fatalf("MOVED_TO_HEALTHY node count = %d, want 1 (cross-tenant must be excluded)", len(nodeIDsByTransition[NodeTransitionMovedToHealthy]))
-	}
-	if nodeIDsByTransition[NodeTransitionMovedToHealthy][0] != "dcn-healthy-in-host" {
-		t.Fatalf("MOVED_TO_HEALTHY node = %q, want dcn-healthy-in-host", nodeIDsByTransition[NodeTransitionMovedToHealthy][0])
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
 	}
 }
 
-func TestGetHandoffStateInfoBySlurmReservationReturnsEmptyForEmptyReservationMap(t *testing.T) {
+// With placement verified, a bound handoff's node that has left the reservation
+// drops out; a release delivery has no placement to check and stays
+func TestGetHandoffStateInfoVerifiesPlacement(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "handoff-verify")
+	failed := "failed_reservation"
+
+	for _, c := range []struct {
+		nodeID         string
+		transitionType NodeTransitionType
+		toReservation  *string
+	}{
+		{"dcn-placed", NodeTransitionRoutedToUnhealthy, &failed},
+		{"dcn-left", NodeTransitionRoutedToUnhealthy, &failed},
+		{"dcn-released", NodeTransitionMovedToHealthy, nil},
+	} {
+		applyTransitionForTest(t, ctx, pool,
+			handoffTransitionArgs(run.ID, c.nodeID, c.transitionType, PhaseSNST, c.toReservation),
+			baseStateArgs(c.nodeID, PhaseSNST, PhaseStatusFailed, PhaseNone),
+		)
+	}
+	placeNodeInReservation(t, pool, tenant, "dcn-placed-host", failed)
+	placeNodeInReservation(t, pool, tenant, "dcn-left-host", "some_other_reservation")
+
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{
+		Scope:              testPipelineScope(),
+		Bindings:           []string{failed},
+		ReleaseTransitions: []NodeTransitionType{NodeTransitionMovedToHealthy},
+		VerifyPlacement:    true,
+	})
+	if err != nil {
+		t.Fatalf("GetHandoffStateInfo: %v", err)
+	}
+	got := handoffStateHostnamesByKey(info)
+	want := map[string][]string{
+		"failed_reservation":                              {"dcn-placed-host"},
+		"release:" + string(NodeTransitionMovedToHealthy): {"dcn-released-host"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	}
+}
+
+func TestGetHandoffStateInfoReturnsEmptyWithoutHandoffs(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
 
-	nodeIDs, err := GetHandoffStateInfoBySlurmReservation(ctx, pool, testPipelineScope(), HandoffReservations{})
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{Scope: testPipelineScope()})
 	if err != nil {
-		t.Fatalf("GetHandoffStateInfoBySlurmReservation: %v", err)
+		t.Fatalf("GetHandoffStateInfo: %v", err)
 	}
-	if len(nodeIDs) != 0 {
-		t.Fatalf("handoff state info = %d entries, want empty for empty reservation map", len(nodeIDs))
+	if len(info) != 0 {
+		t.Fatalf("handoff state info = %d entries, want empty without handoffs", len(info))
 	}
-}
-
-func TestGetHandoffStateInfoBySlurmReservationMultipleNodesPerHandoff(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenant := uuid.New()
-	ctx := ctxWithTenant(t, tenant)
-	run := createPipelineRun(t, ctx, pool, tenant, "handoff-multi")
-	insertSlurmReservation(t, pool, tenant, testBreakfixReservation)
-
-	for _, nodeID := range []string{"dcn-bf-1", "dcn-bf-2", "dcn-bf-3"} {
-		applyTransitionForTest(t, ctx, pool,
-			baseTransitionArgs(run.ID, nodeID, NodeTransitionRoutedToBreakfix, PhaseMNST),
-			baseStateArgs(nodeID, PhaseMNST, PhaseStatusFailed, PhaseNone),
-		)
-		placeNodeInReservation(t, pool, tenant, nodeID+"-host", testBreakfixReservation)
-	}
-
-	nodeIDs, err := GetHandoffStateInfoBySlurmReservation(ctx, pool, testPipelineScope(), HandoffReservations{Breakfix: testBreakfixReservation})
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoBySlurmReservation: %v", err)
-	}
-	got := handoffStateHostnamesByTransition(nodeIDs)[NodeTransitionRoutedToBreakfix]
-	want := []string{"dcn-bf-1-host", "dcn-bf-2-host", "dcn-bf-3-host"}
-	if len(got) != len(want) {
-		t.Fatalf("ROUTED_TO_BREAKFIX node count = %d, want %d", len(got), len(want))
-	}
-	for i, id := range want {
-		if got[i] != id {
-			t.Fatalf("ROUTED_TO_BREAKFIX node[%d] = %q, want %q", i, got[i], id)
-		}
-	}
-}
-
-// GetHandoffStateInfoByTransitionType buckets by last recorded transition alone, with no
-// slurm_nodes_reservations rows seeded. This is the exact scenario where the verified variant
-// (TestGetHandoffStateInfoBySlurmReservationIntersectsPipelineRouteWithPlacement) returns nothing.
-func TestGetHandoffStateInfoByTransitionTypeBucketsWithoutSlurmPlacement(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenant := uuid.New()
-	ctx := ctxWithTenant(t, tenant)
-	run := createPipelineRun(t, ctx, pool, tenant, "handoff-by-type")
-
-	for _, c := range []struct {
-		nodeID         string
-		transitionType NodeTransitionType
-		phase          PhaseType
-		statusBefore   PhaseStatusType
-	}{
-		{"dcn-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST, PhaseStatusFailed},
-		{"dcn-unhealthy", NodeTransitionRoutedToUnhealthy, PhaseMRST, PhaseStatusFailed},
-		{"dcn-healthy", NodeTransitionMovedToHealthy, PhaseWLST, PhaseStatusPassed},
-		// Last transition is not a handoff type: the transition-type filter must
-		// keep this node out of every bucket.
-		{"dcn-mid-pipeline", NodeTransitionMovedToNextPhaseReservation, PhaseMNST, PhaseStatusPassed},
-	} {
-		applyTransitionForTest(t, ctx, pool,
-			baseTransitionArgs(run.ID, c.nodeID, c.transitionType, c.phase),
-			baseStateArgs(c.nodeID, c.phase, c.statusBefore, PhaseNone),
-		)
-	}
-
-	nodeIDs, err := GetHandoffStateInfoByTransitionType(ctx, pool, testPipelineScope())
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoByTransitionType: %v", err)
-	}
-	nodeIDsByTransition := handoffStateHostnamesByTransition(nodeIDs)
-	assertNodeIDs(t, "ROUTED_TO_BREAKFIX", nodeIDsByTransition[NodeTransitionRoutedToBreakfix], []string{"dcn-breakfix-host"})
-	assertNodeIDs(t, "ROUTED_TO_UNHEALTHY", nodeIDsByTransition[NodeTransitionRoutedToUnhealthy], []string{"dcn-unhealthy-host"})
-	assertNodeIDs(t, "MOVED_TO_HEALTHY", nodeIDsByTransition[NodeTransitionMovedToHealthy], []string{"dcn-healthy-host"})
-	for transitionType, hostnames := range nodeIDsByTransition {
-		if slices.Contains(hostnames, "dcn-mid-pipeline-host") {
-			t.Fatalf("node with non-handoff last transition appeared in bucket %s", transitionType)
-		}
-	}
-}
-
-// A node routed to breakfix and then moved to healthy appears only in the healthy bucket:
-// the projection tracks the last transition alone.
-func TestGetHandoffStateInfoByTransitionTypeCountsOnlyLastTransition(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenant := uuid.New()
-	ctx := ctxWithTenant(t, tenant)
-	run := createPipelineRun(t, ctx, pool, tenant, "handoff-last-only")
-
-	applyTransitionForTest(t, ctx, pool,
-		baseTransitionArgs(run.ID, "dcn-moved", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-moved", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-	applyTransitionForTest(t, ctx, pool,
-		baseTransitionArgs(run.ID, "dcn-moved", NodeTransitionMovedToHealthy, PhaseWLST),
-		baseStateArgs("dcn-moved", PhaseWLST, PhaseStatusPassed, PhaseNone),
-	)
-
-	nodeIDs, err := GetHandoffStateInfoByTransitionType(ctx, pool, testPipelineScope())
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoByTransitionType: %v", err)
-	}
-	nodeIDsByTransition := handoffStateHostnamesByTransition(nodeIDs)
-	if len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]) != 0 {
-		t.Fatalf("ROUTED_TO_BREAKFIX node count = %d, want 0 (superseded by MOVED_TO_HEALTHY)", len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]))
-	}
-	assertNodeIDs(t, "MOVED_TO_HEALTHY", nodeIDsByTransition[NodeTransitionMovedToHealthy], []string{"dcn-moved-host"})
-}
-
-// node_state is global per node, so tenant scoping must exclude another tenant's identical route.
-func TestGetHandoffStateInfoByTransitionTypeIsolatesTenants(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenantA := uuid.New()
-	tenantB := uuid.New()
-	ctxA := ctxWithTenant(t, tenantA)
-	ctxB := ctxWithTenant(t, tenantB)
-	runA := createPipelineRun(t, ctxA, pool, tenantA, "handoff-by-type-a")
-	runB := createPipelineRun(t, ctxB, pool, tenantB, "handoff-by-type-b")
-
-	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runA.ID, "dcn-a-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-a-breakfix", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-	applyTransitionForTest(t, ctxB, pool,
-		baseTransitionArgs(runB.ID, "dcn-b-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-b-breakfix", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-
-	nodeIDs, err := GetHandoffStateInfoByTransitionType(ctxA, pool, testPipelineScope())
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoByTransitionType: %v", err)
-	}
-	assertNodeIDs(t, "ROUTED_TO_BREAKFIX", handoffStateHostnamesByTransition(nodeIDs)[NodeTransitionRoutedToBreakfix], []string{"dcn-a-breakfix-host"})
 }
 
 func TestGetPipelineOverviewStats_Empty(t *testing.T) {
@@ -3127,8 +3078,9 @@ func TestGetPipelineOverviewStats_Empty(t *testing.T) {
 	ctx := ctxWithTenant(t, tenantUUID)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3185,8 +3137,9 @@ func TestGetPipelineOverviewStats_CountsTransitions(t *testing.T) {
 	registerNodeForTest(t, pool, tenantUUID, "dcn-running-1", "dcn-running-1-host")
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   queryNow,
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        queryNow,
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3211,6 +3164,60 @@ func TestGetPipelineOverviewStats_CountsTransitions(t *testing.T) {
 	wantFailureRate := 1.0 / 3.0
 	if stats.FailureRate != wantFailureRate {
 		t.Errorf("FailureRate = %f, want %f", stats.FailureRate, wantFailureRate)
+	}
+}
+
+// Cycle time starts at the pipeline's first phase, whatever the spec names it:
+// a node that started "P1" an hour before completing measures an hour from P1,
+// and nothing from a phase it never ran
+func TestGetPipelineOverviewStats_CycleTimeStartsAtTheEntryPhase(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := ctxWithTenant(t, tenantUUID)
+	run := createPipelineRun(t, ctx, pool, tenantUUID, "overview-entry-phase")
+	const entryPhase PhaseType = "P1"
+
+	applyTransitionForTest(t, ctx, pool,
+		baseTransitionArgs(run.ID, "dcn-done", NodeTransitionPhaseStarted, entryPhase),
+		baseStateArgs("dcn-done", entryPhase, PhaseStatusInProgress, entryPhase),
+	)
+	if _, err := pool.Exec(ctx, `
+		UPDATE screentest_pipeline_node_transitions SET created_at = created_at - interval '1 hour'
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = 'dcn-done'`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID}); err != nil {
+		t.Fatal(err)
+	}
+	applyTransitionForTest(t, ctx, pool,
+		baseTransitionArgs(run.ID, "dcn-done", NodeTransitionMovedToHealthy, entryPhase),
+		baseStateArgs("dcn-done", entryPhase, PhaseStatusPassed, PhaseNone),
+	)
+
+	stats := func(entry PhaseType) *PipelineOverviewStats {
+		t.Helper()
+		got, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
+			Scope: testPipelineScope(), EntryPhase: entry, Now: time.Now().UTC().Add(time.Hour),
+		})
+		if err != nil {
+			t.Fatalf("GetPipelineOverviewStats: %v", err)
+		}
+		return got
+	}
+	if got := stats(entryPhase).AvgCycleSeconds; got < 3590 || got > 3700 {
+		t.Errorf("AvgCycleSeconds from %s = %f, want about an hour", entryPhase, got)
+	}
+	if got := stats(PhaseSNST).AvgCycleSeconds; got != 0 {
+		t.Errorf("AvgCycleSeconds from SNST = %f, want 0: the node never ran SNST", got)
+	}
+}
+
+// An overview without an entry phase has nowhere to start cycle time, so it refuses
+func TestGetPipelineOverviewStats_RequiresAnEntryPhase(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := ctxWithTenant(t, uuid.New())
+	if _, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{Scope: testPipelineScope(), Now: time.Now().UTC()}); err == nil {
+		t.Fatal("GetPipelineOverviewStats accepted an empty entry phase")
 	}
 }
 
@@ -3251,8 +3258,9 @@ func TestGetPipelineOverviewStats_BreakfixAndUnhealthyCountDistinctNodes(t *test
 	)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   queryNow,
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        queryNow,
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3288,8 +3296,9 @@ func TestGetPipelineOverviewStats_FailureRateExcludesBreakfix(t *testing.T) {
 	)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   queryNow,
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        queryNow,
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3315,8 +3324,9 @@ func TestGetPipelineOverviewStats_ExcludesNilHostname(t *testing.T) {
 	)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3366,8 +3376,9 @@ func TestGetPipelineOverviewStats_ReservationsExcludeDriftedNodes(t *testing.T) 
 	registerNodeForTest(t, pool, tenantUUID, "dcn-running-drifted", "dcn-running-drifted-host")
 
 	unverified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats (unverified): %v", err)
@@ -3381,6 +3392,7 @@ func TestGetPipelineOverviewStats_ReservationsExcludeDriftedNodes(t *testing.T) 
 
 	verified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
 		Scope:        testPipelineScope(),
+		EntryPhase:   PhaseSNST,
 		Now:          time.Now().UTC(),
 		Reservations: testPhaseReservations(),
 	})
@@ -3438,8 +3450,9 @@ func TestGetPipelineOverviewStats_ExcludesDecommissionedNodes(t *testing.T) {
 	}
 
 	unverified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats (unverified): %v", err)
@@ -3450,6 +3463,7 @@ func TestGetPipelineOverviewStats_ExcludesDecommissionedNodes(t *testing.T) {
 
 	verified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
 		Scope:        testPipelineScope(),
+		EntryPhase:   PhaseSNST,
 		Now:          time.Now().UTC(),
 		Reservations: testPhaseReservations(),
 	})
@@ -3486,8 +3500,9 @@ func TestGetPipelineOverviewStats_OldTransitionsExcluded(t *testing.T) {
 	}
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3540,8 +3555,9 @@ func TestGetPipelineOverviewStats_P95CycleSeconds(t *testing.T) {
 	}
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3583,6 +3599,51 @@ func testPipelineScope() PipelineScope {
 	}
 }
 
+func testLivePhases() []SpecPhase {
+	return []SpecPhase{
+		{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain},
+		{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain},
+		{Name: PhaseMRST, ScopeLevel: ScopeLevelDomain},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain},
+	}
+}
+
+// registerTestPipeline registers scope the way a tick does, with a spec of
+// phases, so the store answers for it as for a ticking pipeline
+func registerTestPipeline(t *testing.T, ctx context.Context, pool *pgxpool.Pool, scope PipelineScope, phases []SpecPhase) {
+	t.Helper()
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scriptID uuid.UUID
+	if err = pool.QueryRow(ctx, `
+		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": scope.ScriptName, "contents": "# " + uuid.NewString()},
+	).Scan(&scriptID); err != nil {
+		t.Fatal(err)
+	}
+	if err = RegisterPipeline(ctx, pool, RegisterPipelineArgs{
+		Scope: scope, ScriptID: scriptID, Name: scope.EntrypointName,
+		Spec: testSpec(t, scope.EntrypointName, phases),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testSpec(t *testing.T, name string, phases []SpecPhase) []byte {
+	t.Helper()
+	rawPhases := make([]any, 0, len(phases))
+	for _, phase := range phases {
+		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}})
+	}
+	spec, err := EncodeSpec(map[string]any{"name": name, "phases": rawPhases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
 func createPipelineRun(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenantUUID uuid.UUID, suffix string) *PipelineRun {
 	t.Helper()
 	return createPipelineRunWithIdentity(t, ctx, pool, tenantUUID, suffix, testPipelineScriptName, testPipelineEntrypointName)
@@ -3619,12 +3680,18 @@ func phaseActivityInfoByPhase(info []PhaseActivityInfo) map[PhaseType]PhaseActiv
 	return byPhase
 }
 
-func handoffStateHostnamesByTransition(info []HandoffStateInfo) map[NodeTransitionType][]string {
-	byTransition := make(map[NodeTransitionType][]string, len(info))
+// handoffStateHostnamesByKey keys each row by its reservation, or by its
+// release transition when it names none
+func handoffStateHostnamesByKey(info []HandoffStateInfo) map[string][]string {
+	byKey := make(map[string][]string, len(info))
 	for _, entry := range info {
-		byTransition[entry.TransitionType] = entry.Hostnames
+		key := entry.ToReservation
+		if key == "" {
+			key = "release:" + string(entry.ReleaseTransition)
+		}
+		byKey[key] = entry.Hostnames
 	}
-	return byTransition
+	return byKey
 }
 
 func assertPhaseActivityInfo(t *testing.T, got map[PhaseType]PhaseActivityInfo, phase PhaseType, ready, running, failed, errored, skipped []string) {
@@ -3941,40 +4008,42 @@ func TestNodeLastTransitionProdReadiness(t *testing.T) {
 	}
 }
 
-// A phase valid on the spec scope must be rejected when applied to a run created
-// under the live scope. The negative case is the test that matters -- a gate only
-// ever fed valid input is indistinguishable from no gate.
-func TestApplyNodeTransitionRejectsPhaseFromAnotherPipelineScope(t *testing.T) {
+// The store holds a transition's phases to token well-formedness only: a phase
+// the scope's current spec no longer lists is an in-flight older run's, and
+// refusing it would strand that run, while a malformed token is still refused
+func TestApplyNodeTransitionAcceptsPhaseOutsideTheCurrentSpec(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
-	liveRun := createPipelineRun(t, ctx, pool, tenantUUID, "cross-scope-phase-reject")
-	nodeID := "dcn-cross-scope-phase-reject"
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain}})
+	run := createPipelineRun(t, ctx, pool, tenantUUID, "phase-outside-current-spec")
+	nodeID := "dcn-phase-outside-current-spec"
 
-	transitionArgs := baseTransitionArgs(liveRun.ID, nodeID, NodeTransitionPhaseStarted, PhaseFastInDomain)
-	stateArgs := baseStateArgs(nodeID, PhaseFastInDomain, PhaseStatusInProgress, PhaseFastInDomain)
+	transitionArgs := baseTransitionArgs(run.ID, nodeID, NodeTransitionPhaseStarted, PhaseMRST)
+	stateArgs := baseStateArgs(nodeID, PhaseMRST, PhaseStatusInProgress, PhaseMRST)
+	if _, _, err := ApplyNodeTransition(ctx, pool, transitionArgs, stateArgs); err != nil {
+		t.Fatalf("ApplyNodeTransition should accept MRST though the current spec lists only MNST: %v", err)
+	}
 
-	_, _, err := ApplyNodeTransition(ctx, pool, transitionArgs, stateArgs)
-	if err == nil {
-		t.Fatal("ApplyNodeTransition should reject a spec-only phase on a live-scope run")
-	}
-	if !strings.Contains(err.Error(), string(PhaseFastInDomain)) {
-		t.Errorf("error %q should name the rejected phase", err)
-	}
-	if !strings.Contains(err.Error(), TouchlessPipelineEntrypointName) {
-		t.Errorf("error %q should name the scope", err)
+	malformed := baseTransitionArgs(run.ID, nodeID, NodeTransitionPhaseStarted, PhaseType("bad-phase"))
+	_, _, err := ApplyNodeTransition(ctx, pool, malformed, stateArgs)
+	if err == nil || !strings.Contains(err.Error(), "invalid transition.phase") {
+		t.Fatalf("error = %v, want the malformed phase token refused", err)
 	}
 }
 
-// The companion positive case: the same phase applied to a spec-scope run succeeds.
+// a phase the run's registered spec runs is accepted, though the scope is in no catalog
 func TestApplyNodeTransitionAcceptsPhaseRegisteredForTheRunScope(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
+	registerTestPipeline(t, ctx, pool, PipelineScope{ScriptName: testPipelineScriptName, EntrypointName: "uncataloged_main"},
+		[]SpecPhase{{Name: PhaseFastInDomain, ScopeLevel: ScopeLevelDomain}})
 	specRun := createPipelineRunWithIdentity(t, ctx, pool, tenantUUID, "cross-scope-phase-accept",
-		testPipelineScriptName, TouchlessPipelineSpecEntrypointName)
+		testPipelineScriptName, "uncataloged_main")
 	nodeID := "dcn-cross-scope-phase-accept"
 
 	transitionArgs := baseTransitionArgs(specRun.ID, nodeID, NodeTransitionPhaseStarted, PhaseFastInDomain)
@@ -3985,10 +4054,8 @@ func TestApplyNodeTransitionAcceptsPhaseRegisteredForTheRunScope(t *testing.T) {
 	}
 }
 
-// The registry governs registered scopes only. The transitions log accepts writes from
-// any script workflow, and unregistered scopes must still accept well-formed phase
-// tokens -- this is the one deliberate non-fail-fast branch in the scope-aware
-// validation added by this change.
+// The transitions log accepts writes from any script workflow, so a scope no tick
+// has registered still takes well-formed phase tokens
 func TestApplyNodeTransitionAcceptsWellFormedPhaseOnUnregisteredScope(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 
@@ -4011,6 +4078,7 @@ func TestApplyNodeTransitionAcceptsWellFormedPhaseOnUnregisteredScope(t *testing
 func TestCreatePipelineDomainThresholdOverrideRejectsPhaseFromAnotherScope(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 		Scope:          testPipelineScope(),
@@ -4034,6 +4102,7 @@ func TestCreatePipelineDomainThresholdOverrideRejectsPhaseFromAnotherScope(t *te
 func TestCreatePipelineDomainThresholdOverrideDerivesScopeLevel(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	created, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 		Scope:          testPipelineScope(),
@@ -4049,12 +4118,8 @@ func TestCreatePipelineDomainThresholdOverrideDerivesScopeLevel(t *testing.T) {
 	if len(created.Overrides) != 1 {
 		t.Fatalf("created %d overrides, want 1", len(created.Overrides))
 	}
-	wantUnit, unitErr := ScopeLevelForPhase(testPipelineScope(), PhaseMNST)
-	if unitErr != nil {
-		t.Fatalf("ScopeLevelForPhase: %v", unitErr)
-	}
-	if created.Overrides[0].ScopeLevel != wantUnit {
-		t.Errorf("scope level = %q, want %q", created.Overrides[0].ScopeLevel, wantUnit)
+	if created.Overrides[0].ScopeLevel != ScopeLevelDomain {
+		t.Errorf("scope level = %q, want the spec's %q", created.Overrides[0].ScopeLevel, ScopeLevelDomain)
 	}
 }
 
@@ -4062,6 +4127,7 @@ func TestActiveOverrideWithStaleScopeLevelIsDangling(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	created, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 		Scope:          testPipelineScope(),
@@ -4102,6 +4168,7 @@ func TestMarkUsedAndInvalidateOverridesAlsoMarkDangling(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	created, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 		Scope:          testPipelineScope(),
@@ -4185,6 +4252,77 @@ func TestMarkUsedAndInvalidateOverridesAlsoMarkDangling(t *testing.T) {
 	}
 }
 
+// specReads answers the first allowed spec reads and fails every later one
+type specReads struct {
+	txBeginner
+	allowed int
+}
+
+func (d *specReads) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "screentest_pipeline_specs") {
+		if d.allowed == 0 {
+			return nil, errors.New("simulated spec read failure")
+		}
+		d.allowed--
+	}
+	return d.txBeginner.Query(ctx, sql, args...)
+}
+
+// one database for the registry-backed override tests, one tenant per test
+func TestThresholdOverridesAgainstTheRegistry(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	for name, test := range map[string]func(*testing.T, *pgxpool.Pool){
+		"writers read the spec once before their write":      testOverrideWritersReadTheSpecOnceBeforeTheirWrite,
+		"store refuses an unregistered scope":                testStoreRefusesUnregisteredScopeAtOverrideAndFilterSites,
+		"reads of an unregistered scope are empty":           testThresholdOverrideReadsOfAnUnregisteredScopeAreEmpty,
+		"override filed before registration reads as stored": testThresholdOverrideFiledBeforeRegistrationReadsAsStored,
+	} {
+		name, test := name, test
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t, pool)
+		})
+	}
+}
+
+func testOverrideWritersReadTheSpecOnceBeforeTheirWrite(t *testing.T, pool *pgxpool.Pool) {
+	ctx := ctxWithTenant(t, uuid.New())
+	scope := testPipelineScope()
+	registerTestPipeline(t, ctx, pool, scope, testLivePhases())
+	now := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+
+	created, err := CreatePipelineDomainThresholdOverride(ctx, &specReads{txBeginner: pool, allowed: 1}, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
+		Scope: scope, DomainName: "domain-a", Phases: []PhaseType{PhaseMNST, PhaseMRST}, MinNodes: 1, CreatedAt: now,
+	})
+	if err != nil || len(created.Overrides) != 2 {
+		t.Fatalf("create = %+v, %v, want two rows and one spec read", created, err)
+	}
+	used, err := MarkPipelineDomainThresholdOverridesUsed(ctx, &specReads{txBeginner: pool, allowed: 1}, MarkPipelineDomainThresholdOverridesUsedArgs{
+		Scope: scope, OverrideIDs: []int64{created.Overrides[0].ID}, UsedAt: now,
+	})
+	if err != nil || len(used.Overrides) != 1 {
+		t.Fatalf("mark used = %+v, %v, want one row and one spec read", used, err)
+	}
+	invalidated, err := InvalidatePipelineDomainThresholdOverrides(ctx, &specReads{txBeginner: pool, allowed: 1}, InvalidatePipelineDomainThresholdOverridesArgs{
+		Scope: scope, OverrideIDs: []int64{created.Overrides[1].ID}, InvalidatedAt: now, InvalidatedReason: "reason",
+	})
+	if err != nil || len(invalidated.Overrides) != 1 {
+		t.Fatalf("invalidate = %+v, %v, want one row and one spec read", invalidated, err)
+	}
+	if _, err = CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
+		Scope: scope, DomainName: "domain-b", Phases: []PhaseType{PhaseMRST}, MinNodes: 1, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	forDomains, err := InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx, &specReads{txBeginner: pool, allowed: 1}, InvalidateActivePipelineDomainThresholdOverridesForDomainsArgs{
+		Scope: scope, DomainNames: []string{"domain-b"}, InvalidatedAt: now, InvalidatedReason: "reason",
+	})
+	if err != nil || len(forDomains.Overrides) != 1 {
+		t.Fatalf("invalidate for domains = %+v, %v, want one row and one spec read", forDomains, err)
+	}
+}
+
 // GetLatestPipelineDomainThresholdOverridesForDomain and GetPipelineDomainThresholdOverride
 // (the UI/API read paths, not Starlark-exposed) previously returned rows straight from the
 // store with no dangling annotation at all -- a script or page reading "dangling" off either
@@ -4193,6 +4331,7 @@ func TestGetLatestAndGetByIDOverridesAlsoMarkDangling(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), testLivePhases())
 
 	created, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 		Scope:          testPipelineScope(),
@@ -4844,67 +4983,97 @@ func TestResetPipelineTests_AdmitsCanceledParkShape(t *testing.T) {
 	}
 }
 
-// the threshold-override functions, the eligible-node filter writes and the
-// phase registry refuse a scope outside the catalog before any read or write,
-// so a pipeline missing from the UI and notification links owns no operator state
-func TestStoreRefusesUnregisteredScopeAtOverrideFilterAndPhaseSites(t *testing.T) {
-	ctx := context.Background()
-	scope := PipelineScope{ScriptName: "other_pipeline.star", EntrypointName: "pipeline_main_live"}
+// the threshold-override and eligible-node filter writes refuse a scope no
+// tick has registered before any write, naming it, so a pipeline that never
+// ticked owns no operator state
+func testStoreRefusesUnregisteredScopeAtOverrideAndFilterSites(t *testing.T, pool *pgxpool.Pool) {
+	ctx := ctxWithTenant(t, uuid.New())
+	// a cataloged scope: the catalog no longer answers, the registry does
+	scope := TouchlessPipelineScope()
 	now := time.Now()
 	sites := map[string]func() error{
 		"append eligible nodes filter": func() error {
-			_, err := AppendPipelineEligibleNodesFilter(ctx, nil, "user@fixture.example.com", AppendPipelineEligibleNodesFilterArgs{Scope: scope, NodeIDFilter: "node[01-18]"})
+			_, err := AppendPipelineEligibleNodesFilter(ctx, pool, "user@fixture.example.com", AppendPipelineEligibleNodesFilterArgs{Scope: scope, NodeIDFilter: "node[01-18]"})
 			return err
 		},
 		"set eligible nodes filter": func() error {
-			_, err := SetPipelineEligibleNodesFilter(ctx, nil, "user@fixture.example.com", SetPipelineEligibleNodesFilterArgs{Scope: scope, NodeIDFilter: "node[01-18]"})
+			_, err := SetPipelineEligibleNodesFilter(ctx, pool, "user@fixture.example.com", SetPipelineEligibleNodesFilterArgs{Scope: scope, NodeIDFilter: "node[01-18]"})
 			return err
 		},
 		"create threshold override": func() error {
-			_, err := CreatePipelineDomainThresholdOverride(ctx, nil, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
+			_, err := CreatePipelineDomainThresholdOverride(ctx, pool, "user@fixture.example.com", CreatePipelineDomainThresholdOverrideArgs{
 				Scope: scope, DomainName: "domain-a", Phases: []PhaseType{PhaseMRST}, MinNodes: 15, CreatedAt: now,
 			})
 			return err
 		},
 		"mark threshold overrides used": func() error {
-			_, err := MarkPipelineDomainThresholdOverridesUsed(ctx, nil, MarkPipelineDomainThresholdOverridesUsedArgs{Scope: scope, OverrideIDs: []int64{1}, UsedAt: now})
+			_, err := MarkPipelineDomainThresholdOverridesUsed(ctx, pool, MarkPipelineDomainThresholdOverridesUsedArgs{Scope: scope, OverrideIDs: []int64{1}, UsedAt: now})
 			return err
 		},
 		"invalidate threshold overrides": func() error {
-			_, err := InvalidatePipelineDomainThresholdOverrides(ctx, nil, InvalidatePipelineDomainThresholdOverridesArgs{
+			_, err := InvalidatePipelineDomainThresholdOverrides(ctx, pool, InvalidatePipelineDomainThresholdOverridesArgs{
 				Scope: scope, OverrideIDs: []int64{1}, InvalidatedAt: now, InvalidatedReason: "reason",
 			})
 			return err
 		},
 		"invalidate active threshold overrides for domains": func() error {
-			_, err := InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx, nil, InvalidateActivePipelineDomainThresholdOverridesForDomainsArgs{
+			_, err := InvalidateActivePipelineDomainThresholdOverridesForDomains(ctx, pool, InvalidateActivePipelineDomainThresholdOverridesForDomainsArgs{
 				Scope: scope, DomainNames: []string{"domain-a"}, InvalidatedAt: now, InvalidatedReason: "reason",
 			})
 			return err
 		},
-		"get active threshold overrides": func() error {
-			_, err := GetActivePipelineDomainThresholdOverrides(ctx, nil, GetActivePipelineDomainThresholdOverridesArgs{Scope: scope})
-			return err
-		},
-		"get latest threshold overrides for domain": func() error {
-			_, err := GetLatestPipelineDomainThresholdOverridesForDomain(ctx, nil, GetLatestPipelineDomainThresholdOverridesForDomainArgs{Scope: scope, DomainName: "domain-a"})
-			return err
-		},
-		"get threshold override": func() error {
-			_, err := GetPipelineDomainThresholdOverride(ctx, nil, GetPipelineDomainThresholdOverrideArgs{Scope: scope, OverrideID: 1})
-			return err
-		},
-		"phases for scope": func() error {
-			_, err := RegisteredPhases(scope)
-			return err
-		},
 	}
 	for name, run := range sites {
+		name, run := name, run
 		t.Run(name, func(t *testing.T) {
-			if err := run(); err == nil || !strings.Contains(err.Error(), "unregistered pipeline scope") {
+			t.Parallel()
+			if err := run(); err == nil || !strings.Contains(err.Error(), "unregistered pipeline scope "+scope.ScriptName+"/"+scope.EntrypointName) {
 				t.Errorf("error = %v, want the unregistered scope refused", err)
 			}
 		})
+	}
+}
+
+// no registry row is a normal state: a tenant that never ran the pipeline, or
+// none since the deploy. Its reads answer with what exists, which is nothing
+func testThresholdOverrideReadsOfAnUnregisteredScopeAreEmpty(t *testing.T, pool *pgxpool.Pool) {
+	ctx := ctxWithTenant(t, uuid.New())
+	scope := TouchlessPipelineScope()
+	active, err := GetActivePipelineDomainThresholdOverrides(ctx, pool, GetActivePipelineDomainThresholdOverridesArgs{Scope: scope})
+	if err != nil || len(active.Overrides) != 0 {
+		t.Errorf("active = %+v, %v; want none and no error", active, err)
+	}
+	latest, err := GetLatestPipelineDomainThresholdOverridesForDomain(ctx, pool, GetLatestPipelineDomainThresholdOverridesForDomainArgs{Scope: scope, DomainName: "domain-a"})
+	if err != nil || len(latest.Overrides) != 0 {
+		t.Errorf("latest = %+v, %v; want none and no error", latest, err)
+	}
+	byID, err := GetPipelineDomainThresholdOverride(ctx, pool, GetPipelineDomainThresholdOverrideArgs{Scope: scope, OverrideID: 1})
+	if err != nil || byID != nil {
+		t.Errorf("by id = %+v, %v; want none and no error", byID, err)
+	}
+}
+
+// a row filed before the registry existed is read back as stored while its
+// scope has no spec to judge it against
+func testThresholdOverrideFiledBeforeRegistrationReadsAsStored(t *testing.T, pool *pgxpool.Pool) {
+	ctx := ctxWithTenant(t, uuid.New())
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `
+		INSERT INTO screentest_pipeline_domain_threshold_overrides
+			(tenant_uuid, script_name, entrypoint_name, domain_name, phase, scope_level, min_nodes, created_by, created_at)
+		VALUES (@tenant_uuid, @script_name, @entrypoint_name, 'domain-a', 'MNST', 'domain', 1, 'operator@example.com', NOW())`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": testPipelineScriptName, "entrypoint_name": testPipelineEntrypointName}); err != nil {
+		t.Fatal(err)
+	}
+	active, err := GetActivePipelineDomainThresholdOverrides(ctx, pool, GetActivePipelineDomainThresholdOverridesArgs{Scope: testPipelineScope()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active.Overrides) != 1 || active.Overrides[0].Dangling {
+		t.Errorf("active = %+v, want the one row, not dangling", active.Overrides)
 	}
 }
 
@@ -5058,6 +5227,10 @@ func TestGetPipelineRetestMarks_CarriesTheRoutingFromThePhase(t *testing.T) {
 func resetOverrideFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) PipelineScope {
 	t.Helper()
 	scope := TouchlessPipelineSpecScope()
+	registerTestPipeline(t, ctx, pool, scope, []SpecPhase{
+		{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain},
+		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack},
+	})
 	createdAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
 	for _, override := range []struct {
 		label string
@@ -5155,5 +5328,43 @@ func TestBatchApplyNodeTransitionAppliesDifferentFactsForOneNodeInOrder(t *testi
 	}
 	if state.CurrentPhaseStatus != PhaseStatusPassed || state.LastTransitionID == nil || *state.LastTransitionID != transitions[1].ID {
 		t.Errorf("state = %s anchored at %v, want PASSED anchored at the later transition %d", state.CurrentPhaseStatus, state.LastTransitionID, transitions[1].ID)
+	}
+}
+
+// a blank-scope run row is corruption; the batch must refuse it before any
+// node's transaction, as the single-node path does
+func TestBatchApplyNodeTransitionRejectsBlankScopeAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := ctxWithTenant(t, tenantUUID)
+	scriptWorkflowRunID := insertScriptWorkflowRun(t, ctx, pool, tenantUUID, "batch-blank-scope")
+	var runID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO screentest_pipeline_runs (tenant_uuid, script_workflow_run_id, script_name, entrypoint_name)
+		VALUES (@tenant_uuid, @script_workflow_run_id, '', '')
+		RETURNING id`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_workflow_run_id": scriptWorkflowRunID},
+	).Scan(&runID); err != nil {
+		t.Fatal(err)
+	}
+	nodeID := "dcn-batch-blank-scope"
+	_, _, _, err := BatchApplyNodeTransition(ctx, pool, []ApplyNodeTransitionArgs{{
+		Transition: baseTransitionArgs(runID, nodeID, NodeTransitionPhaseStarted, PhaseSNST),
+		State:      baseStateArgs(nodeID, PhaseSNST, PhaseStatusInProgress, PhaseSNST),
+	}})
+	if err == nil || !strings.Contains(err.Error(), "script_name and entrypoint_name are required") {
+		t.Fatalf("error = %v, want the blank scope refused", err)
+	}
+	var written int
+	if err = pool.QueryRow(ctx, `
+		SELECT (SELECT COUNT(*) FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid)
+		     + (SELECT COUNT(*) FROM screentest_pipeline_node_state WHERE tenant_uuid = @tenant_uuid)`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID},
+	).Scan(&written); err != nil {
+		t.Fatal(err)
+	}
+	if written != 0 {
+		t.Errorf("rows written = %d, want none", written)
 	}
 }

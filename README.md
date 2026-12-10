@@ -6,19 +6,6 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![CI on main](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml?query=branch%3Amain)
 
-**Status:** This repository is being prepared for the Apache-2.0 distribution of
-Remediation Orchestrator. This GitHub repository is the primary source for
-shared NRO code. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the fork and
-pull-request process. The documentation migration does not change release or
-production-support status.
-
-**Experimental:** NRO is intended for evaluation. Interfaces, configuration,
-and behavior may change incompatibly unless a module documents stronger guarantees.
-Modules inherit Experimental. The [module catalog](MODULES.md) lists their
-lifecycles. Check prerequisites before use.
-`runbooks`, `insights`, and `datainsight` are Deprecated. We retain them as implementation references
-for future replacement modules.
-
 NVIDIA Remediation Orchestrator (NRO) is a repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
 or flagged for maintenance: diagnose the issue, take a remediation step, and
@@ -26,6 +13,19 @@ either return the node to service or hand it off through a ticket.
 
 NRO is intended for platform engineers, infrastructure operators, and cluster
 administrators who automate GPU node diagnostics, repairs, and maintenance.
+
+[Documentation](https://docs.nvidia.com/remediation-orchestrator) ·
+[Quickstart](#local-quickstart) · [Module catalog](MODULES.md) ·
+[Contributing](CONTRIBUTING.md)
+
+**Experimental:** NRO is intended for evaluation. Interfaces, configuration,
+and behavior may change incompatibly unless a module documents stronger guarantees.
+The [module catalog](MODULES.md) lists their lifecycles.
+Modules inherit the Experimental lifecycle by default. Check prerequisites before use.
+
+This repository is the primary source for NRO. Contributions follow the
+[fork and pull request process](CONTRIBUTING.md).
+See [SUPPORT.md](SUPPORT.md) for the evaluation support scope.
 
 Commands and configuration retain the historical `maestro` name, including
 `//cmd/maestro` and `MAESTRO_*` environment variables.
@@ -220,7 +220,7 @@ register_workflow(run_diagnostic_command)
 This example requires the `command` module and a configured executor with
 access to the target node. To use it, save it as `diagnostic.star` in your script
 folder, configure the required modules and credentials, and start NRO with
-that configuration and folder. The credential-free quickstart configuration
+that configuration and folder. The credential-free `local_demo` configuration
 does not enable remote command execution.
 
 Once loaded, invoke it with a node ID from your deployment:
@@ -243,24 +243,49 @@ Every deployment requires the NRO service, Temporal, and PostgreSQL. Integration
 modules connect workflows to external systems as needed.
 
 ```mermaid
-flowchart LR
-    callers["Callers: operators, HTTP API, schedules, events"] -->|start| api["API and UI: scripts, runs, controls"]
-    subgraph maestro["Remediation Orchestrator service: one Go codebase, deployment-specific configuration"]
-        api --> core["Core: arguments, deduplication, circuit breakers"]
-        core --> worker["Temporal worker: script-workflow and activities"]
-        worker --> runtime["Starlark runtime and observability"]
+flowchart TB
+    callers["Callers:<br/>operators, HTTP API, schedules, events"]
+
+    subgraph maestro["Remediation Orchestrator service"]
+        api["API and UI:<br/>scripts, runs, controls"]
+        core["Core:<br/>arguments, deduplication, circuit breakers"]
+        worker["Temporal worker:<br/>script-workflow and activities"]
+        api --> core
+        core --> worker
     end
-    worker -->|call| modules["Optional modules"]
-    modules --> systems["External systems: Jira, Slurm, SSH, cloud APIs, and LLMs"]
-    runtime -. required .-> temporal["Temporal"]
-    runtime -. required .-> postgres["Postgres"]
+
+    temporal("Temporal:<br/>workflow engine")
+    modules["Optional modules"]
+    postgres[("PostgreSQL")]
+    systems["External systems:<br/>Jira, Slurm, SSH, cloud APIs, and LLMs"]
+
+    callers -->|start| api
+    worker -. required .-> temporal
+    worker -->|call| modules
+    worker -. required .-> postgres
+    modules --> systems
+
+    classDef caller fill:#E1D5E7,stroke:#9673A6,color:#000
+    classDef internal fill:#DAE8FC,stroke:#6C8EBF,color:#000
+    classDef optional fill:#FFF2CC,stroke:#D6B656,color:#000
+    classDef engine fill:#FFE6CC,stroke:#D79B00,color:#000
+    classDef database fill:#F8CECC,stroke:#B85450,color:#000
+
+    class callers,systems caller
+    class api,core,worker internal
+    class modules optional
+    class temporal engine
+    class postgres database
+
+    style maestro fill:#FFFFFF,stroke:#333
 ```
 
-- **NRO service:** One Go process contains the API/UI, Starlark runtime, and
-  Temporal worker. It accepts workflow starts, validates arguments and execution
-  controls, loads scripts, and runs them in a Temporal workflow context.
-- **Temporal:** Coordinates durable workflows and activities, including retries,
-  waits, and replay after worker restarts.
+- **NRO service:** One Go process contains the API and UI, the core, and the
+  Temporal worker, which runs scripts in the Starlark runtime. It accepts
+  workflow starts, validates arguments and execution controls, loads scripts,
+  and runs them in a Temporal workflow context.
+- **Temporal:** The workflow engine. Coordinates durable workflows and
+  activities, including retries, waits, and replay after worker restarts.
 - **PostgreSQL:** Stores scripts and versions, pinned dependency metadata,
   configuration, workflow run metadata, and indexed workflow events.
 
@@ -347,7 +372,7 @@ named family with its lifecycle. Registration names can differ from Go package
 names. Follow its Fern links for module summaries, prerequisites and setup.
 
 Modules provide building blocks for repair, remediation, and maintenance.
-The following groups are a navigation aid, with examples from this snapshot:
+The following groups are a navigation aid, with examples from the catalog:
 
 | Area | Example modules |
 | --- | --- |
@@ -361,12 +386,10 @@ The following groups are a navigation aid, with examples from this snapshot:
 | Fleet reliability | `recidivism`, `providerrecidivism`, `claim` |
 | Diagnosis support | `agent`, `llm`, `nico` |
 
-The [modules](modules/) directory holds every module in this snapshot.
-
-A module is included only after its source, dependencies, and external
-interfaces are suitable for the public projection. Inclusion does not enable
-a module automatically. Integrations may require additional configuration,
-credentials, or services. Documentation coverage varies by module.
+Browse the implementations in the [modules](modules/) directory. Enable and
+configure the modules your workflows need; inclusion in the repository does
+not enable a module in your deployment. Check the catalog for each module's
+lifecycle and prerequisites, including required credentials and services.
 
 Two starting points for exploring the module interfaces:
 

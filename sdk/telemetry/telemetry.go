@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
@@ -136,10 +137,14 @@ func newMeterProvider(ctx context.Context, endpoint string, res *resource.Resour
 		return nil, fmt.Errorf("creating prometheus exporter: %w", err)
 	}
 
+	// Disable metric exemplars: OTel's default TraceBasedFilter allocates a
+	// per-series reservoir sized to GOMAXPROCS and allocates full-capacity
+	// exemplar slices on every collect cycle even when no exemplars are recorded.
 	meterProvider := metric.NewMeterProvider(
 		metric.WithReader(metric.NewPeriodicReader(metricExporter, metric.WithInterval(10*time.Second))),
 		metric.WithReader(prometheusExporter),
 		metric.WithResource(res),
+		metric.WithExemplarFilter(exemplar.AlwaysOffFilter),
 	)
 
 	return meterProvider, nil

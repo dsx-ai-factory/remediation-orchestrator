@@ -1,4 +1,126 @@
 {
+    "metadata": {
+        "snapshots": [
+            {
+                "collected_at": "2026-09-04T08:00:20Z",
+                "execution": {
+                    "software": [
+                        {
+                            "name": "test-runner",
+                            "version": "2.4.0"
+                        }
+                    ]
+                },
+                "targets": [
+                    {
+                        "target": {
+                            "target_identifiers": [
+                                {
+                                    "target_id": "n-01",
+                                    "target_id_type": "HOSTNAME"
+                                },
+                                {
+                                    "target_id": "SN0001",
+                                    "target_id_type": "SERIAL_NUMBER"
+                                }
+                            ],
+                            "target_type": "NODE"
+                        },
+                        "software": [
+                            {
+                                "name": "gpu-driver",
+                                "version": "570.124.06"
+                            }
+                        ],
+                        "firmware": [
+                            {
+                                "component": "BIOS",
+                                "version": "1.4.2"
+                            },
+                            {
+                                "component": "BMC",
+                                "version": "3.1.0"
+                            },
+                            {
+                                "component": "GPU_VBIOS",
+                                "version": "96.00.89.00.01",
+                                "component_identifier": {
+                                    "target_id": "0000:1b:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            },
+                            {
+                                "component": "GPU_VBIOS",
+                                "version": "96.00.89.00.02",
+                                "component_identifier": {
+                                    "target_id": "0000:1c:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            },
+                            {
+                                "component": "NIC",
+                                "version": "28.40.1200",
+                                "component_identifier": {
+                                    "target_id": "0000:2b:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            },
+                            {
+                                "component": "NVME",
+                                "version": "FW010001",
+                                "component_identifier": {
+                                    "target_id": "0000:3a:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            },
+                            {
+                                "component": "NVME",
+                                "version": "FW010001",
+                                "component_identifier": {
+                                    "target_id": "0000:3b:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "collected_at": "2026-09-03T18:00:00Z",
+                "collector": {
+                    "name": "redfish-inventory",
+                    "description": "Read NIC firmware from the node management controller."
+                },
+                "targets": [
+                    {
+                        "target": {
+                            "target_identifiers": [
+                                {
+                                    "target_id": "n-01",
+                                    "target_id_type": "HOSTNAME"
+                                },
+                                {
+                                    "target_id": "SN0001",
+                                    "target_id_type": "SERIAL_NUMBER"
+                                }
+                            ],
+                            "target_type": "NODE"
+                        },
+                        "firmware": [
+                            {
+                                "component": "NIC",
+                                "version": "28.40.1000",
+                                "component_identifier": {
+                                    "target_id": "0000:2a:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    },
     "schema_version": "3.0.0",
     "record_id": "v-20260904T080015-774591-c4d8",
     "correlation_id": "9f2c14e3-aa11",

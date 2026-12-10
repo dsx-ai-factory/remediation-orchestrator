@@ -225,7 +225,11 @@ func shouldSendCompletionNotification(runTags, excludedTags []string) bool {
 	})
 }
 
-func (m *Module) sendPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs) error {
+// sendNamedPipelineNotification sends args under a pipeline name already
+// read. The name is read before the dedup transaction opens: the transaction
+// holds a pool connection through the send, so a read on the pool inside it
+// needs a second one and sends wait on each other when the pool runs out
+func (m *Module) sendNamedPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs, pipelineName string) error {
 	if err := validatePipelineNotificationScope(args.DomainName, args.RackName); err != nil {
 		return err
 	}
@@ -237,7 +241,7 @@ func (m *Module) sendPipelineNotification(ctx context.Context, args sendPipeline
 		if len(args.NodeHostnames) == 0 {
 			return nil
 		}
-		return m.postPipelineNotification(ctx, args)
+		return m.postPipelineNotification(ctx, args, pipelineName)
 	}
 	if m.pool == nil {
 		return errors.New("screentest pipeline notification deduplication requires a database")
@@ -263,7 +267,7 @@ func (m *Module) sendPipelineNotification(ctx context.Context, args sendPipeline
 		return nil
 	}
 
-	if err := m.postPipelineNotification(ctx, args); err != nil {
+	if err := m.postPipelineNotification(ctx, args, pipelineName); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -272,7 +276,7 @@ func (m *Module) sendPipelineNotification(ctx context.Context, args sendPipeline
 	return nil
 }
 
-func (m *Module) postPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs) error {
+func (m *Module) postPipelineNotification(ctx context.Context, args sendPipelineNotificationArgs, pipelineName string) error {
 	if m.slackDirectSender == nil {
 		return errors.New("screentest pipeline notification configured but Slack direct sender is unavailable")
 	}
@@ -280,6 +284,7 @@ func (m *Module) postPipelineNotification(ctx context.Context, args sendPipeline
 	msg, err := buildPipelineNotificationMessage(
 		ctx,
 		args,
+		pipelineName,
 		m.datacenter,
 		m.maestroURL,
 		m.temporalUIBaseURL,
@@ -648,17 +653,37 @@ func notificationTenantURL(ctx context.Context, link string) (string, error) {
 	return parsed.String(), nil
 }
 
-// pipelineNotificationTopologyURL uses the notification's pipeline identity,
-// not its test name or run tags. Unregistered senders retain their tenant-scoped
-// links without an inferred catalog pipeline identity.
+// pipelineNotificationTopologyURL opens the sending pipeline's view, named
+// by the registry rather than by the notification's test name or run tags.
+// An unregistered sender has no name, and its link opens the default view.
 // The link must have passed notificationTenantURL validation because
 // resultsViewPath panics if URL parsing fails.
-func pipelineNotificationTopologyURL(link string, args sendPipelineNotificationArgs) string {
-	scope := pipeline.PipelineScope{ScriptName: args.ScriptName, EntrypointName: args.EntrypointName}
-	if id, ok := pipeline.PipelineIDForScope(scope); ok {
-		return resultsViewPath(link, screenTestResultsView(id), false)
+func pipelineNotificationTopologyURL(link, pipelineName string) string {
+	if pipelineName == "" {
+		return link
 	}
-	return link
+	return resultsViewPath(link, pipelineName, false)
+}
+
+// notificationPipelineName is the registry name of the pipeline that sent
+// args, or "" for a sender no tick has registered. A failed read is an error
+// rather than "": the link would open the wrong view, so the send activity
+// fails and Temporal retries it
+func (m *Module) notificationPipelineName(ctx context.Context, args sendPipelineNotificationArgs) (string, error) {
+	if m.pool == nil {
+		return "", nil
+	}
+	registered, err := pipeline.ListPipelineRegistrations(ctx, m.pool)
+	if err != nil {
+		return "", fmt.Errorf("read the notifying pipeline's name: %w", err)
+	}
+	scope := pipeline.PipelineScope{ScriptName: args.ScriptName, EntrypointName: args.EntrypointName}
+	for _, r := range registered {
+		if r.Scope == scope {
+			return r.Name, nil
+		}
+	}
+	return "", nil
 }
 
 func topologyDetailTabURL(maestroURL, detailPath, tab string) string {
@@ -781,7 +806,7 @@ func buildScreenTestNotificationMessage(
 
 // buildPipelineNotificationMessage keeps the alert even if optional links are
 // invalid. Its error reports omitted links, not a failure to build the message.
-func buildPipelineNotificationMessage(ctx context.Context, args sendPipelineNotificationArgs, datacenter, maestroURL, temporalUIBaseURL, domainName string) (string, error) {
+func buildPipelineNotificationMessage(ctx context.Context, args sendPipelineNotificationArgs, pipelineName, datacenter, maestroURL, temporalUIBaseURL, domainName string) (string, error) {
 	var sb strings.Builder
 
 	status := strings.ToUpper(strings.TrimSpace(args.Status))
@@ -839,7 +864,7 @@ func buildPipelineNotificationMessage(ctx context.Context, args sendPipelineNoti
 		if err != nil {
 			linkErrors = append(linkErrors, err)
 		} else {
-			footer = append(footer, fmt.Sprintf("<%s|%s>", pipelineNotificationTopologyURL(link, args), label))
+			footer = append(footer, fmt.Sprintf("<%s|%s>", pipelineNotificationTopologyURL(link, pipelineName), label))
 		}
 		if args.FooterLinkPath != "" {
 			label := strings.TrimSpace(args.FooterLinkLabel)

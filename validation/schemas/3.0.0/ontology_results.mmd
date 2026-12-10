@@ -2,6 +2,7 @@ classDiagram
     direction TB
 
     class TestDecisionRecord {
+        -metadata metadata
         +string schema_version
         +string record_id
         +string correlation_id
@@ -14,7 +15,7 @@ classDiagram
         -string hardware
         -enum topology
         -location location
-        -execution execution
+        -test_decision_record_execution execution
         -object framework_config
         -string output_location
         -test_definition test_definition
@@ -71,9 +72,26 @@ classDiagram
         -string note
     }
 
+    class firmware {
+        +enum component
+        +string version
+        -target_identifier component_identifier
+    }
+
     class framework {
         +string name
         +string version
+    }
+
+    class metadata {
+        +metadata_snapshot[] snapshots
+    }
+
+    class metadata_snapshot {
+        +datetime collected_at
+        -collector collector
+        -metadata_snapshot_execution execution
+        -target_metadata[] targets
     }
 
     class metric {
@@ -105,6 +123,11 @@ classDiagram
         -object extension
     }
 
+    class software {
+        +string name
+        +string version
+    }
+
     class target {
         +target_identifier[] target_identifiers
         +enum target_type
@@ -114,6 +137,12 @@ classDiagram
     class target_identifier {
         +string target_id
         +enum target_id_type
+    }
+
+    class target_metadata {
+        +target target
+        -firmware[] firmware
+        -software[] software
     }
 
     class test_definition {
@@ -148,7 +177,7 @@ classDiagram
         +string name
     }
 
-    class execution {
+    class test_decision_record_execution {
         <<inline>>
         -string host
         -enum method
@@ -158,6 +187,17 @@ classDiagram
         <<inline>>
         +string algorithm
         +string value
+    }
+
+    class collector {
+        <<inline>>
+        +string name
+        -string description
+    }
+
+    class metadata_snapshot_execution {
+        <<inline>>
+        -software[] software
     }
 
     class stats {
@@ -208,17 +248,24 @@ classDiagram
     }
 
     TestDecisionRecord "1" *-- "*" artifact : artifacts
-    TestDecisionRecord "1" *-- "1" execution : execution
     TestDecisionRecord "1" *-- "1" framework : framework
     TestDecisionRecord "1" *-- "1" location : location
+    TestDecisionRecord "1" *-- "1" metadata : metadata
     TestDecisionRecord "1" *-- "*" result : results
+    TestDecisionRecord "1" *-- "1" test_decision_record_execution : execution
     TestDecisionRecord "1" *-- "1" test_definition : test_definition
     artifact "1" *-- "1" checksum : checksum
     criterion "1" *-- "1" metric : metric
     evaluation "1" *-- "1" criterion : criterion
     evidence "1" *-- "*" buckets : buckets
     evidence "1" *-- "*" series : series
+    firmware "1" *-- "1" target_identifier : component_identifier
     location "1" *-- "1" pool : pool
+    metadata "1" *-- "*" metadata_snapshot : snapshots
+    metadata_snapshot "1" *-- "1" collector : collector
+    metadata_snapshot "1" *-- "1" metadata_snapshot_execution : execution
+    metadata_snapshot "1" *-- "*" target_metadata : targets
+    metadata_snapshot_execution "1" *-- "*" software : software
     metric "1" *-- "1" evidence : evidence
     metric "1" *-- "1" stats : stats
     result "1" *-- "*" metric : metrics
@@ -228,6 +275,9 @@ classDiagram
     result "1" *-- "1" test_execution_parameters : test_execution_parameters
     result "1" *-- "1" verdict : verdict
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
+    target_metadata "1" *-- "*" firmware : firmware
+    target_metadata "1" *-- "*" software : software
+    target_metadata "1" *-- "1" target : target
     verdict "1" *-- "1" error : error
     verdict "1" *-- "*" evaluation : evaluations
 

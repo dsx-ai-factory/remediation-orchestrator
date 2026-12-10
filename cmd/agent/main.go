@@ -26,6 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	otelprometheus "go.opentelemetry.io/otel/exporters/prometheus"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/exemplar"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
@@ -199,7 +200,12 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	if err != nil {
 		return fmt.Errorf("create Prometheus exporter: %w", err)
 	}
-	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(metricsExporter))
+	// Disable metric exemplars: OTel's default TraceBasedFilter allocates a
+	// per-series reservoir sized to GOMAXPROCS even when no traces are configured.
+	meterProvider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(metricsExporter),
+		sdkmetric.WithExemplarFilter(exemplar.AlwaysOffFilter),
+	)
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

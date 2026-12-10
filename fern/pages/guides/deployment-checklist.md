@@ -180,6 +180,17 @@ Set these environment variables:
 
 **Pass condition:** environment and secret inputs resolve.
 
+### Log-level rules
+
+NRO reads log-level rules from the default tenant's TOML at startup. Use
+`[loglevels.path_levels]` to match complete segments of a source file path, such as
+`modules/ssh`. Use `[loglevels.function_levels]` to match a prefix of a fully
+qualified Go function name. Restart NRO to apply changes.
+
+A matching function rule takes precedence over a path rule. Within each table, the
+longest matching key wins. When neither table matches, NRO uses the logger's
+default level.
+
 <a id="4-start-and-expose-maestro"></a>
 
 ## 4. Start and expose Remediation Orchestrator
