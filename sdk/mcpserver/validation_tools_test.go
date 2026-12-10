@@ -161,6 +161,24 @@ func TestValidationTools(t *testing.T) {
 			wantText: `{"workflow_id":"group-wf","child_run_id":"child-run"}`,
 		},
 		{
+			name: "runs rejects a list item with a comma",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRuns(r)(context.Background(), nil, &ValidationRunsParams{
+					ScriptName: []string{"a.star", "b.star,c.star"},
+				})
+			},
+			wantErr: `script_name item "b.star,c.star" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "test results rejects a list item with a comma",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationTestResults(r)(context.Background(), nil, &ValidationTestResultsParams{
+					Tags: []string{"t1,t2"},
+				})
+			},
+			wantErr: `tags item "t1,t2" contains a comma. Send each value as a separate item`,
+		},
+		{
 			name: "run summaries without workflow_id",
 			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 				return handleValidationRunSummaries(r)(context.Background(), nil, &ValidationRunPageParams{})

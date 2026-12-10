@@ -176,7 +176,7 @@ The validation tools read the screen test data of the `screentest` module. They 
 | `validation_node_groups` | `GET /api/v1/screen-test/runs/{workflow_id}/node-groups` | `workflow_id` (required), `phase_number`, `page`, `page_size` (1 to 200) |
 | `validation_node_group_run` | `GET /api/v1/screen-test/node-group-runs/{run_id}` | `run_id` (required) |
 
-The tool sends a list parameter to the route as one comma-separated value. The default `page` is 1 and the default `page_size` is 100.
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100.
 
 ### Response
 

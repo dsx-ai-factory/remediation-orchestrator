@@ -6,6 +6,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -127,11 +128,15 @@ type ValidationNodeGroupRunParams struct {
 func handleValidationRuns(reader validationReader) func(context.Context, *mcp.CallToolRequest, *ValidationRunsParams) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *ValidationRunsParams) (*mcp.CallToolResult, any, error) {
 		query := url.Values{}
-		setListParam(query, "script_name", params.ScriptName)
-		setListParam(query, "entrypoint_name", params.EntrypointName)
-		setListParam(query, "requested_by", params.RequestedBy)
-		setListParam(query, "tags", params.Tags)
-		setListParam(query, "workflow_id", params.WorkflowID)
+		if err := setListParams(query,
+			listParam{"script_name", params.ScriptName},
+			listParam{"entrypoint_name", params.EntrypointName},
+			listParam{"requested_by", params.RequestedBy},
+			listParam{"tags", params.Tags},
+			listParam{"workflow_id", params.WorkflowID},
+		); err != nil {
+			return nil, nil, err
+		}
 		setStringParam(query, "run_id", params.RunID)
 		setStringParam(query, "sort_dir", params.SortDir)
 		setIntParam(query, "page", params.Page)
@@ -150,11 +155,15 @@ func handleValidationRuns(reader validationReader) func(context.Context, *mcp.Ca
 func handleValidationTestResults(reader validationReader) func(context.Context, *mcp.CallToolRequest, *ValidationTestResultsParams) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *ValidationTestResultsParams) (*mcp.CallToolResult, any, error) {
 		query := url.Values{}
-		setListParam(query, "host_status", params.HostStatus)
+		if err := setListParams(query,
+			listParam{"host_status", params.HostStatus},
+			listParam{"tags", params.Tags},
+		); err != nil {
+			return nil, nil, err
+		}
 		setStringParam(query, "datacenter_node_id", params.DatacenterNodeID)
 		setStringParam(query, "workflow_id", params.WorkflowID)
 		setStringParam(query, "child_run_id", params.ChildRunID)
-		setListParam(query, "tags", params.Tags)
 		setStringParam(query, "from", params.From)
 		setStringParam(query, "to", params.To)
 		setStringParam(query, "sort", params.Sort)
@@ -242,10 +251,25 @@ func pageQuery(page, pageSize *int) url.Values {
 	return query
 }
 
-func setListParam(query url.Values, name string, values []string) {
-	if len(values) > 0 {
-		query.Set(name, strings.Join(values, ","))
+type listParam struct {
+	name   string
+	values []string
+}
+
+// setListParams rejects an item that contains a comma, because the module
+// splits the joined value on commas and the item would become two filters.
+func setListParams(query url.Values, params ...listParam) error {
+	for _, p := range params {
+		for _, v := range p.values {
+			if strings.Contains(v, ",") {
+				return fmt.Errorf("%s item %q contains a comma. Send each value as a separate item", p.name, v)
+			}
+		}
+		if len(p.values) > 0 {
+			query.Set(p.name, strings.Join(p.values, ","))
+		}
 	}
+	return nil
 }
 
 func setStringParam(query url.Values, name, value string) {
