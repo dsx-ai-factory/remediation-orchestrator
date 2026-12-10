@@ -478,16 +478,16 @@ func (m *Module) retestMarksFor(ctx workflow.Context, tick *TickContext, phase p
 //
 //workflowcheck:ignore the map range only copies into a keyed map; no order is observable
 func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, phase pipeline.PhaseType, test suite, nodes []NodeRef) (testRead, error) {
-	label := test.name(phase)
-	memo := tick.memo.testStatuses[label]
+	testName := test.name(phase)
+	memo := tick.memo.testStatuses[testName]
 	if memo == nil {
 		memo = &testStatusMemo{asked: map[string]bool{}, statuses: map[string]nodeTestStatus{}}
-		tick.memo.testStatuses[label] = memo
+		tick.memo.testStatuses[testName] = memo
 	}
 	missing := make([]NodeRef, 0, len(nodes))
 	for _, node := range nodes {
 		if node.DatacenterNodeID == "" {
-			return testRead{}, fmt.Errorf("test %s evidence read got a node with no datacenter node id; refusing a producer bug", label)
+			return testRead{}, fmt.Errorf("test %s evidence read got a node with no datacenter node id; refusing a producer bug", testName)
 		}
 		if !memo.asked[node.DatacenterNodeID] {
 			missing = append(missing, node)
