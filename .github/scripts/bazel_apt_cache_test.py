@@ -141,7 +141,7 @@ class WarmArchiveTest(unittest.TestCase):
     def test_reports_incomplete_when_a_download_is_missing(self):
         self.write_lock(self.present, "0" * 64)
 
-        complete, run = self.warm(1)
+        complete, run = self.warm(0)
 
         self.assertFalse(complete)
         self.assertEqual(run.call_count, len(bazel_apt_cache.PLATFORMS))
