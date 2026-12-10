@@ -322,34 +322,33 @@ func (mod *Service) handleCDCStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (mod *Service) handleCDCStatus(w http.ResponseWriter, r *http.Request) {
+	// The route prints the snapshot cdc_status() returns to scripts (starlark.go);
+	// the text below is unchanged from the inline version.
+	var tc workflowDescriber
+	if rt, ok := temporalutil.WorkflowDispatchContextFromContext(r.Context()); ok {
+		tc = rt.Client
+	}
 	fmt.Fprintf(w, "cdc_enabled=%v all_tables=%v\n", mod.cfg.CDCEnabled, mod.cfg.CDCAllTables)
-	rt, ok := temporalutil.WorkflowDispatchContextFromContext(r.Context())
-	if ok {
-		// label is the fixed logical ID (stable output); the physical ID used to
-		// look the workflow up is resolved under the request's tenant for every
-		// CDC workflow, the manager's stager/applier children included.
-		labels := []string{cdcManagerWorkflowID, cdcStagerWorkflowID, cdcApplierWorkflowID, cdcPrepareSourceWorkflowID, cdcCleanSourceWorkflowID}
-		for _, label := range labels {
-			id, idErr := mod.cdcWorkflowPhysicalID(r.Context(), label)
-			if idErr != nil {
-				fmt.Fprintf(w, "resolve workflow ids: %v\n", idErr)
-				return
-			}
-			var status string
-			resp, err := rt.Client.DescribeWorkflowExecution(r.Context(), id, "")
-			var notFound *serviceerror.NotFound
-			switch {
-			case err == nil:
-				status = resp.GetWorkflowExecutionInfo().GetStatus().String()
-			case errors.As(err, &notFound):
-				status = "NotFound"
-			default:
-				status = "Unknown(" + err.Error() + ")"
-			}
+	snap, err := mod.statusSnapshot(r.Context(), tc)
+	if err != nil {
+		fmt.Fprintf(w, "%v\n", err)
+		return
+	}
+	for _, label := range cdcStatusLabels {
+		if status, ok := snap.Workflows[label]; ok {
 			fmt.Fprintf(w, "%s=%s\n", label, status)
 		}
+		// What the workflow waits on: a retrying activity behind a Running state
+		// is the stall or the churn the state alone hides.
+		for _, pa := range snap.PendingActivities[label] {
+			fmt.Fprintf(w, "%s pending: %s %s attempt=%d/%d scheduled_ago=%ds heartbeat_ago=%ds last_failure=%q\n",
+				label, pa.Activity, pa.State, pa.Attempt, pa.MaximumAttempts, pa.ScheduledAgoSeconds, pa.LastHeartbeatAgoSeconds, pa.LastFailure)
+		}
 	}
-	if m, _ := mod.cdcManifest(r.Context()); m != nil {
+	if b := snap.StreamBlocked; b != nil {
+		fmt.Fprintf(w, "stream blocked: reason=%s workflow=%s attempt=%d\n", b.Reason, b.Workflow, b.Attempt)
+	}
+	if m := snap.Manifest; m != nil {
 		fmt.Fprintf(w, "manifest: run_id=%s C=%s seed_complete=%v\n",
 			m.RunID, m.ConsistentLSN, m.SeedComplete)
 	}

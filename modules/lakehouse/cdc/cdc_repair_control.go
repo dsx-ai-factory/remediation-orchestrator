@@ -15,6 +15,7 @@ package cdc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -83,6 +84,9 @@ func (c *cdcController) repairBeginFromRecord(ctx context.Context, cs cdcStore, 
 			c.logger.Warn("CDC repair: stale stopped-run record not removed", slog.Any("err", rerr))
 		}
 		return nil, repairRefused(fmt.Sprintf("stopped run %s is no longer repairable: its change-log namespace (xid watermark, staged segments) is gone — a fresh bootstrap's superseded-run GC removes it; POST /lakehouse/cdc/start bootstraps fresh (stale record removed)", rec.RunID))
+	}
+	if err = c.reconcileSourceForRepair(ctx, cs, rec); err != nil {
+		return nil, err
 	}
 	plans, err := c.prepareRepairEnvironment(ctx, cs, rec)
 	if err != nil {
@@ -218,12 +222,12 @@ func (c *cdcController) repairBeginWithManifest(ctx context.Context, cs cdcStore
 		if err != nil {
 			return nil, err
 		}
-		exists, err := c.slotExists(ctx, srcPool)
+		obs, err := slotObservation(ctx, srcPool, c.mc.CDCSlotName)
 		if err != nil {
 			srcPool.Close()
 			return nil, err
 		}
-		if !exists {
+		if !pendingManifestSlotUsable(obs) {
 			// Nothing below the manifest is live: put the run back to
 			// "stopped" and begin again from the record, so this POST still
 			// completes the repair (at the next epoch).
@@ -249,15 +253,64 @@ func (c *cdcController) repairBeginWithManifest(ctx context.Context, cs cdcStore
 	return nil, repairRefused(fmt.Sprintf("a run manifest exists (run %s, seed_complete=%v): the pipeline is live, or was re-bootstrapped with POST /lakehouse/cdc/start — whose superseded-run GC removes the stopped run's change-log namespace, so that run is no longer repairable; POST /lakehouse/cdc/stop tears the current run down", m.RunID, m.SeedComplete))
 }
 
-// slotExists reports whether the configured slot exists on the source
-// (srcPool: a source query pool the caller owns).
-func (c *cdcController) slotExists(ctx context.Context, srcPool *pgxpool.Pool) (bool, error) {
-	var exists bool
-	if err := srcPool.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name=@slot)", pgx.NamedArgs{"slot": c.mc.CDCSlotName}).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check slot: %w", err)
+// slotObservation reads the configured slot's row on the source (pool: a
+// source query pool the caller owns) into the watchdog's slotObs, filling the
+// three fields the begin step decides on: exists, active, walStatus. The
+// decisions below are pure functions of it (the package's convention: the query
+// stays thin, the decision is testable).
+func slotObservation(ctx context.Context, pool *pgxpool.Pool, slot string) (slotObs, error) {
+	var obs slotObs
+	err := pool.QueryRow(ctx,
+		"SELECT coalesce(wal_status,''), active FROM pg_replication_slots WHERE slot_name=$1", slot).Scan(&obs.walStatus, &obs.active)
+	switch {
+	case err == nil:
+		obs.exists = true
+		return obs, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return obs, nil
+	default:
+		return obs, fmt.Errorf("check slot: %w", err)
 	}
-	return exists, nil
+}
+
+// pendingManifestSlotUsable says whether a pending repair manifest's slot can
+// still stream: present and not invalidated. A slot PostgreSQL invalidated to
+// wal_status=lost (a failover or a node cycle removed its WAL) counts as
+// absent: nothing below the manifest is live, so the begin step puts the run
+// back to stopped and starts over from the record.
+func pendingManifestSlotUsable(obs slotObs) bool {
+	return obs.exists && obs.walStatus != "lost"
+}
+
+// remnantDecision is the begin step's rule for the slot it finds before it
+// writes anything. A lost slot is dropped whatever is attached (it can never
+// stream again); a present, inactive slot with no cdc-stager running is the
+// stopped run's unattended remnant and is dropped, but only while it stays
+// inactive (dropSlotIfInactive); a slot a walsender holds, or one whose stager
+// workflow still runs, refuses the repair (a live stager streams through it;
+// the begin step never terminates one). "No manager running" is not usable
+// here: the repair itself runs under the manager's workflow id, so the begin
+// activity passes the stager's state in instead.
+func remnantDecision(obs slotObs, stagerRunning bool) (drop bool, refuse bool, kind string) {
+	switch {
+	case !obs.exists:
+		return false, false, ""
+	case obs.walStatus == "lost":
+		return true, false, "lost"
+	case obs.active || stagerRunning:
+		return false, true, "attended"
+	default:
+		return true, false, "unattended"
+	}
+}
+
+// remnantRestsOnStager says whether remnantDecision's answer for this slot
+// depends on the cdc-stager's state: only a present slot that is neither lost
+// nor held by a walsender is told from an unattended remnant by it. When that
+// state could not be read for such a slot, the begin step refuses the repair
+// instead of taking the stager for stopped.
+func remnantRestsOnStager(obs slotObs) bool {
+	return obs.exists && obs.walStatus != "lost" && !obs.active
 }
 
 // prepareRepairEnvironment — COPIED from prepareEnvironment (cdc_control.go),
@@ -485,4 +538,137 @@ func (c *cdcController) repairCleanup(ctx context.Context) error {
 	c.logger.Warn("CDC repair cleanup: slot dropped, pending manifest removed, stopped-run record restored — POST /lakehouse/cdc/repair retries",
 		slog.String("run_id", m.RunID), slog.Int("epoch", m.Epoch))
 	return nil
+}
+
+// reconcileSourceForRepair brings the source footprint up to date before the
+// repair creates its slot. Every refusal comes before the first write: the
+// record was validated by the caller, the manifest fence runs here, and the
+// source's identity is compared with the record's here too, before the slot or
+// the publication is touched (a replication DSN that now points at another
+// database, or a record that cannot prove its database, must not have that
+// database's publication rebuilt and then be refused). So a refused call
+// changes nothing on the source, the begin step's original invariant. Then: a slot the stopped run left behind — invalidated to
+// wal_status=lost by a failover or a node cycle, or unattended now that the
+// manager stopped — is dropped; a slot a walsender holds, or whose stager still
+// runs, refuses the repair (remnantDecision). A lost slot is dropped whatever
+// is attached; an unattended one only while it is still inactive, so a
+// walsender that attaches after the observation refuses the repair too, and a
+// stager state that could not be read refuses the repair instead of passing
+// for "no stager runs", as does a slot whose row could not be read
+// (slotUnreadRefusal). Then the publication is rebuilt
+// by the controller code prepare-source runs (not its workflow, whose guard
+// refuses while any pipeline workflow runs, and the repair is one), so tables
+// added at the source since the run began are published; having no raw Delta
+// table yet, they are recorded for a full read by the environment step that
+// follows, which is why this runs before the plans of the new epoch are
+// computed. Safe at this point because nothing streams: the manager stopped,
+// the remnant is gone, and the slot created next reads the publication as it is
+// then. Without this step a repair after a node cycle refused on the
+// unpublished tables and the operator had to tear down, prepare-source and
+// bootstrap by hand. Idempotent under the activity's retries: an absent slot is
+// a no-op, the publication is recreated from the scope list (no ADD TABLE on a
+// member), and the record stays until the manifest exists.
+func (c *cdcController) reconcileSourceForRepair(ctx context.Context, cs cdcStore, rec *cdcStoppedRun) error {
+	if err := refuseIfManifestAppeared(ctx, cs); err != nil {
+		return err
+	}
+	srcPool, err := c.srcQueryPool(ctx)
+	if err != nil {
+		return err
+	}
+	defer srcPool.Close()
+	// First of all on the source: is it the stopped run's own database? The
+	// environment step checks this again after the reconcile; here it guards
+	// the reconcile's own writes.
+	id, err := querySourceIdentity(ctx, srcPool)
+	if err != nil {
+		return err
+	}
+	if err = checkSourceIdentity(rec, id); err != nil {
+		return err
+	}
+	obs, err := slotObservation(ctx, srcPool, c.mc.CDCSlotName)
+	if err != nil {
+		return slotUnreadRefusal(c.mc.CDCSlotName, err)
+	}
+	if c.stagerStateErr != nil && remnantRestsOnStager(obs) {
+		// A refusal, not a retryable error: retries that run out end in the
+		// repair's cleanup, which drops the slot, and this slot may be a live
+		// stager's. Nothing was changed, so the repair can be started again.
+		return repairRefused(fmt.Sprintf("slot %q is present and inactive, and whether the cdc-stager workflow runs could not be read (%v): the slot is not taken for an unattended remnant and nothing was changed; start the repair again once the workflow state can be read", c.mc.CDCSlotName, c.stagerStateErr))
+	}
+	drop, refuse, kind := remnantDecision(obs, c.stagerRunning)
+	if refuse {
+		return repairRefused(fmt.Sprintf("slot %q is held (active walsender, or the cdc-stager workflow still runs): a live stager streams through it, so this is not a stopped run — wait for the manager's stop to finish, or POST /lakehouse/cdc/stop", c.mc.CDCSlotName))
+	}
+	if drop {
+		if kind == "lost" {
+			gone, derr := evictAndDropSlot(ctx, srcPool, c.mc.CDCSlotName)
+			if !gone {
+				return fmt.Errorf("drop the stopped run's %s slot %q before the repair: %w", kind, c.mc.CDCSlotName, derr)
+			}
+		} else {
+			// Unattended when it was observed: no walsender is terminated for
+			// it. One that attached since is a consumer streaming through the
+			// slot, which refuses the repair like a slot held from the start.
+			_, held, derr := dropSlotIfInactive(ctx, srcPool, c.mc.CDCSlotName)
+			if derr != nil {
+				return fmt.Errorf("drop the stopped run's %s slot %q before the repair: %w", kind, c.mc.CDCSlotName, derr)
+			}
+			if held {
+				return repairRefused(fmt.Sprintf("slot %q became active before it could be dropped: a walsender attached after the check, so a consumer streams through it and nothing was changed — wait for the manager's stop to finish, or POST /lakehouse/cdc/stop", c.mc.CDCSlotName))
+			}
+		}
+		c.logger.Warn("CDC repair: dropped the slot the stopped run left behind",
+			slog.String("slot", c.mc.CDCSlotName), slog.String("kind", kind), slog.String("wal_status", obs.walStatus))
+	}
+	before, err := publishedTables(ctx, srcPool, c.mc.CDCPublicationName)
+	if err != nil {
+		return err
+	}
+	if perr := c.prepareSource(ctx); perr != nil {
+		return fmt.Errorf("reconcile the publication before the repair: %w", perr)
+	}
+	after, err := publishedTables(ctx, srcPool, c.mc.CDCPublicationName)
+	if err != nil {
+		return err
+	}
+	var added []string
+	for _, t := range after {
+		if !slices.Contains(before, t) {
+			added = append(added, t)
+		}
+	}
+	c.logger.Warn("CDC repair: publication reconciled before the repair",
+		slog.String("publication", c.mc.CDCPublicationName), slog.Int("published", len(after)), slog.Any("added", added))
+	return nil
+}
+
+// slotUnreadRefusal is the begin step's answer when the slot's row could not
+// be read before the remnant decision: a refusal, as for a stager state that
+// could not be read. An ordinary error is retried, and retries that run out
+// end in the repair's cleanup, which terminates the slot's walsender and drops
+// the slot without that decision, although a live stager may stream through
+// it. The attempt has written nothing when this read fails, so the repair can
+// be started again.
+func slotUnreadRefusal(slot string, err error) error {
+	return repairRefused(fmt.Sprintf("the state of slot %q could not be read (%v): whether it is the stopped run's remnant or a slot a live stager streams through is not known, so the repair stops before a cleanup could drop it; this attempt changed nothing — start the repair again once the source answers", slot, err))
+}
+
+// publishedTables lists the tables of a publication, sorted.
+func publishedTables(ctx context.Context, pool *pgxpool.Pool, publication string) ([]string, error) {
+	rows, err := pool.Query(ctx, "SELECT tablename FROM pg_publication_tables WHERE pubname=$1 ORDER BY tablename", publication)
+	if err != nil {
+		return nil, fmt.Errorf("list publication tables: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if serr := rows.Scan(&t); serr != nil {
+			return nil, serr
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
