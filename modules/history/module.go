@@ -207,7 +207,7 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 			},
 		),
 		"set_breakfix_id": scriptrt.MakeStarFn(
-			"Updates the breakfix ID of the history record identified by its ID.",
+			"Updates the breakfix ID of the history record identified by its ID. Destination records must share its hostname. Zero clears membership. Full history integrity remains the caller's responsibility.",
 			[]scriptrt.Param{
 				{Name: "id", Doc: "The ID the history record."},
 				{Name: "breakfix_id", Doc: "The ID of the breakfix to set for the record."},
@@ -240,6 +240,26 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 					return fmt.Errorf("failed to set cluster ID: %w", err)
 				}
 				return nil
+			},
+		),
+		"retire_breakfix": scriptrt.MakeStarFn(
+			"Append an administrative exit to an exact episode after its assignments resolve and the retiring run completes. Inherited owning runs must be terminal or no longer retained by Temporal. Does not resolve assignments or verify replacement hardware. The caller must verify the replacement return. The exit precedes the next episode, if present; created_at records the append. Retries return already_exited without another write. Late assignments remain independently reviewable.",
+			[]scriptrt.Param{
+				{Name: "entry_id", Doc: "Exact ENTERED_BREAKFIX event ID."},
+				{Name: "hostname", Doc: "Expected hostname."},
+				{Name: "owner_workflow_id", Doc: "Exact retiring workflow ID."},
+				{Name: "owner_run_id", Doc: "Exact retiring run ID. Must be COMPLETED."},
+				{Name: "expected_tags", Doc: "Nonempty identity tags that must match the entry exactly."},
+				{Name: "reason", Doc: "Reason and replacement verification reference."},
+			},
+			[]scriptrt.Return{{Name: "status", Doc: "retired, already_exited, assignments_pending, workflow_pending, or history_changed. Unproven completion returns workflow_pending. Invalid identity, unavailable retiring runs, or read failures raise an error."}},
+			func(ctx workflow.Context, entryID int, hostname, ownerWorkflowID, ownerRunID string, tags map[string]string, reason string) (string, error) {
+				info := workflow.GetInfo(ctx).WorkflowExecution
+				result, err := mod.fn.retireBreakfix(ctx, retireBreakfixArgs{EntryID: entryID, Hostname: hostname, OwnerWorkflowID: ownerWorkflowID, OwnerRunID: ownerRunID, ExpectedTags: tags, Reason: reason, WorkflowID: info.ID, RunID: info.RunID, OccurredAt: workflow.Now(ctx)}).Get(ctx)
+				if err != nil {
+					return "", err
+				}
+				return result.Status, nil
 			},
 		),
 		"close_breakfix": scriptrt.MakeStarFn(
