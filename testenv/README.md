@@ -41,3 +41,20 @@ application replacements. `Environment.MetricReader` separately captures native
 module metrics. Tests that export both kinds of telemetry must collect that
 reader and the caller's reader; configuring a handler alone does not configure a
 Prometheus endpoint or an OTLP destination.
+
+## Execution tracing
+
+`Config.TracingInterceptor` optionally installs the same Temporal interceptor on
+the namespace client and its worker, including owned, borrowed and replacement
+applications. Construct it with the production `telemetry.TemporalSpanStarter`
+and a caller-owned OpenTelemetry tracer. Keep the provider/exporter alive until
+the application closes. A nil interceptor preserves existing behavior.
+
+Tracing headers coexist with secrets, tenant and identity context propagation.
+This option exports real Temporal workflow/activity spans. With `Config.TraceScriptFunctions` explicitly enabled, a recorded script
+workflow also exports nested `Starlark:<function>` spans with execution/tenant
+identity. Replay emits no new function spans; function arguments, results and
+error text are excluded. Function timestamps use the workflow clock. It neither creates
+operator phases nor configures a collector or deployment exporter. Retain the
+workflow/run attributes when querying evidence, and validate operator-specific
+phase coverage against the actual workflow.

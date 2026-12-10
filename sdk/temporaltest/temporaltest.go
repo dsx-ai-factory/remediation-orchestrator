@@ -26,6 +26,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/workflow"
 	"go.temporal.io/server/common/authorization"
 	"go.temporal.io/server/common/cluster"
@@ -361,6 +362,11 @@ type TemporalClientOption func(*client.Options)
 // WithMetricsHandler routes SDK metrics to the caller-owned handler.
 func WithMetricsHandler(handler client.MetricsHandler) TemporalClientOption {
 	return func(o *client.Options) { o.MetricsHandler = handler }
+}
+
+// WithInterceptors appends interceptors without replacing namespace context propagation.
+func WithInterceptors(interceptors ...interceptor.ClientInterceptor) TemporalClientOption {
+	return func(o *client.Options) { o.Interceptors = append(o.Interceptors, interceptors...) }
 }
 
 func WithContextPropagators(propagators ...workflow.ContextPropagator) TemporalClientOption {

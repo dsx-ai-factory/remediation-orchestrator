@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
@@ -146,6 +147,11 @@ type Config struct {
 	// MetricsHandler receives Temporal and script execution metrics. The caller
 	// owns its lifetime; nil preserves the SDK's default metrics behavior.
 	MetricsHandler client.MetricsHandler
+	// TracingInterceptor is installed on both the namespace client and worker.
+	// The caller owns its tracer provider/exporter and keeps them alive through Close.
+	TracingInterceptor interceptor.Interceptor
+	// TraceScriptFunctions opts in to function spans; requires TracingInterceptor.
+	TraceScriptFunctions bool
 	// Services supplies persistent dependencies for application restart tests.
 	// The application borrows them and owns only its clients and runtime.
 	Services *Services

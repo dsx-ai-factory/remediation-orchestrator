@@ -108,6 +108,10 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		clientOptions = append(clientOptions, temporaltest.WithMetricsHandler(env.Config.MetricsHandler))
 	}
 
+	if env.Config.TracingInterceptor != nil {
+		clientOptions = append(clientOptions, temporaltest.WithInterceptors(env.Config.TracingInterceptor))
+	}
+
 	var temporalInstance temporaltest.TemporalInstance
 	if services := env.Config.Services; services != nil {
 		temporalInstance, err = services.server.ConnectNamespace(env.ctx, env.logger, services.TemporalService.GetNamespace(), clientOptions...)
@@ -195,6 +199,9 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 
 	// Create temporal worker (sessions enabled: noderegistry SetNodeIdentifiers uses CreateSession)
 	var interceptors []interceptor.WorkerInterceptor
+	if env.Config.TracingInterceptor != nil {
+		interceptors = append(interceptors, env.Config.TracingInterceptor)
+	}
 	if env.Config.MetricsHandler != nil {
 		interceptors = append(interceptors, telemetry.NewMetricTagsInterceptor(
 			tenantcontext.MetricAttributesFromWorkflowContext, tenantcontext.MetricAttributesFromContext))
@@ -364,6 +371,14 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		env.runtimeBuilder = runtimeBuilder
 	}
 
+	runnerOptions := []scriptworkflow.WorkflowRunnerOption{scriptworkflow.WithFunctionHooks(env.recordCall)}
+	if env.Config.TraceScriptFunctions {
+		if env.Config.TracingInterceptor == nil {
+			return fmt.Errorf("script function tracing requires a tracing interceptor")
+		}
+		runnerOptions = append(runnerOptions, scriptworkflow.WithFunctionTracing())
+	}
+
 	// Initialize script server
 	env.ScriptServer, err = scriptserver.NewScriptServer(
 		env.logger,
@@ -372,7 +387,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		maestro,
 		dynamicConfigFetcher,
 		runtimeBuilder,
-		scriptworkflow.WithFunctionHooks(env.recordCall),
+		runnerOptions...,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create script server: %w", err)
