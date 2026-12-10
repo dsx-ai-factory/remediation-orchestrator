@@ -61,13 +61,13 @@ export function reportVerdict(
     return { status: 'unknown', text: 'RESULTS NOT LOADED' }
 }
 
+// Worst first. The failure breakdown lists statuses in this order.
 const FAILED_STATUSES = ['FAIL', 'ERROR', 'TIMEOUT', 'ABORTED']
-const SETTLED_STATUSES = ['SKIPPED', 'PASS']
 
 // Every value except PASS and SKIPPED needs attention, so a status this page
 // does not know is never hidden.
 function needsAttention(status: string): boolean {
-    return !SETTLED_STATUSES.includes(status)
+    return status !== 'PASS' && status !== 'SKIPPED'
 }
 
 // Stored analysis uses pre-order, so association must keep the same order.
@@ -201,14 +201,10 @@ export function countLabel(count: number, noun: string): string {
     return `${count} ${window.maestro.pluralize(noun, count)}`
 }
 
-// Worst first: the failed statuses in order, then any other recorded value,
-// then the settled ones.
+// The failed statuses in order, then any other recorded value.
 function statusRank(status: string): number {
     const failed = FAILED_STATUSES.indexOf(status)
-    if (failed >= 0) return failed
-    const settled = SETTLED_STATUSES.indexOf(status)
-    if (settled >= 0) return FAILED_STATUSES.length + 1 + settled
-    return FAILED_STATUSES.length
+    return failed < 0 ? FAILED_STATUSES.length : failed
 }
 
 function hasStoredAttention(summary: V2Summary): boolean {
