@@ -85,6 +85,7 @@ func TestIsUnresolvedWorkflowTarget(t *testing.T) {
 		{"not found", serviceerror.NewNotFound("missing"), true},
 		{"wrapped not found", fmt.Errorf("describe: %w", serviceerror.NewNotFound("missing")), true},
 		{"invalid run ID", serviceerror.NewInvalidArgument("Invalid RunId."), true},
+		{"other invalid argument", serviceerror.NewInvalidArgument("Namespace name too long."), false},
 		{"other tenant", ErrWorkflowNotInTenant, false},
 		{"unavailable", serviceerror.NewUnavailable("frontend unavailable"), false},
 		{"deadline", context.DeadlineExceeded, false},

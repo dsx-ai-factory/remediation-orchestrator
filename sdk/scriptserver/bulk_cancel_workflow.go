@@ -11,8 +11,6 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 )
 
 const BulkCancelWorkflowName = "bulk-cancel-workflow"
@@ -100,29 +98,10 @@ func (a *BulkCancelActivity) Execute(ctx context.Context, args BulkCancelActivit
 	result := &BulkCancelActivityResult{}
 
 	for _, wf := range args.Workflows {
-		if wf.WorkflowID == "" {
+		info, failure := describeBulkTarget(ctx, wf)
+		if failure != nil {
 			result.FailedCount++
-			result.Errors = append(result.Errors, WorkflowError{
-				WorkflowID: wf.WorkflowID,
-				RunID:      wf.RunID,
-				Error:      "Empty workflow ID",
-			})
-			continue
-		}
-
-		// Check workflow status before attempting to cancel
-		info, err := core.DescribeWorkflowForTenant(ctx, activity.GetClient(ctx), wf.WorkflowID, wf.RunID)
-		if err != nil {
-			result.FailedCount++
-			errorMsg := "Failed to describe workflow"
-			if strings.Contains(err.Error(), "not found") {
-				errorMsg = "workflow or run not found"
-			}
-			result.Errors = append(result.Errors, WorkflowError{
-				WorkflowID: wf.WorkflowID,
-				RunID:      wf.RunID,
-				Error:      errorMsg,
-			})
+			result.Errors = append(result.Errors, *failure)
 			continue
 		}
 
@@ -139,7 +118,7 @@ func (a *BulkCancelActivity) Execute(ctx context.Context, args BulkCancelActivit
 			continue
 		}
 
-		err = activity.GetClient(ctx).CancelWorkflow(ctx, wf.WorkflowID, wf.RunID)
+		err := activity.GetClient(ctx).CancelWorkflow(ctx, wf.WorkflowID, info.GetExecution().GetRunId())
 		if err != nil {
 			result.FailedCount++
 

@@ -13,6 +13,7 @@ go_library(
         "blue_green_template_helpers.go",
         "bulk_cancel_workflow.go",
         "bulk_restart_workflow.go",
+        "bulk_target.go",
         "bulk_terminate_workflow.go",
         "script_analysis.go",
         "script_explorer.go",

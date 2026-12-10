@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -323,7 +322,7 @@ func TestSingleTenantRunActionsCheckLegacyOwner(t *testing.T) {
 	}
 }
 
-func TestBulkStartReportsUnverifiedTargets(t *testing.T) {
+func TestBulkStartChecksUnverifiedTargets(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		err          error
@@ -332,7 +331,7 @@ func TestBulkStartReportsUnverifiedTargets(t *testing.T) {
 	}{
 		{"missing", serviceerror.NewNotFound("missing"), http.StatusOK, 1},
 		{"invalid run ID", serviceerror.NewInvalidArgument("Invalid RunId."), http.StatusOK, 1},
-		{"unavailable", errors.New("describe unavailable"), http.StatusInternalServerError, 0},
+		{"unavailable", serviceerror.NewUnavailable("describe unavailable"), http.StatusInternalServerError, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ss, _, mux := setupScriptServerTest(t)

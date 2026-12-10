@@ -13,7 +13,6 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
 )
 
@@ -114,29 +113,13 @@ func (a *BulkRestartSignalActivity) Execute(ctx context.Context, args BulkRestar
 	result := &BulkRestartActivityResult{}
 
 	for _, wf := range args.Workflows {
-		if wf.WorkflowID == "" {
+		info, failure := describeBulkTarget(ctx, wf)
+		if failure != nil {
 			result.FailedCount++
-			result.Errors = append(result.Errors, WorkflowError{
-				WorkflowID: wf.WorkflowID,
-				RunID:      wf.RunID,
-				Error:      "Empty workflow ID",
-			})
+			result.Errors = append(result.Errors, *failure)
 			continue
 		}
-
-		if _, err := core.DescribeWorkflowForTenant(ctx, activity.GetClient(ctx), wf.WorkflowID, wf.RunID); err != nil {
-			result.FailedCount++
-			errorMsg := "Failed to describe workflow"
-			if strings.Contains(err.Error(), "not found") {
-				errorMsg = "workflow or run not found"
-			}
-			result.Errors = append(result.Errors, WorkflowError{
-				WorkflowID: wf.WorkflowID,
-				RunID:      wf.RunID,
-				Error:      errorMsg,
-			})
-			continue
-		}
+		runID := info.GetExecution().GetRunId()
 
 		commandArgs := make(url.Values)
 		commandArgs.Set("reason", args.Reason)
@@ -145,17 +128,17 @@ func (a *BulkRestartSignalActivity) Execute(ctx context.Context, args BulkRestar
 			commandArgs,
 		)
 
-		err := activity.GetClient(ctx).SignalWorkflow(ctx, wf.WorkflowID, wf.RunID, scriptworkflow.ScriptWorkflowControlSignalName, commandWithReason)
+		err := activity.GetClient(ctx).SignalWorkflow(ctx, wf.WorkflowID, runID, scriptworkflow.ScriptWorkflowControlSignalName, commandWithReason)
 		if err != nil {
 			result.FailedCount++
 
 			errorMsg := err.Error()
 			if strings.Contains(errorMsg, "already completed") {
-				errorMsg = fmt.Sprintf("run %s already completed", wf.RunID[:8])
+				errorMsg = fmt.Sprintf("run %s already completed", runID)
 			} else if strings.Contains(errorMsg, "not found") {
-				errorMsg = fmt.Sprintf("run %s not found - may be superseded by newer run", wf.RunID[:8])
+				errorMsg = fmt.Sprintf("run %s not found - may be superseded by newer run", runID)
 			} else if strings.Contains(errorMsg, "not current") || strings.Contains(errorMsg, "superseded") {
-				errorMsg = fmt.Sprintf("run %s superseded by newer execution", wf.RunID[:8])
+				errorMsg = fmt.Sprintf("run %s superseded by newer execution", runID)
 			}
 
 			result.Errors = append(result.Errors, WorkflowError{

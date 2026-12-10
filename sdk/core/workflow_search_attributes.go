@@ -117,12 +117,19 @@ func DescribeWorkflowForTenant(ctx context.Context, temporalClient client.Client
 	return resp.WorkflowExecutionInfo, nil
 }
 
-// IsUnresolvedWorkflowTarget reports a describe failure that resolved no
-// execution, so the target cannot belong to another tenant.
+// IsUnresolvedWorkflowTarget reports a Temporal error that resolved no
+// execution, so the target cannot belong to another tenant. Temporal also
+// returns InvalidArgument for existing runs, so only its malformed run ID
+// message counts.
 func IsUnresolvedWorkflowTarget(err error) bool {
+	if err == nil {
+		return false
+	}
 	var notFound *serviceerror.NotFound
-	var invalidArgument *serviceerror.InvalidArgument
-	return errors.As(err, &notFound) || errors.As(err, &invalidArgument)
+	if errors.As(err, &notFound) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "invalid runid")
 }
 
 // WorkflowTenantVisibilityQueryClause omits the default-tenant predicate because default

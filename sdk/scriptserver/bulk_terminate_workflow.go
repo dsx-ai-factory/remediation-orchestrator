@@ -11,8 +11,6 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 )
 
 const BulkTerminateWorkflowName = "bulk-terminate-workflow"
@@ -100,29 +98,10 @@ func (a *BulkTerminateActivity) Execute(ctx context.Context, args BulkTerminateA
 	result := &BulkTerminateActivityResult{}
 
 	for _, wf := range args.Workflows {
-		if wf.WorkflowID == "" {
+		info, failure := describeBulkTarget(ctx, wf)
+		if failure != nil {
 			result.FailedCount++
-			result.Errors = append(result.Errors, WorkflowError{
-				WorkflowID: wf.WorkflowID,
-				RunID:      wf.RunID,
-				Error:      "Empty workflow ID",
-			})
-			continue
-		}
-
-		// Check workflow status before attempting to terminate
-		info, err := core.DescribeWorkflowForTenant(ctx, activity.GetClient(ctx), wf.WorkflowID, wf.RunID)
-		if err != nil {
-			result.FailedCount++
-			errorMsg := "Failed to describe workflow"
-			if strings.Contains(err.Error(), "not found") {
-				errorMsg = "workflow or run not found"
-			}
-			result.Errors = append(result.Errors, WorkflowError{
-				WorkflowID: wf.WorkflowID,
-				RunID:      wf.RunID,
-				Error:      errorMsg,
-			})
+			result.Errors = append(result.Errors, *failure)
 			continue
 		}
 
@@ -139,7 +118,7 @@ func (a *BulkTerminateActivity) Execute(ctx context.Context, args BulkTerminateA
 			continue
 		}
 
-		err = activity.GetClient(ctx).TerminateWorkflow(ctx, wf.WorkflowID, wf.RunID, args.Reason)
+		err := activity.GetClient(ctx).TerminateWorkflow(ctx, wf.WorkflowID, info.GetExecution().GetRunId(), args.Reason)
 		if err != nil {
 			result.FailedCount++
 
