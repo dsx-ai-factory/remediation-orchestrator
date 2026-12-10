@@ -22,7 +22,8 @@ import (
 )
 
 const (
-	MaxPresignedDuration = 7 * 24 * time.Hour
+	MaxPresignedDuration          = 7 * 24 * time.Hour
+	maxWebIdentitySessionDuration = 12 * time.Hour
 
 	// The text is an activity input, and Temporal terminates a workflow whose activity input is over its payload size limit.
 	maxUploadTextBytes = 1 << 20
@@ -87,7 +88,7 @@ func (mc ModuleConfig) Validate() error {
 		if mc.backend() != backendS3 || mc.WebIdentityTokenFile == "" {
 			return errors.New("web_identity_session_duration requires S3 web_identity_token_file")
 		}
-		if duration < 15*time.Minute || duration > 12*time.Hour || duration%time.Second != 0 {
+		if duration < 15*time.Minute || duration > maxWebIdentitySessionDuration || duration%time.Second != 0 {
 			return errors.New("web_identity_session_duration must be a whole number of seconds between 15m and 12h")
 		}
 	}

@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/neilotoole/slogt"
 )
@@ -406,8 +408,57 @@ func testS3WebIdentityPresignLifetime(t *testing.T, session, duration, rejectedP
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if exchanges != 1 {
-		t.Errorf("STS exchanges = %d, want one cached exchange", exchanges)
+	if exchanges != 3 {
+		t.Errorf("STS exchanges = %d, want one initial exchange and one refresh each for the rejected GET and POST", exchanges)
+	}
+}
+
+func TestS3WebIdentityPresignRefreshesShortCachedSession(t *testing.T) {
+	const duration = 50 * time.Minute
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			now := time.Now()
+			start := now.Add(-19*time.Minute - 59*time.Second)
+			cacheTime := start
+			exchanges := 0
+			cache := &webIdentityCredentialsCache{
+				now: func() time.Time { return cacheTime },
+				provider: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+					exchanges++
+					return aws.Credentials{
+						AccessKeyID:     fmt.Sprintf("ASIAWEBIDENTITY%d", exchanges),
+						SecretAccessKey: "web-identity-test-secret",
+						SessionToken:    fmt.Sprintf("web-identity-test-session-%d", exchanges),
+						Source:          stscreds.WebIdentityProviderName,
+						CanExpire:       true,
+						Expires:         cacheTime.Add(time.Hour),
+					}, nil
+				}),
+			}
+			ctx := t.Context()
+			_, err := cache.Retrieve(ctx)
+			assertNoErr(t, err)
+			cacheTime = now
+
+			client := s3.New(s3.Options{Region: "us-east-2", Credentials: cache})
+			provider := newS3ObjectStoreProvider(client, s3.NewPresignClient(client))
+			logger := slogt.New(t)
+			var sessionToken string
+			if method == http.MethodGet {
+				request, err := provider.CreateReadOnlyPresignedURL(ctx, "test-bucket", "result.json", duration, logger)
+				assertNoErr(t, err)
+				readURL, err := url.Parse(request.URL)
+				assertNoErr(t, err)
+				sessionToken = readURL.Query().Get("X-Amz-Security-Token")
+			} else {
+				post, err := provider.CreateWritePresignedPost(ctx, "test-bucket", "uploads/", duration, logger)
+				assertNoErr(t, err)
+				sessionToken = post.Fields["X-Amz-Security-Token"]
+			}
+			if exchanges != 2 || sessionToken != "web-identity-test-session-2" {
+				t.Fatalf("presign used session %q after %d STS exchanges, want the second session", sessionToken, exchanges)
+			}
+		})
 	}
 }
 

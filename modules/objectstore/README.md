@@ -40,7 +40,10 @@ If the exchange fails, Remediation Orchestrator returns the refresh error to
 the requesting S3 operation. A later request can retry the exchange.
 
 A Web Identity presign must fit within the actual remaining lifetime of the
-session that signs it. A longer requested duration returns `InvalidDuration`.
+session that signs it. If the signing session has too little time left, the
+provider retries once with fresh credentials. A duration beyond the AWS STS
+maximum or the lifetime of the fresh session returns a non-retryable
+`InvalidDuration` in workflow calls.
 Refreshing credentials does not extend previously issued URLs or upload forms.
 
 `filetransfer.upload_directory` requests a one-hour upload form. Request a

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,21 @@ type webIdentityCacheEntry struct {
 	refreshAt   time.Time
 }
 
+type webIdentityPresignRefreshKey struct{}
+
+// The SDK can look up credentials more than once for the same presign.
+type webIdentityPresignRefresh struct {
+	rejectedExpiry time.Time
+	once           sync.Once
+	credentials    aws.Credentials
+	err            error
+}
+
+type webIdentityRefreshResult struct {
+	credentials aws.Credentials
+	exchanged   bool
+}
+
 // webIdentityCredentialsCache tracks when to refresh separately from the STS expiry
 // used for presigning. Unlike the SDK's ExpiryWindow, it preserves Credentials.Expires.
 type webIdentityCredentialsCache struct {
@@ -34,52 +50,72 @@ type webIdentityCredentialsCache struct {
 }
 
 func (c *webIdentityCredentialsCache) Retrieve(ctx context.Context) (aws.Credentials, error) {
-	if credentials, ok := c.cachedCredentials(); ok {
-		return credentials, nil
+	if presign, ok := ctx.Value(webIdentityPresignRefreshKey{}).(*webIdentityPresignRefresh); ok {
+		presign.once.Do(func() {
+			presign.credentials, presign.err = c.retrieve(ctx, presign.rejectedExpiry)
+		})
+		return presign.credentials, presign.err
 	}
-	if err := ctx.Err(); err != nil {
-		return aws.Credentials{}, err
-	}
+	return c.retrieve(ctx, time.Time{})
+}
 
-	refresh := c.refresh.DoChan("credentials", func() (any, error) {
-		// A previous refresh can finish between the first cache check and DoChan.
-		if credentials, ok := c.cachedCredentials(); ok {
+func (c *webIdentityCredentialsCache) retrieve(ctx context.Context, rejectedExpiry time.Time) (aws.Credentials, error) {
+	for {
+		if credentials, ok := c.cachedCredentials(rejectedExpiry); ok {
 			return credentials, nil
 		}
-
-		// A caller can stop waiting without canceling the shared exchange.
-		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webIdentityRefreshTimeout)
-		defer cancel()
-		credentials, err := c.provider.Retrieve(refreshCtx)
-		if err != nil {
-			return nil, fmt.Errorf("refresh S3 web identity credentials: %w", err)
+		if err := ctx.Err(); err != nil {
+			return aws.Credentials{}, err
 		}
 
-		now := c.now()
-		remaining := credentials.Expires.Sub(now)
-		if !credentials.CanExpire || remaining <= 0 {
-			return nil, errors.New("STS returned web identity credentials without a future expiry")
-		}
-		c.current.Store(&webIdentityCacheEntry{
-			credentials: credentials,
-			refreshAt:   now.Add(min(webIdentityRefreshInterval, remaining/3)),
+		refresh := c.refresh.DoChan("credentials", func() (any, error) {
+			return c.refreshCredentials(ctx, rejectedExpiry)
 		})
-		return credentials, nil
-	})
-	select {
-	case <-ctx.Done():
-		return aws.Credentials{}, ctx.Err()
-	case result := <-refresh:
-		if result.Err != nil {
-			return aws.Credentials{}, result.Err
+		select {
+		case <-ctx.Done():
+			return aws.Credentials{}, ctx.Err()
+		case result := <-refresh:
+			if result.Err != nil {
+				return aws.Credentials{}, result.Err
+			}
+			resolved := result.Val.(webIdentityRefreshResult)
+			// A concurrent ordinary lookup may have reused the session this presign rejected.
+			if resolved.exchanged || !resolved.credentials.Expires.Equal(rejectedExpiry) {
+				return resolved.credentials, nil
+			}
 		}
-		return result.Val.(aws.Credentials), nil
 	}
 }
 
-func (c *webIdentityCredentialsCache) cachedCredentials() (aws.Credentials, bool) {
+func (c *webIdentityCredentialsCache) refreshCredentials(ctx context.Context, rejectedExpiry time.Time) (webIdentityRefreshResult, error) {
+	// A previous refresh can finish between the first cache check and DoChan.
+	if credentials, ok := c.cachedCredentials(rejectedExpiry); ok {
+		return webIdentityRefreshResult{credentials: credentials}, nil
+	}
+
+	// A caller can stop waiting without canceling the shared exchange.
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webIdentityRefreshTimeout)
+	defer cancel()
+	credentials, err := c.provider.Retrieve(refreshCtx)
+	if err != nil {
+		return webIdentityRefreshResult{}, fmt.Errorf("refresh S3 web identity credentials: %w", err)
+	}
+
+	now := c.now()
+	remaining := credentials.Expires.Sub(now)
+	if !credentials.CanExpire || remaining <= 0 {
+		return webIdentityRefreshResult{}, errors.New("STS returned web identity credentials without a future expiry")
+	}
+	c.current.Store(&webIdentityCacheEntry{
+		credentials: credentials,
+		refreshAt:   now.Add(min(webIdentityRefreshInterval, remaining/3)),
+	})
+	return webIdentityRefreshResult{credentials: credentials, exchanged: true}, nil
+}
+
+func (c *webIdentityCredentialsCache) cachedCredentials(rejectedExpiry time.Time) (aws.Credentials, bool) {
 	entry := c.current.Load()
-	if entry != nil {
+	if entry != nil && !entry.credentials.Expires.Equal(rejectedExpiry) {
 		now := c.now()
 		if now.Before(entry.refreshAt) && now.Before(entry.credentials.Expires) {
 			return entry.credentials, true
