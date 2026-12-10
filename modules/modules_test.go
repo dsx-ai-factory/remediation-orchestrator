@@ -269,3 +269,19 @@ func TestActivitiesNamesListsEveryRegisteredActivity(t *testing.T) {
 		t.Fatalf("Names() with no activities = %q, want none", empty)
 	}
 }
+
+func TestConfiguredNamesDoesNotLoadModules(t *testing.T) {
+	load := func(*Loader) (ModuleFeatures, error) {
+		t.Fatal("listing constructed a module")
+		return ModuleFeatures{}, nil
+	}
+	l := NewLoader(ModuleSpec{Name: "objectstore_z", Configured: true, Load: load}, ModuleSpec{Name: "objectstore_a", Configured: true, Load: load}, ModuleSpec{Name: "absent", Load: load})
+	got := l.ConfiguredNames()
+	if !slices.Equal(got, []string{"objectstore_a", "objectstore_z"}) {
+		t.Fatalf("ConfiguredNames() = %v", got)
+	}
+	got[0] = "mutated"
+	if l.ConfiguredNames()[0] != "objectstore_a" {
+		t.Fatal("listing exposed mutable loader state")
+	}
+}

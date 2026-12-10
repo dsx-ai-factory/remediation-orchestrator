@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
@@ -17,6 +18,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -80,13 +82,22 @@ func init() {
 					Label: "Shared Result Store Publisher",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy."},
+							{ID: "screentest-publication-type", JSONPath: "shared_result_store_publisher.type", Label: "Publication Type", Type: "text", Placeholder: "http", HelpText: "http (default) posts results; objectstore writes to the selected module's bucket. Credentials are configured in the selected transport module."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-publication-objectstore", JSONPath: "shared_result_store_publisher.objectstore_module", Label: "Objectstore Module", Type: "text", Placeholder: "objectstore_results", HelpText: "Required for type objectstore. Name an existing objectstore or objectstore_* module."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-publication-key-prefix", JSONPath: "shared_result_store_publisher.key_prefix", Label: "Object Key Prefix", Type: "text", Placeholder: "screen-test-results/", HelpText: "Optional relative prefix for objectstore publication. Keys are <prefix>/<dispatch or result>/<SHA-256 of original document bytes>.json."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "For type http: complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy."},
 						}},
 						{Fields: []modules.FormField{
 							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "Optional Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile for posting requests. Leave blank to send without a bearer token."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "screentest-publication-format", JSONPath: "shared_result_store_publisher.format", Label: "Publication Format", Type: "text", Placeholder: "raw", HelpText: "raw (default) sends the original JSON unchanged and accepts any HTTP 2xx response. envelope adds indexed metadata and requires HTTP 201 with status Created. HTTP acceptance does not confirm downstream storage."},
+							{ID: "screentest-publication-format", JSONPath: "shared_result_store_publisher.format", Label: "Publication Format", Type: "text", Placeholder: "raw", HelpText: "raw (default) sends original JSON; envelope adds indexed metadata. HTTP raw accepts 2xx; HTTP envelope requires 201 with status Created. Objectstore succeeds when upload completes. Publication does not confirm downstream ingestion."},
 						}},
 					},
 				},
@@ -201,10 +212,14 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	if err != nil {
 		return nil, fmt.Errorf("load shared result-store HTTP dependency: %w", err)
 	}
-	if cfg.SharedResultStorePublisher != nil && httpMod == nil {
+	if cfg.SharedResultStorePublisher != nil && cfg.SharedResultStorePublisher.TransportType() == "http" && httpMod == nil {
 		// Do not use the loader's optional-dependency sentinel: a configured
 		// uploader must fail visibly instead of silently skipping ScreenTest.
 		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
+	}
+	publisherOptions, err := loadPublisherObjectstores(l)
+	if err != nil {
+		return nil, err
 	}
 	slackModule, slackConfigured, err := modules.LoadOptionalDependency[*slack.Module](l, "slack")
 	if err != nil {
@@ -265,6 +280,7 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		slackSender,
 		metricsBundle,
 		infra.TenantWorkflowExecutor,
+		publisherOptions...,
 	)
 }
 
@@ -300,4 +316,21 @@ func pickTopologyProvider(logger *slog.Logger, datacenter string, nodeRegistry r
 		return nautobotModule, nil
 	}
 	return nil, nil
+}
+
+// Retain configured named objectstores even when publishing is disabled or has
+// switched transport, since pending activities carry their original destination.
+func loadPublisherObjectstores(l *modules.Loader) ([]sharedresultstore.Option, error) {
+	var options []sharedresultstore.Option
+	for _, name := range l.ConfiguredNames() {
+		if !strings.HasPrefix(name, "objectstore_") {
+			continue
+		}
+		store, _, err := modules.LoadOptionalDependency[*objectstore.Module](l, name)
+		if err != nil {
+			return nil, fmt.Errorf("load publisher objectstore module %q: %w", name, err)
+		}
+		options = append(options, sharedresultstore.WithObjectStore(name, store))
+	}
+	return options, nil
 }

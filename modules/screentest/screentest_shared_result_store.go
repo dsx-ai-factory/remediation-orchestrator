@@ -28,13 +28,13 @@ func (m *Module) PublishSharedResultStoreRecord(ctx workflow.Context, document *
 	return m.sharedResultStore.PublishRecord(ctx, document)
 }
 
-// SharedResultStoreConfigured reports whether a shared result store is
-// configured, as recorded for this workflow.
+// SharedResultStoreConfigured reports whether the recorded destination can
+// decide fitness. Asynchronous objectstore export cannot provide that API.
 func (m *Module) SharedResultStoreConfigured(ctx workflow.Context) (bool, error) {
 	if m.sharedResultStore == nil {
 		return false, nil
 	}
-	return m.sharedResultStore.Configured(ctx)
+	return m.sharedResultStore.FitnessConfigured(ctx)
 }
 
 // DecideSharedResultStoreFitness asks the shared result store to decide and
