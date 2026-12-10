@@ -54,7 +54,11 @@ func (f *registryFixture) script(t *testing.T, name string) uuid.UUID {
 // tick is one live tick's registration of a spec whose one knob is knob
 func tick(t *testing.T, scriptID uuid.UUID, scope PipelineScope, name, knob string) RegisterPipelineArgs {
 	t.Helper()
-	encoded, err := EncodeSpec(map[string]any{"name": name, "knob": knob})
+	encoded, err := EncodeSpec(map[string]any{
+		"name": name, "knob": knob,
+		"suites": map[string]any{"smoke": map[string]any{"script_name": "test.star", "workflow_name": "smoke"}},
+		"phases": []any{map[string]any{"name": "SNST", "suite": "smoke"}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +146,10 @@ func TestPipelineRegistry(t *testing.T) {
 
 func testRegisterPipelineFirstTickRecordsBothRows(t *testing.T, f *registryFixture) {
 	script := f.script(t, registryScope.ScriptName)
+	invalid := RegisterPipelineArgs{Scope: registryScope, ScriptID: script, Name: "nightly", Spec: []byte(`{"phases":[{"name":"SNST"}]}`)}
+	if err := RegisterPipeline(f.ctx, f.pool, invalid); !errors.Is(err, ErrPipelineSpecShape) {
+		t.Fatalf("first registration without a phase suite: got %v, want a shape error", err)
+	}
 	f.register(t, tick(t, script, registryScope, "nightly", "weekday"))
 	if got := f.pipeline(t, registryScope); got.Name != "nightly" {
 		t.Fatalf("pipeline = %+v, want nightly", got)
@@ -389,8 +397,8 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	f.activeTenant(t)
 	older := f.script(t, registryScope.ScriptName)
 	active := f.script(t, registryScope.ScriptName)
-	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain}}
-	olderPhases := []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelRack}}
+	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_SNST"}}}
+	olderPhases := []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_MNST"}}}
 	f.registerPhases(t, active, activePhases)
 	f.registerPhases(t, older, olderPhases)
 	// the older script's spec is the newer record, so the fallback below
@@ -555,5 +563,56 @@ func testPhaseResetUsesOriginallyResolvedPipeline(t *testing.T, f *registryFixtu
 	got, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[cutoff])
 	if err != nil || got != (cutoff{scope.ScriptName, scope.EntrypointName, "screen_test_first"}) {
 		t.Fatalf("cutoff = %+v, %v; want the originally resolved pipeline and validator", got, err)
+	}
+}
+
+func TestDecodeSpecPhasesRequiresSuite(t *testing.T) {
+	for _, phase := range []string{`{"name":"SNST"}`, `{"name":"SNST","suites":["smoke"]}`} {
+		_, err := DecodeSpecPhases([]byte(`{"phases":[` + phase + `],"suites":{"smoke":{"script_name":"st","workflow_name":"test"}}}`))
+		if !errors.Is(err, ErrPipelineSpecShape) || !strings.Contains(err.Error(), "phase SNST names no suite") {
+			t.Errorf("decode %s: got %v, want missing suite", phase, err)
+		}
+	}
+}
+
+func TestCompareSpecPhases(t *testing.T) {
+	t.Parallel()
+	const first = `{"name":"SNST","suite":"smoke","on_pass":{"to":"MNST"}}`
+	const last = `{"name":"MNST","suite":"multi","on_pass":{"to_role":"healthy"}}`
+	const spec = `{"phases":[` + first + `,` + last + `],"suites":{
+		"smoke":{"script_name":"st","workflow_name":"dispatch","invocations":[{}]},
+		"multi":{"script_name":"st","workflow_name":"multi_node"}
+	}}`
+	equivalent := strings.NewReplacer(
+		first+","+last, last+","+strings.Replace(first, `"suite":"smoke"`, `"suite":"QUICK"`, 1),
+		`"smoke":`, `"quick":`,
+		`"workflow_name":"dispatch"`, `"workflow_name":"screen_test_dispatch"`,
+		`"invocations":[{}]`, `"invocations":[{},{}]`,
+	).Replace(spec)
+	decode := func(t *testing.T, raw string) []SpecPhase {
+		t.Helper()
+		phases, err := DecodeSpecPhases([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return phases
+	}
+	previous := decode(t, spec)
+	if err := compareSpecPhases(previous, decode(t, equivalent)); err != nil {
+		t.Fatalf("equivalent spec: %v", err)
+	}
+	for _, tc := range []struct{ name, candidate, want string }{
+		{"removed phase", strings.Replace(spec, first+",", "", 1), "removed phase SNST"},
+		{"reversed chain", strings.NewReplacer(`"to":"MNST"`, `"to_role":"healthy"`, `"to_role":"healthy"`, `"to":"SNST"`).Replace(spec), "successor"},
+		{"dispatch becomes unscoped", strings.Replace(spec, `,"invocations":[{}]`, "", 1), "phase SNST changed validator from st/screen_test_dispatch in suite SNST to st/screen_test_dispatch"},
+		{"validator moved", strings.NewReplacer(`"suite":"smoke"`, `"suite":"multi"`, `"suite":"multi"`, `"suite":"smoke"`).Replace(spec), "phase SNST changed validator from st/screen_test_dispatch in suite SNST to st/screen_test_multi_node"},
+		{"script changed", strings.ReplaceAll(spec, `"script_name":"st"`, `"script_name":"other"`), "other/screen_test_"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := compareSpecPhases(previous, decode(t, tc.candidate))
+			if !errors.Is(err, ErrPipelineSpecShape) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("registration error = %v, want shape conflict containing %q", err, tc.want)
+			}
+		})
 	}
 }

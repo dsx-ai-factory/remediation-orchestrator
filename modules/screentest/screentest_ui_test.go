@@ -706,7 +706,9 @@ func TestHandleTouchlessPipelineWithoutTouchlessConfigured(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
-	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, map[string]any{"name": "e2e_touchless_pipeline"})
+	spec := fourPhaseHoldingRoleSpec()
+	delete(spec, "bindings")
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
 
 	got := getTouchlessPipelineStateSummary(t, ctx, m)

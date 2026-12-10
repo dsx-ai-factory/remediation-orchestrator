@@ -10,11 +10,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 )
 
 // EncodeSpec encodes a spec dict the way the pipeline registry records it.
@@ -99,6 +103,10 @@ func RegisterPipeline(ctx context.Context, db txBeginner, args RegisterPipelineA
 }
 
 func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID, args RegisterPipelineArgs) error {
+	candidate, err := DecodeSpecPhases(args.Spec)
+	if err != nil {
+		return fmt.Errorf("decode proposed spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
+	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("register pipeline %s/%s: begin: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
@@ -140,7 +148,11 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 		return fmt.Errorf("read registered spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
 	}
 	if previous != nil {
-		if err = compareRegisteredSpecs(previous, args.Spec); err != nil {
+		registered, decodeErr := DecodeSpecPhases(previous)
+		if decodeErr != nil {
+			return fmt.Errorf("decode registered spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, decodeErr)
+		}
+		if err = compareSpecPhases(registered, candidate); err != nil {
 			return fmt.Errorf("register pipeline %s/%s for script version %s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, args.ScriptID, err)
 		}
 	}
@@ -227,6 +239,8 @@ type SpecPhase struct {
 	Name PhaseType
 	// ScopeLevel is the level an override on this phase is filed at
 	ScopeLevel ScopeLevel
+	Successor  PhaseType `json:"-"`
+	Validator  Validator `json:"-"`
 }
 
 // Prefer the active script's spec. Until it has ticked, the newest recorded
@@ -290,23 +304,103 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 	return phases, nil
 }
 
-// DecodeSpecPhases reads the phases out of a spec as EncodeSpec recorded it.
-// Phase metadata is also available for older specs without suite definitions.
+// ErrPipelineSpecShape marks an invalid phase declaration or a shape change within a script version.
+var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
+
+// ValidatorPhaseName is empty for plain workflows. Dispatch workflows scope their evidence to the pipeline phase.
+func ValidatorPhaseName(phase PhaseType, dispatch bool) string {
+	if dispatch {
+		return string(phase)
+	}
+	return ""
+}
+
+// DecodeSpecPhases reads the phase chain and resolves each phase's suite as a live tick does.
 func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
-	spec, err := decodeStoredSpec(encoded)
-	if err != nil {
-		return nil, err
+	var spec struct {
+		Phases []struct {
+			Name     string
+			Grouping struct{ Unit string }
+			Suite    string
+			OnPass   struct{ To string } `json:"on_pass"`
+		}
+		Suites map[string]struct {
+			ScriptName   string `json:"script_name"`
+			WorkflowName string `json:"workflow_name"`
+			Invocations  []json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(encoded, &spec); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrPipelineSpecShape, err)
+	}
+	if len(spec.Phases) == 0 {
+		return nil, fmt.Errorf("%w: spec declares no phases", ErrPipelineSpecShape)
+	}
+	suiteNames := make(map[PhaseType]string, len(spec.Suites))
+	for name := range spec.Suites {
+		key := NormalizePhaseToken(name)
+		if _, exists := suiteNames[key]; exists {
+			return nil, fmt.Errorf("%w: spec declares suite %q twice", ErrPipelineSpecShape, key)
+		}
+		suiteNames[key] = name
 	}
 	phases := make([]SpecPhase, 0, len(spec.Phases))
 	for _, phase := range spec.Phases {
-		// an override files at the rack for a rack-grouped phase, else at the domain, the parser's default when the unit is absent
+		id := NormalizePhaseToken(phase.Name)
+		key := NormalizePhaseToken(phase.Suite)
+		if key == "" {
+			return nil, fmt.Errorf("%w: phase %s names no suite", ErrPipelineSpecShape, id)
+		}
+		suiteName, ok := suiteNames[key]
+		if !ok {
+			return nil, fmt.Errorf("%w: phase %s references unknown suite %q", ErrPipelineSpecShape, id, phase.Suite)
+		}
+		suite := spec.Suites[suiteName]
+		script, workflow := strings.TrimSpace(suite.ScriptName), strings.TrimSpace(suite.WorkflowName)
+		if script == "" || workflow == "" {
+			return nil, fmt.Errorf("%w: suite %q requires script_name and workflow_name", ErrPipelineSpecShape, key)
+		}
 		level := ScopeLevelDomain
 		if ScopeLevel(phase.Grouping.Unit) == ScopeLevelRack {
 			level = ScopeLevelRack
 		}
-		phases = append(phases, SpecPhase{Name: NormalizePhaseToken(phase.Name), ScopeLevel: level})
+		phases = append(phases, SpecPhase{
+			Name:       id,
+			ScopeLevel: level,
+			Successor:  NormalizePhaseToken(phase.OnPass.To),
+			Validator: Validator{
+				ScriptName:   script,
+				WorkflowName: testnames.NormalizeTestWorkflowName(workflow),
+				PhaseName:    ValidatorPhaseName(id, len(suite.Invocations) != 0),
+			},
+		})
 	}
 	return phases, nil
+}
+
+func compareSpecPhases(previous, proposed []SpecPhase) error {
+	previousByName := make(map[PhaseType]SpecPhase, len(previous))
+	for _, phase := range previous {
+		previousByName[phase.Name] = phase
+	}
+	for _, current := range proposed {
+		phase := current.Name
+		old, ok := previousByName[phase]
+		if !ok {
+			return fmt.Errorf("%w: added phase %s", ErrPipelineSpecShape, phase)
+		}
+		if old.Successor != current.Successor {
+			return fmt.Errorf("%w: phase %s successor changed from %q to %q", ErrPipelineSpecShape, phase, old.Successor, current.Successor)
+		}
+		if old.Validator != current.Validator {
+			return fmt.Errorf("%w: phase %s changed validator from %s to %s", ErrPipelineSpecShape, phase, old.Validator.label(), current.Validator.label())
+		}
+		delete(previousByName, phase)
+	}
+	if missing := slices.Sorted(maps.Keys(previousByName)); len(missing) != 0 {
+		return fmt.Errorf("%w: removed phase %s", ErrPipelineSpecShape, missing[0])
+	}
+	return nil
 }
 
 // specPhaseLevel is phase's scope level in scope's spec; the error names the

@@ -317,18 +317,16 @@ func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
 		VALUES (@tenant_uuid, @script_name, '# updated') RETURNING id`, scriptArgs).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	args.ScriptID = version
-	if err = pipeline.RegisterPipeline(ctx, pool, args); !errors.Is(err, pipeline.ErrPipelineSpecShape) {
-		t.Fatalf("new version changed the MNST validator: got %v, want a shape conflict", err)
-	}
-	register(spec)
+	register(changed)
 	retry := run.phasesReset[0]
-	_, err = activities.resetNodesFromPhase(ctx, retry)
-	if err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if _, err = activities.resetNodesFromPhase(ctx, retry); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant_uuid`, tenantArgs).Scan(&n); err != nil || n != 2 {
-		t.Fatalf("retried reset: got %d cutoffs, %v, want only the two original cutoffs", n, err)
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant_uuid AND test_workflow_name = 'screen_test_different'`, tenantArgs).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("retried reset: got %d cutoffs for the new version's validator, %v, want two", n, err)
 	}
 }
 
