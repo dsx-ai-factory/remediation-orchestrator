@@ -130,10 +130,11 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 		SELECT CASE WHEN spec_digest <> @digest THEN spec END
 		FROM screentest_pipeline_specs
 		WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name
+		  AND script_id = @script_id
 		ORDER BY created_at DESC, spec_digest
 		LIMIT 1`, pgx.NamedArgs{
 		"tenant_uuid": tenantUUID, "script_name": args.Scope.ScriptName,
-		"entrypoint_name": args.Scope.EntrypointName, "digest": digest,
+		"entrypoint_name": args.Scope.EntrypointName, "script_id": args.ScriptID, "digest": digest,
 	}).Scan(&previous)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("read registered spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)

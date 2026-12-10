@@ -366,11 +366,11 @@ mints the tick's run id (none on a dry run) and snapshots the tick: standing
 notices, threshold overrides, launch tags, run participation, and the nodes
 the routing record last sent to breakfix.
 
-All schedules and script versions of a pipeline must agree on the phase chain
-and each phase's set of validators. Dispatch evidence is scoped to the phase
-name, so renaming a suite key preserves compatibility. Settings such as
-`min_nodes` can vary. To change the chain or its validators, use a different
-script name or workflow entrypoint and give the new pipeline a fresh name.
+All schedules running the same script version of a pipeline must agree on the
+phase chain and each phase's validator. Settings such as `min_nodes` can vary.
+Dispatch evidence is scoped to the phase name, so renaming a suite key preserves
+compatibility. A new script version can change the chain or its validators
+under the same pipeline name.
 
 The registered spec is the store's word on a pipeline's phases: the spec the
 tenant's active script ticks with, or the newest recorded spec until that
