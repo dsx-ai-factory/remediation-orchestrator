@@ -15,9 +15,8 @@ import (
 )
 
 const (
-	webIdentityRefreshInterval      = 20 * time.Minute
-	webIdentityRefreshTimeout       = 30 * time.Second
-	webIdentityRefreshRetryInterval = 30 * time.Second
+	webIdentityRefreshInterval = 20 * time.Minute
+	webIdentityRefreshTimeout  = 30 * time.Second
 )
 
 type webIdentityCacheEntry struct {
@@ -52,23 +51,14 @@ func (c *webIdentityCredentialsCache) Retrieve(ctx context.Context) (aws.Credent
 		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), webIdentityRefreshTimeout)
 		defer cancel()
 		credentials, err := c.provider.Retrieve(refreshCtx)
+		if err != nil {
+			return nil, fmt.Errorf("refresh S3 web identity credentials: %w", err)
+		}
+
 		now := c.now()
 		remaining := credentials.Expires.Sub(now)
-		if err == nil && (!credentials.CanExpire || remaining <= 0) {
-			err = errors.New("STS returned web identity credentials without a future expiry")
-		}
-		if err != nil {
-			entry := c.current.Load()
-			if entry == nil || !now.Before(entry.credentials.Expires) {
-				return nil, fmt.Errorf("refresh S3 web identity credentials: %w", err)
-			}
-			// The retry delay controls refresh only. cachedCredentials still checks
-			// the actual expiry, including when it falls before the next retry.
-			c.current.Store(&webIdentityCacheEntry{
-				credentials: entry.credentials,
-				refreshAt:   now.Add(webIdentityRefreshRetryInterval),
-			})
-			return entry.credentials, nil
+		if !credentials.CanExpire || remaining <= 0 {
+			return nil, errors.New("STS returned web identity credentials without a future expiry")
 		}
 		c.current.Store(&webIdentityCacheEntry{
 			credentials: credentials,

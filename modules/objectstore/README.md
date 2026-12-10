@@ -31,14 +31,11 @@ S3 request after the refresh point rereads the JWT file and exchanges the token
 for fresh credentials. S3 requests use the temporary credentials for signing.
 Web Identity sessions use the role session name `nro-session`.
 
-If an early refresh fails, Remediation Orchestrator reuses the previous
-credentials while they are valid and waits for another request after a short
-retry delay. Once those credentials expire, the next request needs a successful
-exchange to proceed.
+If the exchange fails, Remediation Orchestrator returns the refresh error to
+the requesting S3 operation. A later request can retry the exchange.
 
 A Web Identity presign must fit within the actual remaining lifetime of the
-session that signs it, including when a refresh falls back to cached
-credentials. A longer requested duration returns `InvalidDuration`.
+session that signs it. A longer requested duration returns `InvalidDuration`.
 Refreshing credentials does not extend previously issued URLs or upload forms.
 
 `filetransfer.upload_directory` requests a one-hour upload form. This operation
@@ -50,8 +47,7 @@ access keys.
 `web_identity_token_file` must be an absolute non-root path and requires
 `role_arn` and `region`. It cannot be combined with `access_key_id` or
 `secret_access_key`. The file is read at runtime, allowing module loading
-before the JWT file is provisioned. A missing token or failed exchange returns
-an error when no valid cached credentials are available.
+before the JWT file is provisioned.
 
 The S3 `base_endpoint` configures storage requests separately from the STS
 credential exchange. An S3-compatible endpoint must support the credentials
