@@ -78,6 +78,7 @@ HASH_COMMENT_EXTENSIONS = {
     ".env",
     ".patch",
     ".py",
+    ".rego",  # Open Policy Agent policies and their tests (agentpolicy/).
     ".sh",
     ".star",
     ".toml",

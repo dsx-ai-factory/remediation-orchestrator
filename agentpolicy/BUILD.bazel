@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# The policy sources (cdc/cdc.rego) are compiled into the binary by the Go package
+# here (go:embed); the tests (*_test.rego) and the example data document stay out
+# of it. The Go test below is how CI runs the rule tests: it evaluates the
+# compiled policy against the example document and runs the policy's own unit
+# tests (cdc/cdc_test.rego) in process, as `opa test` does on this directory. CI
+# does not run the opa binary: `opa fmt --fail -l` and `opa check --strict` are run
+# by hand, with the binary or the OPA image, before a change to the rules (see
+# "Running the tests" in README.md).
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "agentpolicy",
+    srcs = ["engine.go"],
+    embedsrcs = ["cdc/cdc.rego"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/agentpolicy",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_github_google_uuid//:uuid",
+        "@com_github_open_policy_agent_opa//v1/rego",
+        "@com_github_open_policy_agent_opa//v1/storage",
+        "@com_github_open_policy_agent_opa//v1/storage/inmem",
+    ],
+)
+
+go_test(
+    name = "agentpolicy_test",
+    srcs = [
+        "engine_test.go",
+        "rules_test.go",
+    ],
+    data = [
+        "cdc/cdc.rego",
+        "cdc/cdc_test.rego",
+        "data.json",
+    ],
+    embed = [":agentpolicy"],
+    deps = [
+        "@com_github_open_policy_agent_opa//v1/ast",
+        "@com_github_open_policy_agent_opa//v1/storage/inmem",
+        "@com_github_open_policy_agent_opa//v1/tester",
+    ],
+)

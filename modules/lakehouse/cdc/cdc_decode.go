@@ -149,7 +149,7 @@ func (d *decoder) process(msg pglogrepl.Message) (*decodedTxn, error) {
 		return d.commit(m)
 
 	case *pglogrepl.TruncateMessage:
-		return nil, fmt.Errorf("source TRUNCATE reached the slot — not replicable as row changes; fail closed (POST /lakehouse/cdc/stop then /start re-seeds the truncated state)")
+		return nil, fmt.Errorf("%s — not replicable as row changes; fail closed (POST /lakehouse/cdc/stop then /start re-seeds the truncated state)", cdcSourceTruncateMarker)
 
 	default:
 		// Begin/Commit/Relation/DML handled above; Type/Origin/keepalive are

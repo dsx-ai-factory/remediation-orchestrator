@@ -36,6 +36,8 @@ import (
 	"net/http"
 	"time"
 
+	"go.temporal.io/sdk/activity"
+
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -164,11 +166,28 @@ func (mod *Service) cdcRepairBeginActivity(ctx context.Context, _ cdcNoArgs) (*c
 	defer stop()
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
 	defer ctrl.close()
+	// The cdc-stager's state, for the begin step's remnant check: a slot a live
+	// stager holds refuses the repair; the begin step cannot read "manager
+	// running" itself because it runs under the manager's workflow id. A state
+	// that could not be read is carried as an error, never as "not running".
+	ctrl.stagerRunning, ctrl.stagerStateErr = mod.repairStagerRunning(ctx, activity.GetClient(ctx))
 	m, err := ctrl.repairBegin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return &cdcRepairBeginResult{RunID: m.RunID, Epoch: m.Epoch, ConsistentLSN: m.ConsistentLSN}, nil
+}
+
+// repairStagerRunning reads whether the cdc-stager workflow runs. Every
+// failure to answer is an error: the workflow id that could not be resolved, a
+// missing client, a Describe that failed. Only an execution Temporal does not
+// know is "not running" (workflowRunning).
+func (mod *Service) repairStagerRunning(ctx context.Context, tc workflowDescriber) (bool, error) {
+	id, err := mod.cdcWorkflowPhysicalID(ctx, cdcStagerWorkflowID)
+	if err != nil {
+		return false, fmt.Errorf("resolve the cdc-stager workflow id: %w", err)
+	}
+	return workflowRunning(ctx, tc, id)
 }
 
 func (mod *Service) cdcRepairCleanupActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoResult, error) {
