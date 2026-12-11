@@ -97,8 +97,7 @@ type createFeatureFlagRequest struct {
 
 // updateFeatureFlagRequest is the request body for updating a feature flag
 type updateFeatureFlagRequest struct {
-	Enabled           bool   `json:"enabled"`
-	TemporalNamespace string `json:"temporal_namespace,omitempty"` // Optional: only used for tests with non-default namespaces. it is used when launching a batch signal for ambient feature flags from outside a workflow.
+	Enabled bool `json:"enabled"`
 }
 
 // sendJSONResponse sends a JSON response with the given status code and data.
@@ -220,7 +219,7 @@ func (ui *featureFlagsUI) handleUpdateFeatureFlag(w http.ResponseWriter, r *http
 	updatedBy := router.UserFromRequest(r)
 
 	// Update the flag in the store
-	flag, err := ui.module.SetFlagOutsideWorkflow(ctx, flagName, req.Enabled, updatedBy, req.TemporalNamespace, false)
+	flag, err := ui.module.SetFlagOutsideWorkflow(ctx, flagName, req.Enabled, updatedBy, "", false)
 	if err != nil {
 		ui.logger.Error("failed to update feature flag",
 			slog.String("flag_name", flagName),
