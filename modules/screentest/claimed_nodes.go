@@ -16,31 +16,34 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// Instance labels the DSX claim workflow writes when it provisions a NICo
-// instance for screening. The request and hold IDs tie the instance back to
-// its external-validation hold in NICo, so the release workflow can complete
-// the validation attempt and close the hold when screening finishes.
-// Hostnames are deliberately not part of the label contract; screening
-// resolves them from the node registry by serial.
-const (
-	ClaimLabelExternalValidationRequestID = "external_validation_request_id"
-	ClaimLabelExternalValidationHoldID    = "external_validation_hold_id"
-)
+// ClaimLabelScreeningClaimID is the instance label the claim workflow writes
+// when it creates a NICo instance for screening. Screening shares its VPC with
+// break-fix, and this label is how it tells its own instances apart. Hostnames
+// are not labels. Screening reads them from the node registry by NICo machine
+// ID.
+const ClaimLabelScreeningClaimID = "screening_claim_id"
 
-// ClaimedNode is screening's projection of a NICo claimed instance: the
-// external-validation claim labels promoted to typed fields, the hostname
-// joined from the node registry by serial, other labels dropped.
+// nicoIdentifierSystemName is the system name under which the node-registry
+// populators record a node's NICo machine ID. The registry row is the identity
+// source for a claim, and its nico identifier is the join key to the live
+// instance, so a machine ID join can never suffer the serial-flavor mismatch a
+// serial join could (NICo reports several serials per machine and the
+// populator picks one).
+const nicoIdentifierSystemName = "nico"
+
+// ClaimedNode is screening's view of one NICo instance the claim workflow
+// created. The claim labels become typed fields. The hostname and serial come
+// from the node registry by NICo machine ID. Other labels are dropped.
 type ClaimedNode struct {
 	Serial     string `json:"serial"`
 	MachineID  string `json:"machine_id,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
 	// OverlayIP is the zero Addr until the instance has an overlay address.
-	OverlayIP                   netip.Addr `json:"overlay_ip,omitzero"`
-	Status                      string     `json:"status,omitempty"`
-	Hostname                    string     `json:"hostname,omitempty"`
-	ExternalValidationRequestID string     `json:"external_validation_request_id,omitempty"`
-	ExternalValidationHoldID    string     `json:"external_validation_hold_id,omitempty"`
-	DataHall                    string     `json:"data_hall,omitempty"`
+	OverlayIP netip.Addr `json:"overlay_ip,omitzero"`
+	Status    string     `json:"status,omitempty"`
+	Hostname  string     `json:"hostname,omitempty"`
+	ClaimID   string     `json:"claim_id,omitempty"`
+	DataHall  string     `json:"data_hall,omitempty"`
 }
 
 // unusableReason reports why screening must not use this node, or "" when the
@@ -50,8 +53,6 @@ type ClaimedNode struct {
 // (a converging instance legitimately has neither).
 func (n ClaimedNode) unusableReason(requireReady bool) string {
 	switch {
-	case n.Serial == "":
-		return "no machine serial"
 	case n.MachineID == "":
 		return "no machine ID"
 	case n.InstanceID == "":
@@ -60,10 +61,6 @@ func (n ClaimedNode) unusableReason(requireReady bool) string {
 		return "no usable overlay IP"
 	case requireReady && n.Status != nico.InstanceStatusReady:
 		return "instance is not Ready"
-	case n.ExternalValidationRequestID == "":
-		return "no " + ClaimLabelExternalValidationRequestID + " label"
-	case n.ExternalValidationHoldID == "":
-		return "no " + ClaimLabelExternalValidationHoldID + " label"
 	case n.DataHall == "":
 		return "no data hall"
 	}
@@ -104,20 +101,21 @@ func firstParseableAddr(candidates []string) netip.Addr {
 	return netip.Addr{}
 }
 
-// projectClaimedNode builds screening's view of one NICo instance listed from
-// dataHall. Missing relations leave fields empty for unusableReason to reject;
-// whitespace-only labels count as absent.
+// projectClaimedNode copies the fields screening needs from one NICo instance.
+// It does not set the hostname or the serial. A later step fills those from
+// the node registry, because the serial NICo reports may differ from the
+// registry's serial. A field NICo did not return stays empty, and
+// unusableReason rejects the claim later. A label that is only spaces counts
+// as missing.
 func projectClaimedNode(instance *nico.Instance, dataHall string) ClaimedNode {
 	node := ClaimedNode{
-		InstanceID:                  instance.ID,
-		OverlayIP:                   instanceOverlayIP(instance),
-		Status:                      instance.Status,
-		ExternalValidationRequestID: strings.TrimSpace(instance.Labels[ClaimLabelExternalValidationRequestID]),
-		ExternalValidationHoldID:    strings.TrimSpace(instance.Labels[ClaimLabelExternalValidationHoldID]),
-		DataHall:                    dataHall,
+		InstanceID: instance.ID,
+		OverlayIP:  instanceOverlayIP(instance),
+		Status:     instance.Status,
+		ClaimID:    strings.TrimSpace(instance.Labels[ClaimLabelScreeningClaimID]),
+		DataHall:   dataHall,
 	}
 	if instance.Machine != nil {
-		node.Serial = instance.Machine.SerialNumber
 		node.MachineID = instance.Machine.ID
 	}
 	return node
@@ -151,110 +149,135 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 				continue
 			}
 			claim := projectClaimedNode(instance, hall)
-			// No claim labels at all means the instance is not screening's
-			// (e.g. an ordinary break-fix repair instance in the same VPC):
-			// skip quietly. Partial labels mean a broken claim and stay loud.
-			if claim.ExternalValidationRequestID == "" && claim.ExternalValidationHoldID == "" {
-				m.logger.Debug("screentest: ignored a claimed instance with no claim labels",
-					"data_hall", hall, "instance_id", claim.InstanceID, "serial", claim.Serial)
+			// An instance with no claim label is not screening's, for example
+			// a break-fix repair instance in the same VPC. Skip it quietly.
+			if claim.ClaimID == "" {
+				m.logger.Debug("screentest: ignored an instance with no screening claim label",
+					"data_hall", hall, "instance_id", claim.InstanceID, "machine_id", claim.MachineID)
 				continue
 			}
 			if reason := claim.unusableReason(requireReady); reason != "" {
 				m.logger.Warn("screentest: skipped a claimed instance screening cannot use",
-					"reason", reason, "data_hall", hall, "instance_id", claim.InstanceID, "serial", claim.Serial)
+					"reason", reason, "data_hall", hall, "instance_id", claim.InstanceID, "machine_id", claim.MachineID)
 				continue
 			}
 			claimed = append(claimed, claim)
 		}
 	}
-	resolved, err := m.resolveClaimedNodeHostnames(ctx, claimed)
+	resolved, err := m.resolveClaimedNodeIdentity(ctx, claimed)
 	if err != nil {
 		return nil, err
 	}
 	return m.dropDuplicateClaims(resolved), nil
 }
 
-// resolveClaimedNodeHostnames joins each claim to the node registry by serial and
-// fills Hostname from the registry row — the registry is the only hostname
-// source, so registry(hostname).serial == claim.Serial holds by construction.
-// A serial with no current row is dropped with a warning.
-func (m *Module) resolveClaimedNodeHostnames(ctx context.Context, claims []ClaimedNode) ([]ClaimedNode, error) {
+// resolveClaimedNodeIdentity joins each claim to the node registry by NICo
+// machine ID and fills Hostname and Serial from the registry row. The
+// registry is the only identity source. A machine ID with no current row is
+// dropped with a warning. Two current nodes with one machine ID is a broken
+// registry, so the listing fails.
+func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []ClaimedNode) ([]ClaimedNode, error) {
 	if m.nodeRegistryProvider == nil {
 		return nil, invalidNodeSelectionError("claimed-node selection requires the node registry, which is not available in this deployment")
 	}
 	if len(claims) == 0 {
 		return claims, nil
 	}
-	serials := make([]string, 0, len(claims))
+	machineIDSet := make(map[string]struct{}, len(claims))
+	machineIDs := make([]string, 0, len(claims))
 	for _, claim := range claims {
-		serials = append(serials, claim.Serial)
+		if _, ok := machineIDSet[claim.MachineID]; ok {
+			continue
+		}
+		machineIDSet[claim.MachineID] = struct{}{}
+		machineIDs = append(machineIDs, claim.MachineID)
 	}
-	// One row past the input count, like the category fetch: the registry
-	// dedupes to one current row per serial today, but that invariant lives
-	// in another module, so detect a second row rather than silently
-	// truncating the join.
-	result, err := m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		ExactDatacenterNodeIDsFilter: serials,
-		SyncStatus:                   noderegistry.SyncStatusCurrent,
-		Page:                         1,
-		PageSize:                     len(serials) + 1,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("resolve claimed-node hostnames from the node registry: %w", err)
+	// The populators record one nico identifier per machine, so one page
+	// normally holds every row. A machine with a second row makes the match
+	// larger than the page. Keep reading pages until every matched row is in
+	// hand, so each duplicate is seen and dropped below.
+	var registryNodes []*noderegistry.DatacenterNode
+	for page := 1; ; page++ {
+		result, err := m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
+			SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
+				SystemName:         nicoIdentifierSystemName,
+				ExactSystemNodeIDs: machineIDs,
+			},
+			SyncStatus: noderegistry.SyncStatusCurrent,
+			Page:       page,
+			PageSize:   len(machineIDs),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("resolve claimed-node identity from the node registry: %w", err)
+		}
+		registryNodes = append(registryNodes, result.Nodes...)
+		if len(result.Nodes) == 0 || len(registryNodes) >= result.Total {
+			break
+		}
 	}
-	if len(result.Nodes) > len(serials) {
-		return nil, fmt.Errorf("node registry returned more current rows than claimed serials (%d > %d); the one-current-row-per-serial invariant is broken", len(result.Nodes), len(serials))
-	}
-	hostnameBySerial := make(map[string]string, len(result.Nodes))
-	for _, row := range result.Nodes {
-		hostnameBySerial[row.DatacenterNodeID] = row.Hostname
+	registryNodeByMachineID := make(map[string]*noderegistry.DatacenterNode, len(registryNodes))
+	for _, registryNode := range registryNodes {
+		nicoIdentifier := registryNode.Identifiers[nicoIdentifierSystemName]
+		if nicoIdentifier == nil {
+			// Unreachable with a correct store filter; refuse rather than
+			// guess which machine the node is.
+			return nil, fmt.Errorf("node registry row %q matched the nico identifier filter without a nico identifier", registryNode.DatacenterNodeID)
+		}
+		machineID := nicoIdentifier.SystemNodeID
+		if firstNode, alreadyMapped := registryNodeByMachineID[machineID]; alreadyMapped {
+			// The same node twice is fine. Each page is its own read, so
+			// one node can come back on two pages. Two different nodes with
+			// one machine ID must never happen, so fail the listing.
+			if firstNode.DatacenterNodeID != registryNode.DatacenterNodeID {
+				return nil, fmt.Errorf("node registry nodes %q and %q both carry NICo machine ID %q",
+					firstNode.DatacenterNodeID, registryNode.DatacenterNodeID, machineID)
+			}
+			continue
+		}
+		registryNodeByMachineID[machineID] = registryNode
 	}
 	resolved := make([]ClaimedNode, 0, len(claims))
 	for _, claim := range claims {
-		hostname, ok := hostnameBySerial[claim.Serial]
-		if !ok {
-			m.logger.Warn("screentest: skipped a claimed instance whose serial has no current node registry row",
-				"serial", claim.Serial, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
+		registryNode, found := registryNodeByMachineID[claim.MachineID]
+		if !found {
+			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID has no current node registry row",
+				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
 			continue
 		}
-		claim.Hostname = hostname
+		if registryNode.Hostname == "" {
+			m.logger.Warn("screentest: skipped a claimed instance whose node registry row has no hostname",
+				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
+			continue
+		}
+		claim.Hostname = registryNode.Hostname
+		claim.Serial = registryNode.DatacenterNodeID
 		resolved = append(resolved, claim)
 	}
 	return resolved, nil
 }
 
-// dropDuplicateClaims removes every claim behind a hostname or serial that
-// two claims share, warning with all parties. Hostnames come from the
-// registry, so a shared hostname means the registry maps two current serials
-// to one name (e.g. around a hardware swap); a shared serial means NICo
-// reports two instances on one machine. Either way the identity is ambiguous
-// and launching by it could test, or record results against, the wrong
-// machine, so no consumer of the listing ever sees it.
+// dropDuplicateClaims removes every claim whose hostname another claim also
+// has. Launching by that name could test the wrong machine. Two instances on
+// one machine also land here, because both get the same registry hostname.
 func (m *Module) dropDuplicateClaims(claims []ClaimedNode) []ClaimedNode {
-	byHostname := make(map[string]int, len(claims))
-	bySerial := make(map[string]int, len(claims))
+	claimsPerHostname := make(map[string]int, len(claims))
 	for _, claim := range claims {
-		byHostname[claim.Hostname]++
-		bySerial[claim.Serial]++
+		claimsPerHostname[claim.Hostname]++
 	}
 	unique := make([]ClaimedNode, 0, len(claims))
 	for _, claim := range claims {
-		switch {
-		case byHostname[claim.Hostname] > 1:
+		if claimsPerHostname[claim.Hostname] > 1 {
 			m.logger.Warn("screentest: dropped a claimed instance sharing its registry hostname with another; the name is ambiguous to launch by",
-				"hostname", claim.Hostname, "serial", claim.Serial, "instance_id", claim.InstanceID)
-		case bySerial[claim.Serial] > 1:
-			m.logger.Warn("screentest: dropped a claimed instance sharing its serial with another; one serial is one machine",
-				"hostname", claim.Hostname, "serial", claim.Serial, "instance_id", claim.InstanceID)
-		default:
-			unique = append(unique, claim)
+				"hostname", claim.Hostname, "machine_id", claim.MachineID, "instance_id", claim.InstanceID)
+			continue
 		}
+		unique = append(unique, claim)
 	}
 	return unique
 }
 
 // fetchCandidateNodesByDataHall selects every node currently claimed into
-// the hall, hostnames resolved from the node registry by serial.
+// the hall, hostnames resolved from the node registry by NICo machine ID.
 func (sta *screentestActivities) fetchCandidateNodesByDataHall(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
 	claimed, err := sta.module.getClaimedNodes(ctx, nodeSelection.DataHall, nico.InstanceStatusReady)
 	if err != nil {
@@ -328,15 +351,14 @@ func (n *ClaimedNode) Attrs() scriptrt.StarDict {
 		overlayIP = n.OverlayIP.String()
 	}
 	return scriptrt.StarDict{
-		"serial":                         scriptrt.MakeStarValue("Hardware serial number (node registry join key)", n.Serial),
-		"machine_id":                     scriptrt.MakeStarValue("NICo machine ID", n.MachineID),
-		"instance_id":                    scriptrt.MakeStarValue("NICo instance UUID", n.InstanceID),
-		"overlay_ip":                     scriptrt.MakeStarValue("Overlay IP the machine is reachable on while claimed", overlayIP),
-		"status":                         scriptrt.MakeStarValue("NICo instance status (Ready unless the listing was called with an empty status filter)", n.Status),
-		"hostname":                       scriptrt.MakeStarValue("Hostname from the node registry row for this serial", n.Hostname),
-		"external_validation_request_id": scriptrt.MakeStarValue("External-validation request ID from the claim workflow's label", n.ExternalValidationRequestID),
-		"external_validation_hold_id":    scriptrt.MakeStarValue("External-validation hold ID from the claim workflow's label", n.ExternalValidationHoldID),
-		"data_hall":                      scriptrt.MakeStarValue("Source data hall label", n.DataHall),
+		"serial":      scriptrt.MakeStarValue("Merge serial from the node registry row (its datacenter_node_id)", n.Serial),
+		"machine_id":  scriptrt.MakeStarValue("NICo machine ID (node registry join key)", n.MachineID),
+		"instance_id": scriptrt.MakeStarValue("NICo instance UUID", n.InstanceID),
+		"overlay_ip":  scriptrt.MakeStarValue("Overlay IP the machine is reachable on while claimed", overlayIP),
+		"status":      scriptrt.MakeStarValue("NICo instance status (Ready unless the listing was called with an empty status filter)", n.Status),
+		"hostname":    scriptrt.MakeStarValue("Hostname from the node registry row for this machine", n.Hostname),
+		"claim_id":    scriptrt.MakeStarValue("Screening claim ID from the claim workflow's label", n.ClaimID),
+		"data_hall":   scriptrt.MakeStarValue("Source data hall label", n.DataHall),
 	}
 }
 

@@ -174,6 +174,12 @@ type NicoProvider interface {
 	ListInstancesCtx(ctx context.Context, dataHall, status string) ([]*nico.Instance, error)
 	// DataHallContexts describes the data halls a selection may scope to.
 	DataHallContexts() []*nico.DataHallContext
+	// The workflow-side entries below back the claim workflow, which owns the
+	// claim semantics while nico stays a raw instance source.
+	EnsureTenantOperationsVPC(ctx workflow.Context, args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error)
+	ResolveScreeningOperatingSystem(ctx workflow.Context, dataHall string) (*nico.OperatingSystem, error)
+	CreateRepairInstance(ctx workflow.Context, args nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
+	GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
 }
 
 // PresignedURLProvider generates time-limited download URLs for S3 objects.
@@ -487,7 +493,7 @@ type ModuleConfig struct {
 	CategorySelectionEnabled bool `toml:"category_selection_enabled" json:"category_selection_enabled,omitempty"`
 
 	// ClaimScopedSelectionEnabled scopes every node selection to the set of
-	// nodes claimed through NICo external validation (DSX-class deployments,
+	// nodes the screening claim workflow claimed in NICo (DSX-class deployments,
 	// where screening capacity is provisioned by the claim workflow). It is an
 	// explicit flag because loading the nico module is not a marker for this:
 	// a tenant can use nico for break-fix alone and still screen through
@@ -1761,6 +1767,7 @@ func NewModule(
 	w.RegisterWorkflow(AgentClassificationWorkflowName, hm.RunAgentClassificationWorkflow)
 	w.RegisterWorkflow(AgentClassificationFanOutWorkflowName, hm.AgentClassificationFanOutWorkflow)
 	w.RegisterWorkflow(ScreenTestRunAnalysisWorkflowName, hm.ScreenTestRunAnalysisWorkflow)
+	w.RegisterWorkflow(ClaimNodeWorkflowName, hm.ClaimNodeWorkflow)
 
 	// Schedule lifecycle moved to the moduleloader reconciler.
 	// See remediation-orchestrator/moduleloader/module_schedule_sync.go.
@@ -1804,7 +1811,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		),
 		"list_claimed_nodes": scriptrt.MakeStarFn(
 			"List the validated claimed nodes screening may use: Ready instances with the "+
-				"external-validation claim labels, hostname resolved from the node registry by serial, "+
+				"screening claim label, hostname and serial resolved from the node registry "+
+				"by NICo machine ID, "+
 				"and the overlay IP the machine is reachable on while claimed. The screening pipeline "+
 				"uses this to map selected hostnames to overlay IPs (and serials) at connect time. "+
 				"Example: r = screentest.list_claimed_nodes(); "+
@@ -3263,7 +3271,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "regex_group_index", Doc: "Which capture group contains the grouping key (1-based)", Optional: true, Default: 0},
 				{Name: "target_groups", Doc: "Which groups to include (e.g., rack IDs)", Optional: true, Default: []string{}},
 				{Name: "categories", Doc: "NodeRegistry categories to select nodes from (OR logic). Requires category_selection_enabled in the screentest module config.", Optional: true, Default: []string{}},
-				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the external-validation claim labels and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
+				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the screening claim label and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "config", Doc: "The NodeSelectionConfig instance"},
@@ -3521,6 +3529,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		"NODE_HEALTH_RESET":  scriptrt.MakeStarValue("Node reset health status", string(results.NodeHealthReset)),
 	}
 
+	m.addClaimBindings(dict)
 	return dict
 }
 
@@ -3529,6 +3538,8 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A node group to be validated", &NodeGroup{}),
 		scriptrt.MakeStarType("A claimed node screening may use", &ClaimedNode{}),
 		scriptrt.MakeStarType("Result of screentest.list_claimed_nodes()", &ListClaimedNodesResult{}),
+		scriptrt.MakeStarType("One machine's outcome in screentest.claim_nodes()", &ClaimNodeOutcome{}),
+		scriptrt.MakeStarType("Result of screentest.claim_nodes()", &ClaimNodesResult{}),
 		scriptrt.MakeStarType("A keyword argument definition", &LaunchArgDefinition{}),
 		scriptrt.MakeStarType("Configuration for selecting nodes to test", &NodeSelectionConfig{}),
 		scriptrt.MakeStarType("Configuration for a fixed phase in screen testing", &FixedPhaseConfig{}),
