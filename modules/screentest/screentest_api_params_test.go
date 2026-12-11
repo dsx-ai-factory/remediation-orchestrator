@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -62,6 +63,45 @@ func TestValidateQueryParams(t *testing.T) {
 			if strings.Contains(tt.wantInErr, "unknown") &&
 				!strings.Contains(err.Error(), "child_run_id, page, page_size") {
 				t.Errorf("error = %q, want it to list the accepted parameters", err)
+			}
+		})
+	}
+}
+
+func TestReportQueryError(t *testing.T) {
+	long := strings.Repeat("k", 100)
+	tests := []struct {
+		name, query, want string
+	}{
+		{name: "valid", query: "run_id=abc&tenant=demo"},
+		{name: "unknown", query: "page=1", want: `unsupported query parameter "page"`},
+		{name: "several unknown name the first", query: "zeta=1&alpha=2", want: `unsupported query parameter "alpha"`},
+		{name: "unknown wins over empty", query: "run_id=&page=1", want: `unsupported query parameter "page"`},
+		{name: "empty", query: "run_id=", want: `empty query parameter "run_id"`},
+		{name: "quote escaped", query: `a%22b=1`, want: `unsupported query parameter "a\"b"`},
+		{name: "long key truncated", query: long + "=1", want: `unsupported query parameter "` + long[:64] + `"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			query, err := url.ParseQuery(tt.query)
+			if err != nil {
+				t.Fatalf("ParseQuery(%q): %v", tt.query, err)
+			}
+			apiErr := reportQueryError(query, "run_id")
+			if tt.want == "" {
+				if apiErr != nil {
+					t.Fatalf("reportQueryError(%q) = %+v, want nil", tt.query, apiErr)
+				}
+				return
+			}
+			if apiErr == nil {
+				t.Fatalf("reportQueryError(%q) = nil, want %q", tt.query, tt.want)
+			}
+			if apiErr.Status != http.StatusBadRequest || apiErr.Message != tt.want {
+				t.Errorf("reportQueryError(%q) = %d %q, want 400 %q", tt.query, apiErr.Status, apiErr.Message, tt.want)
+			}
+			if apiErr.Cause == nil || apiErr.LogMessage == "" {
+				t.Errorf("reportQueryError(%q) dropped the private cause or log message: %+v", tt.query, apiErr)
 			}
 		})
 	}
