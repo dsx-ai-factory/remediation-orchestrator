@@ -27,7 +27,8 @@ WH="$(echo "$DATABRICKS_HTTP_PATH" | sed 's#.*/##')"
 
 pg() { docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" -tA -c "$1"; }
 delta() {
-	curl -s -XPOST -H "Authorization: Bearer $DATABRICKS_TOKEN" \
+	# Read the header from a file descriptor so the token stays off curl's argv.
+	curl -s -XPOST -H @<(printf 'Authorization: Bearer %s\n' "$DATABRICKS_TOKEN") \
 		"$DATABRICKS_WORKSPACE_URL/api/2.0/sql/statements" \
 		-d "{\"warehouse_id\":\"$WH\",\"catalog\":\"$CATALOG\",\"schema\":\"$SCHEMA\",\"wait_timeout\":\"50s\",\"statement\":\"$1\"}" |
 		python3 -c 'import sys,json;d=json.load(sys.stdin);r=d.get("result",{}).get("data_array") or [];print("\n".join("\t".join(map(str,x)) for x in r))'

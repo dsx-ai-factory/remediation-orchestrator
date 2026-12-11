@@ -22,7 +22,10 @@ func TestSpecPhaseNamedRefusesUnknownPhases(t *testing.T) {
 // the order is the declared passing edges, nothing else: forward reaches,
 // backward and self do not
 func TestPhaseAdvancesToFollowsDeclaredEdges(t *testing.T) {
-	spec, err := parseTestSpec(rootDict())
+	raw := rootDict()
+	phases := raw["phases"].([]any)
+	phases[0], phases[1] = phases[1], phases[0]
+	spec, err := parseTestSpec(raw)
 	if err != nil {
 		t.Fatalf("parsePipelineSpec: %v", err)
 	}

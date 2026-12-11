@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -47,6 +48,8 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	nodeEventQuerier   nodeEventQuerier
+	validationReader   validationReader
 	meterProvider      metric.MeterProvider
 	logger             *slog.Logger
 }
@@ -64,6 +67,18 @@ func WithRecidivismChecker(c RecidivismChecker) ServerOption {
 func WithNodeHistoryAdapter(a nodeHistoryAdapter) ServerOption {
 	return func(o *serverOptions) {
 		o.nodeHistoryAdapter = a
+	}
+}
+
+func WithNodeEventQuerier(q nodeEventQuerier) ServerOption {
+	return func(o *serverOptions) {
+		o.nodeEventQuerier = q
+	}
+}
+
+func WithValidationReader(r validationReader) ServerOption {
+	return func(o *serverOptions) {
+		o.validationReader = r
 	}
 }
 
@@ -89,6 +104,7 @@ type ModuleRegistry interface {
 const (
 	moduleNameRecidivism = "recidivism"
 	moduleNameHistory    = "history"
+	moduleNameScreentest = "screentest"
 )
 
 // moduleRegistryFromModules adapts *scriptrt.Modules to ModuleRegistry.
@@ -124,7 +140,7 @@ func NewModuleRegistryFromMap(mods map[string]scriptrt.Module) ModuleRegistry {
 }
 
 // NewMcpServer creates an MCP server with the Streamable HTTP handler and registered tools.
-// When reg is non-nil, the recidivism and history modules are looked up and wired as backends if present.
+// When reg is non-nil, the recidivism, history and screentest modules are looked up and wired as backends if present.
 func NewMcpServer(reg ModuleRegistry) *McpServer {
 	var o serverOptions
 	if reg != nil {
@@ -142,6 +158,14 @@ func NewMcpServer(reg ModuleRegistry) *McpServer {
 			}
 		}
 		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
+		if historyMod != nil {
+			o.nodeEventQuerier = historyMod
+		}
+		if mod, ok := reg.GetModule(moduleNameScreentest); ok {
+			if sMod, ok := mod.(*screentest.Module); ok {
+				o.validationReader = sMod
+			}
+		}
 	}
 	return &McpServer{handler: newStreamableHTTPHandler(o)}
 }
@@ -178,6 +202,17 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	if o.nodeHistoryAdapter != nil {
 		registerTool(server, &toolNames, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
 		registerTool(server, &toolNames, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+	}
+	if o.nodeEventQuerier != nil {
+		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
+	}
+	if o.validationReader != nil {
+		registerTool(server, &toolNames, validationRunsTool, handleValidationRuns(o.validationReader))
+		registerTool(server, &toolNames, validationTestResultsTool, handleValidationTestResults(o.validationReader))
+		registerTool(server, &toolNames, validationRunSummariesTool, handleValidationRunSummaries(o.validationReader))
+		registerTool(server, &toolNames, validationRunFailuresTool, handleValidationRunFailures(o.validationReader))
+		registerTool(server, &toolNames, validationNodeGroupsTool, handleValidationNodeGroups(o.validationReader))
+		registerTool(server, &toolNames, validationNodeGroupRunTool, handleValidationNodeGroupRun(o.validationReader))
 	}
 
 	meterProvider := o.meterProvider

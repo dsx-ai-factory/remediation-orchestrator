@@ -142,6 +142,48 @@ Get breakfix and state history for multiple nodes in one request. Equivalent to 
 
 - **Mock behavior:** Returns mock data per identifier; identifier `unknown-node` returns an error to demonstrate partial success.
 
+## Tool: `node_status`
+
+Get the most recent history events of one node, newest first. The tool reads the same records as `GET /api/v1/history/query?hostname=<node_id>&sort_by=occurred_at&sort_order=desc`.
+
+### Request (MCP arguments)
+
+| Parameter | Type    | Description                                     | Default |
+|-----------|---------|-------------------------------------------------|---------|
+| `node_id` | string  | Node hostname. **Required.**                    | —       |
+| `limit`   | integer | Number of events to return, from 1 to 100.      | 20      |
+| `offset`  | integer | Number of newer events to skip.                 | 0       |
+
+### Response
+
+- **node_id:** The requested hostname.
+- **events:** The history events, newest first. Each event has `id`, `created_at`, `occurred_at`, `hostname` and `event_type`. An event can also have `workflow_id`, `run_id`, `tags`, `breakfix_id` and `cluster_id`. The event includes these fields only when they have a value. The list is empty when the node has no history.
+- **more:** `true` when the node has older events.
+- **next_offset:** The `offset` for the next page. It is present only when `more` is `true`.
+
+The tool has no time window: page with `offset` to read the full history of the node.
+
+## Validation tools
+
+The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the same parameters, limits and errors.
+
+| Tool | REST route | Parameters |
+|------|------------|------------|
+| `validation_runs` | `GET /api/v1/screen-test/runs` | `script_name`, `entrypoint_name`, `requested_by`, `tags`, `workflow_id` (lists), `run_id`, `sort_dir`, `page`, `page_size` (1 to 250) |
+| `validation_test_results` | `GET /api/v1/screen-test/test-results` | `host_status`, `tags` (lists), `datacenter_node_id`, `workflow_id`, `child_run_id`, `from`, `to`, `sort`, `sort_dir`, `page`, `page_size` (1 to 200) |
+| `validation_run_summaries` | `GET /api/v1/screen-test/runs/{workflow_id}/summaries` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
+| `validation_run_failures` | `GET /api/v1/screen-test/runs/{workflow_id}/failures` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
+| `validation_node_groups` | `GET /api/v1/screen-test/runs/{workflow_id}/node-groups` | `workflow_id` (required), `phase_number`, `page`, `page_size` (1 to 200) |
+| `validation_node_group_run` | `GET /api/v1/screen-test/node-group-runs/{run_id}` | `run_id` (required) |
+
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100.
+
+### Response
+
+`validation_node_group_run` returns `workflow_id` and `child_run_id`. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
+
+An empty page from `validation_test_results`, `validation_run_summaries` or `validation_run_failures` does not show that an orchestration was healthy. A validator that fails during setup records its error only on the node groups.
+
 ## Transport
 
 The server uses the SDK's **Streamable HTTP** transport (SSE + JSON-RPC). Connect with any MCP client that supports Streamable HTTP:

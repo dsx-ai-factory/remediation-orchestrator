@@ -32,35 +32,31 @@ func TestParsePhaseSpecRejectsWrongTypes(t *testing.T) {
 		{name: "missing name", raw: map[string]any{"role": "r"}, want: "name"},
 		{name: "missing role", raw: map[string]any{"name": "SNST"}, want: "missing required field role"},
 		{name: "present-but-empty role rejected", raw: map[string]any{"name": "SNST", "role": ""}, want: "role is empty; name the role"},
-		{name: "non-integer min_nodes", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": "twelve"}, want: "min_nodes"},
-		{name: "non-list suites", raw: map[string]any{"name": "SNST", "role": "r", "suites": 7}, want: "suites"},
-		{name: "non-string suite entry", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"ok", 3}, "launch": map[string]any{"unit": "domain"}}, want: "suites"},
-		{name: "non-dict on_fail entry", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "on_fail": map[string]any{"node": "breakfix"}}, want: "on_fail"},
-		{name: "unsupported grouping unit rejected by name", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "cluster"}}, want: "cluster"},
-		{name: "rack-grouped phase without min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "rack"}, "launch": map[string]any{"unit": "rack"}}, want: "min_nodes"},
-		{name: "group-scoped phase without min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "domain"}, "launch": map[string]any{"unit": "domain"}}, want: "min_nodes"},
-		{name: "zero min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 0}, want: "at least 1"},
-		{name: "zero max_test_runs rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "max_test_runs": 0}, want: "max_test_runs"},
-		{name: "negative stagger rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "stagger_seconds": -5}, want: "stagger_seconds must be at least 1"},
-		{name: "zero stagger rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "stagger_seconds": 0}, want: "stagger_seconds must be at least 1"},
+		{name: "non-integer min_nodes", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": "twelve"}, want: "min_nodes"},
+		{name: "non-dict on_fail entry", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "on_fail": map[string]any{"node": "breakfix"}}, want: "on_fail"},
+		{name: "unsupported grouping unit rejected by name", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "cluster"}}, want: "cluster"},
+		{name: "rack-grouped phase without min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "rack"}, "launch": map[string]any{"unit": "rack"}}, want: "min_nodes"},
+		{name: "group-scoped phase without min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "domain"}, "launch": map[string]any{"unit": "domain"}}, want: "min_nodes"},
+		{name: "zero min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 0}, want: "at least 1"},
+		{name: "zero max_test_runs rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "max_test_runs": 0}, want: "max_test_runs"},
+		{name: "negative stagger rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "stagger_seconds": -5}, want: "stagger_seconds must be at least 1"},
+		{name: "zero stagger rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12, "stagger_seconds": 0}, want: "stagger_seconds must be at least 1"},
 		{name: "whitespace-only name rejected", raw: map[string]any{"name": "  ", "role": "r"}, want: "name"},
 		{name: "whitespace-only role rejected", raw: map[string]any{"name": "SNST", "role": " "}, want: "role is empty"},
-		{name: "edge and terminal to_role together rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": "MNST", "via": "history", "to_role": "healthy"}}, want: "declares both an on_pass edge"},
-		{name: "empty suite entry rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{" "}, "launch": map[string]any{"unit": "domain"}}, want: "empty entry"},
-		{name: "duplicate suite entry rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"mnst", "mnst"}, "launch": map[string]any{"unit": "domain"}}, want: "twice"},
-		{name: "wrong-typed on_fail to_role rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_fail": map[string]any{"node": map[string]any{"to_role": 42}}}, want: "to_role"},
-		{name: "wrong-typed on_pass to rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": 42}}, want: "to"},
-		{name: "wrong-typed grouping unit rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": 42}}, want: "unit"},
-		{name: "unsupported on_fail level rejected by name", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_fail": map[string]any{"rack": map[string]any{"to_role": "breakfix"}}}, want: "rack"},
-		{name: "reserved phase name rejected", raw: map[string]any{"name": "none", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}}, want: "reserved"},
-		{name: "non-integral min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12.5}, want: "integer"},
-		{name: "unknown top-level key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_node": 1}, want: "min_node"},
-		{name: "unknown grouping key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node", "modes": "pair"}, "launch": map[string]any{"unit": "node"}}, want: `unknown key "modes"`},
-		{name: "present-but-empty grouping unit rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "min_nodes": 2, "grouping": map[string]any{"unit": ""}}, want: "grouping unit is empty"},
-		{name: "unknown on_pass key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": "MNST", "via": "history", "toRole": "healthy"}}, want: "toRole"},
-		{name: "unknown on_fail entry key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_fail": map[string]any{"node": map[string]any{"role": "breakfix"}}}, want: `unknown key "role"`},
-		{name: "unknown top-level key error names the phase", raw: map[string]any{"name": "snst", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_node": 1}, want: `phase "SNST"`},
-		{name: "min_nodes above 1 on a node-grouped phase rejected", raw: map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_nodes": 2}, want: "impossible"},
+		{name: "edge and terminal to_role together rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": "MNST", "via": "history", "to_role": "healthy"}}, want: "declares both an on_pass edge"},
+		{name: "wrong-typed on_fail to_role rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_fail": map[string]any{"node": map[string]any{"to_role": 42}}}, want: "to_role"},
+		{name: "wrong-typed on_pass to rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": 42}}, want: "to"},
+		{name: "wrong-typed grouping unit rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": 42}}, want: "unit"},
+		{name: "unsupported on_fail level rejected by name", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_fail": map[string]any{"rack": map[string]any{"to_role": "breakfix"}}}, want: "rack"},
+		{name: "reserved phase name rejected", raw: map[string]any{"name": "none", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}}, want: "reserved"},
+		{name: "non-integral min_nodes rejected", raw: map[string]any{"name": "MNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12.5}, want: "integer"},
+		{name: "unknown top-level key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_node": 1}, want: "min_node"},
+		{name: "unknown grouping key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node", "modes": "pair"}, "launch": map[string]any{"unit": "node"}}, want: `unknown key "modes"`},
+		{name: "present-but-empty grouping unit rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "min_nodes": 2, "grouping": map[string]any{"unit": ""}}, want: "grouping unit is empty"},
+		{name: "unknown on_pass key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to": "MNST", "via": "history", "toRole": "healthy"}}, want: "toRole"},
+		{name: "unknown on_fail entry key rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_fail": map[string]any{"node": map[string]any{"role": "breakfix"}}}, want: `unknown key "role"`},
+		{name: "unknown top-level key error names the phase", raw: map[string]any{"name": "snst", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_node": 1}, want: `phase "SNST"`},
+		{name: "min_nodes above 1 on a node-grouped phase rejected", raw: map[string]any{"name": "SNST", "role": "r", "suite": "s", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "min_nodes": 2}, want: "impossible"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,7 +71,7 @@ func TestParsePhaseSpecRejectsWrongTypes(t *testing.T) {
 func TestParsePhaseSpecDefaults(t *testing.T) {
 	spec, _, err := parsePhaseSpec(map[string]any{
 		"name": "snst", "role": "screening",
-		"suites":   []any{"s"},
+		"suite":    "s",
 		"grouping": map[string]any{"unit": "node"},
 		"launch":   map[string]any{"unit": "node"},
 	})
@@ -92,7 +88,7 @@ func TestParsePhaseSpecDefaults(t *testing.T) {
 	}
 
 	domainSpec, _, err := parsePhaseSpec(map[string]any{
-		"name": "mnst", "role": "screening", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12,
+		"name": "mnst", "role": "screening", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 12,
 	})
 	if err != nil {
 		t.Fatalf("parsePhaseSpec: %v", err)
@@ -123,7 +119,7 @@ func TestParsePhaseSpecRefusesEmptyOnPassDestinations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, _, err := parsePhaseSpec(map[string]any{
 				"name": "snst", "role": "screening",
-				"suites":   []any{"s"},
+				"suite":    "s",
 				"grouping": map[string]any{"unit": "node"},
 				"launch":   map[string]any{"unit": "node"},
 				"on_pass":  tt.onPass,
@@ -146,7 +142,7 @@ func TestParsePhaseSpecRefusesOnFailWithoutDestination(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := parsePhaseSpec(map[string]any{
 				"name": "snst", "role": "r",
-				"suites":   []any{"s"},
+				"suite":    "s",
 				"grouping": map[string]any{"unit": "node"},
 				"launch":   map[string]any{"unit": "node"},
 				"on_fail":  map[string]any{"node": entry},
@@ -164,7 +160,7 @@ func TestParsePhaseSpecOnFailReturnPolicy(t *testing.T) {
 	parse := func(entry map[string]any) (phaseSpec, error) {
 		spec, _, err := parsePhaseSpec(map[string]any{
 			"name": "snst", "role": "r",
-			"suites":   []any{"s"},
+			"suite":    "s",
 			"grouping": map[string]any{"unit": "node"},
 			"launch":   map[string]any{"unit": "node"},
 			"on_fail":  map[string]any{"node": entry},
@@ -192,7 +188,7 @@ func TestParsePhaseSpecOnFailReturnPolicy(t *testing.T) {
 // the nanosecond multiply wraps, so the parse refuses the value by name
 func TestParsePhaseSpecStaggerBounds(t *testing.T) {
 	base := func(stagger any) map[string]any {
-		return map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "stagger_seconds": stagger}
+		return map[string]any{"name": "SNST", "role": "r", "suite": "s", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "stagger_seconds": stagger}
 	}
 	if spec, _, err := parsePhaseSpec(base(int64(1))); err != nil || spec.Stagger != time.Second {
 		t.Errorf("one-second stagger = (%v, %v), want it accepted", spec.Stagger, err)
@@ -253,7 +249,7 @@ func TestIntegerValue(t *testing.T) {
 func TestParsePhaseSpecTrimsVia(t *testing.T) {
 	spec, _, err := parsePhaseSpec(map[string]any{
 		"name": "snst", "role": "screening",
-		"suites":   []any{"s"},
+		"suite":    "s",
 		"grouping": map[string]any{"unit": "node"},
 		"launch":   map[string]any{"unit": "node"},
 		"on_pass":  map[string]any{"to": "MNST", "via": " move "},
@@ -270,7 +266,7 @@ func TestParsePhaseSpecTrimsVia(t *testing.T) {
 // are validated, and a rejection names the field and the legal values
 func TestParsePhaseSpecLaunchMode(t *testing.T) {
 	launch := map[string]any{"unit": "domain"}
-	base := map[string]any{"name": "SNST", "role": "screening", "suites": []any{"snst"}, "launch": launch, "min_nodes": 16}
+	base := map[string]any{"name": "SNST", "role": "screening", "suite": "snst", "launch": launch, "min_nodes": 16}
 
 	spec, _, err := parsePhaseSpec(base)
 	if err != nil {
@@ -307,7 +303,7 @@ func TestParsePhaseSpecLaunchMode(t *testing.T) {
 func TestParsePhaseSpecRejectsNonTokenNames(t *testing.T) {
 	raw := map[string]any{
 		"name": "my phase!", "role": "screening",
-		"suites":   []any{"snst"},
+		"suite":    "snst",
 		"grouping": map[string]any{"unit": "node"},
 		"launch":   map[string]any{"unit": "node"},
 		"on_pass":  map[string]any{"to_role": "screening"},
@@ -323,7 +319,7 @@ func TestParsePhaseSpecLaunchCombine(t *testing.T) {
 	base := func() map[string]any {
 		return map[string]any{
 			"name": "mrst", "role": "multi_rack",
-			"suites":    []any{"mrst"},
+			"suite":     "mrst",
 			"min_nodes": 12,
 			"grouping":  map[string]any{"unit": "domain"},
 			"launch":    map[string]any{"unit": "domain", "combine": 2},
@@ -360,7 +356,7 @@ func TestParsePhaseSpecLaunchCombine(t *testing.T) {
 // teaches the rule, and the coarsening shapes the fixtures use load
 func TestParsePhaseSpecLaunchLoadRules(t *testing.T) {
 	phase := func(grouping, launch map[string]any) map[string]any {
-		raw := map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "min_nodes": 1}
+		raw := map[string]any{"name": "SNST", "role": "r", "suite": "s", "min_nodes": 1}
 		if grouping != nil {
 			raw["grouping"] = grouping
 		}
@@ -474,9 +470,8 @@ func TestParsePipelineSpecResolvesTheWhole(t *testing.T) {
 	if prereqErr != nil || prerequisite == nil || prerequisite.Name != "SNST" {
 		t.Errorf("prerequisite = (%+v, %v), want the phase MNST is owed", prerequisite, prereqErr)
 	}
-	tests := snst.Suites
-	if len(tests) != 1 || tests[0].name() != "st/snst" {
-		t.Errorf("tests = %+v, want the phase's one suite resolved", tests)
+	if got := snst.Suite.name(snst.Name); got != "st/snst" {
+		t.Errorf("suite = %+v (%s), want the phase's one suite resolved", snst.Suite, got)
 	}
 }
 
@@ -569,32 +564,12 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		snst["suite"] = key
 		return raw
 	}
-	// SNST names its suite with the older suites list instead of suite
-	withSuites := func(suites []any) map[string]any {
-		raw := rootDict()
-		snst := raw["phases"].([]any)[0].(map[string]any)
-		delete(snst, "suite")
-		snst["suites"] = suites
-		return raw
-	}
 	refusals := []struct {
 		name string
 		raw  map[string]any
 		want string
 	}{
-		// the older suites list still loads only with exactly one entry
-		{"zero suites", withSuites([]any{}), `phase "SNST" names no suite`},
-		{"two suites", func() map[string]any {
-			raw := withSuites([]any{"snst", "snst_second"})
-			raw["suites"].(map[string]any)["snst_second"] = map[string]any{"script_name": "st", "workflow_name": "snst_second"}
-			return raw
-		}(), `phase "SNST" declares 2 suites`},
-		{"both suite and suites", func() map[string]any {
-			raw := rootDict()
-			raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst"}
-			return raw
-		}(), `phase "SNST" declares both suite and suites`},
-		{"neither suite nor suites", func() map[string]any {
+		{"no suite", func() map[string]any {
 			raw := rootDict()
 			delete(raw["phases"].([]any)[0].(map[string]any), "suite")
 			return raw
@@ -659,16 +634,18 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 			if err != nil {
 				t.Fatalf("phaseByName: %v", err)
 			}
-			if len(snst.Suites) != 1 || len(snst.Suites[0].Invocations) != 2 ||
-				snst.Suites[0].SuiteName != string(pipeline.NormalizePhaseToken(tt.key)) || recordedPhaseName(snst.Name, snst.Suites[0]) != tt.recorded {
-				t.Errorf("suites = %+v, want one dispatch suite with both invocations recording phase name %s", snst.Suites, tt.recorded)
+			if len(snst.Suite.Invocations) != 2 || recordedPhaseName(snst.Name, snst.Suite) != tt.recorded {
+				t.Errorf("suite = %+v, want one dispatch suite with both invocations recording phase name %s", snst.Suite, tt.recorded)
+			}
+			// the label follows the phase too, so the key never reaches the engine
+			if got := snst.Suite.name(snst.Name); got != `st/dispatch[phase="SNST"]` {
+				t.Errorf("label = %q, want the phase's", got)
 			}
 		})
 	}
 
 	for name, raw := range map[string]map[string]any{
-		"suite":              rootDict(),
-		"one-element suites": withSuites([]any{"snst"}),
+		"suite": rootDict(),
 		"suite in any case": func() map[string]any {
 			r := rootDict()
 			r["phases"].([]any)[0].(map[string]any)["suite"] = " Snst "
@@ -686,8 +663,8 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 			if err != nil {
 				t.Fatalf("phaseByName: %v", err)
 			}
-			if len(snst.Suites) != 1 || snst.Suites[0].SuiteName != "SNST" {
-				t.Errorf("suites = %+v, want the one suite SNST", snst.Suites)
+			if snst.Suite.WorkflowName != "snst" {
+				t.Errorf("suite = %+v, want the one suite SNST", snst.Suite)
 			}
 		})
 	}
@@ -707,10 +684,41 @@ func TestParsePipelineSpecOneSuitePerPhase(t *testing.T) {
 		if err != nil {
 			t.Fatalf("phaseByName: %v", err)
 		}
-		if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "BURN-IN LANE" || recordedPhaseName(mnst.Name, mnst.Suites[0]) != "" {
-			t.Errorf("suites = %+v, want the free-form suite, normalised and recording no phase name", mnst.Suites)
+		if mnst.Suite.WorkflowName != "mnst" || recordedPhaseName(mnst.Name, mnst.Suite) != "" {
+			t.Errorf("suite = %+v, want the free-form suite resolved and recording no phase name", mnst.Suite)
 		}
 	})
+}
+
+// a dispatch suite keyed apart from its phase speaks as the phase: the
+// launch receipt and the identity label name the phase, never the key
+func TestDispatchSuiteKeyedApartSpeaksAsItsPhase(t *testing.T) {
+	t.Parallel()
+	raw := rootDict()
+	suites := raw["suites"].(map[string]any)
+	delete(suites, "snst")
+	suites["BURN"] = map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+		map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}},
+	}}
+	raw["phases"].([]any)[0].(map[string]any)["suite"] = "BURN"
+	spec, err := parseTestSpec(raw)
+	if err != nil {
+		t.Fatalf("parsePipelineSpec: %v", err)
+	}
+	snst, err := spec.phaseByName("SNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	if got := snst.Suite.name(snst.Name); got != `st/dispatch[phase="SNST"]` {
+		t.Errorf("label = %q, want the phase's", got)
+	}
+	nodes := []NodeRef{{Hostname: "n1", DatacenterNodeID: "d-n1"}}
+	action := newLaunchAction(snst.Name, groupingUnitDomain, nodes, snst.Suite.ScriptName, snst.Suite.WorkflowName,
+		"dom1", 1, 0, nil, snst.Suite.Tags, snst.Suite.Invocations)
+	receipts, err := planLaunchReceipts([]launchReport{{Action: action, Outcome: LaunchOutcome{Launched: []string{"n1"}}}})
+	if err != nil || len(receipts) != 1 || receipts[0].Reason != "started SNST" {
+		t.Errorf("receipts = %+v, %v; want one reading \"started SNST\"", receipts, err)
+	}
 }
 
 // a trial phase, whose only suite is advisory, launches once and passes
@@ -727,10 +735,10 @@ func TestAdvisorySoleSuiteIsATrialPhase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("phaseByName: %v", err)
 	}
-	if len(mnst.Suites) != 1 || !mnst.Suites[0].AdvisoryOnFailure {
-		t.Fatalf("suites = %+v, want the one advisory suite", mnst.Suites)
+	if !mnst.Suite.AdvisoryOnFailure {
+		t.Fatalf("suite = %+v, want the one advisory suite", mnst.Suite)
 	}
-	trial := mnst.Suites[0]
+	trial := mnst.Suite
 	cohort := []NodeRef{{Hostname: "n1", DatacenterNodeID: "d-n1"}}
 	if !testNeedsRun(trial, nil, cohort, mnst.MaxTestRuns) {
 		t.Error("an unrun trial must launch")
@@ -741,7 +749,7 @@ func TestAdvisorySoleSuiteIsATrialPhase(t *testing.T) {
 	}
 	fold := func(event history.EventType, runs int) history.EventType {
 		t.Helper()
-		verdict, _, _, _, err := foldPhaseEvidence([]testEvidence{{TestName: trial.name(), LatestEvent: event, NumberOfRuns: runs, AdvisoryOnFailure: true}}, mnst.MaxTestRuns, false)
+		verdict, _, _, _, err := foldPhaseEvidence(testEvidence{TestName: trial.name(mnst.Name), LatestEvent: event, NumberOfRuns: runs, AdvisoryOnFailure: true})
 		if err != nil {
 			t.Fatalf("foldPhaseEvidence(%s): %v", event, err)
 		}
@@ -764,7 +772,7 @@ func TestParsePipelineSpecRefusesMerges(t *testing.T) {
 	raw["suites"].(map[string]any)["wlst"] = map[string]any{"script_name": "st", "workflow_name": "wlst"}
 	raw["phases"] = append(raw["phases"].([]any), map[string]any{
 		"name": "WLST", "role": "screening",
-		"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2,
+		"suite": "wlst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 2,
 		"on_pass": map[string]any{"to": "MNST", "via": "history"},
 	})
 	if _, err := parseTestSpec(raw); err == nil || !strings.Contains(err.Error(), "one prerequisite") {
@@ -820,8 +828,8 @@ func TestParsePipelineSpecTrimsSuiteKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("phaseByName: %v", err)
 	}
-	if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "MNST" {
-		t.Errorf("MNST tests = %+v, want the padded key resolved normalised", mnst.Suites)
+	if mnst.Suite.WorkflowName != "mnst" {
+		t.Errorf("MNST suite = %+v, want the padded key resolved normalised", mnst.Suite)
 	}
 
 	// two keys landing on one normalised name would silently keep one suite
@@ -913,8 +921,8 @@ func TestParsePipelineSpecRefusesMultipleEntryPhases(t *testing.T) {
 			"b": map[string]any{"script_name": "st", "workflow_name": "b"},
 		},
 		"phases": []any{
-			map[string]any{"name": "SNST", "role": "r1", "suites": []any{"a"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to_role": "r1"}},
-			map[string]any{"name": "MNST", "role": "r2", "suites": []any{"b"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to_role": "r2"}},
+			map[string]any{"name": "SNST", "role": "r1", "suite": "a", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to_role": "r1"}},
+			map[string]any{"name": "MNST", "role": "r2", "suite": "b", "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to_role": "r2"}},
 		},
 	}
 	if _, err := parseTestSpec(raw); err == nil || !strings.Contains(err.Error(), "entry phases") {
@@ -930,7 +938,7 @@ func TestParseSuiteShapes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseSuite: %v", err)
 	}
-	want := suite{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst", AdvisoryOnFailure: true}
+	want := suite{ScriptName: "st", WorkflowName: "snst", AdvisoryOnFailure: true}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("suite = %+v, want %+v", got, want)
 	}
@@ -984,6 +992,18 @@ func TestParseSuiteTags(t *testing.T) {
 	if _, err := parseSuite("e2e", "wlst", map[string]any{"script_name": "st", "workflow_name": "w", "tags": "custom-workload"}); err == nil || !strings.Contains(err.Error(), "tags must be a list of strings") {
 		t.Errorf("error = %v, want a wrong-typed tags value refused as a load error", err)
 	}
+	for name, tt := range map[string]struct {
+		tags []any
+		want string
+	}{
+		"non-string entry": {[]any{"ok", 3}, "tags must contain only strings"},
+		"empty entry":      {[]any{" "}, "tags contains an empty entry"},
+		"duplicate entry":  {[]any{"a", "a"}, `tags lists "a" twice`},
+	} {
+		if _, err := parseSuite("e2e", "wlst", map[string]any{"script_name": "st", "workflow_name": "w", "tags": tt.tags}); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: error = %v, want containing %q", name, err, tt.want)
+		}
+	}
 }
 
 // Catalog entries share one dispatch-suite identity; individual invocations
@@ -1010,9 +1030,9 @@ func TestParseSuiteInvocations(t *testing.T) {
 	if !reflect.DeepEqual(dispatch.Invocations, want) {
 		t.Errorf("invocations = %+v, want %+v", dispatch.Invocations, want)
 	}
-	// the in-tick identity names the suite key; the recorded phase name is the phase's
-	if dispatch.name() != `st/dispatch[phase="burn"]` {
-		t.Errorf("name() = %q, want the dispatch suite's scoped identity", dispatch.name())
+	// the in-tick identity names the phase the suite runs at, never its key
+	if got := dispatch.name(pipeline.PhaseSNST); got != `st/dispatch[phase="SNST"]` {
+		t.Errorf("name() = %q, want the dispatch suite's scoped identity", got)
 	}
 	if len(plain.Invocations) != 0 {
 		t.Errorf("invocations = %+v, want none for a test that declares none", plain.Invocations)

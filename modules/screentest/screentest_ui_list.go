@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -532,6 +533,13 @@ func (m *Module) handleScreenTestList(w http.ResponseWriter, r *http.Request) {
 	table.CreateHandler(pageRenderer)(w, r)
 }
 
+// cancelRunConfirmJS is the submit handler that asks before cancelling a run.
+// strconv.Quote yields a safe double-quoted JS string literal; callers placing
+// it in raw HTML must additionally HTML-escape it.
+func cancelRunConfirmJS(workflowID string) string {
+	return fmt.Sprintf("return confirm(%s)", strconv.Quote("Are you sure you want to cancel this workflow ("+workflowID+")?"))
+}
+
 // screenTestRunActions renders a run's action buttons. Every URL carries the
 // tenant the page was rendered for, since a copied link, a new tab and a form
 // submit all skip the layout's click handler.
@@ -579,12 +587,12 @@ func screenTestRunActions(tenantID, temporalBase, grafanaBase string) func(any) 
 
 		fmt.Fprintf(&b, `
 <form action="%s" method="POST"
-	onsubmit="return confirm('Are you sure you want to cancel this workflow (%s)?')">
+	onsubmit="%s">
 	<nve-button size="sm" interaction="destructive" type="submit"%s>
 		<nve-icon name="cancel"></nve-icon>Cancel
 	</nve-button>
 </form>`,
-			html.EscapeString(cancelRunAction(workflowID, runID, tenantID)), wfEsc, cancelDisabled,
+			html.EscapeString(cancelRunAction(workflowID, runID, tenantID)), html.EscapeString(cancelRunConfirmJS(workflowID)), cancelDisabled,
 		)
 
 		if temporalBase != "" {

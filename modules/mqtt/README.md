@@ -7,6 +7,18 @@ so subscriptions can be rebuilt after a Remediation Orchestrator restart.
 Creating a module does not connect to the broker; the first MQTT activity that
 needs a connection opens it.
 
+## Machine-state callbacks
+
+Use `mqtt.on_machine_state(name, workflow, topic = ...)` to launch a workflow
+for a NICo machine-state failure. Set `failure_cause` to the exact serialized
+variant name, using lowercase ASCII letters and digits and starting with a
+letter. Omit it or pass an empty string to accept all causes.
+
+The filter matches the string value or the only key in an object, as described
+in the [DSX Exchange NICo schema](https://docs.nvidia.com/dsx-exchange/schema/nico/schemas#failurecause).
+For example, `failure_cause = "spdmattestationfailed"` matches
+`{"spdmattestationfailed":{"err":"verification failed"}}`.
+
 ## Requirements
 
 The `signalstore` module must be configured. MQTT uses signalstore rows as the

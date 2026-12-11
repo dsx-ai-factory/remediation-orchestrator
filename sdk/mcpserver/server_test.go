@@ -22,7 +22,19 @@ const mcpSessionIDHeader = "Mcp-Session-Id"
 
 // expectedMCPToolNames is the single source of truth for which tools the MCP server exposes.
 // When adding a new tool (in server.go), add its name here so both tools/list tests stay in sync.
-var expectedMCPToolNames = []string{"recidivist_check", "recidivist_check_batch", "node_history", "node_history_batch"}
+var expectedMCPToolNames = []string{
+	"node_history",
+	"node_history_batch",
+	"node_status",
+	"recidivist_check",
+	"recidivist_check_batch",
+	"validation_node_group_run",
+	"validation_node_groups",
+	"validation_run_failures",
+	"validation_run_summaries",
+	"validation_runs",
+	"validation_test_results",
+}
 
 // streamableHTTPInit sends an MCP initialize request and returns the session ID from the response.
 // Streamable HTTP requires initialize first; subsequent requests must include Mcp-Session-Id.
@@ -75,6 +87,8 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	handler := NewStreamableHTTPHandlerWithOptions(
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),
+		WithNodeEventQuerier(&mockHistoryQueryProvider{}),
+		WithValidationReader(&mockValidationReader{}),
 	)
 	sessionID := streamableHTTPInit(t, handler)
 

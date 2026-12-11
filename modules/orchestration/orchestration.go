@@ -201,7 +201,7 @@ func (c *Controller) OnFact(s *scriptrt.Session, callbackName string, wf *workfl
 	if trigger.Source != trigger.Fact.System {
 		return fmt.Errorf("on_fact fact %s.%s belongs to source %q, not %q", trigger.Fact.System, trigger.FactName, trigger.Fact.System, trigger.Source)
 	}
-	if !s.ModuleLoaded(trigger.Source) {
+	if !s.Runtime().ModuleLoaded(trigger.Source) {
 		return fmt.Errorf("on_fact source %q is not loaded", trigger.Source)
 	}
 	if wf == nil || wf.Spec == nil || wf.Spec.MainFn == nil {
