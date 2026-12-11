@@ -105,7 +105,7 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 	}
 	if len(away) != 0 {
 		slices.Sort(away)
-		return fmt.Errorf("%w: outstanding breakfix handoff for %s; retry after the pipeline records the return", ErrResetValidation, strings.Join(away, ", "))
+		return fmt.Errorf("%w: outstanding remediation handoff for %s; retry after the pipeline records the return", ErrResetValidation, strings.Join(away, ", "))
 	}
 	for _, cutoff := range reset.cutoffs {
 		if err = insertScreentestResets(ctx, tx, args.CreatedBy, cutoff); err != nil {
@@ -145,7 +145,7 @@ func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]SpecPhase, error) 
 
 // ResetPipelineNodesFromPhase prepares cutoffs from the registered phases before opening the write transaction.
 func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs) ([]string, error) {
-	p, err := GetPipeline(ctx, db, args.PipelineName)
+	p, err := lookupPipelineByName(ctx, db, args.PipelineName)
 	if errors.Is(err, errUnknownPipeline) {
 		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
 	}
