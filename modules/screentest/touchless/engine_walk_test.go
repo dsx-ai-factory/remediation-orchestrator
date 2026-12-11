@@ -289,15 +289,27 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 		}
 		return statuses
 	}
-	owed := func() owedWork {
+	evidenceCluster := func() *fakeCluster {
 		t.Helper()
-		cluster := newFakeCluster()
+		cluster := newFakeCluster().withRole("screening", "h1").withRole("healthy", "peer")
 		cluster.nodeIDs["h1"] = "d1"
+		cluster.nodeIDs["peer"] = "peer"
+		for _, host := range []string{"h1", "peer"} {
+			cluster.groups[host], cluster.racks[host] = "d", "r1"
+			cluster.participation = append(cluster.participation, runParticipant{
+				NodeRef: NodeRef{Hostname: host, DatacenterNodeID: cluster.nodeIDs[host], Domain: "d", Rack: "r1"}, LastActiveAt: at,
+			})
+		}
 		for _, name := range []string{"snst", "mnst", "wlst"} {
-			if status := statusesFor("screen_test_" + name)["d1"]; status != nil {
-				cluster.withTestStatus("st/"+name, "d1", nodeTestStatus{LatestEvent: status.EventType, NumberOfRuns: status.NumberOfRuns})
+			for id, status := range statusesFor("screen_test_" + name) {
+				cluster.withTestStatus("st/"+name, id, nodeTestStatus{LatestEvent: status.EventType, NumberOfRuns: status.NumberOfRuns})
 			}
 		}
+		return cluster
+	}
+	owed := func() owedWork {
+		t.Helper()
+		cluster := evidenceCluster()
 		module := New(cluster.deps())
 		spec, err := module.resolveSpec(raw)
 		if err != nil {
@@ -324,6 +336,45 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	}
 	if got := owed(); got.Graduated || got.Phase.Name != "MNST" || got.Snapshot.Disposition != dispositionFirstLaunch {
 		t.Fatalf("after reset: graduated=%v, owed=%s, disposition=%v", got.Graduated, got.Phase.Name, got.Snapshot.Disposition)
+	}
+
+	for _, tc := range []struct {
+		name, unit, group string
+		minNodes          int
+	}{
+		{"rack below quorum", "rack", "r1", 2},
+		{"domain below quorum", "domain", "d", 2},
+		{"rack meets quorum", "rack", "r1", 1},
+		{"domain meets quorum", "domain", "d", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := engineThreePhaseDict()
+			mnst := root["phases"].([]any)[1].(map[string]any)
+			mnst["grouping"] = map[string]any{"unit": tc.unit}
+			mnst["launch"] = map[string]any{"unit": tc.unit}
+			mnst["min_nodes"] = tc.minNodes
+			cluster := evidenceCluster()
+			result, err := runPipelineDict(New(cluster.deps()), nil, root, liveScope(t), false)
+			if err != nil || len(result.PhaseErrors) != 0 {
+				t.Fatalf("runPipeline: result=%+v, err=%v", result, err)
+			}
+			if tc.minNodes == 1 {
+				if got := cluster.launchRequests; len(got) != 1 || got[0].Phase != "MNST" || got[0].Group != tc.group ||
+					len(got[0].Nodes) != 1 || got[0].Nodes[0].Hostname != "h1" {
+					t.Errorf("launch requests = %+v, want MNST for h1 alone in %s", got, tc.group)
+				}
+				return
+			}
+			if len(cluster.launchRequests) != 0 {
+				t.Errorf("launch requests = %+v, want none below quorum", cluster.launchRequests)
+			}
+			assertOneNoticePerIssue(t, cluster.sentConditions, "MNST", "h1")
+			for _, c := range cluster.sentConditions {
+				if c.Kind == conditionGroupNeedsReview && !c.Clearing() && (c.Group != tc.group || len(c.Hostnames) != 1) {
+					t.Errorf("review = %+v, want only h1 in %s", c, tc.group)
+				}
+			}
+		})
 	}
 
 	seedPass("screen_test_mnst", 4, resetAt)
