@@ -2,11 +2,58 @@
 
 `screentestfact` starts and tracks tests from fact callbacks. It requires PostgreSQL, Temporal, and a registered Starlark workflow that performs the test.
 
+Saved requests are optional. A callback can choose test settings directly from a provider observation, accept it, and start a test.
+
 Enable the module in the tenant configuration. Request publication and polling are available whenever the module is loaded.
 
 ```toml
 [modules.screentestfact]
 ```
+
+## Start from a provider fact
+
+Register a fact selector from a loaded provider. The callback decides whether the observation needs testing and supplies the test settings directly to `start_test`.
+
+This example uses an illustrative provider named `inventory` exposing `inventory.facts.health`, with a `health` property containing values such as `FAILED`. Replace these with your provider's selector and properties. It assumes `diagnostics.star` contains a registered `check_provider_record(source, system_key)` workflow that performs the test.
+
+```python
+def consider_test(fact):
+    """Decide whether a provider observation needs testing.
+
+    Args:
+        fact: dict[string:any], The triggering observation.
+
+    Returns:
+        any: Workflow ID if started, or None if skipped.
+    """
+    if "FAILED" not in fact["properties"].get("health", []):
+        screentestfact.skip(context=fact, reason="Observation does not need testing")
+        return
+
+    screentestfact.accept(context=fact, reason="Investigate failed health")
+    return screentestfact.start_test(
+        context=fact,
+        settings={
+            "script_name": "diagnostics.star",
+            "workflow_name": "check_provider_record",
+            "args": {
+                "source": fact["source"],
+                "system_key": fact["system_key"],
+            },
+        },
+    )
+
+handler = register_workflow(consider_test)
+screentestfact.on_fact(
+    "provider_health", handler, "inventory", inventory.facts.health,
+)
+```
+
+This path creates a test run without saving or looking up a request. The test workflow resolves the provider's `source` and `system_key` to the resources it needs to test. Register additional fact selectors with `on_fact` to consider other observations.
+
+## Optional: save and publish a request
+
+Use a saved request when you want to record test settings before the callback runs. `request_screen_test` saves those settings and publishes a `requested` fact; the callback can retrieve them with `get_request` before deciding whether to start the test.
 
 Upload this script as `smoke.star` and run `request_smoke_test`. It saves the test settings and publishes a request fact.
 
@@ -72,8 +119,6 @@ screentestfact.on_fact("launch", launch, "screentestfact", screentestfact.facts.
 The callback receives `fact`, a dictionary with `source`, `name`, `system_key`, `observed_at`, and `properties`. Each property maps to a list of values. Pass this dictionary as `context` to `accept`, `skip`, and `start_test`. Decisions and launches identify the current callback through its Temporal workflow execution. Editing the dictionary does not change which callback receives the decision.
 
 Use `accept` with a reason before calling `start_test`, which returns the wrapper workflow ID. Use `skip` with a reason to end the callback without a test run. Both decisions use the shared controller's `SetIngestionDecision` helper. If the callback ends before making a decision, orchestration records an ingestion failure. If the decision deadline expires first, orchestration records a timeout.
-
-Callbacks registered with a loaded provider's fact selector can build their own settings from the observation. They can accept the fact and call `start_test(context=fact, settings=settings)` without a saved request.
 
 ## Check a run
 
