@@ -359,10 +359,12 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			want.RequestedBy = tc.requestedBy
 			want.CustomWorkflowIDPrefix = tc.prefix
 			if tc.withRequest {
-				original, loadErr := m.loadScreenTestRequest(ctx, tenantUUID, requestID)
+				var original screenTestLaunchOptions
+				loadErr := pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
+					WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&original)
 				wantOriginal := options
 				wantOriginal.CustomWorkflowIDPrefix = prefix
-				if loadErr != nil || !reflect.DeepEqual(original, &wantOriginal) {
+				if loadErr != nil || !reflect.DeepEqual(original, wantOriginal) {
 					t.Fatalf("original request = %+v, %v, want unchanged options %+v", original, loadErr, wantOriginal)
 				}
 				want.CustomWorkflowIDPrefix = prefix

@@ -206,18 +206,3 @@ func (m *Module) getRequestActivity(ctx context.Context, args getRequestArgs) (*
 	}
 	return &result, nil
 }
-
-// loadScreenTestRequest reads the saved launch settings for a request in the
-// specified tenant. A missing request returns a nonretryable error.
-func (m *Module) loadScreenTestRequest(ctx context.Context, tenantUUID, requestID uuid.UUID) (*screenTestLaunchOptions, error) {
-	var options screenTestLaunchOptions
-	err := m.pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
-		WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&options)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, temporal.NewNonRetryableApplicationError("screen test request was not found", "InvalidScreenTestRequest", err)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("load screen test request %s: %w", requestID, err)
-	}
-	return &options, nil
-}
