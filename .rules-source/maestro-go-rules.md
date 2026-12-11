@@ -241,6 +241,15 @@ if err != nil {
 }
 ```
 
+## HTTP API Responses
+
+- JSON API handlers return `error` and are registered through `restapi.Handler` (`sdk/restapi`). They do not call `http.Error` or write error bodies themselves.
+- Success bodies go through `restapi.WriteJSON`.
+- A public message is text this repository writes about the client's input, for example `invalid status filter value: "x"`. Text from a library or infrastructure error (`err.Error()` from `strconv`, `regexp`, the database or the network) is never sent. It goes in `restapi.Error.Cause`, with a fixed `Message` and a `LogMessage`.
+- Error bodies are `restapi.Body`: `{"error": "...", "code": "..."}`. `restapi.WriteError` sends it as JSON when the request's Accept lists `application/json`, and as plain text otherwise. The nested envelope in `sdk/tenantapi` is an existing exception. Do not copy it.
+- A failure whose body carries state the client acts on, such as a 409 that returns the current state of a resource, may send its own type through `restapi.WriteJSON` instead of returning a `restapi.Error`.
+- Error-path tests serve the registered route with `sdk/restapi/restapitest` and check private causes with `AssertPrivate`.
+
 ## Route Authorization
 
 - Register application routes through `*authz.AuthorizedMux`, not by calling `router.ServeMux.HandleFunc` directly. Every non-public route must declare its required authorization scope at registration.

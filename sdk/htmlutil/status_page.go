@@ -7,11 +7,11 @@ import (
 	"embed"
 	"fmt"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
@@ -183,27 +183,7 @@ func shouldRenderStatusPage(r *http.Request) bool {
 	if destination := r.Header.Get("Sec-Fetch-Dest"); destination != "" && destination != "document" {
 		return false
 	}
-	return acceptsHTML(r.Header.Get("Accept"))
-}
-
-func acceptsHTML(accept string) bool {
-	for value := range strings.SplitSeq(accept, ",") {
-		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(value))
-		if err != nil || mediaType != "text/html" {
-			continue
-		}
-		quality := 1.0
-		if rawQuality, ok := params["q"]; ok {
-			quality, err = strconv.ParseFloat(rawQuality, 64)
-			if err != nil {
-				continue
-			}
-		}
-		if quality > 0 {
-			return true
-		}
-	}
-	return false
+	return restapi.Accepts(r, "text/html")
 }
 
 func statusPageDigits(status int) ([][15]bool, error) {

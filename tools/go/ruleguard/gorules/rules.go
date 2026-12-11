@@ -108,3 +108,37 @@ func weakHashMD5(m dsl.Matcher) {
 		Where(m.File().PkgPath.Matches(`remediation-orchestrator/modules/`)).
 		Report(`crypto/md5 is cryptographically broken; use crypto/sha256 or crypto/sha512`)
 }
+
+// restapiHandlerMethodValue flags a restapi.Handler handler that is not a
+// method value whose receiver expression is a pointer. A method value such as
+// m.handleRequest cannot be nil. The rule also rejects package functions and
+// function literals, which cannot be nil either, so that every module route
+// takes one form.
+func restapiHandlerMethodValue(m dsl.Matcher) {
+	m.Import(`github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi`)
+	m.Match(`restapi.Handler($_, $recv.$fn)`).
+		Where(
+			m.File().PkgPath.Matches(`remediation-orchestrator/modules/`) &&
+				!(m["fn"].Object.Is(`Func`) && m["recv"].Type.Is(`*$_`)),
+		).
+		Report(`restapi.Handler needs a method value on a pointer receiver, such as m.handleRequest`)
+	m.Match(`restapi.Handler($_, $fn)`).
+		Where(
+			m.File().PkgPath.Matches(`remediation-orchestrator/modules/`) &&
+				!m["fn"].Node.Is(`SelectorExpr`),
+		).
+		Report(`restapi.Handler needs a method value on a pointer receiver, such as m.handleRequest`)
+}
+
+// restapiNilLogger flags a literal nil logger passed to restapi.Handler or
+// restapi.WriteError. It cannot see a nil logger variable, so a module that uses
+// restapi must reject a nil logger when it is built.
+func restapiNilLogger(m dsl.Matcher) {
+	m.Import(`github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi`)
+	m.Match(
+		`restapi.Handler(nil, $_)`,
+		`restapi.WriteError($_, $_, nil, $_)`,
+	).
+		Where(m.File().PkgPath.Matches(`remediation-orchestrator/modules/`)).
+		Report(`restapi requires a non-nil logger`)
+}

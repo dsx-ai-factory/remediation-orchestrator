@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"path"
@@ -20,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
 )
 
 type reportOverviewResponse struct {
@@ -79,56 +81,65 @@ type reportFlaggedResultResponse struct {
 // Unpaged reads span an entire execution, so a request needs a deadline.
 const reportOverviewTimeout = 30 * time.Second
 
+// errResultsStoreNotConfigured gives the 503 a cause to log, since a nil store
+// has none of its own.
+var errResultsStoreNotConfigured = errors.New("screentest results store is nil")
+
 var reportAnchors, reportAnchorsErr = htmlutil.NewAnchorNamespace("screen-test-report")
 
 // @Summary Read screen-test execution overview
 // @Description Returns the screentest report overview of one exact workflow run. Sources follow stored summary order.
 // @Description Includes results that require investigation.
 // @Description Absent phase/group association is null. A run outside the requested workflow returns 404.
+// @Description Errors use ErrorBody JSON when Accept includes application/json and plain text otherwise.
 // @Tags screen-test
 // @Produce json
 // @Param workflowID path string true "Workflow ID"
 // @Param run_id query string true "Execution run ID"
 // @Success 200 {object} reportOverviewResponse
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
-// @Failure 503 {string} string "Service Unavailable"
+// @Failure 400 {object} restapi.Body "Bad Request"
+// @Failure 404 {object} restapi.Body "Not Found"
+// @Failure 500 {object} restapi.Body "Internal Server Error"
+// @Failure 503 {object} restapi.Body "Service Unavailable"
 // @Router /api/v1/screen-test/runs/{workflowID}/report-overview [get]
 func (m *Module) apiReportOverview(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
 	query := r.URL.Query()
 	if err := validateQueryParams(query, "run_id"); err != nil {
-		return &apiError{httpStatus: http.StatusBadRequest, message: err.Error()}
+		return &restapi.Error{Status: http.StatusBadRequest, Message: "invalid query parameters", Cause: err, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
 	}
 	if !query.Has("run_id") {
-		return &apiError{httpStatus: http.StatusBadRequest, message: "run_id is required"}
+		return &restapi.Error{Status: http.StatusBadRequest, Message: "run_id is required"}
 	}
 	if m.resultsStore == nil {
-		return &apiError{httpStatus: http.StatusServiceUnavailable, message: "results store not configured"}
+		return &restapi.Error{
+			Status:     http.StatusServiceUnavailable,
+			Message:    "results store not configured",
+			Cause:      errResultsStoreNotConfigured,
+			LogMessage: "screentest report overview unavailable",
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), reportOverviewTimeout)
 	defer cancel()
 	workflowID, runID := r.PathValue("workflowID"), query.Get("run_id")
 	run, err := m.screenTestRunInWorkflow(ctx, workflowID, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &apiError{httpStatus: http.StatusNotFound, message: "no such screen test execution"}
+		return &restapi.Error{Status: http.StatusNotFound, Message: "no such screen test execution"}
 	}
 	var overview *reportOverviewResponse
 	if err == nil {
 		overview, err = m.buildReportOverview(ctx, run)
 	}
 	if err != nil {
-		return &apiError{
-			httpStatus: http.StatusInternalServerError,
-			message:    "failed to read screentest report overview",
-			cause:      err,
-			logMessage: "failed to read screentest report overview",
-			logAttrs:   []any{"workflow_id", workflowID, "run_id", runID},
+		return &restapi.Error{
+			Status:     http.StatusInternalServerError,
+			Message:    "failed to read screentest report overview",
+			Cause:      err,
+			LogMessage: "failed to read screentest report overview",
+			LogAttrs:   []any{"workflow_id", workflowID, "run_id", runID},
 		}
 	}
-	m.writeJSON(w, r, overview)
-	return nil
+	return restapi.WriteJSON(w, http.StatusOK, overview)
 }
 
 // A run of another workflow reads as missing, so a URL cannot pair a workflow
