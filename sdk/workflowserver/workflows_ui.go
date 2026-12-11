@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -472,6 +473,28 @@ func formatRunAction(caps workflowCaps) htmlutil.FieldFormatter {
 	}
 }
 
+// argExampleMarker starts an example inside an argument's description: "... Example: some value".
+var argExampleMarker = regexp.MustCompile(`(?:^|\s)Example:\s*`)
+
+// multilineExampleLength is the example length from which a string argument gets a multi-line box.
+const multilineExampleLength = 60
+
+// splitArgExamples separates the examples an argument's description carries from the description
+// itself. A description without the marker comes back unchanged, with no examples.
+func splitArgExamples(doc string) (string, []string) {
+	parts := argExampleMarker.Split(doc, -1)
+	if len(parts) == 1 {
+		return doc, nil
+	}
+	var examples []string
+	for _, part := range parts[1:] {
+		if example := strings.TrimSpace(part); example != "" {
+			examples = append(examples, example)
+		}
+	}
+	return strings.TrimSpace(parts[0]), examples
+}
+
 func (s *Server) getRunForm(w http.ResponseWriter, r *http.Request) {
 	scriptName := r.PathValue("script_name")
 	workflowName := r.PathValue("workflow_name")
@@ -531,7 +554,7 @@ func (s *Server) getRunForm(w http.ResponseWriter, r *http.Request) {
 		if !arg.Optional {
 			required = "required"
 		}
-		helpText := arg.Doc
+		helpText, examples := splitArgExamples(arg.Doc)
 		if helpText == "" {
 			helpText = arg.Type
 		}
@@ -539,19 +562,53 @@ func (s *Server) getRunForm(w http.ResponseWriter, r *http.Request) {
 		if arg.Optional {
 			optionalLabel = ` <span class="italic text-gray-400">optional</span>`
 		}
+		// A string argument whose examples are whole sentences gets a box that shows them whole.
+		multiline := false
+		if arg.Type == "string" {
+			for _, example := range examples {
+				multiline = multiline || len(example) > multilineExampleLength
+			}
+		}
 		fmt.Fprintf(&buf, `
 			<div nve-layout="column gap:xxs">
 				<div nve-layout="row gap:xs align:vertical-center">
 					<span nve-text="label">%s <span class="text-gray-400">(%s)</span>%s</span>
 					<nve-icon name="information-circle-stroke" size="xs" interestfor="run-param-tooltip" data-tooltip-content="%s" style="cursor:help"></nve-icon>
-				</div>
+				</div>`,
+			argName, argType, optionalLabel,
+			template.HTMLEscapeString(helpText))
+		if multiline {
+			fmt.Fprintf(&buf, `
+				<nve-textarea>
+					<textarea name="%s" data-arg-type="%s" rows="3" placeholder="%s" %s></textarea>
+				</nve-textarea>`,
+				argName, argType, argType, required)
+		} else {
+			fmt.Fprintf(&buf, `
 				<nve-input>
 					<input type="text" name="%s" data-arg-type="%s" placeholder="%s" %s />
-				</nve-input>
-			</div>`,
-			argName, argType, optionalLabel,
-			template.HTMLEscapeString(helpText),
-			argName, argType, argType, required)
+				</nve-input>`,
+				argName, argType, argType, required)
+		}
+		if len(examples) > 0 {
+			// The examples stand under the box as text to copy; the button puts one into the box.
+			buf.WriteString(`
+				<div nve-layout="column gap:xxs" data-arg-examples>
+					<span nve-text="body sm" class="text-gray-400">Examples: copy one, or put it into the box and change it.</span>`)
+			for _, example := range examples {
+				escapedExample := template.HTMLEscapeString(example)
+				fmt.Fprintf(&buf, `
+					<div nve-layout="row gap:xs align:vertical-center">
+						<nve-button type="button" size="sm" data-fill-arg="%s" data-fill-value="%s">Use</nve-button>
+						<span nve-text="body sm" data-arg-example style="user-select:all;white-space:pre-wrap">%s</span>
+					</div>`,
+					argName, escapedExample, escapedExample)
+			}
+			buf.WriteString(`
+				</div>`)
+		}
+		buf.WriteString(`
+			</div>`)
 	}
 
 	// Optional execution context fields sent as headers on the API call
