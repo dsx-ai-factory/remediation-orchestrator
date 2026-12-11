@@ -187,34 +187,66 @@ and approving a new RC. Once that tag exists, follow
 
 ### Final Publication
 
-Run **Release** from the default branch with `tag=vX.Y.Z-rc.N` and `promote=true`.
-This manual action records that approval was obtained outside GitHub. There is
-no GitHub approval gate or designated approver list.
+Run **Release** from `main` with `promote=true`, the approved RC tag, and the
+full commit SHA from the QA record in `approved_sha`. A different NVIDIA
+maintainer compares the tag and SHA in the run summary with the QA record
+before approving the `release-signing` job.
 
 The selected RC must belong to the matching release branch; it need not be the
 latest RC. The workflow records its SHA before entering the release queue and
-rejects a moved tag or an already published version. It creates stable tag
-`vX.Y.Z` at that exact SHA, never at an implicitly selected branch tip.
+rejects a moved tag or an already published version. It creates a signed,
+annotated stable tag `vX.Y.Z` at that exact SHA.
 
-The GitHub release contains source archives, a CycloneDX source dependency SBOM,
-and the selected version's notes. The workflow reads the notes from the approved
-source SHA and prepares the complete body before creating the stable tag.
-Trusted workflow helpers come from the default branch. The body includes an
+The workflow prepares the source archive, CycloneDX source dependency SBOM,
+provenance, and release notes before creating the stable tag. Trusted helpers
+come from the main-branch revision that started the workflow. The body includes an
 Experimental project notice and a Promotion section recording the approved RC
 tag, source SHA, and promotion-run URL. See
 [SECURITY.md](SECURITY.md#release-dependency-sbom) for the SBOM's coverage.
 
-SBOM generation uses an archive of the approved commit and must succeed before
-the stable tag is created. The release remains a draft until the SBOM upload
-succeeds. If upload or publication fails, rerun the workflow with the same RC
-to finish publishing the draft. Retries read the notes from the same approved
-revision and replace the draft body without appending duplicate sections. The
-promotion-run URL identifies the attempt that publishes the release.
+The workflow signs the checksum manifest for the source archive, SBOM, and
+provenance. It downloads the draft attachments and verifies them and the remote
+stable tag before publishing. The promotion-run URL identifies the attempt
+that publishes the release.
 
 The candidate must contain a regular `MODULES.md` file before a new stable tag
 is created. When retrying an older tag without that file, the catalog link uses
 the trusted workflow helper revision; it describes that revision rather than
 the older release.
+
+### Verify a source release
+
+Use Git, OpenSSH with `ssh-keygen -Y`, and `shasum`. Obtain the trusted release
+public key from the project's [release signing public key](#release-signing-public-key)
+section and save it as `release-signing.pub`. In a clone of the public repository,
+download the attached `nro-source.tar.gz`, `nro-source-sbom.cdx.json`,
+`provenance.json`, `SHA256SUMS`, and `SHA256SUMS.sig` into the same directory.
+
+Set `tag` to the stable version you downloaded, then run:
+
+```bash
+(
+  set -e
+  git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+  printf 'nro-release namespaces="git,nro-source-release" %s\n' "$(cat release-signing.pub)" > allowed_signers
+  git -c gpg.openpgp.program=false -c gpg.x509.program=false \
+    -c gpg.ssh.allowedSignersFile="$PWD/allowed_signers" verify-tag "refs/tags/$tag"
+  ssh-keygen -Y verify -f allowed_signers -I nro-release -n nro-source-release \
+    -s SHA256SUMS.sig < SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+  git cat-file -p "refs/tags/$tag" | head -n 3
+)
+```
+
+All verification commands must succeed. Compare the signed tag's `tag` and
+`object` headers with the tag and commit in `provenance.json`. For builds that
+require Git-derived version stamps, check out the verified tag.
+
+### Release signing public key
+
+Before the first signed release, a maintainer publishes the public key and
+its SHA-256 fingerprint here. The public key must match
+`RELEASE_SIGNING_PUBLIC_KEY` in the protected environment.
 
 ## Which Version Should I Use?
 
@@ -266,12 +298,25 @@ preparation does not announce public availability. Earlier evaluation-only
 releases must continue from pre-conversion revisions with their original terms.
 
 - Enable GitHub Actions and allow the actions referenced by the release and CI
-  workflows. Automation uses the built-in `GITHUB_TOKEN`; no additional release
-  token is required. Existing CI credentials are still needed.
+  workflows. Candidate checks use the built-in `GITHUB_TOKEN`.
 - Protect `main` and `release/**` with reviews and existing CI checks. Allow
   release-branch creation before checks have run on the new branch.
-- Protect release tags against updates/deletions. Creation rules must allow
-  maintainers to push RC tags and workflows to create release branches and tags.
+- Keep the existing release tag update and deletion protections. Restrict
+  stable tag creation to the release account's team. Keep RC tag creation
+  available to the candidate workflow and maintainers.
+- Create the `release-signing` environment for `main` only. Set the NVIDIA
+  maintainer team as required reviewers, enable **Prevent self-review**, and
+  disable admin bypass. Enable immutable releases.
+- Store the SSH private key as `RELEASE_SIGNING_KEY` and its public key in the
+  environment variable `RELEASE_SIGNING_PUBLIC_KEY`. Store the org-approved
+  fine-grained release account token as `RELEASE_TOKEN`. Scope it to this
+  repository with **Contents** read/write and **Administration** read.
+- Before production, point the staging copies of both release workflows at
+  the staging repository and apply equivalent release settings. Verify that
+  the candidate workflow can create an RC tag and is denied stable tag
+  creation. Confirm the release account can create the signed tag after
+  approval, invalid signatures keep the release in draft, and public
+  verification succeeds.
 
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
@@ -289,12 +334,13 @@ that queue.
 - Rerun **Release candidate** on its release branch to recover tag creation or
   check dispatches. An existing RC tag at that commit is reused. Stale events
   cannot number a candidate behind the latest RC.
-- Retry manual promotion with the same RC if stable-tag creation succeeded but
-  publication failed. The stable tag closes the candidate cycle and must keep
-  pointing to that RC. Retries replace the draft body, including any manual edits.
+- Retry manual promotion with the same RC and SHA while the release is still
+  a draft. A maintainer with repository write access removes any unexpected
+  draft attachments before the retry. The stable tag closes the candidate cycle.
+  The workflow verifies the existing tag's signature, name, and commit before
+  reusing it. Retries replace the draft body, including any manual edits.
   For wording-only corrections, finish the retry and then edit the published
-  GitHub release notes; another promotion is rejected after publication. If the
-  corrected notes must be included in the committed source, prepare a new release
-  version instead.
-- A conflicting existing tag fails. Resolve the version choice rather than
-  moving a release tag.
+  GitHub release notes. If the workflow reports a failure after publication,
+  verify the published release. Correct its source or attachments in a new version.
+- Promotion stops if the stable tag is unsigned, signed by a different key,
+  or points to a different commit. Resolve the version choice with a maintainer.
