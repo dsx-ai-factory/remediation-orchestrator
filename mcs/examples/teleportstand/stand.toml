@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# What the stand adds to the cluster file: commands run once on the control
+# host, the job queue, the node event log and systemd units.
+
+setup = [
+    "scontrol update NodeName=gpu-node-03 State=DRAIN Reason='planned maintenance, memory swap'",
+    "scontrol create reservation ReservationName=maint-gpu04 Nodes=gpu-node-04 StartTime=now Duration=240 Users=root Flags=MAINT",
+]
+down = ["gpu-node-05"]
+
+[[job]]
+id = "884107"
+node = "gpu-node-01"
+user = "dana"
+name = "eval-sweep"
+state = "RUNNING"
+
+[[job]]
+id = "884102"
+node = "gpu-node-03"
+user = "alex"
+name = "train-llm"
+state = "RUNNING"
+ends_after_reads = 4
+
+[[job]]
+id = "884213"
+node = "gpu-node-04"
+user = "robin"
+name = "burn-in"
+state = "PENDING"
+reason = "ReqNodeNotAvail, Reserved for maintenance"
+starts_after_reads = 4
+
+[[event]]
+node = "gpu-node-02"
+state = "DRAIN"
+reason = "GPU validation failed"
+user = "sam"
+hours_ago = 3.2
+
+[[event]]
+node = "gpu-node-02"
+state = "DRAIN"
+reason = "Xid 79 on GPU0"
+user = "root"
+hours_ago = 51.0
+ended_hours_ago = 47.5
+
+[[event]]
+node = "gpu-node-03"
+state = "DRAIN"
+reason = "planned maintenance, memory swap"
+user = "kim"
+hours_ago = 0.4
+
+[[event]]
+node = "gpu-node-05"
+state = "DOWN"
+reason = "Not responding"
+user = "slurm"
+hours_ago = 9.0
+
+[[unit]]
+node = "gpu-node-02"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-05"
+name = "slurmd"
+state = "failed"
