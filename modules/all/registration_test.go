@@ -18,7 +18,7 @@ func TestPublicAggregateModules(t *testing.T) {
 	for _, name := range []string{
 		"agent", "claim", "command", "featureflags", "history", "jira", "kv",
 		"llm", "monitor", "nautobot", "nico", "noderegistry", "redfish",
-		"screentest", "screentest_results", "scriptnoderegistrypopulator",
+		"screentest", "screentest_results", "screentestfact", "scriptnoderegistrypopulator",
 		"signalstore", "slack", "ssh", "syncnoderegistry", "touchless", "validation",
 	} {
 		count := 0
@@ -40,5 +40,20 @@ func TestLoggingAvailableWithoutConfiguration(t *testing.T) {
 	}
 	if _, ok := features["logging"]; !ok {
 		t.Fatal("logging missing without module configuration")
+	}
+}
+
+func TestScreenTestFactLoadsWithoutScreenTest(t *testing.T) {
+	_, features, err := moduleloader.ConstructDocsRuntimeFromTOML(slogt.New(t), `
+[modules.screentestfact]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := features["screentestfact"]; !ok {
+		t.Error("screentestfact missing from configured runtime")
+	}
+	if _, ok := features["screentest"]; ok {
+		t.Error("screentest loaded without configuration")
 	}
 }

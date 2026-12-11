@@ -310,6 +310,12 @@
         "setup": "- Loads automatically with screentest; no configuration needed."
     },
     {
+        "name": "screentestfact",
+        "prerequisites": "- Registered Starlark workflow that runs the test.\n- PostgreSQL and Temporal.",
+        "guidance": "Lets Starlark callbacks accept or skip facts and start a test from saved or callback-supplied settings. Records the test workflow's status and outcome.",
+        "setup": "- Enable `[modules.screentestfact]` in the tenant configuration.\n- See the [module guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentestfact/README.md) for an example."
+    },
+    {
         "name": "scriptnoderegistrypopulator",
         "prerequisites": "- Inventory collection script.",
         "guidance": "Collects node inventory through an operator-provided Starlark workflow.",

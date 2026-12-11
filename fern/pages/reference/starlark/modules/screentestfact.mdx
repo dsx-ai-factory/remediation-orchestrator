@@ -1,0 +1,145 @@
+---
+title: "screentestfact"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+import { StarlarkParams } from "../../../../components/StarlarkParams";
+import { StarlarkParam } from "../../../../components/StarlarkParam";
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Lets Starlark callbacks accept or skip facts and start a test from saved or callback-supplied settings. Records the test workflow's status and outcome.
+
+### Prerequisites
+
+- Registered Starlark workflow that runs the test.
+- PostgreSQL and Temporal.
+
+### Setup
+
+- Enable `[modules.screentestfact]` in the tenant configuration.
+- See the [module guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentestfact/README.md) for an example.
+
+<Note>
+This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
+</Note>
+
+Accept or skip provider facts, optionally look up saved requests, and launch tracked screen tests.
+
+## Members
+
+- [facts](#facts)
+- [accept](#accept)
+- [get_request](#get_request)
+- [on_fact](#on_fact)
+- [request_screen_test](#request_screen_test)
+- [skip](#skip)
+- [start_screen_test](#start_screen_test)
+
+## facts
+
+<StarlarkMember signature="screentestfact.facts" type="screentestfact.FactCatalog">
+Use screentestfact.facts.requested to match a saved request.
+</StarlarkMember>
+
+## accept
+
+<StarlarkMember signature="screentestfact.accept(context, reason)">
+Accept the fact for screen testing in the current callback. This records the decision without starting a test. Repeating the same decision and reason is safe.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
+<StarlarkParam name="reason" type="string">Why the fact should lead to a screen test.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="context" type="dict[string:any]">The original fact dictionary after the decision is saved.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## get_request
+
+<StarlarkMember signature="screentestfact.get_request(request_id)">
+Look up a saved request in the current tenant. Returns None if it is not found. Lookup does not accept the fact or start a test. Requires a workflow context.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="request_id" type="string">UUID of the saved request.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="request" type="any">Request dictionary with request\_id, settings, created\_at, and fact\_published\_at, or None. Expand settings as keyword arguments to start\_screen\_test alongside context.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## on_fact
+
+<StarlarkMember signature="screentestfact.on_fact(callback_name, workflow, source, fact, match?)">
+Register a workflow for a provider fact during top-level script loading.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="callback_name" type="string">Unique callback name within this script's on\_fact registrations.</StarlarkParam>
+<StarlarkParam name="workflow" type="workflows.Workflow">Registered workflow that will perform flow admission.</StarlarkParam>
+<StarlarkParam name="source" type="string">Configured provider publishing the fact.</StarlarkParam>
+<StarlarkParam name="fact" type="any">Knowledge Graph selector selected from the provider's facts catalog.</StarlarkParam>
+<StarlarkParam name="match" type="any" optional>Dictionary of string property names and exact string values required for admission consideration.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## request_screen_test
+
+<StarlarkMember signature="screentestfact.request_screen_test(options, custom_workflow_id_prefix?)">
+Save the test settings and publish a requested fact. Returns the request ID. Requires a workflow context. A publication error leaves the request saved and is returned to the caller.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="options" type="dict[string:any]">Dictionary with script\_name, workflow\_name, and launch\_args. The workflow receives launch\_args unchanged and owns the test logic.</StarlarkParam>
+<StarlarkParam name="custom_workflow_id_prefix" type="string" optional>Optional workflow ID prefix.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="request_id" type="string">UUID of the saved request.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## skip
+
+<StarlarkMember signature="screentestfact.skip(context, reason)">
+Skip screen testing for the fact in the current callback. Records the reason and creates no test run. Return from the callback after skipping.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
+<StarlarkParam name="reason" type="string">Why the fact should not lead to a screen test.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="context" type="dict[string:any]">The original fact dictionary after the decision is saved.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## start_screen_test
+
+<StarlarkMember signature="screentestfact.start_screen_test(script_name, workflow_name, context, launch_args?, custom_workflow_id_prefix?)">
+Start one tracked test after this callback explicitly accepts the fact. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision. Repeated starts for the same callback reuse the run and must supply the same launch settings.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="script_name" type="string">Name of the script containing the test workflow.</StarlarkParam>
+<StarlarkParam name="workflow_name" type="string">Name of the test workflow.</StarlarkParam>
+<StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
+<StarlarkParam name="launch_args" type="dict[string:any]" optional>Keyword arguments passed unchanged to the test workflow.</StarlarkParam>
+<StarlarkParam name="custom_workflow_id_prefix" type="string" optional>Optional workflow ID prefix.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="workflow_id" type="string">ID of the wrapper workflow that runs and tracks the test.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>

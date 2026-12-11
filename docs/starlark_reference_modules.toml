@@ -55,6 +55,8 @@ bucket_name = "docs-bucket"
 [modules.runbooks]
 [modules.screentest]
 
+[modules.screentestfact]
+
 [modules.signalstore]
 
 [modules.slack]

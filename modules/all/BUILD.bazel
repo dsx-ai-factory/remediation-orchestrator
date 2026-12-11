@@ -59,6 +59,7 @@ go_library(
         "//modules/redfish",
         "//modules/runbooks",
         "//modules/screentest",
+        "//modules/screentestfact",
         "//modules/scripttesting",
         "//modules/signalstore",
         "//modules/slack",
