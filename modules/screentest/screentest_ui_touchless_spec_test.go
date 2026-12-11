@@ -217,7 +217,9 @@ func TestTouchlessTopology(t *testing.T) {
 }
 
 // Each handoff role is counted where its deliveries land: a bound role at its
-// reservation, a release role by the transition the engine records for its class
+// binding, a release role by the transition the engine records for its class.
+// Every failure role's binding, holding roles included, keeps a routed node
+// placed
 func TestTouchlessHandoffReads(t *testing.T) {
 	t.Parallel()
 	scope := pipeline.TouchlessPipelineScope()
@@ -234,21 +236,123 @@ func TestTouchlessHandoffReads(t *testing.T) {
 			{Name: "triage", Class: touchless.RoleClassAwaitedFailure, Binding: "triage_reservation"},
 		},
 	}
-	args, rolesByDelivery := touchlessHandoffReads(scope, shape)
-	wantArgs := pipeline.GetHandoffStateInfoArgs{
+	placement := pipeline.Placement{Check: pipeline.PlacementSlurmReservation, PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screening_reservation"}}
+	got := touchlessHandoffReads(scope, shape, placement)
+	want := pipeline.GetHandoffStateInfoArgs{
 		Scope:              scope,
 		Bindings:           []string{"failed_reservation", "triage_reservation"},
 		ReleaseTransitions: []pipeline.NodeTransitionType{pipeline.NodeTransitionMovedToHealthy},
+		FailureBindings:    []string{"failed_reservation", "holding_reservation", "triage_reservation"},
+		Placement:          placement,
 	}
-	if !reflect.DeepEqual(args, wantArgs) {
-		t.Fatalf("args = %+v, want %+v", args, wantArgs)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("args = %+v, want %+v", got, want)
 	}
-	wantRoles := touchlessRolesByDelivery{
-		"binding:failed_reservation":                               {"failed"},
-		"binding:triage_reservation":                               {"triage"},
-		"release:" + string(pipeline.NodeTransitionMovedToHealthy): {"released"},
+}
+
+// A handoff row counts in every drawn role its delivery matches: the record
+// names no role, so roles sharing a binding or a release transition each show
+// the same nodes
+func TestTouchlessStateMetrics(t *testing.T) {
+	t.Parallel()
+	shape := touchless.SpecShape{
+		Phases: []touchless.SpecShapePhase{
+			{Name: "SNST", Role: "screening", OnPassTo: "MRST", OnFail: map[string]string{"node": "failed_snst"}},
+			{Name: "MRST", Role: "screening", OnPassToRole: "healthy", OnFail: map[string]string{"node": "failed_mrst", "rack": "written_off"}},
+		},
+		Roles: []touchless.SpecShapeRole{
+			{Name: "failed_mrst", Class: touchless.RoleClassAwaitedFailure, Binding: "shared_failed"},
+			{Name: "failed_snst", Class: touchless.RoleClassAwaitedFailure, Binding: "shared_failed"},
+			{Name: "healthy", Class: touchless.RoleClassGraduationTarget, Release: true},
+			{Name: "screening", Class: touchless.RoleClassTesting, Binding: "screening"},
+			{Name: "written_off", Class: touchless.RoleClassUnhealthyFailure, Binding: "shared_failed"},
+		},
 	}
-	if !reflect.DeepEqual(rolesByDelivery, wantRoles) {
-		t.Fatalf("roles by delivery = %v, want %v", rolesByDelivery, wantRoles)
+	row := func(transition pipeline.NodeTransitionType, binding string, hostnames ...string) pipeline.HandoffStateInfo {
+		return pipeline.HandoffStateInfo{TransitionType: transition, ToReservation: binding, Hostnames: hostnames, DatacenterNodeIDs: dcnIDs(hostnames)}
 	}
+	breakfix, unhealthy, healthy := pipeline.NodeTransitionRoutedToBreakfix, pipeline.NodeTransitionRoutedToUnhealthy, pipeline.NodeTransitionMovedToHealthy
+	tests := []struct {
+		name         string
+		phaseInfo    []pipeline.PhaseActivityInfo
+		handoffInfo  []pipeline.HandoffStateInfo
+		live         []string
+		wantPhases   []touchlessPhaseMetrics
+		wantHandoffs []touchlessHandoffMetrics
+	}{
+		{
+			name: "failure roles sharing a binding and transition each count the delivered nodes",
+			handoffInfo: []pipeline.HandoffStateInfo{
+				row(breakfix, "shared_failed", "node-a", "node-b"),
+				row(unhealthy, "shared_failed", "node-d"),
+			},
+			live:       []string{"node-a", "node-b", "node-d"},
+			wantPhases: []touchlessPhaseMetrics{},
+			wantHandoffs: []touchlessHandoffMetrics{
+				{HandoffID: "failed_mrst", Count: 2, NodeIds: []string{"node-a", "node-b"}},
+				{HandoffID: "failed_snst", Count: 2, NodeIds: []string{"node-a", "node-b"}},
+				{HandoffID: "written_off", Count: 1, NodeIds: []string{"node-d"}},
+			},
+		},
+		{
+			name: "a delivery no drawn role matches counts nowhere",
+			handoffInfo: []pipeline.HandoffStateInfo{
+				// no drawn role binds the recorded binding
+				row(breakfix, "other_failed", "node-a"),
+				row(healthy, "", "node-b"),
+			},
+			live:       []string{"node-a", "node-b"},
+			wantPhases: []touchlessPhaseMetrics{},
+			wantHandoffs: []touchlessHandoffMetrics{
+				{HandoffID: "healthy", Count: 1, NodeIds: []string{"node-b"}},
+			},
+		},
+		{
+			name: "nodes gone from the inventory drop, leaving an empty box and no running average",
+			phaseInfo: []pipeline.PhaseActivityInfo{{
+				Phase: "SNST", AvgRunningSeconds: 30,
+				ReadyHostnames: []string{"node-a"}, ReadyDatacenterNodeIDs: dcnIDs([]string{"node-a"}),
+				RunningHostnames: []string{"node-gone"}, RunningDatacenterNodeIDs: dcnIDs([]string{"node-gone"}),
+			}},
+			handoffInfo: []pipeline.HandoffStateInfo{row(breakfix, "shared_failed", "node-gone")},
+			live:        []string{"node-a"},
+			wantPhases: []touchlessPhaseMetrics{{
+				PhaseID: "SNST", ReadyNodeIds: []string{"node-a"}, RunningNodeIds: []string{},
+				FailedNodeIds: []string{}, ErroredNodeIds: []string{}, SkippedNodeIds: []string{},
+			}},
+			wantHandoffs: []touchlessHandoffMetrics{
+				{HandoffID: "failed_mrst", Count: 0, NodeIds: []string{}},
+				{HandoffID: "failed_snst", Count: 0, NodeIds: []string{}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			live := map[touchlessPipelineNodeRef]struct{}{}
+			for _, hostname := range tt.live {
+				live[touchlessPipelineNodeRef{hostname: hostname, datacenterNodeID: "dcn-" + hostname}] = struct{}{}
+			}
+			phases, handoffs, err := touchlessStateMetrics(shape, tt.phaseInfo, tt.handoffInfo, live)
+			if err != nil {
+				t.Fatalf("touchlessStateMetrics: %v", err)
+			}
+			if !reflect.DeepEqual(phases, tt.wantPhases) {
+				t.Errorf("phase metrics =\n%+v\nwant\n%+v", phases, tt.wantPhases)
+			}
+			if !reflect.DeepEqual(handoffs, tt.wantHandoffs) {
+				t.Errorf("handoff metrics =\n%+v\nwant\n%+v", handoffs, tt.wantHandoffs)
+			}
+		})
+	}
+}
+
+// dcnIDs is each hostname's datacenter node ID in the metrics fixtures
+func dcnIDs(hostnames []string) []string {
+	ids := make([]string, 0, len(hostnames))
+	for _, hostname := range hostnames {
+		ids = append(ids, "dcn-"+hostname)
+	}
+	return ids
 }

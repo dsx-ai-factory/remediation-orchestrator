@@ -246,7 +246,7 @@ func (m *Module) createTouchlessPipelineLogTable() (*htmlutil.Table, error) {
 			{ID: "reason", Header: "Reason", Field: "Reason", Sortable: true, Filterable: true, FilterType: "text", FilterDescription: htmlutil.RegexFilterDescription, MinWidth: "240px", WrapContent: true},
 			{ID: "pipeline_run_id", Header: "Pipeline Run", Field: "PipelineRunID", Sortable: true, Filterable: true, FilterType: "text", FilterDescription: htmlutil.RegexFilterDescription, Width: "170px", MinWidth: "170px"},
 			{ID: "domain_status", Header: "Domain Status", Field: "DomainStatus", Filterable: true, FilterType: "select", EnumOptions: touchlessLogDomainStatusOptions, DefaultFilterValue: touchlessLogDomainStatusActive, FilterDescription: "default: active — recent activity or node still in the cluster; hostname/domain searches ignore this", HiddenByDefault: true, Width: "120px", MinWidth: "120px"},
-			{ID: "is_missing", Header: "Missing", Field: "IsMissing", Filterable: true, FilterType: "select", EnumOptions: touchlessLogIsMissingOptions, FilterDescription: "left its live slurm reservation without the pipeline observing the move", HiddenByDefault: true, Width: "100px", MinWidth: "100px"},
+			{ID: "is_missing", Header: "Missing", Field: "IsMissing", Filterable: true, FilterType: "select", EnumOptions: touchlessLogIsMissingOptions, FilterDescription: "left where the pipeline placed it without the pipeline observing the move", HiddenByDefault: true, Width: "100px", MinWidth: "100px"},
 		},
 		DefaultSort:       &htmlutil.SortOption{Column: "transition_at", Direction: htmlutil.SortDesc},
 		ExtraFilterParams: []string{screenTestPipelineQueryParam},
@@ -391,24 +391,26 @@ func touchlessLogSQL(ctx context.Context, req htmlutil.TableRequest, module *Mod
 		"t.entrypoint_name = @entrypoint_name",
 	}
 
-	// The reservations are the touchless pipeline's own. Checked against them, a
-	// node of another pipeline would read as missing from a reservation it was
-	// never meant to sit in, so another pipeline's nodes are never missing here
-	var reservations pipeline.PhaseReservations
-	if scope == pipeline.TouchlessPipelineScope() && module.touchlessChecksSlurmPlacement() {
-		// is_missing verifies placement only once a spec names the phases' bindings
-		shape, _, err := module.touchlessSpecShape(ctx)
+	// The placement is the touchless pipeline's own. Checked against it, a node
+	// of another pipeline would read as missing from a placement it was never
+	// meant to have, so another pipeline's nodes are never missing here
+	var placement pipeline.Placement
+	if scope == pipeline.TouchlessPipelineScope() {
+		// is_missing checks placement only once a spec names the phases' bindings
+		shape, registered, err := module.touchlessSpecShape(ctx)
 		if err != nil {
 			return touchlessLogSQLParts{}, err
 		}
-		reservations = module.touchlessVerifiedPhaseReservations(shape)
+		if registered {
+			placement = shape.Placement
+		}
 	}
 
 	// is_missing is computed live off the same reconciliation the pipeline page's Missing tile
 	// uses (pipeline.GetPhaseActivityInfo), rather than the caller enumerating a capped,
 	// combined hostname list -- the log page owns the concept and always reflects the current
 	// set, flattened across every tracked phase.
-	phaseInfo, missingErr := pipeline.GetPhaseActivityInfo(ctx, module.pool, scope, reservations)
+	phaseInfo, missingErr := pipeline.GetPhaseActivityInfo(ctx, module.pool, scope, placement)
 	if missingErr != nil {
 		return touchlessLogSQLParts{}, fmt.Errorf("get phase activity info: %w", missingErr)
 	}

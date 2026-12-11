@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
@@ -40,28 +41,35 @@ type PlatformDeps struct {
 type platformEntry struct {
 	// module names the module instance the platform's wrappers drive
 	module        string
-	parseBindings func(block map[string]any, specName string, bound pipelineBindings) (any, error)
+	parseBindings func(block map[string]any, specName string, bound pipelineBindings) (platformBindings, error)
 	assemble      func(cfg ModuleConfig, platformMod scriptrt.Module, deps PlatformDeps) (*Module, error)
+}
+
+// platformBindings is the wired platform's parsed bindings block. Each
+// platform states how a reader confirms a node is still placed, so a platform
+// whose bindings state none fails to compile at its registry entry
+type platformBindings interface {
+	placement(phaseBindings map[pipeline.PhaseType]string) pipeline.Placement
 }
 
 var platforms = map[string]platformEntry{
 	PlatformSlurm: {
 		module: "slurm",
-		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (any, error) {
+		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (platformBindings, error) {
 			return parseSlurmBindings(block, specName, bound)
 		},
 		assemble: assembleSlurm,
 	},
 	PlatformNico: {
 		module: "nico",
-		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (any, error) {
+		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (platformBindings, error) {
 			return parseNicoBindings(block, specName, bound)
 		},
 		assemble: assembleNico,
 	},
 	PlatformKubernetes: {
 		module: "kubernetes",
-		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (any, error) {
+		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (platformBindings, error) {
 			return parseKubernetesBindings(block, specName, bound)
 		},
 		assemble: assembleKubernetes,

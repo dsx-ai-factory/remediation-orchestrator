@@ -5,6 +5,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -2704,7 +2705,7 @@ func TestGetPhaseActivityInfoReturnsReadyAndRunningByPhase(t *testing.T) {
 		baseStateArgs("dcn-other-pipeline-ready-snst", PhaseSNST, PhaseStatusDiscovered, PhaseSNST),
 	)
 
-	info, err := GetPhaseActivityInfo(ctxA, pool, testPipelineScope(), nil)
+	info, err := GetPhaseActivityInfo(ctxA, pool, testPipelineScope(), Placement{})
 	if err != nil {
 		t.Fatalf("GetPhaseActivityInfo: %v", err)
 	}
@@ -2747,7 +2748,7 @@ func TestGetPhaseActivityInfoReturnsEmptyForEmptyTenant(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
 
-	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), nil)
+	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), Placement{})
 	if err != nil {
 		t.Fatalf("GetPhaseActivityInfo: %v", err)
 	}
@@ -2756,21 +2757,21 @@ func TestGetPhaseActivityInfoReturnsEmptyForEmptyTenant(t *testing.T) {
 	}
 }
 
-// Test reservations for GetPhaseActivityInfo's reservation-verified mode: SNST and MNST share
-// one reservation, MRST and WLST share the other, mirroring how the touchless pipeline maps
-// phases to physical reservations.
+// Test reservations for the slurm placement check: SNST and MNST share one reservation, MRST
+// and WLST share the other, mirroring how the touchless pipeline maps phases to physical
+// reservations.
 const (
 	testSNSTMNSTPhaseReservation = "test_snst_mnst_phase_reservation"
 	testMRSTWLSTPhaseReservation = "test_mrst_wlst_phase_reservation"
 )
 
-func testPhaseReservations() PhaseReservations {
-	return PhaseReservations{
+func testSlurmPlacement() Placement {
+	return Placement{Check: PlacementSlurmReservation, PhaseBindings: map[PhaseType]string{
 		PhaseSNST: testSNSTMNSTPhaseReservation,
 		PhaseMNST: testSNSTMNSTPhaseReservation,
 		PhaseMRST: testMRSTWLSTPhaseReservation,
 		PhaseWLST: testMRSTWLSTPhaseReservation,
-	}
+	}}
 }
 
 // TestGetPhaseActivityInfoWithReservationsMovesStaleProjectionToMissing: a node still marked
@@ -2852,7 +2853,7 @@ func TestGetPhaseActivityInfoWithReservationsMovesStaleProjectionToMissing(t *te
 	)
 	placeNodeInReservation(t, pool, tenantA, "dcn-other-pipeline-mnst-live-host", testSNSTMNSTPhaseReservation)
 
-	info, err := GetPhaseActivityInfo(ctxA, pool, testPipelineScope(), testPhaseReservations())
+	info, err := GetPhaseActivityInfo(ctxA, pool, testPipelineScope(), testSlurmPlacement())
 	if err != nil {
 		t.Fatalf("GetPhaseActivityInfo: %v", err)
 	}
@@ -2896,7 +2897,7 @@ func TestGetPhaseActivityInfoExpiredReservationMovesToMissing(t *testing.T) {
 	)
 	placeNodeInReservation(t, pool, tenant, "dcn-mrst-live-host", testMRSTWLSTPhaseReservation)
 
-	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), testPhaseReservations())
+	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), testSlurmPlacement())
 	if err != nil {
 		t.Fatalf("GetPhaseActivityInfo: %v", err)
 	}
@@ -2908,9 +2909,9 @@ func TestGetPhaseActivityInfoExpiredReservationMovesToMissing(t *testing.T) {
 	assertNodeIDs(t, "MNST missing", got[PhaseMNST].MissingHostnames, []string{"dcn-mnst-expired-host"})
 }
 
-// TestGetPhaseActivityInfoEmptyReservationsMatchesUnverifiedReadPath: an empty
-// PhaseReservations behaves the same as nil -- no placement check.
-func TestGetPhaseActivityInfoEmptyReservationsMatchesUnverifiedReadPath(t *testing.T) {
+// TestGetPhaseActivityInfoUncheckedPlacementReadsTheProjection: an unchecked placement, as on
+// nico, buckets a node no platform places off its projection, and nothing is missing.
+func TestGetPhaseActivityInfoUncheckedPlacementReadsTheProjection(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.New()
 	ctx := ctxWithTenant(t, tenant)
@@ -2921,7 +2922,7 @@ func TestGetPhaseActivityInfoEmptyReservationsMatchesUnverifiedReadPath(t *testi
 		baseStateArgs("dcn-mnst-unplaced", PhaseMNST, PhaseStatusDiscovered, PhaseMNST),
 	)
 
-	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), PhaseReservations{})
+	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), Placement{})
 	if err != nil {
 		t.Fatalf("GetPhaseActivityInfo: %v", err)
 	}
@@ -2961,6 +2962,8 @@ func TestGetHandoffStateInfoJoinsTheRecordedReservation(t *testing.T) {
 	}{
 		{"dcn-failed-unhealthy", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed},
 		{"dcn-failed-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST, &failed},
+		// a delivery from another phase to the same binding shares the row
+		{"dcn-failed-breakfix-snst", NodeTransitionRoutedToBreakfix, PhaseSNST, &failed},
 		{"dcn-triage", NodeTransitionRoutedToBreakfix, PhaseMNST, &triage},
 		{"dcn-released", NodeTransitionMovedToHealthy, PhaseWLST, nil},
 		// a finish-in-place completion names the testing role's reservation, which is no handoff
@@ -2973,14 +2976,15 @@ func TestGetHandoffStateInfoJoinsTheRecordedReservation(t *testing.T) {
 			baseStateArgs(c.nodeID, c.phase, PhaseStatusFailed, PhaseNone),
 		)
 	}
-	// routed to failed, then completed: only the last transition counts
+	// routed to failed, then completed: only the last transition counts, and
+	// it shares the release row with a delivery from another phase
 	applyTransitionForTest(t, ctxA, pool,
 		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
 		baseStateArgs("dcn-moved-on", PhaseSNST, PhaseStatusFailed, PhaseNone),
 	)
 	applyTransitionForTest(t, ctxA, pool,
-		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionMovedToHealthy, PhaseWLST, nil),
-		baseStateArgs("dcn-moved-on", PhaseWLST, PhaseStatusPassed, PhaseNone),
+		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionMovedToHealthy, PhaseMRST, nil),
+		baseStateArgs("dcn-moved-on", PhaseMRST, PhaseStatusPassed, PhaseNone),
 	)
 	// another pipeline in the tenant, and another tenant, never count
 	applyTransitionForTest(t, ctxA, pool,
@@ -3003,16 +3007,17 @@ func TestGetHandoffStateInfoJoinsTheRecordedReservation(t *testing.T) {
 	}
 	got := handoffStateHostnamesByKey(info)
 	want := map[string][]string{
-		"failed_reservation":                              {"dcn-failed-breakfix-host", "dcn-failed-unhealthy-host"},
-		"triage_reservation":                              {"dcn-triage-host"},
-		"release:" + string(NodeTransitionMovedToHealthy): {"dcn-moved-on-host", "dcn-released-host"},
+		handoffKey(NodeTransitionRoutedToUnhealthy, failed): {"dcn-failed-unhealthy-host"},
+		handoffKey(NodeTransitionRoutedToBreakfix, failed):  {"dcn-failed-breakfix-host", "dcn-failed-breakfix-snst-host"},
+		handoffKey(NodeTransitionRoutedToBreakfix, triage):  {"dcn-triage-host"},
+		handoffKey(NodeTransitionMovedToHealthy, ""):        {"dcn-moved-on-host", "dcn-released-host"},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	if !reflect.DeepEqual(got, want) || len(info) != len(want) {
+		t.Fatalf("handoff rows = %+v, want one row per transition and binding with hostnames %v", info, want)
 	}
 }
 
-// With placement verified, a bound handoff's node that has left the reservation
+// Under the slurm check a bound handoff's node that has left the reservation
 // drops out; a release delivery has no placement to check and stays
 func TestGetHandoffStateInfoVerifiesPlacement(t *testing.T) {
 	t.Parallel()
@@ -3043,18 +3048,262 @@ func TestGetHandoffStateInfoVerifiesPlacement(t *testing.T) {
 		Scope:              testPipelineScope(),
 		Bindings:           []string{failed},
 		ReleaseTransitions: []NodeTransitionType{NodeTransitionMovedToHealthy},
-		VerifyPlacement:    true,
+		FailureBindings:    []string{failed},
+		Placement:          testSlurmPlacement(),
 	})
 	if err != nil {
 		t.Fatalf("GetHandoffStateInfo: %v", err)
 	}
 	got := handoffStateHostnamesByKey(info)
 	want := map[string][]string{
-		"failed_reservation":                              {"dcn-placed-host"},
-		"release:" + string(NodeTransitionMovedToHealthy): {"dcn-released-host"},
+		handoffKey(NodeTransitionRoutedToUnhealthy, failed): {"dcn-placed-host"},
+		handoffKey(NodeTransitionMovedToHealthy, ""):        {"dcn-released-host"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	}
+}
+
+// Under the slurm check a node routed to the failed role keeps counting there
+// after the destination's owner moves it into the holding role's reservation;
+// a node in no failure binding drops, and a graduated node still checks only
+// its own reservation
+func TestGetHandoffStateInfoCountsFailureRoutesAcrossFailureBindings(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "handoff-failure-bindings")
+	failed, holding, healthy := "failed_reservation", "holding_reservation", "healthy_reservation"
+
+	for _, c := range []struct {
+		nodeID         string
+		transitionType NodeTransitionType
+		toReservation  *string
+	}{
+		{"dcn-in-failed", NodeTransitionRoutedToBreakfix, &failed},
+		{"dcn-in-holding", NodeTransitionRoutedToBreakfix, &failed},
+		{"dcn-in-neither", NodeTransitionRoutedToBreakfix, &failed},
+		{"dcn-graduated-in-holding", NodeTransitionMovedToHealthy, &healthy},
+	} {
+		applyTransitionForTest(t, ctx, pool,
+			handoffTransitionArgs(run.ID, c.nodeID, c.transitionType, PhaseSNST, c.toReservation),
+			baseStateArgs(c.nodeID, PhaseSNST, PhaseStatusFailed, PhaseNone),
+		)
+	}
+	placeNodeInReservation(t, pool, tenant, "dcn-in-failed-host", failed)
+	placeNodeInReservation(t, pool, tenant, "dcn-in-holding-host", holding)
+	placeNodeInReservation(t, pool, tenant, "dcn-in-neither-host", "some_other_reservation")
+	placeNodeInReservation(t, pool, tenant, "dcn-graduated-in-holding-host", holding)
+
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{
+		Scope:           testPipelineScope(),
+		Bindings:        []string{failed, healthy},
+		FailureBindings: []string{holding, failed},
+		Placement:       testSlurmPlacement(),
+	})
+	if err != nil {
+		t.Fatalf("GetHandoffStateInfo: %v", err)
+	}
+	want := map[string][]string{
+		handoffKey(NodeTransitionRoutedToBreakfix, failed): {"dcn-in-failed-host", "dcn-in-holding-host"},
+	}
+	if got := handoffStateHostnamesByKey(info); !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	}
+}
+
+// A graduation role and a failure role may share one binding, so the binding
+// alone cannot say a delivery was a failure: under the slurm check a node that
+// graduated into the shared binding and moved on to another failure binding
+// drops, while a node routed to breakfix there keeps counting
+func TestGetHandoffStateInfoKeepsOnlyFailureDeliveriesAcrossFailureBindings(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "handoff-shared-binding")
+	shared, holding := "shared_reservation", "holding_reservation"
+
+	for _, c := range []struct {
+		nodeID         string
+		transitionType NodeTransitionType
+	}{
+		{"dcn-graduated-moved", NodeTransitionMovedToHealthy},
+		{"dcn-graduated-placed", NodeTransitionMovedToHealthy},
+		{"dcn-routed-moved", NodeTransitionRoutedToBreakfix},
+	} {
+		applyTransitionForTest(t, ctx, pool,
+			handoffTransitionArgs(run.ID, c.nodeID, c.transitionType, PhaseSNST, &shared),
+			baseStateArgs(c.nodeID, PhaseSNST, PhaseStatusFailed, PhaseNone),
+		)
+	}
+	placeNodeInReservation(t, pool, tenant, "dcn-graduated-moved-host", holding)
+	placeNodeInReservation(t, pool, tenant, "dcn-graduated-placed-host", shared)
+	placeNodeInReservation(t, pool, tenant, "dcn-routed-moved-host", holding)
+
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{
+		Scope:           testPipelineScope(),
+		Bindings:        []string{shared},
+		FailureBindings: []string{shared, holding},
+		Placement:       testSlurmPlacement(),
+	})
+	if err != nil {
+		t.Fatalf("GetHandoffStateInfo: %v", err)
+	}
+	want := map[string][]string{
+		handoffKey(NodeTransitionMovedToHealthy, shared):   {"dcn-graduated-placed-host"},
+		handoffKey(NodeTransitionRoutedToBreakfix, shared): {"dcn-routed-moved-host"},
+	}
+	if got := handoffStateHostnamesByKey(info); !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	}
+}
+
+// testFenceKey is a generic fence taint key
+const testFenceKey = "example.com/screentest"
+
+// upsertKubernetesNodeTaints records hostname in the kubernetes sync's table
+// with the given taint keys, stored the way the sync marshals its Taint slice
+func upsertKubernetesNodeTaints(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenant uuid.UUID, hostname string, taintKeys ...string) {
+	t.Helper()
+	taints := make([]map[string]string, 0, len(taintKeys))
+	for _, key := range taintKeys {
+		taints = append(taints, map[string]string{"key": key, "value": "", "effect": "NoSchedule"})
+	}
+	encoded, err := json.Marshal(taints)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO kubernetes_nodes (tenant_uuid, name, cluster_name, uid, taints)
+		VALUES (@tenant_uuid, @name, 'test-cluster', @uid, @taints::jsonb)
+		ON CONFLICT (tenant_uuid, cluster_name, uid) DO UPDATE SET taints = EXCLUDED.taints`,
+		pgx.NamedArgs{"tenant_uuid": tenant, "name": hostname, "uid": "uid-" + hostname, "taints": string(encoded)}); err != nil {
+		t.Fatalf("upsert kubernetes node: %v", err)
+	}
+}
+
+// testKubernetesPlacement is the kubernetes fence check over the slurm
+// fixture's phase bindings, which the fence check does not read
+func testKubernetesPlacement() Placement {
+	placement := testSlurmPlacement()
+	placement.Check = PlacementKubernetesFence
+	placement.KubernetesFenceTaintKey = testFenceKey
+	return placement
+}
+
+// On kubernetes a bound handoff's node counts while it carries the pipeline's
+// fence taint and drops once the fence is lifted, row still present; a node
+// fenced by some other key drops, and a release delivery is never checked
+func TestGetHandoffStateInfoChecksKubernetesFence(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "handoff-kubernetes-fence")
+	failed := "screentest-failed"
+
+	for _, c := range []struct {
+		nodeID         string
+		transitionType NodeTransitionType
+		toReservation  *string
+	}{
+		{"dcn-fenced", NodeTransitionRoutedToUnhealthy, &failed},
+		{"dcn-other-taint", NodeTransitionRoutedToUnhealthy, &failed},
+		{"dcn-released", NodeTransitionMovedToHealthy, nil},
+	} {
+		applyTransitionForTest(t, ctx, pool,
+			handoffTransitionArgs(run.ID, c.nodeID, c.transitionType, PhaseSNST, c.toReservation),
+			baseStateArgs(c.nodeID, PhaseSNST, PhaseStatusFailed, PhaseNone),
+		)
+	}
+	upsertKubernetesNodeTaints(t, ctx, pool, tenant, "dcn-fenced-host", testFenceKey)
+	upsertKubernetesNodeTaints(t, ctx, pool, tenant, "dcn-other-taint-host", "example.com/other")
+	args := GetHandoffStateInfoArgs{
+		Scope:              testPipelineScope(),
+		Bindings:           []string{failed},
+		ReleaseTransitions: []NodeTransitionType{NodeTransitionMovedToHealthy},
+		FailureBindings:    []string{failed},
+		Placement:          testKubernetesPlacement(),
+	}
+	read := func() map[string][]string {
+		t.Helper()
+		info, err := GetHandoffStateInfo(ctx, pool, args)
+		if err != nil {
+			t.Fatalf("GetHandoffStateInfo: %v", err)
+		}
+		return handoffStateHostnamesByKey(info)
+	}
+	released := handoffKey(NodeTransitionMovedToHealthy, "")
+
+	want := map[string][]string{
+		handoffKey(NodeTransitionRoutedToUnhealthy, failed): {"dcn-fenced-host"},
+		released: {"dcn-released-host"},
+	}
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("while fenced: handoff hostnames = %v, want %v", got, want)
+	}
+
+	upsertKubernetesNodeTaints(t, ctx, pool, tenant, "dcn-fenced-host")
+	want = map[string][]string{released: {"dcn-released-host"}}
+	if got := read(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the fence lifted: handoff hostnames = %v, want %v", got, want)
+	}
+}
+
+// The phase reads share the handoff reads' placement check: on kubernetes a
+// phase's node is missing once its fence is lifted, row still present
+func TestGetPhaseActivityInfoChecksKubernetesFence(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "phase-kubernetes-fence")
+	for _, nodeID := range []string{"dcn-fenced", "dcn-unfenced"} {
+		applyTransitionForTest(t, ctx, pool,
+			baseTransitionArgs(run.ID, nodeID, NodeTransitionMovedToNextPhaseReservation, PhaseSNST),
+			baseStateArgs(nodeID, PhaseSNST, PhaseStatusDiscovered, PhaseSNST),
+		)
+	}
+	upsertKubernetesNodeTaints(t, ctx, pool, tenant, "dcn-fenced-host", testFenceKey)
+	upsertKubernetesNodeTaints(t, ctx, pool, tenant, "dcn-unfenced-host")
+
+	info, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), testKubernetesPlacement())
+	if err != nil {
+		t.Fatalf("GetPhaseActivityInfo: %v", err)
+	}
+	got := phaseActivityInfoByPhase(info)
+	assertPhaseActivityInfo(t, got, PhaseSNST, []string{"dcn-fenced-host"}, nil, nil, nil, nil)
+	assertNodeIDs(t, "SNST missing", got[PhaseSNST].MissingHostnames, []string{"dcn-unfenced-host"})
+}
+
+// A check missing what it reads refuses instead of reading every node as gone,
+// in every read that builds the shared placement clause
+func TestPlacementRefusesACheckMissingItsInput(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := ctxWithTenant(t, uuid.New())
+	withoutFenceKey := testKubernetesPlacement()
+	withoutFenceKey.KubernetesFenceTaintKey = ""
+	for name, placement := range map[string]Placement{
+		"slurm without phase bindings":   {Check: PlacementSlurmReservation},
+		"kubernetes without a fence key": withoutFenceKey,
+		"an unknown check":               {Check: "unknown"},
+	} {
+		placement := placement
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := GetPhaseActivityInfo(ctx, pool, testPipelineScope(), placement); err == nil {
+				t.Error("GetPhaseActivityInfo accepted the placement")
+			}
+			if _, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{Scope: testPipelineScope(), Now: time.Now(), Placement: placement, EntryPhase: PhaseSNST}); err == nil {
+				t.Error("GetPipelineOverviewStats accepted the placement")
+			}
+			if _, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{Scope: testPipelineScope(), Bindings: []string{"failed_reservation"}, Placement: placement}); err == nil {
+				t.Error("GetHandoffStateInfo accepted the placement")
+			}
+		})
 	}
 }
 
@@ -3391,10 +3640,10 @@ func TestGetPipelineOverviewStats_ReservationsExcludeDriftedNodes(t *testing.T) 
 	}
 
 	verified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope:        testPipelineScope(),
-		EntryPhase:   PhaseSNST,
-		Now:          time.Now().UTC(),
-		Reservations: testPhaseReservations(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
+		Placement:  testSlurmPlacement(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats (verified): %v", err)
@@ -3462,10 +3711,10 @@ func TestGetPipelineOverviewStats_ExcludesDecommissionedNodes(t *testing.T) {
 	}
 
 	verified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope:        testPipelineScope(),
-		EntryPhase:   PhaseSNST,
-		Now:          time.Now().UTC(),
-		Reservations: testPhaseReservations(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
+		Placement:  testSlurmPlacement(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats (verified): %v", err)
@@ -3680,18 +3929,20 @@ func phaseActivityInfoByPhase(info []PhaseActivityInfo) map[PhaseType]PhaseActiv
 	return byPhase
 }
 
-// handoffStateHostnamesByKey keys each row by its reservation, or by its
-// release transition when it names none
+// handoffStateHostnamesByKey keys each row by its transition and recorded
+// reservation, empty for a release
 func handoffStateHostnamesByKey(info []HandoffStateInfo) map[string][]string {
 	byKey := make(map[string][]string, len(info))
 	for _, entry := range info {
-		key := entry.ToReservation
-		if key == "" {
-			key = "release:" + string(entry.ReleaseTransition)
-		}
-		byKey[key] = entry.Hostnames
+		key := handoffKey(entry.TransitionType, entry.ToReservation)
+		byKey[key] = append(byKey[key], entry.Hostnames...)
 	}
 	return byKey
+}
+
+// handoffKey names a handoff row by what it groups on
+func handoffKey(transition NodeTransitionType, binding string) string {
+	return fmt.Sprintf("%s %q", transition, binding)
 }
 
 func assertPhaseActivityInfo(t *testing.T, got map[PhaseType]PhaseActivityInfo, phase PhaseType, ready, running, failed, errored, skipped []string) {

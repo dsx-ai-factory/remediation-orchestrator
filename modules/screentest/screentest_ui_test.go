@@ -571,30 +571,33 @@ func assertTouchlessLogEnumMetadata(t *testing.T, name string, metadata map[stri
 	}
 }
 
-// Slurm placement is checked only for a pipeline on slurm: a kubernetes
-// pipeline's bindings are label values, so even with a slurm provider loaded
-// nothing is checked against slurm reservations, and a handoff counts at the
-// binding its last transition recorded -- an unhealthy routing into the failed
-// role's binding counts there, and a release delivery counts at its release role
-func TestHandleTouchlessPipelineStateSummaryOffSlurmChecksNoSlurmPlacement(t *testing.T) {
+// A kubernetes pipeline's placement is its fence taint, never a slurm
+// reservation: with a slurm provider loaded and no slurm rows, a fenced node
+// counts at the role its last transition delivered it to, an unfenced one
+// drops, and a release delivery counts at its release role unchecked
+func TestHandleTouchlessPipelineStateSummaryOnKubernetesChecksTheFence(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
 
 	spec := twoPhaseNeverHoldReleaseSpec()
-	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": "example.com/screentest"}
+	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": touchlessTestFenceKey}
 	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 	failed := "failed_reservation"
 	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-unhealthy", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
+	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-unfenced", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
 	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-graduated", pipeline.NodeTransitionMovedToHealthy, pipeline.PhaseMRST, nil)
+	fenceTouchlessNodeForUITest(t, ctx, pool, tenantUUID, "dcn-unhealthy-host", touchlessTestFenceKey)
+	fenceTouchlessNodeForUITest(t, ctx, pool, tenantUUID, "dcn-unfenced-host")
 
 	// The live-inventory filter is node-registry backed, so it still applies
 	// off slurm: the projected node must be registered to survive it.
 	nodeRegistryProvider := newMockNodeRegistryProvider()
-	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-unhealthy-host", "dcn-unhealthy", noderegistry.SyncStatusCurrent)
-	nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, "dcn-graduated-host", "dcn-graduated", noderegistry.SyncStatusCurrent)
+	for _, nodeID := range []string{"dcn-unhealthy", "dcn-unfenced", "dcn-graduated"} {
+		nodeRegistryProvider.AddNodeWithSync(TEST_CLUSTER_ID, nodeID+"-host", nodeID, noderegistry.SyncStatusCurrent)
+	}
 
 	m := &Module{
 		logger:               slogt.New(t),
@@ -729,12 +732,14 @@ func TestHandleTouchlessPipelineStateSummaryEmptyHandoffListsNoNodes(t *testing.
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
 	spec := twoPhaseNeverHoldReleaseSpec()
-	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": "example.com/screentest"}
+	spec["bindings"].(map[string]any)["kubernetes"] = map[string]any{"fence_taint_key": touchlessTestFenceKey}
 	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 	failed := "failed_reservation"
-	// dcn-departed is not in the node registry, so the live-inventory filter drops it
+	// dcn-departed is still fenced but not in the node registry, so the
+	// live-inventory filter drops it
 	applyTouchlessHandoffForUITest(t, ctx, pool, pipelineRun.ID, "dcn-departed", pipeline.NodeTransitionRoutedToUnhealthy, pipeline.PhaseSNST, &failed)
+	fenceTouchlessNodeForUITest(t, ctx, pool, tenantUUID, "dcn-departed-host", touchlessTestFenceKey)
 
 	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
 	m.setTouchlessPlatform(touchless.PlatformKubernetes)
@@ -6434,6 +6439,29 @@ func placeTouchlessNodesInSlurmReservation(t *testing.T, ctx context.Context, po
 		NodeRows: nodeRows,
 	}); err != nil {
 		t.Fatalf("SetSlurmDB: %v", err)
+	}
+}
+
+// touchlessTestFenceKey is a generic kubernetes fence taint key
+const touchlessTestFenceKey = "example.com/screentest"
+
+// fenceTouchlessNodeForUITest records hostname in the kubernetes sync's table
+// carrying taintKeys, stored the way the sync marshals its Taint slice
+func fenceTouchlessNodeForUITest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenantUUID uuid.UUID, hostname string, taintKeys ...string) {
+	t.Helper()
+	taints := make([]map[string]string, 0, len(taintKeys))
+	for _, key := range taintKeys {
+		taints = append(taints, map[string]string{"key": key, "effect": "NoSchedule"})
+	}
+	encoded, err := json.Marshal(taints)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO kubernetes_nodes (tenant_uuid, name, cluster_name, uid, taints)
+		VALUES (@tenant_uuid, @name, 'test-cluster', @uid, @taints::jsonb)`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": hostname, "uid": "uid-" + hostname, "taints": string(encoded)}); err != nil {
+		t.Fatalf("insert kubernetes node: %v", err)
 	}
 }
 

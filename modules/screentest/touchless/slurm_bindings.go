@@ -10,6 +10,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 // slurmBindingsKeys are the knobs the Slurm placement wrapper reads out of
@@ -66,4 +68,10 @@ func parseSlurmBindings(raw map[string]any, specName string, bound pipelineBindi
 	slices.Sort(removable)
 	b.removableReservations = slices.Compact(removable)
 	return b, nil
+}
+
+// placement checks each phase's node is still a member of the reservation its
+// role binds
+func (slurmBindings) placement(phaseBindings map[pipeline.PhaseType]string) pipeline.Placement {
+	return pipeline.Placement{Check: pipeline.PlacementSlurmReservation, PhaseBindings: phaseBindings}
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 var kubernetesBindingsKeys = []string{"fence_taint_key", "tolerated_taint_keys"}
@@ -68,6 +70,13 @@ func parseKubernetesBindings(raw map[string]any, specName string, bound pipeline
 		return kubernetesBindings{}, err
 	}
 	return kubernetesBindings{roleByValue: roleByValue, fenceTaintKey: fenceKey, toleratedTaintKeys: tolerated}, nil
+}
+
+// placement checks the fence. The engine fences every node it moves into a
+// bound role and lifts the fence on release, so the fence spans every role: a
+// missing fence means the node left the pipeline, not that it left its role
+func (b kubernetesBindings) placement(phaseBindings map[pipeline.PhaseType]string) pipeline.Placement {
+	return pipeline.Placement{Check: pipeline.PlacementKubernetesFence, PhaseBindings: phaseBindings, KubernetesFenceTaintKey: b.fenceTaintKey}
 }
 
 func parseKubeFenceTaintKey(raw map[string]any, context string) (string, error) {
