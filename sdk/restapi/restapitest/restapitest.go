@@ -21,6 +21,8 @@ import (
 	"testing"
 
 	"github.com/neilotoole/slogt"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
 )
 
 // Logs captures one logger's output. It is safe for concurrent use.
@@ -84,7 +86,9 @@ func Serve(t testing.TB, h http.Handler, req *http.Request, accept string) *http
 
 // AssertError fails t unless rec holds status and message in the form
 // restapi writes. When asJSON the body must be one JSON object whose keys,
-// compared with case, are exactly "error" and, when code is not "", "code".
+// compared with case, are exactly "error", "code" when code is not "", and
+// "log_correlation_id" when the response has a restapi.CorrelationHeader, whose
+// value it must equal.
 // Otherwise the body is the message as plain text and code is not checked.
 // An empty message expects the text restapi sends in its place:
 // http.StatusText(status), else "HTTP <status>".
@@ -125,6 +129,9 @@ func AssertError(t testing.TB, rec *httptest.ResponseRecorder, status int, messa
 	want := map[string]string{"error": message}
 	if code != "" {
 		want["code"] = code
+	}
+	if id := rec.Header().Get(restapi.CorrelationHeader); id != "" {
+		want["log_correlation_id"] = id
 	}
 	if !maps.Equal(body, want) {
 		t.Errorf("body = %v, want %v", body, want)

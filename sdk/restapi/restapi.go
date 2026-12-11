@@ -20,6 +20,7 @@ package restapi
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,13 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"go.opentelemetry.io/otel/trace"
 )
+
+// CorrelationHeader carries the ID of the log line an error response was
+// logged under. The JSON body repeats it as log_correlation_id.
+const CorrelationHeader = "X-Log-Correlation-ID"
 
 // Error is an API failure. Status, Message and Code are public. Cause, LogMessage,
 // LogLevel and LogAttrs never reach the client.
@@ -80,6 +87,10 @@ func (e *Error) status() int {
 type Body struct {
 	Error string `json:"error"`
 	Code  string `json:"code,omitempty"`
+	// LogCorrelationID is a lookup key for the server log line of this error. It
+	// is present only when that line was logged, and the line may still be lost
+	// to sampling or retention.
+	LogCorrelationID string `json:"log_correlation_id,omitempty"`
 } // @name ErrorBody
 
 // BodyWriteError reports a body write that failed after the status was sent.
@@ -200,7 +211,9 @@ func Handler(logger *slog.Logger, fn func(http.ResponseWriter, *http.Request) er
 //
 // An empty message sends the status text, or "HTTP <status>" when Go provides no
 // text for the status. The body is JSON when r's Accept header
-// lists application/json, and plain text otherwise. logger must not be nil.
+// lists application/json, and plain text otherwise. A logged line carries a new
+// log_correlation_id, and trace_id when r has a valid span. The response sends
+// that ID in CorrelationHeader and in the JSON body. logger must not be nil.
 func WriteError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	ctx := context.Background()
 	if r != nil {
@@ -209,14 +222,19 @@ func WriteError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err
 	// A typed-nil *BodyWriteError falls through to classify as an unhandled error.
 	var sent *BodyWriteError
 	if errors.As(err, &sent) && sent != nil {
-		logger.ErrorContext(ctx, "failed to write API response", "error", sent.Err)
+		correlated(ctx, logger, "").ErrorContext(ctx, "failed to write API response", "error", sent.Err)
 		return
 	}
-	status, message, code := classify(ctx, logger, err)
+	status, message, code, id := classify(ctx, logger, err)
 	if message == "" {
 		message = statusText(status)
 	}
 	addVaryAccept(w.Header())
+	if id != "" {
+		w.Header().Set(CorrelationHeader, id)
+	} else {
+		w.Header().Del(CorrelationHeader)
+	}
 	if !Accepts(r, "application/json") {
 		http.Error(w, message, status)
 		return
@@ -227,29 +245,54 @@ func WriteError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err
 	header.Set("Content-Type", "application/json")
 	header.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	if writeErr := json.NewEncoder(w).Encode(Body{Error: message, Code: code}); writeErr != nil {
-		logger.ErrorContext(ctx, "failed to write API error response", "error", writeErr)
+	if writeErr := json.NewEncoder(w).Encode(Body{Error: message, Code: code, LogCorrelationID: id}); writeErr != nil {
+		correlated(ctx, logger, id).ErrorContext(ctx, "failed to write API error response", "error", writeErr)
 	}
 }
 
-func classify(ctx context.Context, logger *slog.Logger, err error) (status int, message, code string) {
+// logLine logs one line with a new correlation ID and returns the ID. It returns
+// "" without logging when logger drops level.
+func logLine(ctx context.Context, logger *slog.Logger, level slog.Level, message string, attrs ...any) string {
+	if !logger.Enabled(ctx, level) {
+		return ""
+	}
+	id := rand.Text()
+	correlated(ctx, logger, id).Log(ctx, level, message, attrs...)
+	return id
+}
+
+// correlated adds id, when not empty, and the trace_id of a valid span in ctx
+// to logger. Binding them with With keeps a dangling key in a caller's
+// attributes from taking one of them as its value.
+func correlated(ctx context.Context, logger *slog.Logger, id string) *slog.Logger {
+	var attrs []any
+	if id != "" {
+		attrs = append(attrs, "log_correlation_id", id)
+	}
+	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
+		attrs = append(attrs, "trace_id", span.TraceID().String())
+	}
+	return logger.With(attrs...)
+}
+
+func classify(ctx context.Context, logger *slog.Logger, err error) (status int, message, code, id string) {
 	var failure *Error
 	if errors.As(err, &failure) {
 		return classifyError(ctx, logger, failure)
 	}
 	var display interface{ DisplayMessage() string }
 	if errors.As(err, &display) {
-		return http.StatusBadRequest, display.DisplayMessage(), ""
+		return http.StatusBadRequest, display.DisplayMessage(), "", ""
 	}
-	logger.ErrorContext(ctx, "unhandled API error", "error", err)
-	return http.StatusInternalServerError, "", ""
+	id = logLine(ctx, logger, slog.LevelError, "unhandled API error", "error", err)
+	return http.StatusInternalServerError, "", "", id
 }
 
-func classifyError(ctx context.Context, logger *slog.Logger, e *Error) (status int, message, code string) {
+func classifyError(ctx context.Context, logger *slog.Logger, e *Error) (status int, message, code, id string) {
 	// A nil *Error matches errors.As but has no fields to read.
 	if e == nil {
-		logger.ErrorContext(ctx, "API error is a nil *restapi.Error")
-		return http.StatusInternalServerError, "", ""
+		id = logLine(ctx, logger, slog.LevelError, "API error is a nil *restapi.Error")
+		return http.StatusInternalServerError, "", "", id
 	}
 	attrs := []any{"status", e.Status}
 	if e.Cause != nil {
@@ -259,8 +302,8 @@ func classifyError(ctx context.Context, logger *slog.Logger, e *Error) (status i
 	// A 1xx is provisional, a 204 or 304 cannot carry the body, and a 2xx or 3xx
 	// is not an error, so an out-of-range Status is a programming error.
 	if e.status() != e.Status {
-		logger.ErrorContext(ctx, "API error has an invalid status", append(attrs, "message", e.Message)...)
-		return http.StatusInternalServerError, "", ""
+		id = logLine(ctx, logger, slog.LevelError, "API error has an invalid status", append(attrs, "message", e.Message)...)
+		return http.StatusInternalServerError, "", "", id
 	}
 	if e.LogMessage != "" || e.Cause != nil {
 		message := e.LogMessage
@@ -271,9 +314,9 @@ func classifyError(ctx context.Context, logger *slog.Logger, e *Error) (status i
 		if e.LogLevel != nil {
 			level = e.LogLevel.Level()
 		}
-		logger.Log(ctx, level, message, attrs...)
+		id = logLine(ctx, logger, level, message, attrs...)
 	}
-	return e.Status, e.publicMessage(), e.Code
+	return e.Status, e.publicMessage(), e.Code, id
 }
 
 // addVaryAccept keeps caches from serving a stored JSON error to a client that

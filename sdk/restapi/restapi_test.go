@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/neilotoole/slogt"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestErrorMethods(t *testing.T) {
@@ -131,10 +132,11 @@ func serve(t *testing.T, h http.Handler, accept string) (*http.Response, string)
 }
 
 type writeCase struct {
-	name        string
-	err         error
-	accept      string
-	wantStatus  int
+	name       string
+	err        error
+	accept     string
+	wantStatus int
+	// wantBody replaces {id} with the logged log_correlation_id.
 	wantBody    string
 	wantType    string
 	wantLog     logRecord // nil means no log line
@@ -170,6 +172,12 @@ func TestWriteError(t *testing.T) {
 			},
 			wantStatus: http.StatusBadGateway, wantBody: "Could not read the resource.\n", wantType: plain,
 			wantLog: logRecord{"level": "WARN", "msg": "upstream request failed", "status": float64(502), "error": "private-cause"},
+		},
+		{
+			name:       "level the logger drops logs nothing and sends no ID",
+			err:        &Error{Status: http.StatusConflict, Message: "stale write", LogMessage: "version conflict", LogLevel: slog.LevelDebug},
+			accept:     "application/json",
+			wantStatus: http.StatusConflict, wantBody: `{"error":"stale write"}` + "\n", wantType: jsonType,
 		},
 		{
 			name:       "nil Cause logs no error attribute",
@@ -236,7 +244,7 @@ func TestWriteError(t *testing.T) {
 			name:       "other error as JSON",
 			err:        privateCause,
 			accept:     "application/json",
-			wantStatus: http.StatusInternalServerError, wantBody: `{"error":"Internal Server Error"}` + "\n", wantType: jsonType,
+			wantStatus: http.StatusInternalServerError, wantBody: `{"error":"Internal Server Error","log_correlation_id":"{id}"}` + "\n", wantType: jsonType,
 			wantLog: logRecord{"level": "ERROR", "msg": "unhandled API error", "error": "private-cause"},
 		},
 	}
@@ -261,7 +269,7 @@ func TestWriteError(t *testing.T) {
 		name:       "invalid status as JSON omits the code",
 		err:        invalidStatus(http.StatusNoContent),
 		accept:     "application/json",
-		wantStatus: http.StatusInternalServerError, wantBody: `{"error":"Internal Server Error"}` + "\n", wantType: jsonType,
+		wantStatus: http.StatusInternalServerError, wantBody: `{"error":"Internal Server Error","log_correlation_id":"{id}"}` + "\n", wantType: jsonType,
 		wantLog: invalidStatusLog(http.StatusNoContent),
 	})
 
@@ -269,8 +277,9 @@ func TestWriteError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, logs := newLogger(t)
 			resp, body := serve(t, Handler(logger, func(http.ResponseWriter, *http.Request) error { return tt.err }), tt.accept)
-			if resp.StatusCode != tt.wantStatus || body != tt.wantBody {
-				t.Fatalf("response = %d %q, want %d %q", resp.StatusCode, body, tt.wantStatus, tt.wantBody)
+			id := resp.Header.Get(CorrelationHeader)
+			if wantBody := strings.ReplaceAll(tt.wantBody, "{id}", id); resp.StatusCode != tt.wantStatus || body != wantBody {
+				t.Fatalf("response = %d %q, want %d %q", resp.StatusCode, body, tt.wantStatus, wantBody)
 			}
 			if got := resp.Header.Get("Content-Type"); got != tt.wantType {
 				t.Errorf("Content-Type = %q, want %q", got, tt.wantType)
@@ -280,10 +289,16 @@ func TestWriteError(t *testing.T) {
 				if len(got) != 0 {
 					t.Fatalf("log records = %v, want none", got)
 				}
+				if id != "" {
+					t.Errorf("%s = %q, want none", CorrelationHeader, id)
+				}
 				return
 			}
 			if len(got) != 1 {
 				t.Fatalf("log records = %v, want one", got)
+			}
+			if id == "" || got[0]["log_correlation_id"] != id {
+				t.Errorf("log_correlation_id = %v, %s = %q, want the same non-empty ID", got[0]["log_correlation_id"], CorrelationHeader, id)
 			}
 			for key, want := range tt.wantLog {
 				if got[0][key] != want {
@@ -297,6 +312,37 @@ func TestWriteError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWriteErrorCorrelation(t *testing.T) {
+	logged := &Error{Status: http.StatusBadGateway, Message: "upstream failed", LogMessage: "upstream request failed"}
+	t.Run("each error gets a new ID", func(t *testing.T) {
+		logger, _ := newLogger(t)
+		h := Handler(logger, func(http.ResponseWriter, *http.Request) error { return logged })
+		first, _ := serve(t, h, "")
+		second, _ := serve(t, h, "")
+		if a, b := first.Header.Get(CorrelationHeader), second.Header.Get(CorrelationHeader); a == "" || a == b {
+			t.Errorf("IDs = %q, %q, want two different non-empty IDs", a, b)
+		}
+	})
+	t.Run("valid span adds trace_id to the log line", func(t *testing.T) {
+		logger, logs := newLogger(t)
+		span := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}})
+		inner := Handler(logger, func(http.ResponseWriter, *http.Request) error { return logged })
+		serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r.WithContext(trace.ContextWithSpanContext(r.Context(), span)))
+		}), "")
+		if got := records(t, logs); len(got) != 1 || got[0]["trace_id"] != span.TraceID().String() {
+			t.Errorf("log records = %v, want one with trace_id %s", got, span.TraceID())
+		}
+	})
+	t.Run("no span logs no trace_id", func(t *testing.T) {
+		logger, logs := newLogger(t)
+		serve(t, Handler(logger, func(http.ResponseWriter, *http.Request) error { return logged }), "")
+		if got := records(t, logs); len(got) != 1 || got[0]["trace_id"] != nil {
+			t.Errorf("log records = %v, want one without trace_id", got)
+		}
+	})
 }
 
 func TestWriteErrorVary(t *testing.T) {
@@ -400,13 +446,26 @@ func TestWriteErrorEdgeInputs(t *testing.T) {
 			}
 		})
 	}
+	t.Run("JSON write failure after a logged error reuses its ID", func(t *testing.T) {
+		logger, logs := newLogger(t)
+		r := request()
+		r.Header.Set("Accept", "application/json")
+		w := &failingWriter{header: http.Header{}}
+		WriteError(w, r, logger, &Error{Status: http.StatusBadGateway, LogMessage: "upstream request failed"})
+		got := records(t, logs)
+		if id := w.header.Get(CorrelationHeader); len(got) != 2 || id == "" ||
+			got[0]["log_correlation_id"] != id || got[1]["log_correlation_id"] != id {
+			t.Errorf("log records = %v, want two with %s %q", got, CorrelationHeader, id)
+		}
+	})
 	t.Run("JSON write failure is logged once", func(t *testing.T) {
 		logger, logs := newLogger(t)
 		r := request()
 		r.Header.Set("Accept", "application/json")
 		WriteError(&failingWriter{header: http.Header{}}, r, logger, &Error{Status: http.StatusNotFound, Message: "resource not found"})
-		if got := records(t, logs); len(got) != 1 || got[0]["msg"] != "failed to write API error response" || got[0]["error"] != "connection reset" {
-			t.Errorf("log records = %v, want one write failure", got)
+		if got := records(t, logs); len(got) != 1 || got[0]["msg"] != "failed to write API error response" ||
+			got[0]["error"] != "connection reset" || got[0]["log_correlation_id"] != nil {
+			t.Errorf("log records = %v, want one write failure without an ID", got)
 		}
 	})
 }
@@ -417,7 +476,7 @@ type marshalCase struct {
 	value      any
 	accept     string
 	wantStatus int
-	wantBody   string
+	wantBody   string // {id} is replaced with the CorrelationHeader value
 	wantLog    string // substring of the one ERROR record, "" means no record
 }
 
@@ -432,7 +491,7 @@ func TestWriteJSON(t *testing.T) {
 		{name: "nil value", status: http.StatusOK, value: nil, wantStatus: http.StatusOK, wantBody: "null\n"},
 		{name: "typed non-2xx body", status: http.StatusConflict, value: map[string]string{"state": "used"}, wantStatus: http.StatusConflict, wantBody: `{"state":"used"}` + "\n"},
 		{name: "unencodable value on 200 becomes 500", status: http.StatusOK, value: make(chan int), wantStatus: http.StatusInternalServerError, wantBody: "failed to marshal response\n", wantLog: "unsupported type"},
-		{name: "unencodable value as JSON", status: http.StatusOK, value: make(chan int), accept: "application/json", wantStatus: http.StatusInternalServerError, wantBody: `{"error":"failed to marshal response"}` + "\n", wantLog: "unsupported type"},
+		{name: "unencodable value as JSON", status: http.StatusOK, value: make(chan int), accept: "application/json", wantStatus: http.StatusInternalServerError, wantBody: `{"error":"failed to marshal response","log_correlation_id":"{id}"}` + "\n", wantLog: "unsupported type"},
 		{name: "unencodable value keeps a 4xx", status: http.StatusConflict, value: make(chan int), wantStatus: http.StatusConflict, wantBody: "failed to marshal response\n", wantLog: "unsupported type"},
 		{name: "1xx cannot carry a body", status: http.StatusContinue, value: "x", wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error\n", wantLog: "status 100"},
 		{name: "204 cannot carry a body", status: http.StatusNoContent, value: "x", wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error\n", wantLog: "status 204"},
@@ -445,8 +504,9 @@ func TestWriteJSON(t *testing.T) {
 				return WriteJSON(w, tc.status, tc.value)
 			})
 			resp, body := serve(t, h, tc.accept)
-			if resp.StatusCode != tc.wantStatus || body != tc.wantBody {
-				t.Fatalf("response = %d %q, want %d %q", resp.StatusCode, body, tc.wantStatus, tc.wantBody)
+			wantBody := strings.ReplaceAll(tc.wantBody, "{id}", resp.Header.Get(CorrelationHeader))
+			if resp.StatusCode != tc.wantStatus || body != wantBody {
+				t.Fatalf("response = %d %q, want %d %q", resp.StatusCode, body, tc.wantStatus, wantBody)
 			}
 			got := records(t, logs)
 			if tc.wantLog == "" {

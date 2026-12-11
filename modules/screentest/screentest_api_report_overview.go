@@ -90,7 +90,6 @@ var reportAnchors, reportAnchorsErr = htmlutil.NewAnchorNamespace("screen-test-r
 // @Description Returns the screentest report overview of one exact workflow run. Sources follow stored summary order.
 // @Description Includes results that require investigation.
 // @Description Absent phase/group association is null. A run outside the requested workflow returns 404.
-// @Description Errors use ErrorBody JSON when Accept includes application/json and plain text otherwise.
 // @Tags screen-test
 // @Produce json
 // @Param workflowID path string true "Workflow ID"

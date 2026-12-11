@@ -51,7 +51,6 @@ type reportRecommendationResponse struct {
 
 // @Summary Read stored screen-test analysis
 // @Description Results and metric outcomes follow ingestion order. A null metric outcome means not assessed.
-// @Description Errors use ErrorBody JSON when Accept includes application/json and plain text otherwise.
 // @Tags screen-test
 // @Produce json
 // @Param summaryID path int true "Summary ID"
