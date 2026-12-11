@@ -24,7 +24,7 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 	tests := []struct {
 		name, action, wantError                                                                                        string
 		assigned, unprotected, extraDpu, badRelation, badSite, pending, topOnly, both, missingRelation, conflictingTop bool
-		preserving, lostPreservingOwner                                                                                bool
+		preserving, lostPreservingOwner, splitSites                                                                    bool
 		lostRestTenant                                                                                                 bool
 		confirmed, onlyInstanceID                                                                                      bool
 		attachedInstance, restTenantID                                                                                 string
@@ -44,6 +44,8 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 		{name: "changed site", action: "restart", badSite: true, wantError: "host identity or site"},
 		{name: "restart overlaps firmware", action: "restart", pending: true, wantError: "pending firmware work"},
 		{name: "preserving recovery reads Core health", action: "firmware", pending: true, preserving: true},
+		{name: "preserving recovery with separate REST and call-home sites", action: "firmware", pending: true, preserving: true, splitSites: true},
+		{name: "preserving recovery still checks REST host site", action: "firmware", pending: true, preserving: true, splitSites: true, badSite: true, wantError: "host identity or site"},
 		{name: "preserving recovery rejects changed owner", action: "firmware", preserving: true, lostPreservingOwner: true, wantError: "ownership changed"},
 		{name: "preserving recovery rejects changed REST tenant", action: "firmware", preserving: true, lostRestTenant: true, wantError: "expected REST/Core"},
 		{name: "preserving recovery rejects lost hold", action: "firmware", preserving: true, unprotected: true, wantError: "deletion protection"},
@@ -176,7 +178,12 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 					t.Error(encodeErr)
 				}
 			})
-			acts := &activities{dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", admin: admin, client: rest}}}
+			hall := dataHallEntry{cluster: "dh1", siteID: "site-1", admin: admin, client: rest}
+			if tt.splitSites {
+				hall.siteID = "call-home-site"
+				hall.restSiteID = "site-1"
+			}
+			acts := &activities{dpuRemediationEnabled: true, halls: []dataHallEntry{hall}}
 			args := recoveryTestArgs(tt.action)
 			if tt.confirmed {
 				args.ExpectedInstanceID = "instance-1"

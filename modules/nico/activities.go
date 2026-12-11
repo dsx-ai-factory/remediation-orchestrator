@@ -28,6 +28,7 @@ import (
 type dataHallEntry struct {
 	cluster      string
 	siteID       string
+	restSiteID   string
 	maestroVPCID string
 	client       *client
 	admin        *adminClient
@@ -36,6 +37,10 @@ type dataHallEntry struct {
 	// reconnecting (retryable). The dispatcher reports both as a missing
 	// session, so the route must be classified before dialing.
 	agentCallHome bool
+}
+
+func (dh *dataHallEntry) dpuSiteID() string {
+	return firstNonEmpty(dh.restSiteID, dh.siteID)
 }
 
 // restClient returns the configured NICo REST client or a non-retryable error.
@@ -197,6 +202,7 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 		a.halls = append(a.halls, dataHallEntry{
 			cluster:       dh.Cluster,
 			siteID:        dh.SiteID,
+			restSiteID:    dh.RESTSiteID,
 			maestroVPCID:  dh.MaestroVPCID,
 			client:        restClient,
 			admin:         admin,
