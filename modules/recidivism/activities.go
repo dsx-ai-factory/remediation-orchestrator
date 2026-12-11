@@ -4,6 +4,7 @@
 package recidivism
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -39,26 +40,44 @@ func (m *Module) registerActivities(temporalWorker worker.Worker) {
 // Zero values use module config defaults where applicable.
 type CheckRecidivistInput struct {
 	ClusterID               string
-	Hostname                string   // When identifier is hostname; can be empty when querying by serial (use DatacenterNodeID + StableIDField).
-	StableIDField           string   // e.g. "serial_number"; empty = use hostname.
-	StableID                string   // Explicit stable identifier value; requires StableIDField and takes precedence over registry/history resolution.
-	DatacenterNodeID        string   // When identifier is serial, set this and StableIDField.
-	TimeWindow              string   // e.g. "72h"; empty = use module config.
-	RepeatCount             int      // Total failure threshold; 0 = use module config.
-	SameClassCountThreshold int      // Same-class threshold; < 0 = use module config.
-	ExcludedClasses         []string // Optional; nil = use module config.
+	Hostname                string    // When identifier is hostname; can be empty when querying by serial (use DatacenterNodeID + StableIDField).
+	StableIDField           string    // e.g. "serial_number"; empty = use hostname.
+	StableID                string    // Explicit stable identifier value; requires StableIDField and takes precedence over registry/history resolution.
+	DatacenterNodeID        string    // When identifier is serial, set this and StableIDField.
+	TimeWindow              string    // e.g. "72h"; empty = use module config.
+	RepeatCount             int       // Total failure threshold; 0 = use module config.
+	SameClassCountThreshold int       // Same-class threshold; < 0 = use module config.
+	ExcludedClasses         []string  // Optional; nil = use module config.
+	Now                     time.Time // End of the time window; zero = now.
 }
 
 // CheckRecidivistSync runs the recidivism check synchronously (no Temporal workflow).
 // Uses module config for defaults when input fields are zero. Call from MCP or other HTTP handlers.
+// A detected recidivist is counted in the module's detection metric.
 func (m *Module) CheckRecidivistSync(ctx context.Context, input CheckRecidivistInput) (*RecidivistStatus, error) {
-	timeWindow := input.TimeWindow
-	if timeWindow == "" {
-		timeWindow = m.cfg.TimeWindow
+	args, err := m.syncArgs(input)
+	if err != nil {
+		return nil, err
 	}
+	return m.activityIsRecidivist(ctx, args)
+}
+
+// RecidivistSummary evaluates recurrence and stable node identity as of the
+// window's end for read-only summaries such as MCP node history.
+func (m *Module) RecidivistSummary(ctx context.Context, input CheckRecidivistInput) (*RecidivistStatus, error) {
+	args, err := m.syncArgs(input)
+	if err != nil {
+		return nil, err
+	}
+	return m.evaluateRecidivist(ctx, args, args.Now)
+}
+
+// syncArgs fills module config defaults into a synchronous check's input.
+func (m *Module) syncArgs(input CheckRecidivistInput) (isRecidivistInputArgs, error) {
+	timeWindow := cmp.Or(input.TimeWindow, m.cfg.TimeWindow)
 	windowDuration, err := time.ParseDuration(timeWindow)
 	if err != nil {
-		return nil, fmt.Errorf("invalid time_window %q: %w", timeWindow, err)
+		return isRecidivistInputArgs{}, fmt.Errorf("invalid time_window %q: %w", timeWindow, err)
 	}
 	repeatCount := input.RepeatCount
 	if repeatCount <= 0 {
@@ -72,25 +91,22 @@ func (m *Module) CheckRecidivistSync(ctx context.Context, input CheckRecidivistI
 	if excluded == nil {
 		excluded = m.cfg.ExcludedClasses
 	}
-	stableIDField := input.StableIDField
-	if stableIDField == "" {
-		stableIDField = m.cfg.StableIDField
+	now := input.Now
+	if now.IsZero() {
+		now = time.Now()
 	}
-	datacenterNodeID := input.DatacenterNodeID
-	now := time.Now()
-	args := isRecidivistInputArgs{
+	return isRecidivistInputArgs{
 		ClusterID:               input.ClusterID,
 		Hostname:                input.Hostname,
-		DatacenterNodeID:        datacenterNodeID,
-		StableIDField:           stableIDField,
+		DatacenterNodeID:        input.DatacenterNodeID,
+		StableIDField:           cmp.Or(input.StableIDField, m.cfg.StableIDField),
 		StableID:                input.StableID,
 		WindowDuration:          windowDuration,
 		RepeatCount:             repeatCount,
 		SameClassCountThreshold: sameClass,
 		ExcludedClasses:         excluded,
 		Now:                     now,
-	}
-	return m.activityIsRecidivist(ctx, args)
+	}, nil
 }
 
 type isRecidivistInputArgs struct {
@@ -120,8 +136,20 @@ type isDomainRecidivistInputArgs struct {
 	UniqueNodesThreshold int      // Minimum unique nodes that must have failed (0 = disabled)
 }
 
-// activityIsRecidivist checks if a node is a recidivist using stable ID resolution.
+// activityIsRecidivist checks if a node is a recidivist using stable ID
+// resolution and counts a detected recidivist in the detection metric.
 func (m *Module) activityIsRecidivist(ctx context.Context, input isRecidivistInputArgs) (*RecidivistStatus, error) {
+	status, err := m.evaluateRecidivist(ctx, input, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	if status.IsRecidivist {
+		m.metrics.RecordRecidivistHost(ctx, input.ClusterID, status.RepeatClass)
+	}
+	return status, nil
+}
+
+func (m *Module) evaluateRecidivist(ctx context.Context, input isRecidivistInputArgs, stableIDCutoff time.Time) (*RecidivistStatus, error) {
 	if input.StableID != "" && input.StableIDField == "" {
 		return nil, fmt.Errorf("stable ID field is required when stable ID is provided")
 	}
@@ -136,8 +164,7 @@ func (m *Module) activityIsRecidivist(ctx context.Context, input isRecidivistInp
 		ToTime:     input.Now,
 	}
 
-	// Get the current node's identifier based on the stable ID field.
-	recidivistIDField, recidivistID := m.resolveRecidivistID(ctx, input)
+	recidivistIDField, recidivistID := m.resolveRecidivistID(ctx, input, stableIDCutoff)
 
 	// Use tags if stable ID field is provided and resolved
 	if recidivistIDField != "hostname" {
@@ -215,10 +242,6 @@ func (m *Module) activityIsRecidivist(ctx context.Context, input isRecidivistInp
 		}
 	}
 
-	if isRecidivist {
-		m.metrics.RecordRecidivistHost(ctx, input.ClusterID, triageClass)
-	}
-
 	return &RecidivistStatus{
 		ClusterID:               input.ClusterID,
 		IsRecidivist:            isRecidivist,
@@ -232,7 +255,7 @@ func (m *Module) activityIsRecidivist(ctx context.Context, input isRecidivistInp
 	}, nil
 }
 
-func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInputArgs) (string, string) {
+func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInputArgs, stableIDCutoff time.Time) (string, string) {
 	if input.StableID != "" {
 		return input.StableIDField, input.StableID
 	}
@@ -253,7 +276,7 @@ func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInpu
 	}
 
 	// Try to resolve stable ID from history events
-	stableID, err := m.resolveStableID(ctx, input.ClusterID, input.Hostname, input.StableIDField)
+	stableID, err := m.resolveStableID(ctx, input.ClusterID, input.Hostname, input.StableIDField, stableIDCutoff)
 	if err == nil && stableID != "" {
 		m.logger.Info("using stable ID from history events for recidivism check",
 			"hostname", input.Hostname,
@@ -272,12 +295,13 @@ func (m *Module) resolveRecidivistID(ctx context.Context, input isRecidivistInpu
 	return "hostname", input.Hostname
 }
 
-// resolveStableID attempts to resolve a stable ID for a given hostname.
-func (m *Module) resolveStableID(ctx context.Context, clusterID, hostname, stableIDField string) (string, error) {
-	// Query for the most recent record for this hostname to get its stable ID
+// resolveStableID uses the latest hostname record before the cutoff. A zero
+// cutoff uses the latest hostname record for a live check.
+func (m *Module) resolveStableID(ctx context.Context, clusterID, hostname, stableIDField string, cutoff time.Time) (string, error) {
 	_, records, err := m.historyModule.Query(ctx, history.QueryConditions{
 		ClusterID: clusterID,
 		Hostname:  hostname,
+		ToTime:    cutoff,
 		Limit:     1,
 		SortBy:    "occurred_at",
 		SortOrder: "DESC",

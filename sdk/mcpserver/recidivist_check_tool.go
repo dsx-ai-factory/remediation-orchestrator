@@ -31,7 +31,7 @@ const (
 // is_recidivist is computed from time_window + total_failure_threshold/repeat_failure_threshold. Response returns failure_count and failure_history so callers can apply their own threshold.
 var recidivistCheckTool = &mcp.Tool{
 	Name:        "recidivist_check",
-	Description: "Check whether a node is a recidivist. Request: identifier (required), identifier_type (hostname|serial|auto), cluster_id, time_window (e.g. 72h, 7d), total_failure_threshold, repeat_failure_threshold. Response: cluster_id, failure_count, is_recidivist, recidivist_id_field, recidivist_id, time_window_duration, total_failure_threshold, failure_history, repeat_failure_threshold, repeat_class. Requires recidivism module to be loaded.",
+	Description: "Check whether a node is a recidivist. Request: identifier (required), identifier_type (hostname|serial|auto), cluster_id, time_window (e.g. 72h, 168h), total_failure_threshold, repeat_failure_threshold. Response: cluster_id, failure_count, is_recidivist, recidivist_id_field, recidivist_id, time_window_duration, total_failure_threshold, failure_history, repeat_failure_threshold, repeat_class. Requires recidivism module to be loaded.",
 }
 
 // RecidivistCheckParams is the MCP request for the recidivist_check tool.
@@ -43,8 +43,8 @@ type RecidivistCheckParams struct {
 	IdentifierType string `json:"identifier_type,omitempty" jsonschema:"How to interpret identifier: hostname, serial, or auto"`
 	// ClusterID defines the cluster scope. Required in multi-cluster deployments.
 	ClusterID string `json:"cluster_id,omitempty" jsonschema:"Cluster scope for multi-cluster deployments"`
-	// TimeWindow sets the lookback duration for recidivism (e.g. 72h, 7d). Uses module default if empty. Used together with thresholds to compute is_recidivist.
-	TimeWindow string `json:"time_window,omitempty" jsonschema:"Lookback duration (e.g. 72h, 7d)"`
+	// TimeWindow sets the lookback duration for recidivism (e.g. 72h, 168h). Uses module default if empty. Used together with thresholds to compute is_recidivist.
+	TimeWindow string `json:"time_window,omitempty" jsonschema:"Lookback duration (e.g. 72h, 168h)"`
 	// TotalFailureThreshold: if there are at least this many failures (any class) within TimeWindow, is_recidivist is true.
 	TotalFailureThreshold *int `json:"total_failure_threshold,omitempty" jsonschema:"Threshold for total failures in time window"`
 	// RepeatFailureThreshold: if there are at least this many failures of the same triage class within TimeWindow, is_recidivist is true.
