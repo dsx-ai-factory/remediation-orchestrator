@@ -30,7 +30,7 @@ const (
 
 var workflowTimelineTool = &mcp.Tool{
 	Name:        "workflow_timeline",
-	Description: "Get the timeline of one workflow run in execution order: function calls, activities, child workflows and errors. The events of one response are at most 256 KB. An event that is larger than 256 KB is returned alone. When more is true, send next_offset as offset to get the next events. Also send the run_id of the response and the same event_types and prints_only.",
+	Description: fmt.Sprintf("Get the timeline of one workflow run in execution order: function calls, activities, child workflows and errors. The events of one response are at most %[1]d KB. An event that is larger than %[1]d KB is returned alone. When more is true, send next_offset as offset to get the next events. Also send the run_id of the response and the same event_types and prints_only.", workflowTimelineMaxEventBytes/1024),
 }
 
 type WorkflowTimelineParams struct {
