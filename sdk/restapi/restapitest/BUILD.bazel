@@ -9,6 +9,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest",
     visibility = ["//visibility:public"],
     deps = [
+        "//sdk/restapi",
         "@com_github_neilotoole_slogt//:slogt",
     ],
 )

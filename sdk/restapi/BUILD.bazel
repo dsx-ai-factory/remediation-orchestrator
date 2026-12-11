@@ -9,6 +9,7 @@ go_library(
     srcs = ["restapi.go"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi",
     visibility = ["//visibility:public"],
+    deps = ["@io_opentelemetry_go_otel_trace//:trace"],
 )
 
 go_test(
@@ -18,5 +19,8 @@ go_test(
         "restapi_test.go",
     ],
     embed = [":restapi"],
-    deps = ["@com_github_neilotoole_slogt//:slogt"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_opentelemetry_go_otel_trace//:trace",
+    ],
 )

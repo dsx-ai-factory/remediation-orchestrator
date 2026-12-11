@@ -52,6 +52,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "log_correlation_id": {
+          "description": "LogCorrelationID is a lookup key for the server log line of this error. It\nis present only when that line was logged, and the line may still be lost\nto sampling or retention.",
+          "type": "string"
         }
       },
       "type": "object"
@@ -2941,7 +2945,7 @@
     },
     "/api/v1/screen-test/runs/{workflowID}/report-overview": {
       "get": {
-        "description": "Returns the screentest report overview of one exact workflow run. Sources follow stored summary order.\nIncludes results that require investigation.\nAbsent phase/group association is null. A run outside the requested workflow returns 404.\nErrors use ErrorBody JSON when Accept includes application/json and plain text otherwise.",
+        "description": "Returns the screentest report overview of one exact workflow run. Sources follow stored summary order.\nIncludes results that require investigation.\nAbsent phase/group association is null. A run outside the requested workflow returns 404.",
         "parameters": [
           {
             "description": "Workflow ID",
@@ -3062,7 +3066,7 @@
     },
     "/api/v1/screen-test/summaries/{summaryID}/report-data": {
       "get": {
-        "description": "Results and metric outcomes follow ingestion order. A null metric outcome means not assessed.\nErrors use ErrorBody JSON when Accept includes application/json and plain text otherwise.",
+        "description": "Results and metric outcomes follow ingestion order. A null metric outcome means not assessed.",
         "parameters": [
           {
             "description": "Summary ID",
