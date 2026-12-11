@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { BucketLayout } from './layout'
+import { bucketLabelStyle, type BucketLayout } from './layout'
 import { colors } from './style'
 
 type BucketProps = {
@@ -13,14 +13,12 @@ const STYLE = {
     strokeWidth: 1.5,
     dashArray: '6 6',
     opacity: 0.6,
-    labelOffsetX: 16,
-    labelOffsetY: 22,
-    labelFontSize: 12,
 }
 
 export function Bucket({ layout }: BucketProps) {
     return (
         <g aria-label={`bucket ${layout.roleId}`}>
+            <title>{layout.label}</title>
             <rect
                 x={layout.x}
                 y={layout.y}
@@ -35,12 +33,12 @@ export function Bucket({ layout }: BucketProps) {
                 opacity={STYLE.opacity}
             />
             <text
-                x={layout.x + STYLE.labelOffsetX}
-                y={layout.y + STYLE.labelOffsetY}
-                fontSize={STYLE.labelFontSize}
+                x={layout.x + bucketLabelStyle.offsetX}
+                y={layout.y + bucketLabelStyle.offsetY}
+                fontSize={bucketLabelStyle.fontSize}
                 fill={colors.textMuted}
             >
-                {layout.label}
+                {layout.roleLabel}
             </text>
         </g>
     )

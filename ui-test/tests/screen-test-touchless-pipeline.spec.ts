@@ -589,6 +589,153 @@ test('touchless pipeline page renders mock graph structure', async ({
     })
 })
 
+// a single-phase role draws the narrowest frame, and a binding is usually
+// longer than that frame
+const longBindingTopology = mockSpecTopology(
+    [
+        { id: 'SNST', role: 'screening', pass: { to: 'MNST', via: 'HISTORY' } },
+        { id: 'MNST', role: 'multirack', pass: { to: 'MRST', via: 'HISTORY' } },
+        { id: 'MRST', role: 'multirack' },
+    ],
+    [
+        {
+            id: 'screening',
+            class: 'testing',
+            binding: 'example_val_screentest_reservation',
+        },
+        {
+            id: 'multirack',
+            class: 'testing',
+            binding: 'example_val_multirack_screentest_reservation',
+        },
+    ]
+)
+
+test('a frame names only its role and the tooltip carries the binding', async ({
+    page,
+}, testInfo) => {
+    await page.route(
+        '**/screen-test/pipeline/touchless/state-summary**',
+        async function (route) {
+            await route.fulfill({
+                json: {
+                    ...longBindingTopology,
+                    phaseMetrics: [],
+                    handoffMetrics: [],
+                    updatedAt: '2026-05-17T17:24:53.000Z',
+                },
+            })
+        }
+    )
+    await page.route(
+        '**/screen-test/pipeline/touchless/overview**',
+        async function (route) {
+            await route.fulfill({ json: mockOverviewStats })
+        }
+    )
+    await page.goto('/screen-test/pipeline/touchless?tenant=default')
+    await expect(page.getByLabel('bucket multirack')).toBeVisible()
+    await page.evaluate(async function waitForLabelFonts() {
+        await document.fonts.ready
+    })
+
+    for (const role of longBindingTopology.handoffs) {
+        const bucket = page.getByLabel(`bucket ${role.id}`, { exact: true })
+        await expect(bucket.locator('title')).toHaveText(
+            `${role.id} · ${role.binding}`
+        )
+        await expect(bucket.locator('text')).toHaveText([role.id])
+        await expect(bucket.locator('text')).not.toContainText(role.binding!)
+
+        const frame = await bucket.locator('rect').boundingBox()
+        const label = await bucket.locator('text').boundingBox()
+        expect(frame).not.toBeNull()
+        expect(label).not.toBeNull()
+        expect(label!.x + label!.width).toBeLessThanOrEqual(
+            frame!.x + frame!.width
+        )
+    }
+
+    await takeScreenshot(page, testInfo)
+})
+
+// an idle pipe between phases of different roles has the shortest gap and
+// crosses two frame borders, and phase names are free-form
+const crossRoleTopology = mockSpecTopology(
+    [
+        {
+            id: 'FAST_CROSS_DOMAIN',
+            role: 'screening',
+            pass: { to: 'MNST', via: 'HISTORY' },
+        },
+        { id: 'MNST', role: 'multirack', pass: { to: 'MRST', via: 'HISTORY' } },
+        { id: 'MRST', role: 'multirack' },
+    ],
+    [
+        {
+            id: 'screening',
+            class: 'testing',
+            binding: 'example_val_screentest_reservation',
+        },
+        {
+            id: 'multirack',
+            class: 'testing',
+            binding: 'example_val_multirack_screentest_reservation',
+        },
+    ]
+)
+
+test('an idle pipe label between two roles sits clear of both frames', async ({
+    page,
+}, testInfo) => {
+    await page.route(
+        '**/screen-test/pipeline/touchless/state-summary**',
+        async function (route) {
+            await route.fulfill({
+                json: {
+                    ...crossRoleTopology,
+                    phaseMetrics: [],
+                    handoffMetrics: [],
+                    updatedAt: '2026-05-17T17:24:53.000Z',
+                },
+            })
+        }
+    )
+    await page.route(
+        '**/screen-test/pipeline/touchless/overview**',
+        async function (route) {
+            await route.fulfill({ json: mockOverviewStats })
+        }
+    )
+    await page.goto('/screen-test/pipeline/touchless?tenant=default')
+    const label = page.getByLabel('edge FAST_CROSS_DOMAIN-MNST label', {
+        exact: true,
+    })
+    await expect(label).toBeVisible()
+    await page.evaluate(async function waitForLabelFonts() {
+        await document.fonts.ready
+    })
+
+    // the frames enclose their tanks, so a label between the frames is also
+    // clear of both tanks
+    const labelBox = await label.boundingBox()
+    const leftFrame = await page
+        .getByLabel('bucket screening', { exact: true })
+        .locator('rect')
+        .boundingBox()
+    const rightFrame = await page
+        .getByLabel('bucket multirack', { exact: true })
+        .locator('rect')
+        .boundingBox()
+    expect(labelBox).not.toBeNull()
+    expect(leftFrame).not.toBeNull()
+    expect(rightFrame).not.toBeNull()
+    expect(labelBox!.x).toBeGreaterThan(leftFrame!.x + leftFrame!.width)
+    expect(labelBox!.x + labelBox!.width).toBeLessThan(rightFrame!.x)
+
+    await takeScreenshot(page, testInfo)
+})
+
 test('polling updates pipeline metrics after 30 minutes', async ({
     page,
 }, testInfo) => {
