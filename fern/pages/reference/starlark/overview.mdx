@@ -93,6 +93,7 @@ Types returned by Remediation Orchestrator globals and modules.
 - [jira.ServiceManagementNamespace](./types/jira.servicemanagementnamespace.mdx): Jira Service Management namespace.
 - [jira.Space](./types/jira.space.mdx): A Jira project handle. Exposes the standard issue API (workitem / workitems / work_type). For JSM portal operations (creating customer requests with proper request-type routing), use connection.service_desk(sd_id) instead.
 - [jira.SpaceInfo](./types/jira.spaceinfo.mdx): Project metadata returned by space.info() / service_desk.info(). Includes project type and service desk id (when JSM).
+- [jira.User](./types/jira.user.mdx): A Jira user returned by connection.find_user(email).
 - [jira.WorkItem](./types/jira.workitem.mdx): A Jira work item.
 - [jira.WorkItemCaseJQLEventSource](./types/jira.workitemcasejqleventsource.mdx): An event source that fires when a Jira work item matches given JQL. Use with patterns.select().
 - [jira.WorkTypeInfo](./types/jira.worktypeinfo.mdx): Issue type metadata returned by work_type.info().

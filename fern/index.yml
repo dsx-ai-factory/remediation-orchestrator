@@ -372,6 +372,9 @@ navigation:
               - page: "jira.SpaceInfo"
                 slug: "jira.spaceinfo"
                 path: ./pages/reference/starlark/types/jira.spaceinfo.mdx
+              - page: "jira.User"
+                slug: "jira.user"
+                path: ./pages/reference/starlark/types/jira.user.mdx
               - page: "jira.WorkItem"
                 slug: "jira.workitem"
                 path: ./pages/reference/starlark/types/jira.workitem.mdx
