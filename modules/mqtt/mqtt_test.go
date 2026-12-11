@@ -196,3 +196,137 @@ mqtt.on_machine_state("plain_cause", wf, failure_cause = "noerror")
 		})
 	}
 }
+
+func TestOnMachineStateRegistersAndRoutesAssignedFailures(t *testing.T) {
+	if !strings.Contains(onMachineStateDoc, "Example:") || !strings.Contains(onMachineStateDoc, "mqtt.on_machine_state") {
+		t.Fatal("on_machine_state documentation is missing its Starlark usage example")
+	}
+
+	m := &Module{}
+	modules := scriptrt.NewModules(
+		scriptrt.WithBuiltin(workflows.NewModule(nil)),
+		scriptrt.WithModule("mqtt", scriptrt.ModuleFunc(
+			"mqtt module",
+			func(s *scriptrt.Session, logger *slog.Logger) scriptrt.StarDict {
+				return m.ToStarDict(s, logger)
+			},
+			m.StarTypes()...,
+		)),
+	)
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), modules)
+
+	script := `
+def handle_machine(host_machine_id, component_machine_id, machine_state, machine_incident_key, machine_event_topic, machine_event_payload):
+    """Handle a machine-state incident.
+
+    Args:
+        host_machine_id: string, the outer host ID.
+        component_machine_id: string, the component machine ID.
+        machine_state: string, the component state.
+        machine_incident_key: string, the incident identity.
+        machine_event_topic: string, the original MQTT topic.
+        machine_event_payload: string, the original MQTT payload.
+    """
+    pass
+
+wf = register_workflow(handle_machine)
+mqtt.on_machine_state("breakfix_machine_state", wf)
+mqtt.on_machine_state("component_machine_state", wf, include_assigned_failures = True)
+mqtt.on_machine_state("filtered_assigned_state", wf, failure_cause = "discovery", include_assigned_failures = True)
+`
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "test.star", Contents: script})
+	if err != nil {
+		t.Fatalf("LoadScript() error = %v", err)
+	}
+
+	entrypoint, err := session.GetEntrypoint(EntrypointTypeOnMachineState, "breakfix_machine_state")
+	if err != nil {
+		t.Fatalf("GetEntrypoint() error = %v", err)
+	}
+	topic, err := scriptrt.GetOptionalEntrypointOpt[string](entrypoint, machineStateTopicOptKey)
+	if err != nil {
+		t.Fatalf("GetOptionalEntrypointOpt() error = %v", err)
+	}
+	if topic == nil || *topic != NICOMachineStateTopic {
+		t.Fatalf("topic = %v, want %q", topic, NICOMachineStateTopic)
+	}
+	assignedEntrypoint, err := session.GetEntrypoint(EntrypointTypeOnMachineState, "component_machine_state")
+	if err != nil {
+		t.Fatalf("GetEntrypoint() for assigned failures: %v", err)
+	}
+
+	filteredAssignedEntrypoint, err := session.GetEntrypoint(EntrypointTypeOnMachineState, "filtered_assigned_state")
+	if err != nil {
+		t.Fatalf("GetEntrypoint() for filtered assigned failures: %v", err)
+	}
+
+	mqttClient := newMockMQTTClient()
+	registry := newTestRegistry(t, mqttClient, &mockTemporalClient{}, nil)
+	var requests []core.WorkflowExecutionRequest
+	started := make(map[string]bool)
+	registry.configureMachineStateStarter("task-queue", func(_ context.Context, request core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+		requests = append(requests, request)
+		if started[request.WorkflowID] {
+			return nil, core.ErrWorkflowAlreadyExists
+		}
+		started[request.WorkflowID] = true
+		return nil, nil
+	})
+	if err := registry.refreshMachineStateEntrypoints(t.Context(), []*scriptrt.Entrypoint{entrypoint, assignedEntrypoint, filteredAssignedEntrypoint}); err != nil {
+		t.Fatalf("refreshMachineStateEntrypoints() error = %v", err)
+	}
+
+	const eventTopic = "NICO/v1/machine/host-1/state"
+	const assignedEnvelope = `{"machine_id":"host-1","timestamp":"2026-09-18T10:00:00Z","managed_host_state":{"state":"assigned","instance_state":%s}}`
+	for _, instanceState := range []string{
+		`{"state":"ready"}`,
+		`{"state":"failed","details":{"failed_at":"2026-09-18T09:59:00Z"}}`,
+		`{"state":"failed","machine_id":"component-1"}`,
+		`[]`,
+	} {
+		mqttClient.simulateMessage(eventTopic, fmt.Sprintf(assignedEnvelope, instanceState))
+	}
+	const failedInstance = `{"state":"failed","machine_id":"component-1","details":{"failed_at":"2026-09-18T09:59:00Z","cause":{"dpfprovisioning":{"err":"test DPU failed"}}}}`
+	failedPayload := fmt.Sprintf(assignedEnvelope, failedInstance)
+	mqttClient.simulateMessage("NICO/v1/machine/other-host/state", failedPayload)
+	if len(requests) != 0 {
+		t.Fatalf("invalid or non-failed instance states produced %d dispatch attempts", len(requests))
+	}
+
+	redelivery := strings.Replace(failedPayload, "10:00:00Z", "10:01:00Z", 1)
+	mqttClient.simulateMessage(eventTopic, failedPayload)
+	mqttClient.simulateMessage(eventTopic, redelivery)
+	if len(requests) != 2 || len(started) != 1 {
+		t.Fatalf("dispatch attempts = %d and unique workflows = %d, want 2 attempts for one workflow", len(requests), len(started))
+	}
+
+	const incidentKey = "nico-machine-state/host-1/component-1/2026-09-18T09:59:00Z"
+	wantWorkflowID := machineStateWorkflowID("test.star", "component_machine_state", incidentKey)
+	for i, payload := range []string{failedPayload, redelivery} {
+		request := requests[i]
+		if request.WorkflowID != wantWorkflowID {
+			t.Errorf("request %d workflow ID = %q, want %q", i, request.WorkflowID, wantWorkflowID)
+		}
+		for key, want := range map[string]string{
+			"host_machine_id":       "host-1",
+			"component_machine_id":  "component-1",
+			"machine_state":         "failed",
+			"machine_incident_key":  incidentKey,
+			"machine_event_topic":   eventTopic,
+			"machine_event_payload": payload,
+		} {
+			if got := request.Args[key]; got != want {
+				t.Errorf("request %d arg %s = %v, want %q", i, key, got, want)
+			}
+		}
+	}
+
+	const topLevelFailure = `{"machine_id":"host-1","timestamp":"2026-09-18T10:02:00Z","managed_host_state":{"state":"failed","machine_id":"component-1","details":{"failed_at":"2026-09-18T10:01:30Z"}}}`
+	const topLevelKey = "nico-machine-state/host-1/component-1/2026-09-18T10:01:30Z"
+	mqttClient.simulateMessage(eventTopic, topLevelFailure)
+	for _, callback := range []string{"breakfix_machine_state", "component_machine_state"} {
+		if id := machineStateWorkflowID("test.star", callback, topLevelKey); !started[id] {
+			t.Errorf("top-level failure did not start %s", id)
+		}
+	}
+}

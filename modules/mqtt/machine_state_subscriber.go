@@ -26,13 +26,16 @@ import (
 const EntrypointTypeOnMachineState scriptrt.EntrypointType = "on_machine_state"
 
 const (
-	machineStateTopicOptKey        = "topic"
-	machineStateFailureCauseOptKey = "failure_cause"
+	machineStateTopicOptKey                   = "topic"
+	machineStateIncludeAssignedFailuresOptKey = "include_assigned_failures"
+	machineStateFailureCauseOptKey            = "failure_cause"
 )
 
 var machineStateFailureCauseName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 
 const onMachineStateDoc = `Register a workflow launched for each validated NICo machine-state failure incident.
+
+Set include_assigned_failures to True to also dispatch failures reported inside an assigned host's instance state.
 
 Set failure_cause to the exact serialized NICo failure variant to filter events before launching the workflow.
 Use lowercase ASCII letters and digits, starting with a letter. An empty value accepts all causes.
@@ -68,11 +71,12 @@ func (e *machineStateDispatchError) Unwrap() error {
 }
 
 type machineStateSubscription struct {
-	key             string
-	topic           string
-	failureCause    string
-	entrypoint      *scriptrt.Entrypoint
-	dispatchContext context.Context
+	key                     string
+	topic                   string
+	failureCause            string
+	entrypoint              *scriptrt.Entrypoint
+	dispatchContext         context.Context
+	includeAssignedFailures bool
 }
 
 // Option customizes the MQTT module.
@@ -95,11 +99,12 @@ func (m *Module) onMachineStateStarFn(s *scriptrt.Session) scriptrt.StarFn {
 			{Name: "workflow", Doc: "The workflow to launch for each failure incident."},
 			{Name: "topic", Doc: "The MQTT topic filter to subscribe to.", Optional: true, Default: NICOMachineStateTopic},
 			{Name: "failure_cause", Doc: "Exact NICo failure cause variant to match. Empty accepts all causes.", Optional: true, Default: ""},
+			{Name: "include_assigned_failures", Doc: "Also dispatch failures nested in an assigned host's instance state.", Optional: true, Default: false},
 		},
 		[]scriptrt.Return{},
 		// Entrypoint registration runs while loading the script, before a workflow.Context exists.
 		// MakeStarFn requires the thread form for bindings that must run outside a workflow.
-		func(t *starlark.Thread, callbackName string, wf *workflows.Workflow, topic string, failureCause string) error {
+		func(t *starlark.Thread, callbackName string, wf *workflows.Workflow, topic string, failureCause string, includeAssignedFailures bool) error {
 			if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
 				return fmt.Errorf("cannot call mqtt.on_machine_state from a temporal workflow")
 			}
@@ -111,6 +116,9 @@ func (m *Module) onMachineStateStarFn(s *scriptrt.Session) scriptrt.StarFn {
 				return fmt.Errorf("machine-state topic cannot be empty")
 			}
 			opts := map[string]any{machineStateTopicOptKey: topic}
+			if includeAssignedFailures {
+				opts[machineStateIncludeAssignedFailuresOptKey] = true
+			}
 			if failureCause != "" {
 				if !machineStateFailureCauseName.MatchString(failureCause) {
 					return fmt.Errorf("invalid failure_cause %q: use lowercase ASCII letters and digits, starting with a letter", failureCause)
@@ -164,13 +172,19 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 			errs = append(errs, fmt.Errorf("entrypoint %q machine-state failure cause: %w", entrypoint.Name(), err))
 			continue
 		}
+		includeAssignedFailures, err := scriptrt.GetOptionalEntrypointOpt[bool](entrypoint, machineStateIncludeAssignedFailuresOptKey)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("entrypoint %q assigned machine-state failures: %w", entrypoint.Name(), err))
+			continue
+		}
 		key := machineStateSubscriptionKey(entrypoint)
 		wanted[key] = machineStateSubscription{
-			key:             key,
-			topic:           topic,
-			failureCause:    *failureCause,
-			entrypoint:      entrypoint,
-			dispatchContext: dispatchContext,
+			key:                     key,
+			topic:                   topic,
+			failureCause:            *failureCause,
+			entrypoint:              entrypoint,
+			dispatchContext:         dispatchContext,
+			includeAssignedFailures: *includeAssignedFailures,
 		}
 	}
 
@@ -232,7 +246,7 @@ func (r *topicRegistry) startMachineStateWorkflow(ctx context.Context, sub machi
 		r.logger.Warn("machine-state workflow starter is not configured", "topic", topic)
 		return nil
 	}
-	event, err := ParseMachineStateEvent(payload)
+	event, err := parseMachineStateEvent(payload, sub.includeAssignedFailures)
 	if err != nil {
 		r.recordMachineStateDispatchAttempt(ctx, "invalid_payload")
 		return fmt.Errorf("parse machine-state event: %w", err)
