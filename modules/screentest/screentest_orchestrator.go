@@ -544,6 +544,9 @@ type ValidatorResult struct {
 	KnownBadNodes  map[string]string `json:"known_bad_nodes"`
 	SkippedNodes   map[string]string `json:"skipped_nodes"`
 	NonFatalErrors []string          `json:"non_fatal_errors"`
+	// PassedNodes names hosts that passed their own tests. It changes node
+	// history only when the group failed without being canceled.
+	PassedNodes []string `json:"passed_nodes,omitempty"`
 	// Workers open the reference so result-document bytes stay out of workflow payloads.
 	ResultRecord *scriptrt.File `json:"result_record,omitempty"`
 }
@@ -676,13 +679,24 @@ func computeNodeStatuses(nodes []string, validatorResult *ValidatorResult, phase
 		}
 	}
 
+	// A set keeps the result independent of the validator's list order and duplicates.
+	passedNodes := map[string]struct{}{}
+	if validatorResult != nil {
+		for _, n := range validatorResult.PassedNodes {
+			passedNodes[n] = struct{}{}
+		}
+	}
+
 	for _, n := range nodes {
 		_, isBad := badNodes[n]
 		_, isSkipped := skippedNodes[n]
+		_, isPassed := passedNodes[n]
 		if isSkipped {
 			statuses[n] = history.EventTypeSkipped
 		} else if isBad {
 			statuses[n] = history.EventTypeFailed
+		} else if isPassed {
+			statuses[n] = history.EventTypePassed
 		} else {
 			statuses[n] = history.EventTypeUnknown
 		}
@@ -863,6 +877,11 @@ func createFinalHistoryEventsForNodeGroup(input *PhaseRunInput, group *tracker.N
 		tags := map[string]string{
 			"error":      res.Error,
 			"node_count": fmt.Sprintf("%d", len(group.Nodes)),
+		}
+		// The failure-message reader falls back to this tag, so a passing
+		// host must not carry its group's failure.
+		if nodeEventType == history.EventTypePassed {
+			tags["error"] = ""
 		}
 		if validatorResult != nil {
 			if reason, ok := validatorResult.KnownBadNodes[n]; ok && reason != "" {

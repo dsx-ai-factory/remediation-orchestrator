@@ -96,6 +96,7 @@ type ValidatorResult struct {
 	KnownBadNodes  map[string]string `json:"known_bad_nodes"`
 	SkippedNodes   map[string]string `json:"skipped_nodes"`
 	NonFatalErrors []string          `json:"non_fatal_errors"`
+	PassedNodes    []string          `json:"passed_nodes,omitempty"`
 }
 ```
 
@@ -111,6 +112,7 @@ In Starlark/Python, return a dictionary with the following fields:
 | `known_bad_nodes` | dict[string:string] | No | Map of node hostnames to failure reasons for nodes that are known to be bad |
 | `skipped_nodes` | dict[string:string] | No | Map of node hostnames to reasons for nodes that were skipped |
 | `non_fatal_errors` | list[string] | No | List of errors that occurred but didn't cause the test to fail |
+| `passed_nodes` | list[string] | No | Hostnames that passed their own tests. Used only when the group failed without being canceled, to record those hosts as passed instead of unknown. Names must match the group's hostnames exactly; other names are ignored. A value that is not a list invalidates the whole result |
 
 **Example:**
 
@@ -140,11 +142,13 @@ if test_failed:
 **Node Status Determination:**
 
 The orchestrator uses the ValidatorResult to determine node status:
-- Nodes in `known_bad_nodes`: marked as **failed**
-- Nodes in `skipped_nodes`: marked as **skipped**
-- If `result=True` and node not in above maps: marked as **passed**
-- If `result=False` and node not in above maps: marked as **failed**
-- If error occurs during execution: marked as **unknown**
+- If the run was canceled: nodes in `known_bad_nodes` are marked **failed**, all others **unknown**
+- If `result=True` and no error occurred: nodes in `known_bad_nodes` are marked **failed**, all others **passed**
+- Otherwise the first matching rule applies:
+  - Nodes in `skipped_nodes`: marked **skipped**
+  - Nodes in `known_bad_nodes`: marked **failed**
+  - Nodes in `passed_nodes`: marked **passed**
+  - All other nodes: marked **unknown**
 
 ### Screen Test Registration
 

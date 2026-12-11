@@ -27,6 +27,7 @@ type validatorResultResponse struct {
 	KnownBadNodes  map[string]string `json:"known_bad_nodes"`
 	SkippedNodes   map[string]string `json:"skipped_nodes"`
 	NonFatalErrors []string          `json:"non_fatal_errors"`
+	PassedNodes    []string          `json:"passed_nodes,omitempty"`
 }
 
 // nodeGroupResponse is one node group of one phase of an orchestration.
