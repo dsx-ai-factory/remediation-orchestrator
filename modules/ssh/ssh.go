@@ -174,6 +174,7 @@ type executeActivityArgs struct {
 	ClientOptionsName string            `json:"client_options_name,omitempty"` // Name of the client options to use for the SSH connection.
 	UseTeleport       bool              `json:"use_teleport"`                  // Whether to use Teleport for the SSH connection.
 	TeleportNodeID    string            `json:"teleport_node_id,omitempty"`    // Cached Teleport node UUID from noderegistry.
+	TeleportIdentity  string            `json:"teleport_identity,omitempty"`   // Name of the configured Teleport identity to connect with. Empty uses the module's default identity.
 }
 
 // executeActivityResult defines results from the execute SSH activity.
@@ -181,6 +182,9 @@ type executeActivityResult struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	ExitCode int    `json:"exit_code"`
+	// TeleportSessionID is the id Teleport gave the session the command ran in. Empty when the
+	// connection did not end at a Teleport node.
+	TeleportSessionID string `json:"teleport_session_id,omitempty"`
 }
 
 // bashActivityArgs defines arguments for the Bash activity.
@@ -510,10 +514,16 @@ func (sa *sshActivities) executeCommandOnHost(ctx context.Context, host, clientO
 		}
 	}
 
+	teleportSessionID := teleportSessionIDOf(client)
+	if teleportSessionID != "" {
+		logger.Info("Command ran in a Teleport session", "host", host, "teleport_session_id", teleportSessionID, "teleport_identity", teleportIdentityName(ctx))
+	}
+
 	return &executeActivityResult{
-		Stdout:   stdoutBuf.String(),
-		Stderr:   stderrBuf.String(),
-		ExitCode: exitCode,
+		Stdout:            stdoutBuf.String(),
+		Stderr:            stderrBuf.String(),
+		ExitCode:          exitCode,
+		TeleportSessionID: teleportSessionID,
 	}, err // err will be nil if command ran (even with non-zero exit code) or the original SSH system error.
 }
 
@@ -645,7 +655,14 @@ func teleportJumpboxHostname(config ModuleConfig, skipJumpbox bool) string {
 func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, clientOptionsName string, targetHost string, teleportNodeID string) (targetClient *ssh.Client, closeClient func(), err error) {
 	logger := activity.GetLogger(ctx)
 
-	teleportCreds, err := loadTeleportCreds(ctx, sa.config.Teleport.IdentityPath)
+	access, err := sa.teleportAccessFor(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	teleportCfg := sa.config.Teleport
+	teleportCfg.Labels = access.labels
+
+	teleportCreds, err := loadTeleportCreds(ctx, access.identityPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load Teleport credentials: %w", err)
 	}
@@ -673,6 +690,10 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 	} else {
 		sshConfig.User = sa.targetSSHUser(clientOptionsName, true)
 	}
+	if access.user != "" {
+		// A named identity brings its own login: its Teleport role allows no other.
+		sshConfig.User = access.user
+	}
 
 	// Set Teleport Proxy client config
 	proxyClientCfg := proxy.ClientConfig{
@@ -696,6 +717,7 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 		"tls_routing_enabled", proxyClientCfg.TLSRoutingEnabled,
 		"ssh_user", sshConfig.User,
 		"use_teleport_jumpbox", useTeleportJumpbox,
+		"teleport_identity", access.name,
 	)
 	proxyClient, err := proxy.NewClient(ctx, proxyClientCfg)
 	if err != nil {
@@ -736,7 +758,7 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 				}
 			}
 
-			teleportJumpboxAddr, resolveErr := resolveTeleportAddress(ctx, teleportCreds, jumpboxHostname, sa.config.Teleport, sa.metrics, jumpboxTeleportNodeID)
+			teleportJumpboxAddr, resolveErr := resolveTeleportAddress(ctx, teleportCreds, jumpboxHostname, teleportCfg, sa.metrics, jumpboxTeleportNodeID)
 			if resolveErr != nil {
 				return nil, nil, resolveErr
 			}
@@ -921,7 +943,7 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 	}
 
 	// << -------------------------------- DIRECT CONNECTION PATH START -------------------------------- >>
-	teleportAddr, err := resolveTeleportAddress(ctx, teleportCreds, targetHost, sa.config.Teleport, sa.metrics, teleportNodeID)
+	teleportAddr, err := resolveTeleportAddress(ctx, teleportCreds, targetHost, teleportCfg, sa.metrics, teleportNodeID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -967,10 +989,11 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 		)
 		if sshConnErr != nil {
 			proxyConn.Close()
-			dialCh <- dialResultTeleport{client: nil, err: sshConnErr}
+			dialCh <- dialResultTeleport{client: nil, err: describeTeleportHandshakeError(sshConnErr, sshConfig.User, access.name)}
 			return
 		}
-		sshClient := ssh.NewClient(sshConn, newCh, newReq)
+		// The wrapper keeps the session id the Teleport node announces for each session.
+		sshClient := ssh.NewClient(newSessionIDConn(sshConn), newCh, newReq)
 		dialCh <- dialResultTeleport{client: sshClient, err: nil}
 	}()
 
@@ -1476,7 +1499,9 @@ func (sa *sshActivities) executeActivity(ctx context.Context, args executeActivi
 		sa.metrics.RecordActivityStart(ctx)
 		defer sa.metrics.RecordActivityEnd(ctx)
 	}
-	return sa.executeCommandOnHost(ctx, args.Host, args.ClientOptionsName, args.Command, args.Env, args.Stdin, args.UseTeleport, args.TeleportNodeID)
+	// A call that names a Teleport identity always goes through Teleport.
+	useTeleport := args.UseTeleport || args.TeleportIdentity != ""
+	return sa.executeCommandOnHost(withTeleportIdentity(ctx, args.TeleportIdentity), args.Host, args.ClientOptionsName, args.Command, args.Env, args.Stdin, useTeleport, args.TeleportNodeID)
 }
 
 func waitForContext(ctx context.Context, duration time.Duration) error {
@@ -1888,6 +1913,16 @@ func (m *Module) useTeleportGlobally(ctx context.Context) (bool, error) {
 	return m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHUseTeleport)
 }
 
+// teleportIdentityDeclared reports whether the module configuration declares the named
+// Teleport identity.
+func (m *Module) teleportIdentityDeclared(name string) bool {
+	if m.config == nil {
+		return false
+	}
+	_, declared := m.config.Teleport.Identities[name]
+	return declared
+}
+
 // useTeleportDirect selects the Teleport direct client options. The
 // configuration takes precedence over the ssh_use_teleport_direct feature flag.
 func (m *Module) useTeleportDirect(ctx workflow.Context) (bool, error) {
@@ -1931,6 +1966,8 @@ type ExecuteResult struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	ExitCode int    `json:"exit_code"`
+	// TeleportSessionID is the id of the Teleport session the command ran in, or "".
+	TeleportSessionID string `json:"teleport_session_id,omitempty"`
 }
 
 // Attrs makes ExecuteResult usable as a Starlark value.
@@ -1939,6 +1976,10 @@ func (r *ExecuteResult) Attrs() scriptrt.StarDict {
 		"stdout":    scriptrt.MakeStarValue("The standard output of the command.", r.Stdout),
 		"stderr":    scriptrt.MakeStarValue("The standard error of the command.", r.Stderr),
 		"exit_code": scriptrt.MakeStarValue("The exit code of the command.", r.ExitCode),
+		"teleport_session_id": scriptrt.MakeStarValue(
+			"The id of the Teleport session the command ran in, as Teleport's audit events record it. Empty when the connection did not end at a Teleport node.",
+			r.TeleportSessionID,
+		),
 	}
 }
 
@@ -2498,11 +2539,19 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "node_id", Doc: "Optional node-registry identity used to resolve the transport host.", Optional: true, Default: ""},
 				{Name: "activity_timeout", Doc: "Optional per-call Temporal activity budget such as 31m. Both start-to-close and schedule-to-close use this value.", Optional: true, Default: ""},
 				{Name: "maximum_attempts", Doc: "Optional maximum Temporal activity attempts. Zero preserves the SSH module default; one disables retries.", Optional: true, Default: 0},
+				{Name: "teleport_identity", Doc: "Optional name of a Teleport identity declared under teleport.identities in the module configuration. The call then connects through Teleport with that identity and its login, whatever the module's default is. Empty uses the module's default connection.", Optional: true, Default: ""},
+				{Name: "allowed_hosts", Doc: "Optional list of hosts this call is bound to. When it is not empty and does not contain host, the call fails before any connection is made.", Optional: true, Default: []string{}},
 			},
 			[]scriptrt.Return{
-				{Name: "result", Doc: "An ExecuteResult object containing stdout, stderr, and exit_code."},
+				{Name: "result", Doc: "An ExecuteResult object containing stdout, stderr, exit_code and, for a command that ran on a Teleport node, teleport_session_id."},
 			},
-			func(ctx workflow.Context, host string, command string, clusterID string, env map[string]string, stdin string, nodeID string, activityTimeout string, maximumAttempts int) (*ExecuteResult, error) {
+			func(ctx workflow.Context, host string, command string, clusterID string, env map[string]string, stdin string, nodeID string, activityTimeout string, maximumAttempts int, teleportIdentity string, allowedHosts []string) (*ExecuteResult, error) {
+				if err := checkAllowedHost(host, allowedHosts); err != nil {
+					return nil, err
+				}
+				if teleportIdentity != "" && !m.teleportIdentityDeclared(teleportIdentity) {
+					return nil, errors.New("ssh config: teleport.identities." + teleportIdentity + " not declared")
+				}
 				var activityTimeoutDuration time.Duration
 				if activityTimeout != "" {
 					var err error
@@ -2576,15 +2625,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					ClientOptionsName: clientOptionsName,
 					UseTeleport:       useTeleport,
 					TeleportNodeID:    teleportNodeID,
+					TeleportIdentity:  teleportIdentity,
 				}, executeActivityOptions(activityTimeoutDuration, maximumAttempts)...).Get(ctx)
 				if err != nil {
 					return nil, fmt.Errorf("ssh.execute activity failed for module '%s': %w", m.name, err)
 				}
 
 				return &ExecuteResult{
-					Stdout:   activityResult.Stdout,
-					Stderr:   activityResult.Stderr,
-					ExitCode: activityResult.ExitCode,
+					Stdout:            activityResult.Stdout,
+					Stderr:            activityResult.Stderr,
+					ExitCode:          activityResult.ExitCode,
+					TeleportSessionID: activityResult.TeleportSessionID,
 				}, nil
 			},
 		),

@@ -47,6 +47,17 @@ type TeleportConfig struct {
 	ProxyAddress string            `toml:"proxy_address" json:"proxy_address,omitempty"` // Teleport proxy address (e.g., "teleport.example.com:443").
 	Labels       map[string]string `toml:"labels" json:"labels,omitempty"`               // Label filters for node resolution. If empty, connects directly by hostname.
 	Jumpbox      string            `toml:"jumpbox" json:"jumpbox,omitempty"`             // Hostname of the Teleport jumpbox. If empty, uses the SSH jumpbox value before the first dot.
+	// Identities are further Teleport identities a call can ask for by name, next to the default
+	// one above: for example one whose Teleport role allows only a login without sudo.
+	Identities map[string]TeleportIdentity `toml:"identities,omitempty" json:"identities,omitempty"`
+}
+
+// TeleportIdentity is one named Teleport identity. What it may reach is decided by the Teleport
+// role behind its identity file, not here.
+type TeleportIdentity struct {
+	IdentityPath string            `toml:"identity_path" json:"identity_path,omitempty"` // Path to the Teleport identity file.
+	User         string            `toml:"user,omitempty" json:"user,omitempty"`         // Login on the host for connections with this identity. If empty, the module's choice of login applies.
+	Labels       map[string]string `toml:"labels,omitempty" json:"labels,omitempty"`     // Label filters for node resolution. If unset, the module's Teleport labels apply.
 }
 
 // ClusterName returns the cluster name (host portion) from the proxy address.
@@ -171,6 +182,9 @@ func (ModuleConfig) Dependencies() []string {
 func (mc ModuleConfig) normalize() (*ModuleConfig, error) {
 	if mc.User == "" {
 		return nil, errors.New("ssh config: user is required")
+	}
+	if err := validateTeleportIdentities(mc.Teleport.Identities); err != nil {
+		return nil, err
 	}
 
 	normalizedCfg := &ModuleConfig{
