@@ -132,7 +132,7 @@ func testHandlePrismRuns_CSVExport(t *testing.T, pool *pgxpool.Pool) {
 	runID := uuid.NewString()
 	summaryID := seedPrismTraceRow(t, m.pool, tenantUUID, prismSeed{
 		workflowID: "screen-test-csv", childRunID: runID,
-		hostnames: []string{"node-01"}, totalTests: 4, failedTest: 1,
+		hostnames: []string{"@node-01"}, totalTests: 4, failedTest: 1,
 		status: runAnalysisStatusCompleted, recommendation: RunRecommendationHold,
 	})
 
@@ -176,6 +176,9 @@ func testHandlePrismRuns_CSVExport(t *testing.T, pool *pgxpool.Pool) {
 		}
 	}
 
+	if got := cell("Hostnames"); got != "'@node-01" {
+		t.Errorf("Hostnames = %q, want %q", got, "'@node-01")
+	}
 	// The whole RunID: an export carrying a shortened value would be unusable
 	// for looking the run up anywhere else.
 	if got := cell("Run ID"); got != runID {
