@@ -4,8 +4,11 @@
 package screentest
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -63,74 +66,74 @@ type testResultsResponse = pageResponse[testResultResponse]
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/test-results [get]
 func (m *Module) apiTestResults(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	query := r.URL.Query()
+	page, err := m.TestResults(r.Context(), r.URL.Query())
+	if err != nil {
+		m.writeAPIError(w, r, err)
+		return
+	}
+	m.writeJSON(w, r, page)
+}
 
+// TestResultsPage is one page of individual screen test results.
+type TestResultsPage = testResultsResponse
+
+// TestResults returns one page of test results. The query parameters and
+// errors are those of GET /api/v1/screen-test/test-results.
+func (m *Module) TestResults(ctx context.Context, query url.Values) (TestResultsPage, error) {
 	if err := validateQueryParams(query,
 		"host_status", "datacenter_node_id", "workflow_id", "child_run_id", "tags",
 		"from", "to", "sort", "sort_dir", "page", "page_size",
 	); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	fromTime, err := parseOptionalTimeParam(query, "from")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	toTime, err := parseOptionalTimeParam(query, "to")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 	if !fromTime.IsZero() && !toTime.IsZero() && fromTime.After(toTime) {
-		http.Error(w, "invalid time range: from must not be after to", http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(errors.New("invalid time range: from must not be after to"))
 	}
 
 	sortColumn := results.ColTestTimestamp
 	if v := strings.TrimSpace(query.Get("sort")); v != "" {
 		if !apiTestResultsSortColumns[v] {
-			http.Error(w, fmt.Sprintf("invalid sort: %q is not a sortable column", v), http.StatusBadRequest)
-			return
+			return TestResultsPage{}, badRequest(fmt.Errorf("invalid sort: %q is not a sortable column", v))
 		}
 		sortColumn = v
 	}
 
 	sortDir, err := parseSortDirParam(query)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	hostStatuses, err := parseCSVParam(query, "host_status")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 	if err = results.ValidateStatuses(hostStatuses); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	tags, err := parseCSVParam(query, "tags")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return TestResultsPage{}, badRequest(err)
 	}
 
 	result, err := m.resultsStore.GetTestResults(ctx, results.GetTestResultsOptions{
@@ -148,8 +151,7 @@ func (m *Module) apiTestResults(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		m.logger.Error("failed to query screen test results", "error", err)
-		http.Error(w, "failed to query screen test results", http.StatusInternalServerError)
-		return
+		return TestResultsPage{}, internalError("failed to query screen test results")
 	}
 
 	rows := make([]testResultResponse, 0, len(result.Rows))
@@ -172,11 +174,11 @@ func (m *Module) apiTestResults(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	m.writeJSON(w, r, testResultsResponse{
+	return TestResultsPage{
 		Data:       rows,
 		TotalCount: result.TotalCount,
 		Page:       page,
 		PageSize:   pageSize,
 		HasMore:    hasMorePages(page, pageSize, len(rows), result.TotalCount, results.MaxPage),
-	})
+	}, nil
 }

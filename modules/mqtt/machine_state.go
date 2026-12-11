@@ -45,6 +45,19 @@ type MachineStateDetails struct {
 	Source   json.RawMessage `json:"source,omitempty"`
 }
 
+func (d MachineStateDetails) hasCause(want string) bool {
+	var cause string
+	if err := json.Unmarshal(d.Cause, &cause); err == nil {
+		return cause == want
+	}
+	var variant map[string]json.RawMessage
+	if err := json.Unmarshal(d.Cause, &variant); err != nil || len(variant) != 1 {
+		return false
+	}
+	_, ok := variant[want]
+	return ok
+}
+
 // ParseMachineStateEvent decodes and validates a version 1 NICo machine-state event.
 func ParseMachineStateEvent(payload []byte) (MachineStateEvent, error) {
 	var event MachineStateEvent
