@@ -573,8 +573,8 @@ func (m *Module) exportSingleNodeCSV(w http.ResponseWriter, r *http.Request, wor
 			}
 			row := []string{
 				fmt.Sprintf("%d", rowNum),
-				na(rpt.TestName),
-				na(rpt.Status),
+				htmlutil.CSVText(na(rpt.TestName)),
+				htmlutil.CSVText(na(rpt.Status)),
 				formatDuration(rpt.StartTime, rpt.EndTime),
 				startStr,
 				endStr,
