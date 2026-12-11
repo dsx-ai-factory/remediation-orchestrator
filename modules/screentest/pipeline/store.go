@@ -2518,9 +2518,11 @@ type GetHandoffStateInfoArgs struct {
 	// to_reservation and only its type says where the node went
 	ReleaseTransitions []NodeTransitionType
 	// FailureBindings are the bindings of every failure role, routed to or
-	// not. A node delivered to one still counts while placed in any of them,
-	// since the destination's owner may move it on to a holding role while it
-	// repairs it
+	// not. A node whose last transition routed it to breakfix or unhealthy at
+	// one still counts while placed in any of them, since the destination's
+	// owner may move it on to a holding role while it repairs it. Any other
+	// delivery, such as a graduation into a binding a failure role shares,
+	// checks only its recorded binding
 	FailureBindings []string
 	// Placement is the check a bound delivery's node must still pass to count,
 	// so a node that left drops out instead of counting off its last record.
@@ -2574,10 +2576,13 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 			AND (t.to_reservation = ANY(@bindings::text[])
 				OR (t.to_reservation IS NULL AND t.transition_type::text = ANY(@release_transitions::text[])))
 			-- a release binds nothing to check; a failure delivery still counts
-			-- while the node is placed in any failure binding
+			-- while the node is placed in any failure binding. The transition type
+			-- decides it is a failure delivery, since a graduation role may share
+			-- its binding with a failure role
 			AND (t.to_reservation IS NULL
 				OR ` + placedAtRecorded + `
-				OR (t.to_reservation = ANY(@failure_bindings::text[]) AND EXISTS (
+				OR (t.transition_type IN (@t_breakfix, @t_unhealthy)
+					AND t.to_reservation = ANY(@failure_bindings::text[]) AND EXISTS (
 					SELECT 1 FROM unnest(@failure_bindings::text[]) AS fb(binding)
 					WHERE ` + placedAtFailure + `
 				)))
@@ -2591,6 +2596,8 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 		"bindings":            args.Bindings,
 		"release_transitions": releaseTransitions,
 		"failure_bindings":    args.FailureBindings,
+		"t_breakfix":          NodeTransitionRoutedToBreakfix,
+		"t_unhealthy":         NodeTransitionRoutedToUnhealthy,
 		"fence_taint_key":     args.Placement.KubernetesFenceTaintKey,
 	})
 	if err != nil {

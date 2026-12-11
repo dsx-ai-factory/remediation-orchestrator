@@ -3113,6 +3113,53 @@ func TestGetHandoffStateInfoCountsFailureRoutesAcrossFailureBindings(t *testing.
 	}
 }
 
+// A graduation role and a failure role may share one binding, so the binding
+// alone cannot say a delivery was a failure: under the slurm check a node that
+// graduated into the shared binding and moved on to another failure binding
+// drops, while a node routed to breakfix there keeps counting
+func TestGetHandoffStateInfoKeepsOnlyFailureDeliveriesAcrossFailureBindings(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "handoff-shared-binding")
+	shared, holding := "shared_reservation", "holding_reservation"
+
+	for _, c := range []struct {
+		nodeID         string
+		transitionType NodeTransitionType
+	}{
+		{"dcn-graduated-moved", NodeTransitionMovedToHealthy},
+		{"dcn-graduated-placed", NodeTransitionMovedToHealthy},
+		{"dcn-routed-moved", NodeTransitionRoutedToBreakfix},
+	} {
+		applyTransitionForTest(t, ctx, pool,
+			handoffTransitionArgs(run.ID, c.nodeID, c.transitionType, PhaseSNST, &shared),
+			baseStateArgs(c.nodeID, PhaseSNST, PhaseStatusFailed, PhaseNone),
+		)
+	}
+	placeNodeInReservation(t, pool, tenant, "dcn-graduated-moved-host", holding)
+	placeNodeInReservation(t, pool, tenant, "dcn-graduated-placed-host", shared)
+	placeNodeInReservation(t, pool, tenant, "dcn-routed-moved-host", holding)
+
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{
+		Scope:           testPipelineScope(),
+		Bindings:        []string{shared},
+		FailureBindings: []string{shared, holding},
+		Placement:       testSlurmPlacement(),
+	})
+	if err != nil {
+		t.Fatalf("GetHandoffStateInfo: %v", err)
+	}
+	want := map[string][]string{
+		handoffKey(NodeTransitionMovedToHealthy, shared):   {"dcn-graduated-placed-host"},
+		handoffKey(NodeTransitionRoutedToBreakfix, shared): {"dcn-routed-moved-host"},
+	}
+	if got := handoffStateHostnamesByKey(info); !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	}
+}
+
 // testFenceKey is a generic fence taint key
 const testFenceKey = "example.com/screentest"
 
