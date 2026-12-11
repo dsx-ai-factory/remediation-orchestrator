@@ -115,11 +115,12 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		return NodeHistoryResult{}, fmt.Errorf("query node history: %w", err)
 	}
 
-	// Current state comes from the latest event, independent of the requested history window.
+	// An event before the lookback window can still determine state at the cutoff.
 	currentState := "UNKNOWN"
 	_, latest, err := a.historyMod.Query(ctx, history.QueryConditions{
 		Hostname:  hostName,
 		ClusterID: clusterID,
+		ToTime:    endTime,
 		SortBy:    "occurred_at",
 		SortOrder: "DESC",
 		Limit:     1,

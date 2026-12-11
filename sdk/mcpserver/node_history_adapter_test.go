@@ -311,18 +311,47 @@ func TestNodeHistoryAdapter_GetNodeHistory_IncludeFlags(t *testing.T) {
 }
 
 func TestNodeHistoryAdapter_GetNodeHistory_LookbackDays(t *testing.T) {
-	hist := &mockHistoryQueryProvider{}
-	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: nil}
+	asOf := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	three := 3
-	result, err := adapter.GetNodeHistory(context.Background(), &NodeHistoryParams{
+	previousEvent := &history.NodeHistory{
+		Hostname:   "n1",
+		EventType:  history.ENTERED_BREAKFIX,
+		OccurredAt: asOf.AddDate(0, 0, -4),
+	}
+	hist := &mockHistoryQueryProvider{
+		QueryFunc: func(_ context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
+			if !filter.ToTime.Equal(asOf) {
+				t.Errorf("%s query ToTime = %s, want %s", filter.SortOrder, filter.ToTime, asOf)
+			}
+			if filter.SortOrder == "DESC" {
+				if !filter.FromTime.IsZero() {
+					t.Errorf("latest event query FromTime = %s, want zero", filter.FromTime)
+				}
+				return 1, []*history.NodeHistory{previousEvent}, nil
+			}
+			if start := asOf.AddDate(0, 0, -three); !filter.FromTime.Equal(start) {
+				t.Errorf("history window query FromTime = %s, want %s", filter.FromTime, start)
+			}
+			return 0, nil, nil
+		},
+	}
+	adapter := &nodeHistoryAdapterImpl{historyMod: hist}
+	result, err := adapter.GetNodeHistory(t.Context(), &NodeHistoryParams{
 		Identifier:   "n1",
 		LookbackDays: &three,
+		AsOfTime:     asOf.Format(time.RFC3339),
 	})
 	if err != nil {
 		t.Fatalf("GetNodeHistory: %v", err)
 	}
 	if result.HistoryWindow.LookbackDays != 3 {
 		t.Errorf("LookbackDays = %d, want 3", result.HistoryWindow.LookbackDays)
+	}
+	if result.CurrentState != "IN_BREAKFIX" {
+		t.Errorf("CurrentState = %q, want IN_BREAKFIX", result.CurrentState)
+	}
+	if len(result.Events) != 0 {
+		t.Errorf("len(Events) = %d, want 0", len(result.Events))
 	}
 }
 
