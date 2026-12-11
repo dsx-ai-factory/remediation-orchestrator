@@ -24,7 +24,7 @@ type runScreenTestArgs struct {
 	ID string
 }
 
-// runScreenTest is the wrapper workflow started by startTestActivity. It runs the
+// runScreenTest is the wrapper workflow started by startScreenTestActivity. It runs the
 // selected script workflow as a child and records its execution and outcome
 // through the loadScreenTestRunActivity and updateScreenTestRunActivity activities.
 func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ *RunResult, err error) {
@@ -58,7 +58,7 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 		}
 	}()
 
-	input, err := m.loadScreenTestRunActivityFn(ctx, loadScreenTestRunArgs{
+	options, err := m.loadScreenTestRunActivityFn(ctx, loadScreenTestRunArgs{
 		ID:         state.ID,
 		WorkflowID: state.WorkflowID,
 		RunID:      state.RunID,
@@ -67,8 +67,6 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 	if err != nil {
 		return nil, fmt.Errorf("load screen test run: %w", err)
 	}
-	state.RequestID = input.RequestID
-	options := input.Options
 	state.ScriptID = options.ScriptID
 	child, err := m.executeChildWorkflow(ctx, core.WorkflowExecutionRequest{
 		TaskQueue:    core.ScriptWorkflowName,
@@ -76,7 +74,7 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 		ScriptID:     options.ScriptID,
 		WorkflowName: options.WorkflowName,
 		WorkflowID:   ClampWorkflowID(state.WorkflowID+"-test", MaxWorkflowIDLength),
-		Args:         options.Args,
+		Args:         options.LaunchArgs,
 		Options: []core.ExecuteWorkflowOption{
 			core.WithAuthoritativeWorkflowID(),
 			core.WithParentClosePolicy(enums.PARENT_CLOSE_POLICY_REQUEST_CANCEL),

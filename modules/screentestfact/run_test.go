@@ -30,7 +30,6 @@ func TestRunScreenTest(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		outcome    any
-		direct     bool
 		startErr   error
 		childErr   error
 		queryErr   error
@@ -41,7 +40,7 @@ func TestRunScreenTest(t *testing.T) {
 		wantError  string
 	}{
 		{name: "opaque outcome", outcome: map[string]any{"diagnostic": "check finished", "nodes": []any{"node-001"}}, wantStatus: RunStatusCompleted},
-		{name: "direct launch with false outcome", direct: true, outcome: false, wantStatus: RunStatusCompleted},
+		{name: "false outcome", outcome: false, wantStatus: RunStatusCompleted},
 		{name: "nil outcome", wantStatus: RunStatusCompleted},
 		{name: "None without a query", queryErr: temporal.NewNonRetryableApplicationError("query not registered", "UnknownQueryType", nil), wantStatus: RunStatusCompleted},
 		{name: "start failed", startErr: errors.New("unable to start test"), wantStatus: RunStatusFailed, wantError: "unable to start test"},
@@ -53,10 +52,6 @@ func TestRunScreenTest(t *testing.T) {
 		{name: "terminal save failed", finalErr: errors.New("save unavailable"), wantStatus: RunStatusCompleted, wantError: "save unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var requestID string
-			if !tc.direct {
-				requestID = uuid.NewString()
-			}
 			id := uuid.NewString()
 			const wrapperID = "screen-test-wrapper"
 			const childID = wrapperID + "-test"
@@ -65,10 +60,10 @@ func TestRunScreenTest(t *testing.T) {
 				ScriptName:   "verify.star",
 				ScriptID:     &scriptID,
 				WorkflowName: "check_nodes",
-				Args:         map[string]any{"nodes": []any{"node-001"}, "verbose": false},
+				LaunchArgs:   map[string]any{"nodes": []any{"node-001"}, "verbose": false},
 			}
 			if tc.name == "nil outcome" {
-				options.Args = nil
+				options.LaunchArgs = nil
 			}
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
@@ -76,15 +71,15 @@ func TestRunScreenTest(t *testing.T) {
 			const loadActivity = "load_screen_test_run"
 			const updateActivity = "update_screen_test_run"
 			m := &Module{
-				loadScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestRunInput](
+				loadScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestLaunchOptions](
 					ModuleName, loadActivity, nil, temporalutil.DefaultFastTimeout),
 				updateScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[RunState, struct{}](
 					ModuleName, updateActivity, nil, temporalutil.DefaultFastTimeout),
 			}
 			var loaded loadScreenTestRunArgs
-			env.RegisterActivityWithOptions(func(_ context.Context, args loadScreenTestRunArgs) (*screenTestRunInput, error) {
+			env.RegisterActivityWithOptions(func(_ context.Context, args loadScreenTestRunArgs) (*screenTestLaunchOptions, error) {
 				loaded = args
-				return &screenTestRunInput{RequestID: requestID, Options: options}, nil
+				return &options, nil
 			}, activity.RegisterOptions{Name: ModuleName + "/" + loadActivity})
 			var states []RunState
 			env.RegisterActivityWithOptions(func(_ context.Context, state RunState) (*struct{}, error) {
@@ -167,7 +162,7 @@ func TestRunScreenTest(t *testing.T) {
 			}
 			start := starts[0]
 			if start.WorkflowID != childID || start.TaskQueue != core.ScriptWorkflowName || start.ScriptName != options.ScriptName ||
-				start.ScriptID == nil || *start.ScriptID != scriptID || start.WorkflowName != options.WorkflowName || !reflect.DeepEqual(start.Args, options.Args) {
+				start.ScriptID == nil || *start.ScriptID != scriptID || start.WorkflowName != options.WorkflowName || !reflect.DeepEqual(start.Args, options.LaunchArgs) {
 				t.Fatalf("child start = %+v, want saved script and arguments with workflow ID %s", start, childID)
 			}
 			wantStates := 2
@@ -178,7 +173,7 @@ func TestRunScreenTest(t *testing.T) {
 				t.Fatalf("saved states = %+v, want %d", states, wantStates)
 			}
 			final := states[len(states)-1]
-			if final.Status != tc.wantStatus || final.ID != id || final.RequestID != requestID || final.WorkflowID != wrapperID || final.RunID != loaded.RunID ||
+			if final.Status != tc.wantStatus || final.ID != id || final.WorkflowID != wrapperID || final.RunID != loaded.RunID ||
 				final.ScriptID == nil || *final.ScriptID != scriptID || !final.StartedAt.Equal(loaded.StartedAt) || !reflect.DeepEqual(final.Outcome, tc.outcome) {
 				t.Fatalf("final state = %+v, want %s with wrapper identity and outcome %v", final, tc.wantStatus, tc.outcome)
 			}

@@ -5,7 +5,6 @@ package screentestfact
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,8 +20,8 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // callbackExecution identifies the workflow that accepted the triggering fact.
@@ -31,67 +30,47 @@ type callbackExecution struct {
 	RunID      string
 }
 
-type startTestArgs struct {
-	Context   callbackExecution
-	Options   screenTestRequestOptions
-	RequestID *uuid.UUID
+type startScreenTestArgs struct {
+	Context callbackExecution
+	Options screenTestLaunchOptions
 }
 
-type startTestResult struct{ WorkflowID string }
+type startScreenTestResult struct{ WorkflowID string }
 
 type screenTestRunLaunch struct {
 	ID         uuid.UUID
 	WorkflowID string
 }
 
-// startTest is the Starlark binding for launching an accepted callback's test.
-// It schedules startTestActivity as a Temporal activity and returns the wrapper
+// startScreenTest is the Starlark binding for launching an accepted callback's test.
+// It schedules startScreenTestActivity as a Temporal activity and returns the wrapper
 // workflow ID.
-func (m *Module) startTest(ctx workflow.Context, fact map[string]any, settings map[string]any, requestID starlark.Value) (string, error) {
+func (m *Module) startScreenTest(ctx workflow.Context, scriptName, workflowName string, fact map[string]any, launchArgs map[string]any, customWorkflowIDPrefix string) (string, error) {
 	if len(fact) == 0 {
 		return "", fmt.Errorf("context must contain a provider observation")
 	}
 	execution := workflow.GetInfo(ctx).WorkflowExecution
 	callback := callbackExecution{WorkflowID: execution.ID, RunID: execution.RunID}
-	encoded, err := json.Marshal(settings)
-	if err != nil {
-		return "", fmt.Errorf("encode screen test settings: %w", err)
+	options := screenTestLaunchOptions{
+		ScriptName: scriptName, WorkflowName: workflowName, LaunchArgs: launchArgs,
+		CustomWorkflowIDPrefix: customWorkflowIDPrefix,
 	}
-	var options screenTestLaunchOptions
-	if err = json.Unmarshal(encoded, &options); err != nil {
-		return "", fmt.Errorf("decode screen test settings: %w", err)
-	}
-	var prefix string
-	if value, exists := settings["custom_workflow_id_prefix"]; exists {
-		var ok bool
-		prefix, ok = value.(string)
-		if !ok {
-			return "", fmt.Errorf("custom_workflow_id_prefix must be a string")
-		}
-	}
-	args := startTestArgs{Context: callback, Options: screenTestRequestOptions{Options: options, CustomWorkflowIDPrefix: prefix}}
-	if requestID != starlark.None {
-		value, ok := starlark.AsString(requestID)
-		if !ok {
-			return "", fmt.Errorf("request_id must be a UUID string or None")
-		}
-		id, parseErr := uuid.Parse(value)
-		if parseErr != nil {
-			return "", fmt.Errorf("invalid screen test request ID: %w", parseErr)
-		}
-		args.RequestID = &id
-	}
-	result, err := m.startTestActivityFn(ctx, args).Get(ctx)
+	result, err := m.startScreenTestActivityFn(ctx, startScreenTestArgs{Context: callback, Options: options}).Get(ctx)
 	if err != nil {
 		return "", err
 	}
 	return result.WorkflowID, nil
 }
 
-// startTestActivity is the activity scheduled by startTest. It creates or reuses
+// startScreenTestActivity is the activity scheduled by startScreenTest. It creates or reuses
 // the test run record and starts the wrapper workflow that tracks the test.
-func (m *Module) startTestActivity(ctx context.Context, args startTestArgs) (*startTestResult, error) {
-	run, err := m.createScreenTestRun(ctx, args.Context, args.Options, args.RequestID)
+// It derives caller attribution from the propagated identity.
+func (m *Module) startScreenTestActivity(ctx context.Context, args startScreenTestArgs) (*startScreenTestResult, error) {
+	args.Options.RequestedBy = ""
+	if caller := identity.FromContext(ctx); caller.Valid() {
+		args.Options.RequestedBy = caller.ActorID
+	}
+	run, err := m.createScreenTestRun(ctx, args.Context, args.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -107,13 +86,13 @@ func (m *Module) startTestActivity(ctx context.Context, args startTestArgs) (*st
 	if err != nil && !errors.As(err, &alreadyStarted) {
 		return nil, fmt.Errorf("start screen test: %w", err)
 	}
-	return &startTestResult{WorkflowID: run.WorkflowID}, nil
+	return &startScreenTestResult{WorkflowID: run.WorkflowID}, nil
 }
 
 // createScreenTestRun snapshots the chosen settings only after explicit acceptance.
-// The callback identifies the launch; a provider key is never a request identifier.
-func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecution, options screenTestRequestOptions, requestID *uuid.UUID) (*screenTestRunLaunch, error) {
-	if strings.TrimSpace(options.Options.ScriptName) == "" || strings.TrimSpace(options.Options.WorkflowName) == "" {
+// The callback determines the stable launch identity.
+func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecution, options screenTestLaunchOptions) (*screenTestRunLaunch, error) {
+	if strings.TrimSpace(options.ScriptName) == "" || strings.TrimSpace(options.WorkflowName) == "" {
 		return nil, invalidRun("script_name and workflow_name are required", nil)
 	}
 	var launch screenTestRunLaunch
@@ -131,19 +110,9 @@ func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecu
 		if *observed.TemporalRunID != callback.RunID {
 			return invalidFact("screen test belongs to another callback execution", nil)
 		}
-		if requestID != nil {
-			var exists bool
-			if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM screentestfact_requests
-				WHERE tenant_uuid = $1 AND request_id = $2)`, observed.TenantUUID, requestID).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return invalidRun("screen test request was not found in this tenant", nil)
-			}
-		}
 		prefix := options.CustomWorkflowIDPrefix
 		if prefix == "" {
-			prefix = options.Options.ScriptName
+			prefix = options.ScriptName
 		}
 		suffix := strings.ReplaceAll(observed.ID.String(), "-", "")
 		scoped, err := m.tenantWorkflowExecutor.ResolveID(ctx, workflowexec.LogicalID(suffix))
@@ -158,16 +127,15 @@ func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecu
 		}
 		workflowID := namespace + runeBoundaryPrefix("screentestfact-"+prefix+"-", budget-len(suffix)) + suffix
 		err = tx.QueryRow(ctx, `INSERT INTO screentestfact_runs
-			(tenant_uuid, id, request_id, callback_workflow_id, workflow_id, options)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			(tenant_uuid, id, callback_workflow_id, workflow_id, options)
+			VALUES ($1, $2, $3, $4, $5)
 			ON CONFLICT (tenant_uuid, callback_workflow_id) DO UPDATE
 			SET callback_workflow_id = EXCLUDED.callback_workflow_id
 			WHERE screentestfact_runs.options = EXCLUDED.options
-			  AND screentestfact_runs.request_id IS NOT DISTINCT FROM EXCLUDED.request_id
-			RETURNING id, workflow_id`, observed.TenantUUID, uuid.New(), requestID,
+			RETURNING id, workflow_id`, observed.TenantUUID, uuid.New(),
 			callback.WorkflowID, workflowID, options).Scan(&launch.ID, &launch.WorkflowID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return invalidRun("this callback already started a test with different settings or request", err)
+			return invalidRun("this callback already started a test with different launch settings", err)
 		}
 		return err
 	})

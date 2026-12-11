@@ -27,34 +27,25 @@ type loadScreenTestRunArgs struct {
 	StartedAt  time.Time
 }
 
-type screenTestRunInput struct {
-	RequestID string
-	Options   screenTestLaunchOptions
-}
-
 // loadScreenTestRunActivity is the activity that prepares a saved run for runScreenTest.
 // It pins the script revision and records the wrapper execution and start time.
 // Retries keep the first revision and start time.
-func (m *Module) loadScreenTestRunActivity(ctx context.Context, args loadScreenTestRunArgs) (*screenTestRunInput, error) {
+func (m *Module) loadScreenTestRunActivity(ctx context.Context, args loadScreenTestRunArgs) (*screenTestLaunchOptions, error) {
 	id, err := uuid.Parse(args.ID)
 	if err != nil {
 		return nil, invalidRun("invalid screen test run ID", err)
 	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	var requestID, pinnedID *uuid.UUID
-	var snapshot screenTestRequestOptions
-	if err = m.pool.QueryRow(ctx, `SELECT request_id, options, script_id FROM screentestfact_runs
+	var pinnedID *uuid.UUID
+	var options screenTestLaunchOptions
+	if err = m.pool.QueryRow(ctx, `SELECT options, script_id FROM screentestfact_runs
 			WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
 			AND (run_id IS NULL OR run_id = $4) AND completed_at IS NULL`,
-		tenantUUID, id, args.WorkflowID, args.RunID).Scan(&requestID, &snapshot, &pinnedID); err != nil {
+		tenantUUID, id, args.WorkflowID, args.RunID).Scan(&options, &pinnedID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, invalidRun("screen test run is finished or does not match this workflow", err)
 		}
 		return nil, err
-	}
-	options := snapshot.Options
-	if pinnedID == nil {
-		pinnedID = options.ScriptID
 	}
 	if m.store == nil {
 		return nil, fmt.Errorf("screen test script store is not configured")
@@ -88,11 +79,7 @@ func (m *Module) loadScreenTestRunActivity(ctx context.Context, args loadScreenT
 		return nil, fmt.Errorf("record screen test start: %w", err)
 	}
 	options.ScriptID = pinnedID
-	input := &screenTestRunInput{Options: options}
-	if requestID != nil {
-		input.RequestID = requestID.String()
-	}
-	return input, nil
+	return &options, nil
 }
 
 // updateScreenTestRunActivity is the activity runScreenTest uses to save execution IDs,

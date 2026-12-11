@@ -28,6 +28,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
@@ -53,40 +54,105 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, wantError string
 		tenantID, prefix      string
+		requestedBy           string
+		actor                 identity.Identity
 		decision              orchestration.IngestionState
 		wantStarts            int
 		withRequest           bool
 		wrongTenant           bool
 		wrongExecution        bool
+		defaultLaunchArgs     bool
 	}{
 		{
 			name: "accept and restart the same provider observation", decision: orchestration.Accepted, wantStarts: 2,
 			body: `    accept(context=fact, reason="selected")
     accept(context=fact, reason="selected")
-    first = start_test(context=fact, settings=settings)
-    second = start_test(context=fact, settings=settings, request_id=None)
+    first = start_screen_test(context=fact, **settings)
+    second = start_screen_test(context=fact, **settings)
     if first != second:
         fail("launch retry changed workflow ID")
     return second`,
 		},
 		{
+			name: "default launch arguments and positional shared fields", decision: orchestration.Accepted, wantStarts: 1, defaultLaunchArgs: true,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test("validation.star", "validate", fact)`,
+		},
+		{
+			name: "user attribution comes from execution identity", decision: orchestration.Accepted, wantStarts: 1,
+			requestedBy: "operator@example.com",
+			actor:       identity.ForUser("operator@example.com", ""),
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, **settings)`,
+		},
+		{
+			name: "workflow attribution comes from execution identity", decision: orchestration.Accepted, wantStarts: 1,
+			actor: identity.ForWorkflow("callback.star/on_node_ready"), requestedBy: "callback.star/on_node_ready",
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, **settings)`,
+		},
+		{
+			name: "invalid identity does not supply attribution", decision: orchestration.Accepted, wantStarts: 1,
+			actor: identity.Identity{Type: "invalid", ActorID: "untrusted@example.com"},
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, **settings)`,
+		},
+		{
+			name: "different launch arguments cannot replace the callback run", decision: orchestration.Accepted, wantStarts: 1,
+			body: `    accept(context=fact, reason="selected")
+    start_screen_test(context=fact, **settings)
+    settings["launch_args"]["mode"] = "changed"
+    return start_screen_test(context=fact, **settings)`,
+			wantError: "different launch settings",
+		},
+		{
+			name: "script revision cannot be supplied by a script", decision: orchestration.Accepted,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, script_id="cc4312c6-843c-4d3f-9d26-a16b6b254660", **settings)`,
+			wantError: "unknown kwarg",
+		},
+		{
+			name: "request ID is not a launch argument", decision: orchestration.Accepted,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, request_id=None, **settings)`,
+			wantError: "unknown kwarg",
+		},
+		{
+			name: "requested by cannot be supplied by a script", decision: orchestration.Accepted,
+			actor: identity.ForUser("operator@example.com", ""),
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, requested_by="other@example.com", **settings)`,
+			wantError: "unknown kwarg",
+		},
+		{
+			name: "settings wrapper is not a launch argument", decision: orchestration.Accepted,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(script_name="validation.star", workflow_name="validate", context=fact, settings=settings)`,
+			wantError: "unknown kwarg",
+		},
+		{
 			name: "long workflow ID keeps tenant scope and callback identity", decision: orchestration.Accepted, wantStarts: 1,
 			tenantID: strings.Repeat("a", 160), prefix: strings.Repeat("測試", 100),
 			body: `    accept(context=fact, reason="selected")
-    return start_test(context=fact, settings=settings)`,
+    return start_screen_test(context=fact, **settings)`,
 		},
 		{
 			name: "launch with selected settings and a saved request", decision: orchestration.Accepted, wantStarts: 1, withRequest: true,
 			body: `    request = get_request(fact["system_key"])
-    request["settings"]["args"]["mode"] = "selected"
+    request["settings"]["launch_args"]["mode"] = "selected"
     accept(context=fact, reason="selected")
-    return start_test(context=fact, settings=request["settings"], request_id=request["request_id"])`,
+    return start_screen_test(context=fact, **request["settings"])`,
+		},
+		{
+			name: "launch requires explicit acceptance", decision: orchestration.Ingesting,
+			body:      `    return start_screen_test(context=fact, **settings)`,
+			wantError: "accept this fact before starting a screen test",
 		},
 		{
 			name: "skip is repeatable and prevents a launch", decision: orchestration.Skipped,
 			body: `    skip(context=fact, reason="selected")
     skip(context=fact, reason="selected")
-    return start_test(context=fact, settings=settings)`,
+    return start_screen_test(context=fact, **settings)`,
 			wantError: "accept this fact before starting a screen test",
 		},
 		{
@@ -100,7 +166,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			body: `    fact["observed_at"] = "2026-01-01T00:00:00Z"
     fact["system_key"] = "another-provider-record"
     accept(context=fact, reason="selected")
-    return start_test(context=fact, settings=settings)`,
+    return start_screen_test(context=fact, **settings)`,
 		},
 		{
 			name: "empty context cannot be accepted", decision: orchestration.Ingesting,
@@ -122,11 +188,15 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			callbackID := uuid.NewString()
 			requestID := uuid.New()
 			options := screenTestLaunchOptions{
-				ScriptName: "validation.star", WorkflowName: "validate", Args: map[string]any{"mode": "original"},
+				ScriptName: "validation.star", WorkflowName: "validate", LaunchArgs: map[string]any{"mode": "original"},
+			}
+			if tc.defaultLaunchArgs {
+				options.LaunchArgs = map[string]any{}
 			}
 			const prefix = "test-prefix"
 			source, name, key := "inventory", "node_ready", "node-001"
 			if tc.withRequest {
+				options.RequestedBy = "original-requester@example.com"
 				if err := m.saveRequestAndPublishFact(ctx, requestID, options, prefix); err != nil {
 					t.Fatal(err)
 				}
@@ -149,7 +219,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			rt := scriptrt.NewRuntime(logger)
 			bindings := m.ToStarDict(nil, logger)
 			globals := starlark.StringDict{}
-			for _, name := range []string{"accept", "skip", "start_test", "get_request"} {
+			for _, name := range []string{"accept", "skip", "start_screen_test", "get_request"} {
 				binding, err := bindings[name].ToStarValue(rt, ModuleName+"."+name)
 				if err != nil {
 					t.Fatal(err)
@@ -168,7 +238,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				t.Fatal(err)
 			}
 			launchSettings := map[string]any{
-				"script_name": options.ScriptName, "workflow_name": options.WorkflowName, "args": options.Args,
+				"script_name": options.ScriptName, "workflow_name": options.WorkflowName, "launch_args": options.LaunchArgs,
 			}
 			if tc.prefix != "" {
 				launchSettings["custom_workflow_id_prefix"] = tc.prefix
@@ -197,9 +267,9 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: callbackID})
-			env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator()})
+			env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator(), identity.NewPropagator()})
 			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{temporaltest.ActivityClient(mockClient)}})
-			for _, name := range []string{"get_request", "transition_ingestion", "start_test"} {
+			for _, name := range []string{"get_request", "transition_ingestion", "start_screen_test"} {
 				activityName := ModuleName + "/" + name
 				env.RegisterActivityWithOptions(w.Activities[activityName], activity.RegisterOptions{Name: activityName})
 			}
@@ -214,6 +284,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
 				thread := &starlark.Thread{}
 				ctx = tenantcontext.WithTenantID(tenantcontext.WithTenantUUID(ctx, workflowTenant), tenantID)
+				ctx = identity.WithIdentityInWorkflow(ctx, tc.actor)
 				thread.SetLocal("temporal-context", ctx)
 				value, callErr := starlark.Call(thread, callbacks["callback"], starlark.Tuple{fact, settings}, nil)
 				if callErr != nil {
@@ -256,16 +327,20 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				return
 			}
 			var run screenTestRunLaunch
-			var linkedRequest *uuid.UUID
-			var snapshot screenTestRequestOptions
-			if err := pool.QueryRow(ctx, `SELECT id, workflow_id, request_id, options FROM screentestfact_runs
+			var snapshot screenTestLaunchOptions
+			if err := pool.QueryRow(ctx, `SELECT id, workflow_id, options FROM screentestfact_runs
 				WHERE tenant_uuid = $1 AND callback_workflow_id = $2`, tenantUUID, callbackID).
-				Scan(&run.ID, &run.WorkflowID, &linkedRequest, &snapshot); err != nil {
+				Scan(&run.ID, &run.WorkflowID, &snapshot); err != nil {
 				t.Fatal(err)
 			}
-			var result string
-			if err := env.GetWorkflowResult(&result); err != nil || runCount != 1 || run.WorkflowID != result {
-				t.Fatalf("stored runs = %d, workflow result = %q, %v, want one run with ID %q", runCount, result, err, run.WorkflowID)
+			if runCount != 1 {
+				t.Fatalf("stored runs = %d, want one", runCount)
+			}
+			if tc.wantError == "" {
+				var result string
+				if resultErr := env.GetWorkflowResult(&result); resultErr != nil || run.WorkflowID != result {
+					t.Fatalf("workflow result = %q, %v, want run ID %q", result, resultErr, run.WorkflowID)
+				}
 			}
 			for _, launched := range launches {
 				if launched != run {
@@ -280,19 +355,21 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 					}
 				}
 			}
-			want := screenTestRequestOptions{Options: options, CustomWorkflowIDPrefix: tc.prefix}
-			var wantRequest *uuid.UUID
+			want := options
+			want.RequestedBy = tc.requestedBy
+			want.CustomWorkflowIDPrefix = tc.prefix
 			if tc.withRequest {
-				original, err := m.loadScreenTestRequest(ctx, tenantUUID, requestID)
-				if err != nil || !reflect.DeepEqual(original.Options, options) {
-					t.Fatalf("original request = %+v, %v, want unchanged options %+v", original, err, options)
+				original, loadErr := m.loadScreenTestRequest(ctx, tenantUUID, requestID)
+				wantOriginal := options
+				wantOriginal.CustomWorkflowIDPrefix = prefix
+				if loadErr != nil || !reflect.DeepEqual(original, &wantOriginal) {
+					t.Fatalf("original request = %+v, %v, want unchanged options %+v", original, loadErr, wantOriginal)
 				}
-				wantRequest = &requestID
 				want.CustomWorkflowIDPrefix = prefix
-				want.Options.Args = map[string]any{"mode": "selected"}
+				want.LaunchArgs = map[string]any{"mode": "selected"}
 			}
-			if !reflect.DeepEqual(linkedRequest, wantRequest) || !reflect.DeepEqual(snapshot, want) {
-				t.Fatalf("run request = %v and snapshot = %+v, want %v and %+v", linkedRequest, snapshot, wantRequest, want)
+			if !reflect.DeepEqual(snapshot, want) {
+				t.Fatalf("run snapshot = %+v, want %+v", snapshot, want)
 			}
 		})
 	}

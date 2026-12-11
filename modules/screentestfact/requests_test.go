@@ -130,7 +130,6 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 	graph := knowledge.New(pool)
 	tenantID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantID.String())
-	ctx = identity.WithIdentity(ctx, identity.ForUser("operator@example.com", ""))
 	const (
 		scriptName   = "validation.star"
 		workflowName = "validate"
@@ -139,28 +138,43 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 	workflowArgs := map[string]any{"nodes": []any{"node-001"}, "mode": "full"}
 	options := map[string]any{
 		"script_name":   scriptName,
+		"script_id":     uuid.NewString(),
 		"workflow_name": workflowName,
-		"args":          workflowArgs,
+		"launch_args":   workflowArgs,
 		"requested_by":  "other@example.com",
 	}
 	wantOptions := screenTestLaunchOptions{
-		ScriptName:   scriptName,
-		WorkflowName: workflowName,
-		Args:         workflowArgs,
-		RequestedBy:  "operator@example.com",
+		ScriptName:             scriptName,
+		WorkflowName:           workflowName,
+		LaunchArgs:             workflowArgs,
+		CustomWorkflowIDPrefix: prefix,
 	}
 	for _, tc := range []struct {
-		name      string
-		graph     knowledge.Graph
-		published bool
+		name        string
+		graph       knowledge.Graph
+		published   bool
+		actor       identity.Identity
+		requestedBy string
 	}{
-		{name: "publishes request", graph: graph, published: true},
-		{name: "retains request after publication error"},
+		{
+			name: "publishes request", graph: graph, published: true,
+			actor: identity.ForUser("operator@example.com", ""), requestedBy: "operator@example.com",
+		},
+		{
+			name:  "retains request after publication error",
+			actor: identity.ForUser("operator@example.com", ""), requestedBy: "operator@example.com",
+		},
+		{name: "ignores supplied attribution without identity", graph: graph, published: true},
+		{
+			name: "ignores supplied attribution with invalid identity", graph: graph, published: true,
+			actor: identity.Identity{Type: "invalid", ActorID: "untrusted@example.com"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			actorCtx := identity.WithIdentity(ctx, tc.actor)
 			m := &Module{pool: pool, kg: tc.graph, logger: slogt.New(t)}
 			id := uuid.NewString()
-			result, err := m.requestScreenTestActivity(ctx, requestScreenTestArgs{
+			result, err := m.requestScreenTestActivity(actorCtx, requestScreenTestArgs{
 				RequestID: id, Options: options, CustomWorkflowIDPrefix: prefix,
 			})
 			if tc.published {
@@ -170,11 +184,11 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("request succeeded, want an error")
 			}
-			var request screenTestRequestOptions
+			var request screenTestLaunchOptions
 			var published bool
 			var hasRun bool
 			if scanErr := pool.QueryRow(ctx, `SELECT options, fact_published_at IS NOT NULL,
-				EXISTS (SELECT 1 FROM screentestfact_runs WHERE tenant_uuid = $1 AND request_id = $2)
+				EXISTS (SELECT 1 FROM screentestfact_runs WHERE tenant_uuid = $1)
 				FROM screentestfact_requests WHERE tenant_uuid = $1 AND request_id = $2`, tenantID, id).Scan(
 				&request, &published, &hasRun); scanErr != nil {
 				t.Fatalf("load saved request: %v", scanErr)
@@ -182,8 +196,10 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 			if hasRun {
 				t.Fatal("request submission created a run before callback admission")
 			}
-			if !reflect.DeepEqual(request.Options, wantOptions) || request.CustomWorkflowIDPrefix != prefix || published != tc.published {
-				t.Fatalf("saved request = %+v, published = %v, want options %+v, prefix %q, published = %v", request, published, wantOptions, prefix, tc.published)
+			want := wantOptions
+			want.RequestedBy = tc.requestedBy
+			if !reflect.DeepEqual(request, want) || request.CustomWorkflowIDPrefix != prefix || published != tc.published {
+				t.Fatalf("saved request = %+v, published = %v, want options %+v, prefix %q, published = %v", request, published, want, prefix, tc.published)
 			}
 			facts, _, err := graph.Query(ctx, &knowledge.Query{
 				SystemKeys: []string{id},
@@ -226,16 +242,19 @@ func TestRequestScreenTestFromWorkflow(t *testing.T) {
 
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
-	env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator()})
+	env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator(), identity.NewPropagator()})
 	const activityName = ModuleName + "/request_screen_test"
 	env.RegisterActivityWithOptions(w.Activities[activityName], activity.RegisterOptions{Name: activityName})
 	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
 		thread := &starlark.Thread{}
-		thread.SetLocal("temporal-context", tenantcontext.WithTenantUUID(ctx, tenantUUID))
+		ctx = tenantcontext.WithTenantUUID(ctx, tenantUUID)
+		ctx = identity.WithIdentityInWorkflow(ctx, identity.ForWorkflow("callback.star/request_test"))
+		thread.SetLocal("temporal-context", ctx)
 		return m.requestScreenTest(thread, map[string]any{
 			"script_name":   "validation.star",
 			"workflow_name": "validate",
-			"args":          map[string]any{"nodes": []string{"node-001"}, "mode": "full"},
+			"launch_args":   map[string]any{"nodes": []string{"node-001"}, "mode": "full"},
+			"requested_by":  "other@example.com",
 		}, "")
 	})
 	if workflowErr := env.GetWorkflowError(); workflowErr != nil {
@@ -249,10 +268,13 @@ func TestRequestScreenTestFromWorkflow(t *testing.T) {
 		t.Fatalf("request ID %q is not a UUID: %v", id, parseErr)
 	}
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID)
-	var saved int
-	if scanErr := pool.QueryRow(ctx, `SELECT count(*) FROM screentestfact_requests
-		WHERE tenant_uuid = $1 AND request_id = $2 AND fact_published_at IS NOT NULL`, tenantUUID, id).Scan(&saved); scanErr != nil || saved != 1 {
-		t.Fatalf("saved requests = %d, %v, want one published request %s", saved, scanErr, id)
+	var saved screenTestLaunchOptions
+	if scanErr := pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
+		WHERE tenant_uuid = $1 AND request_id = $2 AND fact_published_at IS NOT NULL`, tenantUUID, id).Scan(&saved); scanErr != nil {
+		t.Fatalf("load published request %s: %v", id, scanErr)
+	}
+	if saved.RequestedBy != "callback.star/request_test" {
+		t.Fatalf("request attribution = %q, want propagated workflow identity", saved.RequestedBy)
 	}
 	facts, _, queryErr := m.kg.Query(ctx, &knowledge.Query{
 		System:     ModuleName,
@@ -285,10 +307,10 @@ func TestGetRequestBindingReturnsTenantSettingsOrNone(t *testing.T) {
 	m.kg = knowledge.New(pool)
 	tenantUUID := uuid.NewString()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID)
-	requestID, unpublishedID, scriptID := uuid.New(), uuid.New(), uuid.New()
+	requestID, unpublishedID := uuid.New(), uuid.New()
 	options := screenTestLaunchOptions{
-		ScriptName: "verify.star", ScriptID: &scriptID, WorkflowName: "validate",
-		Args: map[string]any{"nodes": []any{"node-001"}}, RequestedBy: "operator@example.com",
+		ScriptName: "verify.star", WorkflowName: "validate",
+		LaunchArgs: map[string]any{"nodes": []any{"node-001"}}, RequestedBy: "operator@example.com",
 	}
 	const prefix = "smoke-test"
 	if saveErr := m.saveRequestAndPublishFact(ctx, requestID, options, prefix); saveErr != nil {
@@ -310,8 +332,8 @@ func TestGetRequestBindingReturnsTenantSettingsOrNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSettings := map[string]any{
-		"script_name": options.ScriptName, "script_id": scriptID.String(), "workflow_name": options.WorkflowName,
-		"args": options.Args, "requested_by": options.RequestedBy, "custom_workflow_id_prefix": prefix,
+		"script_name": options.ScriptName, "workflow_name": options.WorkflowName,
+		"launch_args": options.LaunchArgs, "custom_workflow_id_prefix": prefix,
 	}
 	for _, tc := range []struct {
 		name      string

@@ -39,7 +39,7 @@ Accept or skip provider facts, optionally look up saved requests, and launch tra
 - [on_fact](#on_fact)
 - [request_screen_test](#request_screen_test)
 - [skip](#skip)
-- [start_test](#start_test)
+- [start_screen_test](#start_screen_test)
 
 ## facts
 
@@ -73,7 +73,7 @@ Look up a saved request in the current tenant. Returns None if it is not found. 
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="request" type="any">Request dictionary with request\_id, settings, created\_at, and fact\_published\_at, or None. Settings can be passed directly to start\_test.</StarlarkParam>
+<StarlarkParam name="request" type="any">Request dictionary with request\_id, settings, created\_at, and fact\_published\_at, or None. Expand settings as keyword arguments to start\_screen\_test alongside context.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -99,7 +99,7 @@ Register a workflow for a provider fact during top-level script loading.
 Save the test settings and publish a requested fact. Returns the request ID. Requires a workflow context. A publication error leaves the request saved and is returned to the caller.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="options" type="dict[string:any]">Dictionary with script\_name, workflow\_name, args, and optional script\_id. The workflow receives args unchanged and owns the test logic.</StarlarkParam>
+<StarlarkParam name="options" type="dict[string:any]">Dictionary with script\_name, workflow\_name, and launch\_args. The workflow receives launch\_args unchanged and owns the test logic.</StarlarkParam>
 <StarlarkParam name="custom_workflow_id_prefix" type="string" optional>Optional workflow ID prefix.</StarlarkParam>
 </StarlarkParams>
 
@@ -125,15 +125,17 @@ Skip screen testing for the fact in the current callback. Records the reason and
 
 </StarlarkMember>
 
-## start_test
+## start_screen_test
 
-<StarlarkMember signature="screentestfact.start_test(context, settings, request_id?)">
-Start one tracked test after this callback explicitly accepts the fact. The run snapshots the settings. Repeated starts for the same callback reuse the run and must supply the same settings and request reference.
+<StarlarkMember signature="screentestfact.start_screen_test(script_name, workflow_name, context, launch_args?, custom_workflow_id_prefix?)">
+Start one tracked test after this callback explicitly accepts the fact. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision. Repeated starts for the same callback reuse the run and must supply the same launch settings.
 
 <StarlarkParams label="Parameters">
+<StarlarkParam name="script_name" type="string">Name of the script containing the test workflow.</StarlarkParam>
+<StarlarkParam name="workflow_name" type="string">Name of the test workflow.</StarlarkParam>
 <StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
-<StarlarkParam name="settings" type="dict[string:any]">Dictionary with script\_name, workflow\_name, args, and optional script\_id, requested\_by, and custom\_workflow\_id\_prefix. The workflow receives args unchanged.</StarlarkParam>
-<StarlarkParam name="request_id" type="any" optional>Optional saved request UUID. Omit for tests triggered directly by provider observations.</StarlarkParam>
+<StarlarkParam name="launch_args" type="dict[string:any]" optional>Keyword arguments passed unchanged to the test workflow.</StarlarkParam>
+<StarlarkParam name="custom_workflow_id_prefix" type="string" optional>Optional workflow ID prefix.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

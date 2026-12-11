@@ -25,7 +25,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 const (
@@ -58,8 +57,8 @@ type Module struct {
 	queryWorkflowResult           func(workflow.Context, string, string, string, string, bool) (any, error)
 	requestScreenTestActivityFn   temporalutil.ExecuteActivityFunc[requestScreenTestArgs, requestScreenTestResult]
 	getRequestActivityFn          temporalutil.ExecuteActivityFunc[getRequestArgs, getRequestResult]
-	startTestActivityFn           temporalutil.ExecuteActivityFunc[startTestArgs, startTestResult]
-	loadScreenTestRunActivityFn   temporalutil.ExecuteActivityFunc[loadScreenTestRunArgs, screenTestRunInput]
+	startScreenTestActivityFn     temporalutil.ExecuteActivityFunc[startScreenTestArgs, startScreenTestResult]
+	loadScreenTestRunActivityFn   temporalutil.ExecuteActivityFunc[loadScreenTestRunArgs, screenTestLaunchOptions]
 	updateScreenTestRunActivityFn temporalutil.ExecuteActivityFunc[RunState, struct{}]
 }
 
@@ -99,7 +98,7 @@ func NewModule(infra modules.Infra, w worker.Worker) (*Module, error) {
 		temporalutil.DefaultFastTimeout, temporalutil.WithActivityMaximumAttempts(1))
 	m.getRequestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "get_request", m.getRequestActivity,
 		temporalutil.DefaultFastTimeout)
-	m.startTestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "start_test", m.startTestActivity,
+	m.startScreenTestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "start_screen_test", m.startScreenTestActivity,
 		temporalutil.DefaultFastTimeout)
 	m.loadScreenTestRunActivityFn = temporalutil.RegisterActivity(w, ModuleName, "load_screen_test_run", m.loadScreenTestRunActivity,
 		temporalutil.DefaultFastTimeout)
@@ -121,7 +120,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	dict["request_screen_test"] = scriptrt.MakeStarFn(
 		"Save the test settings and publish a requested fact. Returns the request ID. Requires a workflow context. A publication error leaves the request saved and is returned to the caller.",
 		[]scriptrt.Param{
-			{Name: "options", Doc: "Dictionary with script_name, workflow_name, args, and optional script_id. The workflow receives args unchanged and owns the test logic."},
+			{Name: "options", Doc: "Dictionary with script_name, workflow_name, and launch_args. The workflow receives launch_args unchanged and owns the test logic."},
 			{Name: "custom_workflow_id_prefix", Doc: "Optional workflow ID prefix.", Optional: true, Default: ""},
 		},
 		[]scriptrt.Return{{Name: "request_id", Doc: "UUID of the saved request."}},
@@ -130,7 +129,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	dict["get_request"] = scriptrt.MakeStarFn(
 		"Look up a saved request in the current tenant. Returns None if it is not found. Lookup does not accept the fact or start a test. Requires a workflow context.",
 		[]scriptrt.Param{{Name: "request_id", Doc: "UUID of the saved request."}},
-		[]scriptrt.Return{{Name: "request", Doc: "Request dictionary with request_id, settings, created_at, and fact_published_at, or None. Settings can be passed directly to start_test."}},
+		[]scriptrt.Return{{Name: "request", Doc: "Request dictionary with request_id, settings, created_at, and fact_published_at, or None. Expand settings as keyword arguments to start_screen_test alongside context."}},
 		m.getRequest,
 	)
 	dict["accept"] = scriptrt.MakeStarFn(
@@ -145,15 +144,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		[]scriptrt.Return{{Name: "context", Doc: "The original fact dictionary after the decision is saved."}},
 		m.skipFact,
 	)
-	dict["start_test"] = scriptrt.MakeStarFn(
-		"Start one tracked test after this callback explicitly accepts the fact. The run snapshots the settings. Repeated starts for the same callback reuse the run and must supply the same settings and request reference.",
+	dict["start_screen_test"] = scriptrt.MakeStarFn(
+		"Start one tracked test after this callback explicitly accepts the fact. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision. Repeated starts for the same callback reuse the run and must supply the same launch settings.",
 		[]scriptrt.Param{
+			{Name: "script_name", Doc: "Name of the script containing the test workflow."},
+			{Name: "workflow_name", Doc: "Name of the test workflow."},
 			{Name: "context", Doc: "The fact dictionary supplied to this on_fact callback."},
-			{Name: "settings", Doc: "Dictionary with script_name, workflow_name, args, and optional script_id, requested_by, and custom_workflow_id_prefix. The workflow receives args unchanged."},
-			{Name: "request_id", Doc: "Optional saved request UUID. Omit for tests triggered directly by provider observations.", Optional: true, Default: starlark.None},
+			{Name: "launch_args", Doc: "Keyword arguments passed unchanged to the test workflow.", Optional: true, Default: map[string]any{}},
+			{Name: "custom_workflow_id_prefix", Doc: "Optional workflow ID prefix.", Optional: true, Default: ""},
 		},
 		[]scriptrt.Return{{Name: "workflow_id", Doc: "ID of the wrapper workflow that runs and tracks the test."}},
-		m.startTest,
+		m.startScreenTest,
 	)
 	return dict
 }
