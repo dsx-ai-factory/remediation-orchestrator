@@ -105,7 +105,7 @@ func RegisterPipeline(ctx context.Context, db txBeginner, args RegisterPipelineA
 func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID, args RegisterPipelineArgs) error {
 	candidate, err := DecodeSpecPhases(args.Spec)
 	if err != nil {
-		return fmt.Errorf("decode proposed spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
+		return fmt.Errorf("decode proposed spec for %s/%s at script version %s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, args.ScriptID, err)
 	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -152,7 +152,7 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 			return fmt.Errorf("decode registered spec for %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, decodeErr)
 		}
 		if err = compareSpecPhases(registered, candidate); err != nil {
-			return fmt.Errorf("register pipeline %s/%s for script version %s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, args.ScriptID, err)
+			return fmt.Errorf("register pipeline %s/%s: phase chain and validators must match the spec registered for script version %s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, args.ScriptID, err)
 		}
 	}
 	if _, err = tx.Exec(ctx, `
@@ -224,9 +224,9 @@ func ListPipelineRegistrations(ctx context.Context, db pgConn) ([]PipelineRegist
 
 var errUnknownPipeline = errors.New("unknown pipeline")
 
-// GetPipeline resolves the name once so a rename cannot redirect the spec read.
+// lookupPipelineByName resolves the name once so a rename cannot redirect the spec read.
 // A registration with no recorded spec returns nil phases.
-func GetPipeline(ctx context.Context, db pgConn, name string) (*GetPipelineResult, error) {
+func lookupPipelineByName(ctx context.Context, db pgConn, name string) (*GetPipelineResult, error) {
 	pipelines, err := ListPipelineRegistrations(ctx, db)
 	if err != nil {
 		return nil, err
@@ -321,7 +321,7 @@ func specPhases(ctx context.Context, db pgConn, tenantUUID uuid.UUID, scope Pipe
 }
 
 // ErrPipelineSpecShape marks an invalid phase declaration or a shape change within a script version.
-var ErrPipelineSpecShape = errors.New("pipeline spec shape changed")
+var ErrPipelineSpecShape = errors.New("invalid pipeline phase spec")
 
 // ValidatorPhaseName is empty for plain workflows. Dispatch workflows scope their evidence to the pipeline phase.
 func ValidatorPhaseName(phase PhaseType, dispatch bool) string {

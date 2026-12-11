@@ -148,7 +148,8 @@ func TestPipelineRegistry(t *testing.T) {
 func testRegisterPipelineFirstTickRecordsBothRows(t *testing.T, f *registryFixture) {
 	script := f.script(t, registryScope.ScriptName)
 	invalid := RegisterPipelineArgs{Scope: registryScope, ScriptID: script, Name: "nightly", Spec: []byte(`{"phases":[{"name":"SNST"}]}`)}
-	if err := RegisterPipeline(f.ctx, f.pool, invalid); !errors.Is(err, ErrPipelineSpecShape) {
+	if err := RegisterPipeline(f.ctx, f.pool, invalid); !errors.Is(err, ErrPipelineSpecShape) ||
+		!strings.Contains(err.Error(), "script version "+script.String()) || !strings.Contains(err.Error(), "invalid pipeline phase spec: phase SNST names no suite") {
 		t.Fatalf("first registration without a phase suite: got %v, want a shape error", err)
 	}
 	f.register(t, tick(t, script, registryScope, "nightly", "weekday"))
@@ -197,8 +198,10 @@ func testPhaseShapePerScopeAndScriptVersion(t *testing.T, f *registryFixture) {
 	f.register(t, args)
 
 	args.Spec = testSpec(t, args.Name, []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain}})
-	if err := RegisterPipeline(f.ctx, f.pool, args); !errors.Is(err, ErrPipelineSpecShape) {
-		t.Fatalf("changed phase within one script version: got %v, want a shape conflict", err)
+	if err := RegisterPipeline(f.ctx, f.pool, args); !errors.Is(err, ErrPipelineSpecShape) ||
+		!strings.Contains(err.Error(), "script version "+version.String()) || !strings.Contains(err.Error(), "phase chain and validators must match") ||
+		!strings.Contains(err.Error(), "added phase MNST") {
+		t.Fatalf("changed phase within one script version: got %v, want the version, registration constraint, and conflicting phase", err)
 	}
 	var count int
 	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM screentest_pipeline_specs WHERE script_id=$1`, version).Scan(&count); err != nil || count != 1 {

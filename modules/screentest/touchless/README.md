@@ -554,23 +554,3 @@ The rules every change is reviewed against.
 The layer map, not a file's name, decides its layer. Planner functions
 use plan* when they assemble actions and verdict verbs (decide, fold, select,
 route) when they judge.
-
-## Resetting from a phase
-
-`screentest.pipeline_reset_from_phase("my_pipeline", "MNST", node_list="node[01-04],node09")`
-resets progress for those five hosts from MNST onward, including MNST itself and every successor
-in the registered spec. Hostnames must match the spelling and case in topology and the
-node registry. If your Kubernetes deployment uses a label for the hostname, pass its
-value. The Slurm-style range `fabric002-R[01-02]-T[01-04]` selects four hosts in
-each of two racks on either platform.
-
-Each reset attempt resolves the pipeline name once and applies to the pipeline
-that owned the name at lookup. It uses the active script version's newest spec.
-Until that version registers one, it uses the pipeline's most recently recorded spec.
-By default all selected hosts must belong to one topology domain. Pass
-`allow_cross_domain=True` to reset the listed hosts across domains in one transaction.
-The result contains `pipeline_name`, `phases`, `reset_hostnames`, and `reset_at`. If any
-selected host has an outstanding breakfix handoff, the whole reset is rejected.
-Retry after the pipeline records the host's return. A host still working on a
-prerequisite finishes it first. Test events timestamped at
-or after the reset count, including completions of runs already in flight.

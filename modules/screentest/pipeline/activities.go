@@ -426,7 +426,7 @@ type GetPipelineResult struct {
 // files. A name no tick has registered stays unknown on retry, so the refusal
 // is not retried
 func (a *Activities) GetPipeline(ctx context.Context, args GetPipelineArgs) (*GetPipelineResult, error) {
-	result, err := GetPipeline(ctx, a.pool, args.Name)
+	result, err := lookupPipelineByName(ctx, a.pool, args.Name)
 	if errors.Is(err, errUnknownPipeline) {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
