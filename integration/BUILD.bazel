@@ -2101,6 +2101,7 @@ go_test(
         "integration_slurm_test.go",
         "integration_smokescripts_test.go",
         "integration_test.go",
+        "launch_controls_test.go",
     ],
     args = [
         "-test.parallel=5",
@@ -2108,20 +2109,23 @@ go_test(
         "-test.timeout=3590s",
     ],
     embed = [":integration"],
-    shard_count = 9,
+    shard_count = 10,
     tags = [
         "cpu:2",
         "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//integration/sim/sshsim",
         "//moduleloader",
         "//modules",
+        "//modules/all",
         "//modules/noderegistry",
         "//modules/noderegistry/registryhelper",
         "//modules/patterns",
         "//modules/screentest",
         "//sdk/core",
+        "//sdk/dbtest",
         "//sdk/onboarding",
         "//sdk/router",
         "//sdk/scriptrt",
@@ -2136,6 +2140,7 @@ go_test(
         "@com_github_google_uuid//:uuid",
         "@com_github_neilotoole_slogt//:slogt",
         "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
         "@io_temporal_go_api//workflowservice/v1:workflowservice",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//log",
@@ -2631,5 +2636,27 @@ go_test(
     deps = [
         "//sdk/signalstore",
         "@com_github_google_uuid//:uuid",
+    ],
+)
+
+go_test(
+    name = "launch_controls_test",
+    srcs = ["launch_controls_test.go"],
+    embed = [":integration"],
+    tags = [
+        "cpu:2",
+        "manual",
+        "no-remote-exec",
+        "stable-integration-bucketed",
+    ],
+    deps = [
+        "//modules/all",
+        "//sdk/dbtest",
+        "//sdk/router",
+        "//sdk/store",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/workflowexec",
+        "@io_temporal_go_api//serviceerror",
     ],
 )

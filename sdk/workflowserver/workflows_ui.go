@@ -279,13 +279,24 @@ func formatStatusWithActions(caps workflowCaps) htmlutil.FieldFormatter {
 					scriptNameAttr, workflowNameAttr)
 			}
 		} else {
-			badge = `<nve-badge>Disabled</nve-badge>`
+			badge = disabledBadge(ws.Workflow)
 			if caps.canAdmin {
-				if ws.Workflow.MaintenanceDisabledAt != nil {
+				switch {
+				case fencedManualDisable(ws.Workflow.DisabledAt, ws.Workflow.MaintenanceDisabledAt):
 					actionButton = `<nve-icon-button container="flat" icon-name="play" disabled
-						interestfor="workflow-action-tooltip" data-tooltip-content="Cannot enable while paused for maintenance"
+						interestfor="workflow-action-tooltip" data-tooltip-content="Cannot enable while paused for maintenance. An operator disabled this workflow, so resuming keeps it disabled; enable it after resume."
 						aria-label="Enable Workflow (disabled during maintenance)"></nve-icon-button>`
-				} else {
+				case ws.Workflow.MaintenanceDisabledAt != nil:
+					// Disabling a workflow the pause holds makes the disable the
+					// operator's, so resume keeps it disabled.
+					actionButton = fmt.Sprintf(`<nve-icon-button container="flat" icon-name="play" disabled
+						interestfor="workflow-action-tooltip" data-tooltip-content="Cannot enable while paused for maintenance. Resuming re-enables this workflow."
+						aria-label="Enable Workflow (disabled during maintenance)"></nve-icon-button>
+					<nve-icon-button container="flat" icon-name="pause" interestfor="workflow-action-tooltip" data-tooltip-content="Disable Workflow to keep it disabled after maintenance resume"
+						data-action="disable" data-script-name="%s" data-workflow-name="%s"
+						aria-label="Disable Workflow"></nve-icon-button>`,
+						scriptNameAttr, workflowNameAttr)
+				default:
 					actionButton = fmt.Sprintf(`
 					<nve-icon-button container="flat" icon-name="play" interestfor="workflow-action-tooltip" data-tooltip-content="Enable Workflow"
 						data-action="enable" data-script-name="%s" data-workflow-name="%s"

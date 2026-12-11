@@ -75,7 +75,18 @@ test.describe('maintenance banner', () => {
         await mockMaintenanceStatus(page, {
             status: 'partially_running',
             maintenance_mode: false,
-            workflows: [],
+            workflows: [
+                {
+                    script_name: 'breakfix',
+                    workflow_name: 'triage',
+                    status: 'disabled',
+                },
+                {
+                    script_name: 'breakfix',
+                    workflow_name: 'screen',
+                    status: 'running',
+                },
+            ],
         })
         await page.goto('/workflows')
         await expectPageHeader(page)
@@ -115,7 +126,7 @@ test.describe('maintenance banner', () => {
         await expect
             .soft(alert)
             .toContainText(
-                'SSH commands on breakfix nodes are blocked. Resume them from Break/Fix > Maintenance.'
+                'SSH commands on breakfix nodes are blocked. Resume from Break/Fix > Maintenance to end it.'
             )
     })
 
@@ -149,4 +160,85 @@ test.describe('maintenance banner', () => {
                 'SSH is blocked and all pause-on-maintenance workflows are paused. Resume them from Break/Fix > Maintenance.'
             )
     })
+
+    const row = (workflow_name: string, status: string) => ({
+        script_name: 'breakfix',
+        workflow_name,
+        status,
+    })
+    const plainHint =
+        ' Workflows an operator disabled outside the pause can be enabled from Workflow Management.'
+    for (const tc of [
+        {
+            name: 'held and plain operator disables',
+            response: {
+                status: 'paused',
+                maintenance_mode: false,
+                workflows: [
+                    row('triage', 'disabled'),
+                    row('screen', 'manually_disabled'),
+                ],
+            },
+            title: 'Workflows Partially Paused',
+            text:
+                'Some pause-on-maintenance workflows are paused and will not launch. Resume them from Break/Fix > Maintenance.' +
+                plainHint,
+        },
+        {
+            name: 'fenced and plain operator disables',
+            response: {
+                status: 'paused',
+                maintenance_mode: false,
+                workflows: [
+                    row('triage', 'fenced_manually_disabled'),
+                    row('screen', 'manually_disabled'),
+                ],
+            },
+            title: 'Workflows Partially Paused',
+            text:
+                'Some pause-on-maintenance workflows are paused and will not launch. End the pause from Break/Fix > Maintenance. Workflows an operator disabled stay disabled after resume.' +
+                plainHint,
+        },
+        {
+            name: 'maintenance mode with held and fenced workflows',
+            response: {
+                status: 'paused',
+                maintenance_mode: true,
+                workflows: [
+                    row('triage', 'disabled'),
+                    row('screen', 'fenced_manually_disabled'),
+                ],
+            },
+            title: 'Maintenance Mode Is Enabled',
+            text: 'SSH is blocked and all pause-on-maintenance workflows are paused. End the pause from Break/Fix > Maintenance. Workflows an operator disabled stay disabled after resume.',
+        },
+        {
+            name: 'maintenance mode with only a plain operator disable',
+            response: {
+                status: 'paused',
+                maintenance_mode: true,
+                workflows: [row('triage', 'manually_disabled')],
+            },
+            title: 'Maintenance Mode Is Enabled',
+            text:
+                'SSH commands on breakfix nodes are blocked. Resume from Break/Fix > Maintenance to end it.' +
+                plainHint,
+        },
+    ]) {
+        test(`banner wording for ${tc.name}`, async ({ page }) => {
+            await mockMaintenanceStatus(page, tc.response)
+            await page.goto('/workflows')
+            await expectPageHeader(page)
+
+            const alert = page
+                .getByTestId('maintenance-banner')
+                .locator('nve-alert')
+            await expect(alert).toHaveCount(1)
+            await expect.soft(alert).toHaveAttribute('title', tc.title)
+            await expect.soft(alert).toContainText(tc.text)
+            if (!tc.text.includes(plainHint)) {
+                await expect.soft(alert).not.toContainText(plainHint)
+            }
+        })
+    }
 })
