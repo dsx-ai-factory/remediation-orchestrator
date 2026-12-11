@@ -831,13 +831,18 @@ func TriggerScheduledWorkflowRun(t *testing.T, ctx context.Context, tc client.Cl
 
 // TriggerScheduledWorkflow waits for the execution created by this trigger.
 func TriggerScheduledWorkflow(ctx context.Context, tc client.Client, scheduleID string, options client.ScheduleTriggerOptions) (client.WorkflowRun, error) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 	start := time.Now()
 
 	if err := tc.ScheduleClient().GetHandle(ctx, scheduleID).Trigger(ctx, options); err != nil {
 		return nil, fmt.Errorf("failed to trigger schedule: %w", err)
 	}
 
-	var workflowID string
+	var workflowID, runID string
 
 	for {
 		resp, err := tc.ListWorkflow(ctx, &workflowservice.ListWorkflowExecutionsRequest{Query: fmt.Sprintf("TemporalScheduledById = '%s'", scheduleID)})
@@ -848,6 +853,7 @@ func TriggerScheduledWorkflow(ctx context.Context, tc client.Client, scheduleID 
 		for _, exec := range resp.Executions {
 			if exec.GetStartTime().AsTime().After(start) {
 				workflowID = exec.Execution.GetWorkflowId()
+				runID = exec.Execution.GetRunId()
 				break
 			}
 		}
@@ -856,14 +862,11 @@ func TriggerScheduledWorkflow(ctx context.Context, tc client.Client, scheduleID 
 			break
 		}
 
-		if time.Since(start) > 10*time.Second {
-			return nil, errors.New("scheduled workflow execution did not start within 10 seconds")
-		}
 		if err := waitForRetry(ctx, 10*time.Millisecond); err != nil {
 			return nil, err
 		}
 	}
-	return tc.GetWorkflow(ctx, workflowID, ""), nil
+	return tc.GetWorkflow(ctx, workflowID, runID), nil
 }
 
 // WaitForAnyActivityRetry waits for any activity retry in a running workflow to occur.

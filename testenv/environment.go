@@ -6,6 +6,7 @@ package testenv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -122,6 +123,8 @@ type Environment struct {
 	runtimeBuilder  scriptworkflow.RuntimeBuilder
 	cleanups        []func() error
 	closeMu         sync.Mutex
+	activityDrain   *activityDrain
+	stopWorker      func()
 	closed          bool
 	releaseServices func() error
 
@@ -147,7 +150,8 @@ type Config struct {
 	// MetricsHandler receives Temporal and script execution metrics. The caller
 	// owns its lifetime; nil preserves the SDK's default metrics behavior.
 	MetricsHandler client.MetricsHandler
-	// TracingInterceptor is installed on both the namespace client and worker.
+	// TracingInterceptor is installed on the namespace client; Temporal forwards
+	// its worker hooks automatically.
 	// The caller owns its tracer provider/exporter and keeps them alive through Close.
 	TracingInterceptor interceptor.Interceptor
 	// TraceScriptFunctions opts in to function spans; requires TracingInterceptor.
@@ -174,6 +178,9 @@ type Config struct {
 
 	// Context timeout (0 = use default of 120 seconds)
 	Timeout time.Duration
+	// ActivityDrainTimeout bounds each Close attempt while canceled handlers unwind.
+	// Zero uses ten seconds; a timeout preserves resources and the Services lease.
+	ActivityDrainTimeout time.Duration
 	// SkipSleep advances sleeps in branches that execute script calls.
 	// Background branches and timers keep their normal waits.
 	SkipSleep bool
@@ -304,6 +311,22 @@ func (env *Environment) Close() error {
 		return nil
 	}
 	env.cancel()
+	if env.stopWorker != nil {
+		env.stopWorker()
+		env.stopWorker = nil
+	}
+	if env.activityDrain != nil {
+		timeout := env.Config.ActivityDrainTimeout
+		if timeout <= 0 {
+			timeout = 10 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		err := env.activityDrain.wait(ctx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("drain application activities: %w", err)
+		}
+	}
 	var errs []error
 	for i := len(env.cleanups) - 1; i >= 0; i-- {
 		if env.cleanups[i] == nil {

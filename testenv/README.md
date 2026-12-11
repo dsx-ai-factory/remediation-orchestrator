@@ -29,6 +29,16 @@ never pass it to `Config.Services`. A dependency constructor's internal cleanup 
 outside this retry handle when it returns no dependency; for example, a failed
 `postgres.Start` does not register `pg.Close` with Services.
 
+`Close` stops worker polling, then waits for tracked activity handlers to return
+before closing application clients, modules or pools. `Config.ActivityDrainTimeout`
+bounds each wait (ten seconds by default). A drain timeout returns an error while
+keeping those resources and the Services lease for a later `Close` retry. New
+activity handlers are refused once draining begins.
+
+Bootstrap reconciliation uses a buffered schedule trigger. When a previous
+application left a reconciliation running, the replacement completes it and then
+runs the queued bootstrap reconciliation within the environment deadline.
+
 This exercises application recreation inside the test process. It does not
 establish operating-system process death, pod rollout or hardware recovery.
 

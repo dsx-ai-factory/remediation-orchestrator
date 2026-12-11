@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/interceptor"
 	temporalworker "go.temporal.io/sdk/worker"
@@ -198,10 +199,8 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	env.SignalStore = signalstore.New(env.Pool)
 
 	// Create temporal worker (sessions enabled: noderegistry SetNodeIdentifiers uses CreateSession)
-	var interceptors []interceptor.WorkerInterceptor
-	if env.Config.TracingInterceptor != nil {
-		interceptors = append(interceptors, env.Config.TracingInterceptor)
-	}
+	env.activityDrain = &activityDrain{}
+	interceptors := []interceptor.WorkerInterceptor{env.activityDrain}
 	if env.Config.MetricsHandler != nil {
 		interceptors = append(interceptors, telemetry.NewMetricTagsInterceptor(
 			tenantcontext.MetricAttributesFromWorkflowContext, tenantcontext.MetricAttributesFromContext))
@@ -455,14 +454,14 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		return fmt.Errorf("failed to start temporal worker: %w", err)
 	}
 
-	env.cleanups = append(env.cleanups, func() error { shutdown(); return nil })
+	env.stopWorker = shutdown
 
 	// Trigger the reconciler once so module-provided schedules (e.g. slurm's
 	// SyncSlurmDB, nautobot's process_callbacks_schedule) are materialized
 	// before any test code runs. In production these appear on the first
 	// reconciler tick (~3 min after boot) -- the old static load path used to
 	// create them eagerly, and integration tests expect them present.
-	reconcilerRun, err := temporaltest.TriggerScheduledWorkflow(env.ctx, env.TemporalService.GetClient(), moduleloader.SyncModuleSchedulesScheduleID, client.ScheduleTriggerOptions{})
+	reconcilerRun, err := temporaltest.TriggerScheduledWorkflow(env.ctx, env.TemporalService.GetClient(), moduleloader.SyncModuleSchedulesScheduleID, client.ScheduleTriggerOptions{Overlap: enums.SCHEDULE_OVERLAP_POLICY_BUFFER_ONE})
 	if err != nil {
 		return err
 	}

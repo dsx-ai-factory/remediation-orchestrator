@@ -102,7 +102,7 @@ func TestTracingAcrossApplicationClients(t *testing.T) {
 			if err := provider.ForceFlush(ctx); err != nil {
 				t.Fatal(err)
 			}
-			found := map[string]bool{}
+			found := map[string]int{}
 			for _, span := range exporter.GetSpans() {
 				attrs := map[string]string{}
 				for _, a := range span.Attributes {
@@ -115,11 +115,11 @@ func TestTracingAcrossApplicationClients(t *testing.T) {
 					if attrs["temporalRunID"] != run.GetRunID() || !span.SpanContext.TraceID().IsValid() {
 						t.Fatalf("unattributed span: %v", span)
 					}
-					found[span.Name] = true
+					found[span.Name]++
 				}
 			}
-			if !found["RunWorkflow:observe"] || !found["RunActivity:observe"] {
-				t.Fatalf("missing native workflow/activity spans: %v", found)
+			if found["RunWorkflow:observe"] != 1 || found["RunActivity:observe"] != 1 {
+				t.Fatalf("want exactly one native workflow/activity span per execution: %v", found)
 			}
 		})
 	}

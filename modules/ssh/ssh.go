@@ -82,18 +82,24 @@ var nodeUnreachableSignals = []string{
 }
 
 const (
-	errorCategoryNodeUnreachable = "node_unreachable"
-	errorCategoryTimeout         = "timeout"
-	errorCategoryAuthFailure     = "auth_failure"
-	errorCategoryUnknown         = "unknown"
+	errorCategoryNodeUnreachable  = "node_unreachable"
+	errorCategoryTimeout          = "timeout"
+	errorCategoryAuthFailure      = "auth_failure"
+	errorCategoryUnknown          = "unknown"
+	errorCategoryCanceled         = "canceled"
+	errorCategoryHostKeyRejected  = "host_key_rejected"
+	errorCategoryHandshakeFailure = "handshake_failure"
 )
 
 // classifyConnectionError categorizes an SSH connection error for structured logging.
-// Categories: "node_unreachable" (Teleport agent offline), "timeout" (deadline/context),
-// "auth_failure" (credentials), or "unknown".
+// Cancellation, credentials, host identity and protocol failures remain distinct
+// so connection telemetry does not attribute them to the wrong failure domain.
 func classifyConnectionError(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return errorCategoryCanceled
 	}
 	msg := err.Error()
 	for _, signal := range nodeUnreachableSignals {
@@ -101,11 +107,20 @@ func classifyConnectionError(err error) string {
 			return errorCategoryNodeUnreachable
 		}
 	}
-	if strings.Contains(msg, "timeout") || errors.Is(err, context.DeadlineExceeded) {
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) || strings.Contains(msg, "timeout") {
 		return errorCategoryTimeout
 	}
-	if strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "ssh: handshake failed") {
+	var keyErr *knownhosts.KeyError
+	var revokedErr *knownhosts.RevokedError
+	if errors.As(err, &keyErr) || errors.As(err, &revokedErr) {
+		return errorCategoryHostKeyRejected
+	}
+	if strings.Contains(msg, "unable to authenticate") {
 		return errorCategoryAuthFailure
+	}
+	if strings.Contains(msg, "ssh: handshake failed") {
+		return errorCategoryHandshakeFailure
 	}
 	return errorCategoryUnknown
 }
@@ -1076,7 +1091,7 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 		dialStart := time.Now()
 		defer func() {
 			if sa.metrics != nil {
-				sa.metrics.RecordNativeDialDuration(ctx, recordNativeDialDurationArgs{
+				sa.metrics.RecordDirectEstablishmentDuration(ctx, recordDirectEstablishmentDurationArgs{
 					DurationSeconds: time.Since(dialStart).Seconds(),
 					Success:         err == nil,
 					ErrorCategory:   classifyConnectionError(err),
@@ -1088,28 +1103,9 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 		dialCtx, cancel := context.WithTimeout(ctx, clientConfig.Timeout)
 		defer cancel()
 
-		// Use a channel to handle the dial operation with timeout
-		type dialResultDirect struct {
-			client *ssh.Client
-			err    error
-		}
-		dialCh := make(chan dialResultDirect, 1)
-
-		go func() {
-			client, dialErr := ssh.Dial("tcp", targetAddr, clientConfig)
-			dialCh <- dialResultDirect{client: client, err: dialErr}
-		}()
-
-		select {
-		// We got results from dial attempt within timeout
-		case result := <-dialCh:
-			if result.err != nil {
-				return nil, nil, fmt.Errorf("failed to dial target host %s (direct): %w", targetAddr, result.err)
-			}
-			targetClient = result.client
-		// We didn't get results from dial attempt within timeout
-		case <-dialCtx.Done():
-			return nil, nil, fmt.Errorf("timeout while dialing target host %s (direct): %w", targetAddr, dialCtx.Err())
+		targetClient, err = sa.dialDirectSSH(dialCtx, targetAddr, clientConfig)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to establish SSH connection to target host %s (direct): %w", targetAddr, err)
 		}
 
 		// Connection was successful
