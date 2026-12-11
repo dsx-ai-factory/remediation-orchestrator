@@ -1359,7 +1359,7 @@ func resolveMaestroURL(hostname string) string {
 
 // NewModule creates a new screentest module.
 //
-// nodeRegistry, topologyProvider, and resultsModule are required;
+// logger, nodeRegistry, topologyProvider, and resultsModule are required;
 // construction fails without them. slurmProvider is optional: the loaders
 // wire it only when the slurm module is loaded, and every call site
 // nil-gates it — slurm-backed features (reservation listing, reservation/
@@ -1400,6 +1400,9 @@ func NewModule(
 	metrics *Metrics,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 ) (*Module, error) {
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	if tenantWorkflowExecutor == nil {
 		return nil, fmt.Errorf("tenant workflow executor is required")
 	}

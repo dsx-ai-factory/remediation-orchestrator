@@ -34,22 +34,21 @@ export function failureAction(error: unknown): 'retry' | 'reload' | null {
     return error.status === 404 ? 'reload' : null
 }
 
-// window.maestro.fetch carries the tenant header that a raw fetch drops. A
-// failed read throws the server's plain-text message.
+// window.maestro.fetch carries the tenant header that a raw fetch drops.
 async function readReportJSON<T>(
     path: string,
     signal: AbortSignal
 ): Promise<T> {
-    const response = await window.maestro.fetch(path, { signal })
+    const response = await window.maestro.fetch(path, {
+        signal,
+        headers: { Accept: 'application/json' },
+    })
     if (response.ok) {
         const body: T = await response.json()
         return body
     }
-    const plainText =
-        response.headers.get('Content-Type')?.startsWith('text/plain') ?? false
-    const message = plainText ? (await response.text()).trim() : ''
     throw new ReportRequestError(
-        message || `Report request failed (${response.status}).`,
+        await window.maestro.apiErrorMessage(response),
         response.status
     )
 }

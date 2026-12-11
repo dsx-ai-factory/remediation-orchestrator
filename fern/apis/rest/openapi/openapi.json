@@ -45,6 +45,17 @@
       },
       "type": "object"
     },
+    "ErrorBody": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "FixedPhaseConfig": {
       "properties": {
         "name": {
@@ -2930,7 +2941,7 @@
     },
     "/api/v1/screen-test/runs/{workflowID}/report-overview": {
       "get": {
-        "description": "Returns the screentest report overview of one exact workflow run. Sources follow stored summary order.\nIncludes results that require investigation.\nAbsent phase/group association is null. A run outside the requested workflow returns 404.",
+        "description": "Returns the screentest report overview of one exact workflow run. Sources follow stored summary order.\nIncludes results that require investigation.\nAbsent phase/group association is null. A run outside the requested workflow returns 404.\nErrors use ErrorBody JSON when Accept includes application/json and plain text otherwise.",
         "parameters": [
           {
             "description": "Workflow ID",
@@ -2960,25 +2971,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -3051,7 +3062,7 @@
     },
     "/api/v1/screen-test/summaries/{summaryID}/report-data": {
       "get": {
-        "description": "Results and metric outcomes follow ingestion order. A null metric outcome means not assessed.",
+        "description": "Results and metric outcomes follow ingestion order. A null metric outcome means not assessed.\nErrors use ErrorBody JSON when Accept includes application/json and plain text otherwise.",
         "parameters": [
           {
             "description": "Summary ID",
@@ -3074,25 +3085,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },

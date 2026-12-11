@@ -23,6 +23,7 @@ import {
 } from './bulk_progress'
 import { ampli, type Ampli } from './ampli'
 import { tenantFetch, navigate } from './tenant_fetch'
+import { apiErrorMessage } from './api_error'
 import type {
     DisplayModal,
     DisplayModalOptions,
@@ -77,6 +78,7 @@ declare global {
                 options: CopyToClipboardOptions
             ) => Promise<boolean>
             fetch: typeof tenantFetch
+            apiErrorMessage: typeof apiErrorMessage
             navigate: (rawUrl: string) => string
             useSharedTooltip: (options: UseSharedTooltipOptions) => void
             useSharedDropdown: (options: UseSharedDropdownOptions) => void
@@ -679,6 +681,7 @@ export default function init(): void {
         startBulkOperation,
         copyToClipboard,
         fetch: tenantFetch,
+        apiErrorMessage,
         navigate,
         useSharedTooltip,
         useSharedDropdown,

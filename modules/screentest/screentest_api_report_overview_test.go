@@ -21,8 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/factory"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest"
 )
 
 const reportOverviewDocument = `{
@@ -145,17 +144,17 @@ func testAPIReportOverview(t *testing.T, pool *pgxpool.Pool) {
 	ids := seedReportOverview(t, ctx, pool, prefix)
 	m := newCorrectionsTestModule(t, pool, true)
 	m.pool, m.resultsStore = pool, results.NewStore(pool, nil)
-	read := func(ctx context.Context, workflowID, query string) *httptest.ResponseRecorder {
+	logger, logs := restapitest.NewLogger(t)
+	m.logger = logger
+	mux := newAPITestMux(m)
+	read := func(t *testing.T, ctx context.Context, workflowID, query, accept string) *httptest.ResponseRecorder {
+		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/screen-test/runs/"+workflowID+"/report-overview"+query, nil).WithContext(ctx)
-		mux := http.NewServeMux()
-		m.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
-		recorder := httptest.NewRecorder()
-		mux.ServeHTTP(recorder, request)
-		return recorder
+		return restapitest.Serve(t, mux, request, accept)
 	}
 	overview := func(t *testing.T) reportOverviewWireResponse {
 		t.Helper()
-		rec := read(ctx, prefix+"workflow", "?run_id="+prefix+"run")
+		rec := read(t, ctx, prefix+"workflow", "?run_id="+prefix+"run", "")
 		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "private, no-store" {
 			t.Fatalf("overview=%d cache-control=%q %s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
 		}
@@ -289,22 +288,22 @@ func testAPIReportOverview(t *testing.T, pool *pgxpool.Pool) {
 	}
 
 	for _, tc := range []struct {
-		name, workflow, query              string
-		foreign, noStore, cancelled, empty bool
-		storeFails                         bool
-		status                             int
+		name, workflow, query, message, marker string
+		foreign, noStore, cancelled, empty     bool
+		storeFails                             bool
+		status                                 int
 	}{
-		{name: "execution summary read failure", workflow: "workflow", query: "?run_id=" + prefix + "run", storeFails: true, status: 500},
-		{name: "cancelled request", workflow: "workflow", query: "?run_id=" + prefix + "run", cancelled: true, status: 500},
+		{name: "execution summary read failure", workflow: "workflow", query: "?run_id=" + prefix + "run", storeFails: true, status: 500, message: "failed to read screentest report overview", marker: "private execution read failure"},
+		{name: "cancelled request", workflow: "workflow", query: "?run_id=" + prefix + "run", cancelled: true, status: 500, message: "failed to read screentest report overview"},
 		{name: "empty execution", workflow: "workflow", query: "?run_id=" + prefix + "empty", empty: true, status: 200},
-		{name: "missing run", workflow: "workflow", status: 400},
-		{name: "empty run", workflow: "workflow", query: "?run_id=", status: 400},
-		{name: "unknown query", workflow: "workflow", query: "?run_id=" + prefix + "run&page=1", status: 400},
+		{name: "missing run", workflow: "workflow", status: 400, message: "run_id is required"},
+		{name: "empty run", workflow: "workflow", query: "?run_id=", status: 400, message: "invalid query parameters", marker: "empty query parameter(s): run_id; omit a parameter rather than sending it blank"},
+		{name: "unknown query", workflow: "workflow", query: "?run_id=" + prefix + "run&page=1", status: 400, message: "invalid query parameters", marker: "unknown query parameter(s): page; this endpoint accepts run_id, tenant"},
 		{name: "tenant query", workflow: "workflow", query: "?run_id=" + prefix + "run&tenant=demo", status: 200},
-		{name: "run of another workflow", workflow: "elsewhere", query: "?run_id=" + prefix + "run", status: 404},
-		{name: "unknown run", workflow: "workflow", query: "?run_id=" + prefix + "missing", status: 404},
-		{name: "foreign tenant", workflow: "workflow", query: "?run_id=" + prefix + "run", foreign: true, status: 404},
-		{name: "results store absent", workflow: "workflow", query: "?run_id=" + prefix + "run", noStore: true, status: 503},
+		{name: "run of another workflow", workflow: "elsewhere", query: "?run_id=" + prefix + "run", status: 404, message: "no such screen test execution"},
+		{name: "unknown run", workflow: "workflow", query: "?run_id=" + prefix + "missing", status: 404, message: "no such screen test execution"},
+		{name: "foreign tenant", workflow: "workflow", query: "?run_id=" + prefix + "run", foreign: true, status: 404, message: "no such screen test execution"},
+		{name: "results store absent", workflow: "workflow", query: "?run_id=" + prefix + "run", noStore: true, status: 503, message: "results store not configured", marker: errResultsStoreNotConfigured.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requestCtx := ctx
@@ -325,12 +324,20 @@ func testAPIReportOverview(t *testing.T, pool *pgxpool.Pool) {
 				m.resultsStore = failingReportStore{ResultsStoreProvider: store, executionErr: errors.New("private execution read failure")}
 				t.Cleanup(func() { m.resultsStore = store })
 			}
-			rec := read(requestCtx, prefix+tc.workflow, tc.query)
-			if rec.Code != tc.status || rec.Header().Get("Cache-Control") != "private, no-store" {
-				t.Fatalf("overview=%d cache-control=%q %s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
+			mark := logs.Mark()
+			rec := read(t, requestCtx, prefix+tc.workflow, tc.query, "application/json")
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("Cache-Control = %q", got)
 			}
-			if tc.storeFails && rec.Body.String() != "failed to read screentest report overview\n" {
-				t.Fatalf("public error=%q", rec.Body.String())
+			if tc.status != http.StatusOK {
+				restapitest.AssertError(t, rec, tc.status, tc.message, "", true)
+				if tc.marker != "" {
+					restapitest.AssertPrivate(t, logs, mark, tc.marker, rec.Body.String())
+				}
+				return
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("overview=%d %s", rec.Code, rec.Body.String())
 			}
 			if tc.empty {
 				var got reportOverviewWireResponse

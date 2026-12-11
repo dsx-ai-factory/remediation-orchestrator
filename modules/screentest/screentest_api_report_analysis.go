@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
 )
 
 // Unpaged reads span a whole summary, so a request needs a deadline.
@@ -50,54 +52,59 @@ type reportRecommendationResponse struct {
 
 // @Summary Read stored screen-test analysis
 // @Description Results and metric outcomes follow ingestion order. A null metric outcome means not assessed.
+// @Description Errors use ErrorBody JSON when Accept includes application/json and plain text otherwise.
 // @Tags screen-test
 // @Produce json
 // @Param summaryID path int true "Summary ID"
 // @Success 200 {object} reportAnalysisResponse
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
-// @Failure 503 {string} string "Service Unavailable"
+// @Failure 400 {object} restapi.Body "Bad Request"
+// @Failure 404 {object} restapi.Body "Not Found"
+// @Failure 500 {object} restapi.Body "Internal Server Error"
+// @Failure 503 {object} restapi.Body "Service Unavailable"
 // @Router /api/v1/screen-test/summaries/{summaryID}/report-data [get]
 func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err := validateQueryParams(r.URL.Query()); err != nil {
-		return &apiError{httpStatus: http.StatusBadRequest, message: err.Error()}
+		return &restapi.Error{Status: http.StatusBadRequest, Message: "invalid query parameters", Cause: err, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
 	}
 	summaryID, err := strconv.ParseInt(r.PathValue("summaryID"), 10, 64)
 	if err != nil || summaryID <= 0 {
-		return &apiError{httpStatus: http.StatusBadRequest, message: "summaryID must be a positive integer"}
+		return &restapi.Error{Status: http.StatusBadRequest, Message: "summaryID must be a positive integer"}
 	}
 	if m.resultsStore == nil {
-		return &apiError{httpStatus: http.StatusServiceUnavailable, message: "report dependencies not configured"}
+		return &restapi.Error{
+			Status:     http.StatusServiceUnavailable,
+			Message:    "report dependencies not configured",
+			Cause:      errResultsStoreNotConfigured,
+			LogMessage: "screentest report data unavailable",
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), reportAnalysisTimeout)
 	defer cancel()
 	summary, err := m.resultsStore.GetSummaryByID(ctx, summaryID)
 	if errors.Is(err, results.ErrSummaryNotFound) {
-		return &apiError{httpStatus: http.StatusNotFound, message: "summary not found"}
+		return &restapi.Error{Status: http.StatusNotFound, Message: "summary not found"}
 	}
 	if err != nil {
-		return &apiError{
-			httpStatus: http.StatusInternalServerError,
-			message:    "failed to read report summary",
-			cause:      err,
-			logMessage: "failed to read report summary",
-			logAttrs:   []any{"summary_id", summaryID},
+		return &restapi.Error{
+			Status:     http.StatusInternalServerError,
+			Message:    "failed to read report summary",
+			Cause:      err,
+			LogMessage: "failed to read report summary",
+			LogAttrs:   []any{"summary_id", summaryID},
 		}
 	}
 	data, err := m.buildReportAnalysis(ctx, summary)
 	if err != nil {
-		return &apiError{
-			httpStatus: http.StatusInternalServerError,
-			message:    "failed to read report data",
-			cause:      err,
-			logMessage: "failed to read report data",
-			logAttrs:   []any{"summary_id", summaryID},
+		return &restapi.Error{
+			Status:     http.StatusInternalServerError,
+			Message:    "failed to read report data",
+			Cause:      err,
+			LogMessage: "failed to read report data",
+			LogAttrs:   []any{"summary_id", summaryID},
 		}
 	}
-	m.writeJSON(w, r, data)
-	return nil
+	return restapi.WriteJSON(w, http.StatusOK, data)
 }
 
 func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.ScreentestRunSummary) (*reportAnalysisResponse, error) {

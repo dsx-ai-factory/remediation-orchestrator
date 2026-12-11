@@ -239,7 +239,12 @@ describe('failureAction', () => {
         fetchReport.mockReset()
         Object.defineProperty(globalThis, 'window', {
             configurable: true,
-            value: { maestro: { fetch: fetchReport } },
+            value: {
+                maestro: {
+                    fetch: fetchReport,
+                    apiErrorMessage: (response: Response) => response.text(),
+                },
+            },
         })
     })
     afterEach(() => {
