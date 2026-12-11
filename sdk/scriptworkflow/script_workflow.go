@@ -40,10 +40,16 @@ const (
 	ScriptWorkflowDefBlueGreenRoutingWorkflowVersionKey = "script-workflow-def-blue-green-routing"
 )
 
-// RuntimeBuilder constructs a per-tenant *scriptrt.Runtime from a TOML config
+// RuntimeBuilder returns a per-tenant *scriptrt.Runtime for a TOML config
 // string. Called from within the workflow after fetching config via activity.
 // Injected to avoid import cycles with moduleloader.
 type RuntimeBuilder func(configTOML string) (*scriptrt.Runtime, error)
+
+// TenantRuntimeBuilder returns a per-tenant *scriptrt.Runtime for a tenant's
+// TOML config. Implementations may cache and reuse the wired runtime per
+// (tenantID, configTOML) across runs of the same tenant and config version.
+// Injected to avoid import cycles with moduleloader.
+type TenantRuntimeBuilder func(tenantID, configTOML string) (*scriptrt.Runtime, error)
 
 // WorkflowRunner holds dependencies needed to run the script workflow logic.
 type WorkflowRunner struct {
@@ -55,8 +61,14 @@ type WorkflowRunner struct {
 	analysisLog *AnalysisLog
 
 	// runtimeBuilder produces a per-tenant runtime when the script workflow
-	// runs for a non-default tenant. The default tenant uses Runtime directly.
-	runtimeBuilder              RuntimeBuilder
+	// runs for a non-default tenant. Used directly for pinned ConfigRef runs
+	// (onboarding draft smoke tests) and as the fallback when
+	// tenantRuntimeBuilder is nil. The default tenant uses Runtime directly.
+	runtimeBuilder RuntimeBuilder
+	// tenantRuntimeBuilder, when set, is used for normal active-config runs
+	// (zero ConfigRef) so runtimes can be cached per (tenantID, configTOML)
+	// without admitting one-shot onboarding drafts into the live cache.
+	tenantRuntimeBuilder        TenantRuntimeBuilder
 	getDynamicConfigFn          temporalutil.ExecuteActivityFunc[getDynamicConfigArgs, getDynamicConfigResult]
 	getScriptFromIDFn           temporalutil.ExecuteActivityFunc[getScriptFromIDArgs, getScriptFromIDResult]
 	getLatestScriptFn           temporalutil.ExecuteActivityFunc[getLatestScriptArgs, getLatestScriptResult]
@@ -97,6 +109,25 @@ func withRuntimeBuilder(runtimeBuilder RuntimeBuilder) WorkflowRunnerOption {
 	}
 }
 
+// WithTenantRuntimeBuilder configures a tenant-keyed runtime builder
+// (typically backed by a bounded LRU cache) used for normal active-config runs
+// (zero ConfigRef). NewWorkflowRunner requires both a non-nil runtimeBuilder
+// (used for pinned-ref onboarding draft runs) and a non-nil
+// dynamicConfigFetcher alongside it. NewWorkflowRunnerForReplayer rejects this
+// option so historical replays stay off the live cache.
+func WithTenantRuntimeBuilder(builder TenantRuntimeBuilder) WorkflowRunnerOption {
+	return func(wr *WorkflowRunner) {
+		wr.tenantRuntimeBuilder = builder
+	}
+}
+
+func (wr *WorkflowRunner) buildRuntime(tenantID string, ref tenant.ConfigRef, configTOML string) (*scriptrt.Runtime, error) {
+	if ref.IsZero() && wr.tenantRuntimeBuilder != nil {
+		return wr.tenantRuntimeBuilder(tenantID, configTOML)
+	}
+	return wr.runtimeBuilder(configTOML)
+}
+
 func formatDependencyResolutionSummary(resolutions []scriptrt.DependencyResolution) string {
 	parts := make([]string, 0, len(resolutions))
 	for _, resolution := range resolutions {
@@ -128,6 +159,14 @@ func NewWorkflowRunner(
 	// Apply options
 	for _, opt := range opts {
 		opt(wr)
+	}
+	if wr.tenantRuntimeBuilder != nil {
+		if wr.runtimeBuilder == nil {
+			return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
+		}
+		if dynamicConfigFetcher == nil {
+			return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil dynamicConfigFetcher")
+		}
 	}
 
 	// Initialize activities
@@ -194,7 +233,7 @@ func (wr *WorkflowRunner) ResolveRuntime(ctx workflow.Context, ref tenant.Config
 	rt := wr.Runtime
 	defaultTenantIDs := []string{tenant.DefaultTenantID, tenant.DefaultTenantUUID.String(), ""}
 	if result.ConfigTOML != "" && !slices.Contains(defaultTenantIDs, tenantID) {
-		rt, err = wr.runtimeBuilder(result.ConfigTOML)
+		rt, err = wr.buildRuntime(tenantID, ref, result.ConfigTOML)
 		if err != nil {
 			return ctx, nil, fmt.Errorf("failed to build tenant runtime: %w", err)
 		}
@@ -248,6 +287,9 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	// Apply options
 	for _, opt := range opts {
 		opt(wr)
+	}
+	if wr.tenantRuntimeBuilder != nil {
+		return nil, fmt.Errorf("WithTenantRuntimeBuilder is not supported by NewWorkflowRunnerForReplayer")
 	}
 
 	noopMeter := noop.NewMeterProvider().Meter("maestro-script-workflow")
@@ -483,7 +525,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 					defaultTenantIDs := []string{tenant.DefaultTenantID, tenant.DefaultTenantUUID.String(), ""}
 					if result.ConfigTOML != "" && !slices.Contains(defaultTenantIDs, tenantID) {
-						runtime, err = wr.runtimeBuilder(result.ConfigTOML)
+						runtime, err = wr.buildRuntime(tenantID, args.ConfigRef, result.ConfigTOML)
 						if err != nil {
 							return fmt.Errorf("failed to build tenant runtime: %w", err)
 						}

@@ -17,7 +17,7 @@ func TestResolveRegisteredSpec(t *testing.T) {
 	t.Parallel()
 	phase := func(name, role string, onPass map[string]any) map[string]any {
 		return map[string]any{
-			"name": name, "role": role, "on_pass": onPass, "suites": []any{name},
+			"name": name, "role": role, "on_pass": onPass, "suite": name,
 			"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"},
 		}
 	}
@@ -73,7 +73,7 @@ func TestResolveRegisteredSpecFollowsThePassChain(t *testing.T) {
 	t.Parallel()
 	phase := func(name string, onPass map[string]any) map[string]any {
 		return map[string]any{
-			"name": name, "role": "screening", "on_pass": onPass, "suites": []any{name},
+			"name": name, "role": "screening", "on_pass": onPass, "suite": name,
 			"grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"},
 		}
 	}

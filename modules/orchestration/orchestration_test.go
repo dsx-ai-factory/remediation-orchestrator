@@ -220,38 +220,25 @@ func TestNewControllerRequiresTypeAndLifecycle(t *testing.T) {
 	}
 }
 
-func TestOnFactSourceAvailability(t *testing.T) {
-	for _, additional := range []bool{false, true} {
-		var options []scriptrt.SessionOption
-		if additional {
-			options = append(options, scriptrt.WithAdditionalNamedModules(map[string]scriptrt.Module{
-				"extra": scriptrt.ModuleFunc("Session provider.", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
-					return scriptrt.StarDict{}
-				}),
-			}))
-		}
-		session, err := factRuntime(t).LoadScript(&scriptrt.Script{Name: "source.star", Contents: factWorkflowScript}, options...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		entrypoint, err := session.GetEntrypoint(scriptrt.EntrypointTypeHTTP, "handle_fact")
-		if err != nil {
-			t.Fatal(err)
-		}
-		controller, err := NewController("breakfix", &testModule{}, workertest.NewRecordingWorker(), ControllerConfig{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = controller.OnFact(session, "extra", &workflows.Workflow{Spec: entrypoint.Workflow()}, Trigger{
-			Source: "extra", FactName: "ready",
-			Fact: &knowledge.Fact{System: "extra"},
-		})
-		if additional && err != nil {
-			t.Fatalf("session-specific provider rejected: %v", err)
-		}
-		if !additional && (err == nil || !strings.Contains(err.Error(), "is not loaded")) {
-			t.Fatalf("missing provider error = %v", err)
-		}
+func TestOnFactRejectsUnloadedSource(t *testing.T) {
+	session, err := factRuntime(t).LoadScript(&scriptrt.Script{Name: "source.star", Contents: factWorkflowScript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entrypoint, err := session.GetEntrypoint(scriptrt.EntrypointTypeHTTP, "handle_fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller, err := NewController("breakfix", &testModule{}, workertest.NewRecordingWorker(), ControllerConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = controller.OnFact(session, "extra", &workflows.Workflow{Spec: entrypoint.Workflow()}, Trigger{
+		Source: "extra", FactName: "ready",
+		Fact: &knowledge.Fact{System: "extra"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "is not loaded") {
+		t.Fatalf("missing provider error = %v", err)
 	}
 }
 
@@ -264,7 +251,7 @@ func TestNewControllerRegistersHandlersWithoutRuntime(t *testing.T) {
 	if len(w.Workflows) != 1 || w.Workflows["breakfix/poll_fact_triggers"] == nil {
 		t.Fatalf("registered workflows = %v", w.Workflows)
 	}
-	if len(w.Activities) != 1 || w.Activities["breakfix/reconcile_fact_triggers"] == nil {
+	if len(w.Activities) != 2 || w.Activities["breakfix/reconcile_fact_triggers"] == nil || w.Activities["breakfix/transition_ingestion"] == nil {
 		t.Fatalf("registered activities = %v", w.Activities)
 	}
 	if specs := c.ScheduleSpecs(w.TaskQueue()); len(specs) != 0 {

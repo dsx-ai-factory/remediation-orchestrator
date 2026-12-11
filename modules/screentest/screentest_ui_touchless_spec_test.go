@@ -17,7 +17,7 @@ import (
 func specPhaseFixture(name, role string, onPass, onFail map[string]any) map[string]any {
 	phase := map[string]any{
 		"name": name, "role": role, "on_pass": onPass,
-		"suites":   []any{strings.ToLower(strings.TrimSpace(name))},
+		"suite":    strings.ToLower(strings.TrimSpace(name)),
 		"grouping": map[string]any{"unit": "node"},
 		"launch":   map[string]any{"unit": "node"},
 	}
@@ -49,9 +49,8 @@ func graduateTo(role string) map[string]any {
 func touchlessSpecFixture(phases []any, holdPolicy, bindings map[string]any) map[string]any {
 	suites := map[string]any{}
 	for _, phase := range phases {
-		for _, name := range phase.(map[string]any)["suites"].([]any) {
-			suites[name.(string)] = map[string]any{"script_name": "screen.star", "workflow_name": name}
-		}
+		name := phase.(map[string]any)["suite"].(string)
+		suites[name] = map[string]any{"script_name": "screen.star", "workflow_name": name}
 	}
 	bindings["notification_channel"] = "example-notifications"
 	spec := map[string]any{"name": "e2e_touchless_pipeline", "suites": suites, "phases": phases, "bindings": bindings}

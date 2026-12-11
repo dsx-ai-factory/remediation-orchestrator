@@ -28,7 +28,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "access_key_id",
 							Label:    "Access Key ID",
 							Type:     "text",
-							HelpText: "The S3 access key. Required for the s3 backend.",
+							HelpText: "The S3 access key. Required for the s3 backend unless web_identity_token_file is set.",
 						},
 					}},
 					{Fields: []modules.FormField{
@@ -37,7 +37,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							Label:       "Secret Access Key",
 							Type:        "text",
 							Placeholder: "e.g. {env:OBJECTSTORE_SECRET_ACCESS_KEY}",
-							HelpText:    "The secret for access_key_id. Required for the s3 backend.",
+							HelpText:    "The secret for access_key_id. Required for the s3 backend unless web_identity_token_file is set.",
 						},
 					}},
 					{Fields: []modules.FormField{
@@ -45,7 +45,23 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "role_arn",
 							Label:    "Role ARN",
 							Type:     "text",
-							HelpText: "An IAM role S3 requests run as, assumed with the access key above. Leave it blank to use the access key directly.",
+							HelpText: "An IAM role S3 requests run as, assumed with static keys or a web identity token. Required when web_identity_token_file is set.",
+						},
+					}},
+					{Fields: []modules.FormField{
+						{
+							JSONPath: "web_identity_token_file",
+							Label:    "Web Identity Token File",
+							Type:     "text",
+							HelpText: "Selects JWT-based role assumption instead of static keys, using an absolute non-root path. Requires role_arn and region. The SDK rereads the file when it refreshes the temporary credentials.",
+						},
+					}},
+					{Fields: []modules.FormField{
+						{
+							JSONPath: "web_identity_session_duration",
+							Label:    "Web Identity Session Duration",
+							Type:     "duration",
+							HelpText: "The requested AWS STS session lifetime. Leave it unset to use the STS default. Requires web_identity_token_file.",
 						},
 					}},
 					{Fields: []modules.FormField{

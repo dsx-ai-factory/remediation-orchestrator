@@ -4,8 +4,11 @@
 package screentest
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -61,45 +64,51 @@ type nodeGroupsResponse = pageResponse[nodeGroupResponse]
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/runs/{workflowID}/node-groups [get]
 func (m *Module) apiRunNodeGroups(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	workflowID := strings.TrimSpace(r.PathValue("workflowID"))
-	if workflowID == "" {
-		http.Error(w, "workflowID path segment is required", http.StatusBadRequest)
+	page, err := m.RunNodeGroups(r.Context(), r.PathValue("workflowID"), r.URL.Query())
+	if err != nil {
+		m.writeAPIError(w, r, err)
 		return
 	}
+	m.writeJSON(w, r, page)
+}
 
-	query := r.URL.Query()
+// RunNodeGroupsPage is one page of the node groups of an orchestration.
+type RunNodeGroupsPage = nodeGroupsResponse
+
+// RunNodeGroups returns one page of the node groups of one orchestration. The
+// query parameters and errors are those of
+// GET /api/v1/screen-test/runs/{workflowID}/node-groups.
+func (m *Module) RunNodeGroups(ctx context.Context, workflowID string, query url.Values) (RunNodeGroupsPage, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return RunNodeGroupsPage{}, badRequest(errors.New("workflowID path segment is required"))
+	}
 
 	if err := validateQueryParams(query, "page", "page_size", "phase_number"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunNodeGroupsPage{}, badRequest(err)
 	}
 
 	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunNodeGroupsPage{}, badRequest(err)
 	}
 
 	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunNodeGroupsPage{}, badRequest(err)
 	}
 
 	var phaseNumber *int
 	if query.Has("phase_number") {
 		n, phaseErr := parsePositiveIntParam(query, "phase_number", 1, maxPhaseNumber)
 		if phaseErr != nil {
-			http.Error(w, phaseErr.Error(), http.StatusBadRequest)
-			return
+			return RunNodeGroupsPage{}, badRequest(phaseErr)
 		}
 		phaseNumber = &n
 	}
 
-	if !m.ensureOrchestrationExists(w, r, workflowID) {
-		return
+	if err = m.checkOrchestrationExists(ctx, workflowID); err != nil {
+		return RunNodeGroupsPage{}, err
 	}
 
 	result, err := GetNodeGroupRunsByWorkflowID(ctx, m.pool, GetNodeGroupRunsByWorkflowIDArgs{
@@ -110,8 +119,7 @@ func (m *Module) apiRunNodeGroups(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		m.logger.Error("failed to query screen test node groups", "error", err, "workflow_id", workflowID)
-		http.Error(w, "failed to query screen test node groups", http.StatusInternalServerError)
-		return
+		return RunNodeGroupsPage{}, internalError("failed to query screen test node groups")
 	}
 
 	rows := make([]nodeGroupResponse, 0, len(result.NodeGroupRuns))
@@ -152,11 +160,11 @@ func (m *Module) apiRunNodeGroups(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 
-	m.writeJSON(w, r, nodeGroupsResponse{
+	return RunNodeGroupsPage{
 		Data:       rows,
 		TotalCount: result.TotalResults,
 		Page:       result.Page,
 		PageSize:   result.PageSize,
 		HasMore:    hasMorePages(result.Page, result.PageSize, len(rows), result.TotalResults, results.MaxPage),
-	})
+	}, nil
 }

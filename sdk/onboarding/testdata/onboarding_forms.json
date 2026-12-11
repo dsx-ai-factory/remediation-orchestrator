@@ -668,7 +668,7 @@
                 "Label": "Access Key ID",
                 "Type": "text",
                 "Placeholder": "",
-                "HelpText": "The S3 access key. Required for the s3 backend.",
+                "HelpText": "The S3 access key. Required for the s3 backend unless web_identity_token_file is set.",
                 "Required": false
               }
             ]
@@ -681,7 +681,7 @@
                 "Label": "Secret Access Key",
                 "Type": "text",
                 "Placeholder": "e.g. {env:OBJECTSTORE_SECRET_ACCESS_KEY}",
-                "HelpText": "The secret for access_key_id. Required for the s3 backend.",
+                "HelpText": "The secret for access_key_id. Required for the s3 backend unless web_identity_token_file is set.",
                 "Required": false
               }
             ]
@@ -694,7 +694,33 @@
                 "Label": "Role ARN",
                 "Type": "text",
                 "Placeholder": "",
-                "HelpText": "An IAM role S3 requests run as, assumed with the access key above. Leave it blank to use the access key directly.",
+                "HelpText": "An IAM role S3 requests run as, assumed with static keys or a web identity token. Required when web_identity_token_file is set.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-web-identity-token-file",
+                "JSONPath": "web_identity_token_file",
+                "Label": "Web Identity Token File",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "Selects JWT-based role assumption instead of static keys, using an absolute non-root path. Requires role_arn and region. The SDK rereads the file when it refreshes the temporary credentials.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-web-identity-session-duration",
+                "JSONPath": "web_identity_session_duration",
+                "Label": "Web Identity Session Duration",
+                "Type": "duration",
+                "Placeholder": "",
+                "HelpText": "The requested AWS STS session lifetime. Leave it unset to use the STS default. Requires web_identity_token_file.",
                 "Required": false
               }
             ]
