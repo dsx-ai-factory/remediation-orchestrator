@@ -17,19 +17,20 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
-// RunWorkflowName is the registered name of the workflow that runs a saved request.
+// RunWorkflowName is the registered name of the workflow that runs a screen test.
 const RunWorkflowName = ModuleName + "/run_screen_test"
 
 type runScreenTestArgs struct {
-	ID        string
-	RequestID string
+	ID string
 }
 
+// runScreenTest is the wrapper workflow started by startTestActivity. It runs the
+// selected script workflow as a child and records its execution and outcome
+// through the loadScreenTestRunActivity and updateScreenTestRunActivity activities.
 func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ *RunResult, err error) {
 	execution := workflow.GetInfo(ctx).WorkflowExecution
 	state := RunState{
 		ID:         args.ID,
-		RequestID:  args.RequestID,
 		WorkflowID: execution.ID,
 		RunID:      execution.RunID,
 		StartedAt:  workflow.Now(ctx),
@@ -50,24 +51,24 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 			state.Error = err.Error()
 		}
 		finishCtx, _ := workflow.NewDisconnectedContext(ctx)
-		_, saveErr := m.updateScreenTestRunFn(finishCtx, state,
+		_, saveErr := m.updateScreenTestRunActivityFn(finishCtx, state,
 			temporalutil.WithActivityMaximumAttempts(3), temporalutil.WithActivityScheduleToCloseTimeout(time.Minute)).Get(finishCtx)
 		if saveErr != nil {
 			err = errors.Join(err, fmt.Errorf("save final screen test state: %w", saveErr))
 		}
 	}()
 
-	request, err := m.loadScreenTestRunFn(ctx, loadScreenTestRunArgs{
+	input, err := m.loadScreenTestRunActivityFn(ctx, loadScreenTestRunArgs{
 		ID:         state.ID,
-		RequestID:  state.RequestID,
 		WorkflowID: state.WorkflowID,
 		RunID:      state.RunID,
 		StartedAt:  state.StartedAt,
 	}).Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("load screen test request: %w", err)
+		return nil, fmt.Errorf("load screen test run: %w", err)
 	}
-	options := request.Options
+	state.RequestID = input.RequestID
+	options := input.Options
 	state.ScriptID = options.ScriptID
 	child, err := m.executeChildWorkflow(ctx, core.WorkflowExecutionRequest{
 		TaskQueue:    core.ScriptWorkflowName,
@@ -88,7 +89,7 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 	state.TestWorkflowID = child.WorkflowID
 	state.TestRunID = child.RunID
 	state.Status = RunStatusRunning
-	if _, err = m.updateScreenTestRunFn(ctx, state).Get(ctx); err != nil {
+	if _, err = m.updateScreenTestRunActivityFn(ctx, state).Get(ctx); err != nil {
 		return nil, fmt.Errorf("save running screen test state: %w", err)
 	}
 	if err = child.Future.Get(ctx, nil); err != nil {

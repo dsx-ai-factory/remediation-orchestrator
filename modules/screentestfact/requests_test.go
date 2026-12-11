@@ -5,6 +5,8 @@ package screentestfact
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -157,7 +160,7 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &Module{pool: pool, kg: tc.graph, logger: slogt.New(t)}
 			id := uuid.NewString()
-			result, err := m.recordRequestedScreenTest(ctx, requestScreenTestArgs{
+			result, err := m.requestScreenTestActivity(ctx, requestScreenTestArgs{
 				RequestID: id, Options: options, CustomWorkflowIDPrefix: prefix,
 			})
 			if tc.published {
@@ -268,5 +271,107 @@ func TestRequestScreenTestFromWorkflow(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("published facts = %d, want one for request %s", count, id)
+	}
+}
+
+func TestGetRequestBindingReturnsTenantSettingsOrNone(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	w := workertest.NewRecordingWorker()
+	m, err := NewModule(modules.NoopInfra(), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.pool = pool
+	m.kg = knowledge.New(pool)
+	tenantUUID := uuid.NewString()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID)
+	requestID, unpublishedID, scriptID := uuid.New(), uuid.New(), uuid.New()
+	options := screenTestLaunchOptions{
+		ScriptName: "verify.star", ScriptID: &scriptID, WorkflowName: "validate",
+		Args: map[string]any{"nodes": []any{"node-001"}}, RequestedBy: "operator@example.com",
+	}
+	const prefix = "smoke-test"
+	if saveErr := m.saveRequestAndPublishFact(ctx, requestID, options, prefix); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	m.kg = nil
+	if saveErr := m.saveRequestAndPublishFact(ctx, unpublishedID, options, prefix); saveErr == nil {
+		t.Fatal("saving without the graph succeeded, want a publication error")
+	}
+	var appErr *temporal.ApplicationError
+	if _, lookupErr := m.getRequestActivity(ctx, getRequestArgs{RequestID: "invalid"}); !errors.As(lookupErr, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("invalid UUID error = %v, want nonretryable", lookupErr)
+	}
+
+	logger := slogt.New(t)
+	rt := scriptrt.NewRuntime(logger)
+	binding, err := m.ToStarDict(nil, logger)["get_request"].ToStarValue(rt, ModuleName+".get_request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSettings := map[string]any{
+		"script_name": options.ScriptName, "script_id": scriptID.String(), "workflow_name": options.WorkflowName,
+		"args": options.Args, "requested_by": options.RequestedBy, "custom_workflow_id_prefix": prefix,
+	}
+	for _, tc := range []struct {
+		name      string
+		id        uuid.UUID
+		tenant    string
+		found     bool
+		published bool
+	}{
+		{name: "published", id: requestID, tenant: tenantUUID, found: true, published: true},
+		{name: "unpublished", id: unpublishedID, tenant: tenantUUID, found: true},
+		{name: "unknown", id: uuid.New(), tenant: tenantUUID},
+		{name: "different tenant", id: requestID, tenant: uuid.NewString()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator()})
+			const activityName = ModuleName + "/get_request"
+			env.RegisterActivityWithOptions(w.Activities[activityName], activity.RegisterOptions{Name: activityName})
+			env.ExecuteWorkflow(func(ctx workflow.Context) (map[string]any, error) {
+				thread := &starlark.Thread{}
+				thread.SetLocal("temporal-context", tenantcontext.WithTenantUUID(ctx, tc.tenant))
+				value, err := starlark.Call(thread, binding, starlark.Tuple{starlark.String(tc.id.String())}, nil)
+				if err != nil || value == starlark.None {
+					return nil, err
+				}
+				decoded, err := scriptrt.FromStarValue(value)
+				if err != nil {
+					return nil, err
+				}
+				result, ok := decoded.(map[string]any)
+				if !ok {
+					return nil, fmt.Errorf("get_request returned %T, want a dictionary or None", decoded)
+				}
+				return result, nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.found {
+				if got != nil {
+					t.Fatalf("get_request returned %+v, want None", got)
+				}
+				return
+			}
+			if got["request_id"] != tc.id.String() || !reflect.DeepEqual(got["settings"], wantSettings) {
+				t.Fatalf("get_request returned %+v, want saved request ID and reusable settings %+v", got, wantSettings)
+			}
+			created, _ := got["created_at"].(string)
+			if _, err := time.Parse(time.RFC3339Nano, created); err != nil {
+				t.Fatalf("created_at = %v, want an RFC3339 timestamp", got["created_at"])
+			}
+			published, found := got["fact_published_at"]
+			if !found || (published != nil) != tc.published {
+				t.Fatalf("fact_published_at = %v, present = %v, want present and published = %v", published, found, tc.published)
+			}
+		})
 	}
 }

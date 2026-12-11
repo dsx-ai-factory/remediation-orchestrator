@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Submits fact-driven screen test requests from Starlark and records the test workflow's status and outcome.
+Lets Starlark callbacks accept or skip facts and start a test from saved or callback-supplied settings. Records the test workflow's status and outcome.
 
 ### Prerequisites
 
@@ -29,19 +29,53 @@ Submits fact-driven screen test requests from Starlark and records the test work
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>
 
-Save screen test requests and launch them through on_fact callbacks.
+Accept or skip provider facts, optionally look up saved requests, and launch tracked screen tests.
 
 ## Members
 
 - [facts](#facts)
+- [accept](#accept)
+- [get_request](#get_request)
 - [on_fact](#on_fact)
 - [request_screen_test](#request_screen_test)
-- [start_requested_screen_test](#start_requested_screen_test)
+- [skip](#skip)
+- [start_test](#start_test)
 
 ## facts
 
 <StarlarkMember signature="screentestfact.facts" type="screentestfact.FactCatalog">
 Use screentestfact.facts.requested to match a saved request.
+</StarlarkMember>
+
+## accept
+
+<StarlarkMember signature="screentestfact.accept(context, reason)">
+Accept the fact for screen testing in the current callback. This records the decision without starting a test. Repeating the same decision and reason is safe.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
+<StarlarkParam name="reason" type="string">Why the fact should lead to a screen test.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="context" type="dict[string:any]">The original fact dictionary after the decision is saved.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## get_request
+
+<StarlarkMember signature="screentestfact.get_request(request_id)">
+Look up a saved request in the current tenant. Returns None if it is not found. Lookup does not accept the fact or start a test. Requires a workflow context.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="request_id" type="string">UUID of the saved request.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="request" type="any">Request dictionary with request\_id, settings, created\_at, and fact\_published\_at, or None. Settings can be passed directly to start\_test.</StarlarkParam>
+</StarlarkParams>
+
 </StarlarkMember>
 
 ## on_fact
@@ -75,13 +109,31 @@ Save the test settings and publish a requested fact. Returns the request ID. Req
 
 </StarlarkMember>
 
-## start_requested_screen_test
+## skip
 
-<StarlarkMember signature="screentestfact.start_requested_screen_test(request_id)">
-Launch one saved request from its on\_fact callback. A wrapper tracks the test workflow's identity, status, and outcome. The workflow ID comes from the request ID, so repeated launch attempts use the same workflow ID.
+<StarlarkMember signature="screentestfact.skip(context, reason)">
+Skip screen testing for the fact in the current callback. Records the reason and creates no test run. Return from the callback after skipping.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="request_id" type="string">Request UUID from the matched fact's system\_key.</StarlarkParam>
+<StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
+<StarlarkParam name="reason" type="string">Why the fact should not lead to a screen test.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="context" type="dict[string:any]">The original fact dictionary after the decision is saved.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## start_test
+
+<StarlarkMember signature="screentestfact.start_test(context, settings, request_id?)">
+Start one tracked test after this callback explicitly accepts the fact. The run snapshots the settings. Repeated starts for the same callback reuse the run and must supply the same settings and request reference.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
+<StarlarkParam name="settings" type="dict[string:any]">Dictionary with script\_name, workflow\_name, args, and optional script\_id, requested\_by, and custom\_workflow\_id\_prefix. The workflow receives args unchanged.</StarlarkParam>
+<StarlarkParam name="request_id" type="any" optional>Optional saved request UUID. Omit for tests triggered directly by provider observations.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

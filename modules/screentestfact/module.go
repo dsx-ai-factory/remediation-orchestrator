@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package screentestfact queues saved screen test requests for fact-triggered launches.
+// Package screentestfact admits provider facts to tracked screen test workflows.
 package screentestfact
 
 import (
@@ -25,6 +25,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 const (
@@ -46,19 +47,20 @@ func init() {
 // Module owns saved requests and the controller that launches their callbacks.
 type Module struct {
 	*orchestration.Controller
-	pool                     *pgxpool.Pool
-	store                    store.Store
-	kg                       knowledge.Graph
-	logger                   *slog.Logger
-	factCatalog              *knowledgestar.FactCatalog
-	tenantWorkflowExecutor   *workflowexec.TenantExecutor
-	executeWorkflow          func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error)
-	executeChildWorkflow     func(workflow.Context, core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error)
-	queryWorkflowResult      func(workflow.Context, string, string, string, string, bool) (any, error)
-	requestScreenTestFn      temporalutil.ExecuteActivityFunc[requestScreenTestArgs, requestScreenTestResult]
-	startScreenTestRequestFn temporalutil.ExecuteActivityFunc[startScreenTestRequestArgs, startScreenTestRequestResult]
-	loadScreenTestRunFn      temporalutil.ExecuteActivityFunc[loadScreenTestRunArgs, screenTestRequestOptions]
-	updateScreenTestRunFn    temporalutil.ExecuteActivityFunc[RunState, struct{}]
+	pool                          *pgxpool.Pool
+	store                         store.Store
+	kg                            knowledge.Graph
+	logger                        *slog.Logger
+	factCatalog                   *knowledgestar.FactCatalog
+	tenantWorkflowExecutor        *workflowexec.TenantExecutor
+	executeWorkflow               func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error)
+	executeChildWorkflow          func(workflow.Context, core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error)
+	queryWorkflowResult           func(workflow.Context, string, string, string, string, bool) (any, error)
+	requestScreenTestActivityFn   temporalutil.ExecuteActivityFunc[requestScreenTestArgs, requestScreenTestResult]
+	getRequestActivityFn          temporalutil.ExecuteActivityFunc[getRequestArgs, getRequestResult]
+	startTestActivityFn           temporalutil.ExecuteActivityFunc[startTestArgs, startTestResult]
+	loadScreenTestRunActivityFn   temporalutil.ExecuteActivityFunc[loadScreenTestRunArgs, screenTestRunInput]
+	updateScreenTestRunActivityFn temporalutil.ExecuteActivityFunc[RunState, struct{}]
 }
 
 // NewModule registers the request activities and embedded orchestration controller.
@@ -93,13 +95,15 @@ func NewModule(infra modules.Infra, w worker.Worker) (*Module, error) {
 		return nil, fmt.Errorf("create screentestfact catalog: %w", err)
 	}
 	// Saving and publishing is one attempt. Publication failures stay visible to the caller.
-	m.requestScreenTestFn = temporalutil.RegisterActivity(w, ModuleName, "request_screen_test", m.recordRequestedScreenTest,
+	m.requestScreenTestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "request_screen_test", m.requestScreenTestActivity,
 		temporalutil.DefaultFastTimeout, temporalutil.WithActivityMaximumAttempts(1))
-	m.startScreenTestRequestFn = temporalutil.RegisterActivity(w, ModuleName, "start_screen_test_request", m.startScreenTestRequest,
+	m.getRequestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "get_request", m.getRequestActivity,
 		temporalutil.DefaultFastTimeout)
-	m.loadScreenTestRunFn = temporalutil.RegisterActivity(w, ModuleName, "load_screen_test_run", m.loadScreenTestRun,
+	m.startTestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "start_test", m.startTestActivity,
 		temporalutil.DefaultFastTimeout)
-	m.updateScreenTestRunFn = temporalutil.RegisterActivity(w, ModuleName, "update_screen_test_run", m.updateScreenTestRun,
+	m.loadScreenTestRunActivityFn = temporalutil.RegisterActivity(w, ModuleName, "load_screen_test_run", m.loadScreenTestRunActivity,
+		temporalutil.DefaultFastTimeout)
+	m.updateScreenTestRunActivityFn = temporalutil.RegisterActivity(w, ModuleName, "update_screen_test_run", m.updateScreenTestRunActivity,
 		temporalutil.DefaultFastTimeout)
 	w.RegisterWorkflow(RunWorkflowName, m.runScreenTest)
 	return m, nil
@@ -108,7 +112,7 @@ func NewModule(infra modules.Infra, w worker.Worker) (*Module, error) {
 func (m *Module) Name() string { return ModuleName }
 
 func (m *Module) Doc() string {
-	return "Save screen test requests and launch them through on_fact callbacks."
+	return "Accept or skip provider facts, optionally look up saved requests, and launch tracked screen tests."
 }
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
@@ -123,11 +127,33 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		[]scriptrt.Return{{Name: "request_id", Doc: "UUID of the saved request."}},
 		m.requestScreenTest,
 	)
-	dict["start_requested_screen_test"] = scriptrt.MakeStarFn(
-		"Launch one saved request from its on_fact callback. A wrapper tracks the test workflow's identity, status, and outcome. The workflow ID comes from the request ID, so repeated launch attempts use the same workflow ID.",
-		[]scriptrt.Param{{Name: "request_id", Doc: "Request UUID from the matched fact's system_key."}},
+	dict["get_request"] = scriptrt.MakeStarFn(
+		"Look up a saved request in the current tenant. Returns None if it is not found. Lookup does not accept the fact or start a test. Requires a workflow context.",
+		[]scriptrt.Param{{Name: "request_id", Doc: "UUID of the saved request."}},
+		[]scriptrt.Return{{Name: "request", Doc: "Request dictionary with request_id, settings, created_at, and fact_published_at, or None. Settings can be passed directly to start_test."}},
+		m.getRequest,
+	)
+	dict["accept"] = scriptrt.MakeStarFn(
+		"Accept the fact for screen testing in the current callback. This records the decision without starting a test. Repeating the same decision and reason is safe.",
+		[]scriptrt.Param{{Name: "context", Doc: "The fact dictionary supplied to this on_fact callback."}, {Name: "reason", Doc: "Why the fact should lead to a screen test."}},
+		[]scriptrt.Return{{Name: "context", Doc: "The original fact dictionary after the decision is saved."}},
+		m.acceptFact,
+	)
+	dict["skip"] = scriptrt.MakeStarFn(
+		"Skip screen testing for the fact in the current callback. Records the reason and creates no test run. Return from the callback after skipping.",
+		[]scriptrt.Param{{Name: "context", Doc: "The fact dictionary supplied to this on_fact callback."}, {Name: "reason", Doc: "Why the fact should not lead to a screen test."}},
+		[]scriptrt.Return{{Name: "context", Doc: "The original fact dictionary after the decision is saved."}},
+		m.skipFact,
+	)
+	dict["start_test"] = scriptrt.MakeStarFn(
+		"Start one tracked test after this callback explicitly accepts the fact. The run snapshots the settings. Repeated starts for the same callback reuse the run and must supply the same settings and request reference.",
+		[]scriptrt.Param{
+			{Name: "context", Doc: "The fact dictionary supplied to this on_fact callback."},
+			{Name: "settings", Doc: "Dictionary with script_name, workflow_name, args, and optional script_id, requested_by, and custom_workflow_id_prefix. The workflow receives args unchanged."},
+			{Name: "request_id", Doc: "Optional saved request UUID. Omit for tests triggered directly by provider observations.", Optional: true, Default: starlark.None},
+		},
 		[]scriptrt.Return{{Name: "workflow_id", Doc: "ID of the wrapper workflow that runs and tracks the test."}},
-		m.startRequestedScreenTest,
+		m.startTest,
 	)
 	return dict
 }
@@ -145,7 +171,7 @@ func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 	}}
 }
 
-// FactLaunchSucceeded reports that the callback started; acceptance happens in its activity.
+// FactLaunchSucceeded needs no bookkeeping; the callback explicitly accepts or skips.
 func (m *Module) FactLaunchSucceeded(context.Context, *orchestration.PreparedLaunch, client.WorkflowRun) error {
 	return nil
 }

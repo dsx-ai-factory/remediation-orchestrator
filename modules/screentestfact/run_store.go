@@ -22,45 +22,46 @@ import (
 
 type loadScreenTestRunArgs struct {
 	ID         string
-	RequestID  string
 	WorkflowID string
 	RunID      string
 	StartedAt  time.Time
 }
 
-func (m *Module) loadScreenTestRun(ctx context.Context, args loadScreenTestRunArgs) (*screenTestRequestOptions, error) {
+type screenTestRunInput struct {
+	RequestID string
+	Options   screenTestLaunchOptions
+}
+
+// loadScreenTestRunActivity is the activity that prepares a saved run for runScreenTest.
+// It pins the script revision and records the wrapper execution and start time.
+// Retries keep the first revision and start time.
+func (m *Module) loadScreenTestRunActivity(ctx context.Context, args loadScreenTestRunArgs) (*screenTestRunInput, error) {
 	id, err := uuid.Parse(args.ID)
 	if err != nil {
 		return nil, invalidRun("invalid screen test run ID", err)
 	}
-	requestID, err := uuid.Parse(args.RequestID)
-	if err != nil {
-		return nil, invalidRun("invalid screen test request ID", err)
-	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	request, err := m.loadScreenTestRequest(ctx, tenantUUID, requestID)
-	if err != nil {
-		return nil, err
-	}
-	var pinnedID *uuid.UUID
-	if err = m.pool.QueryRow(ctx, `SELECT script_id FROM screentestfact_runs
-			WHERE tenant_uuid = $1 AND id = $2 AND request_id = $3 AND workflow_id = $4
-			AND (run_id IS NULL OR run_id = $5)
-			AND completed_at IS NULL`, tenantUUID, id, requestID, args.WorkflowID, args.RunID).Scan(&pinnedID); err != nil {
+	var requestID, pinnedID *uuid.UUID
+	var snapshot screenTestRequestOptions
+	if err = m.pool.QueryRow(ctx, `SELECT request_id, options, script_id FROM screentestfact_runs
+			WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
+			AND (run_id IS NULL OR run_id = $4) AND completed_at IS NULL`,
+		tenantUUID, id, args.WorkflowID, args.RunID).Scan(&requestID, &snapshot, &pinnedID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, invalidRun("screen test run is finished or does not match this workflow", err)
 		}
 		return nil, err
 	}
+	options := snapshot.Options
 	if pinnedID == nil {
-		pinnedID = request.Options.ScriptID
+		pinnedID = options.ScriptID
 	}
 	if m.store == nil {
 		return nil, fmt.Errorf("screen test script store is not configured")
 	}
 	var script *scriptrt.Script
 	if pinnedID == nil {
-		script, err = m.store.GetLatestVersionOfScript(ctx, request.Options.ScriptName)
+		script, err = m.store.GetLatestVersionOfScript(ctx, options.ScriptName)
 	} else {
 		script, err = m.store.GetScript(ctx, *pinnedID)
 	}
@@ -70,34 +71,37 @@ func (m *Module) loadScreenTestRun(ctx context.Context, args loadScreenTestRunAr
 	if err != nil {
 		return nil, fmt.Errorf("load screen test script: %w", err)
 	}
-	if script == nil || script.Name != request.Options.ScriptName || script.TenantUUID != tenantUUID {
-		return nil, invalidRun("screen test script does not match the request", nil)
+	if script == nil || script.Name != options.ScriptName || script.TenantUUID != tenantUUID {
+		return nil, invalidRun("screen test script does not match the run settings", nil)
 	}
-	// Keep the first resolved revision across activity retries. The request stays immutable.
+	// Keep the first resolved revision across activity retries.
 	err = m.pool.QueryRow(ctx, `UPDATE screentestfact_runs
-		SET script_id = COALESCE(script_id, $5), run_id = COALESCE(run_id, $6),
-		    status = 'RUNNING', started_at = COALESCE(started_at, $7)
-		WHERE tenant_uuid = $1 AND id = $2 AND request_id = $3 AND workflow_id = $4
-		AND (run_id IS NULL OR run_id = $6) AND completed_at IS NULL
-		RETURNING script_id`, tenantUUID, id, requestID, args.WorkflowID, script.ID, args.RunID, args.StartedAt).Scan(&pinnedID)
+		SET script_id = COALESCE(script_id, $4), run_id = COALESCE(run_id, $5),
+		    status = 'RUNNING', started_at = COALESCE(started_at, $6)
+		WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
+		AND (run_id IS NULL OR run_id = $5) AND completed_at IS NULL
+		RETURNING script_id`, tenantUUID, id, args.WorkflowID, script.ID, args.RunID, args.StartedAt).Scan(&pinnedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalidRun("screen test run is finished or does not match this workflow", err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("record screen test start: %w", err)
 	}
-	request.Options.ScriptID = pinnedID
-	return request, nil
+	options.ScriptID = pinnedID
+	input := &screenTestRunInput{Options: options}
+	if requestID != nil {
+		input.RequestID = requestID.String()
+	}
+	return input, nil
 }
 
-func (m *Module) updateScreenTestRun(ctx context.Context, state RunState) (*struct{}, error) {
+// updateScreenTestRunActivity is the activity runScreenTest uses to save execution IDs,
+// status, and the test result. A completed run keeps its original outcome and
+// completion time across retries.
+func (m *Module) updateScreenTestRunActivity(ctx context.Context, state RunState) (*struct{}, error) {
 	id, err := uuid.Parse(state.ID)
 	if err != nil {
 		return nil, invalidRun("invalid screen test run ID", err)
-	}
-	requestID, err := uuid.Parse(state.RequestID)
-	if err != nil {
-		return nil, invalidRun("invalid screen test request ID", err)
 	}
 	switch state.Status {
 	case RunStatusRunning, RunStatusCompleted, RunStatusFailed, RunStatusCanceled:
@@ -113,18 +117,18 @@ func (m *Module) updateScreenTestRun(ctx context.Context, state RunState) (*stru
 	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	updated, err := m.pool.Exec(ctx, `UPDATE screentestfact_runs
-		SET run_id = COALESCE(run_id, NULLIF($5, '')),
-		    test_workflow_id = COALESCE(test_workflow_id, NULLIF($6, '')),
-		    test_run_id = COALESCE(test_run_id, NULLIF($7, '')),
-		    script_id = COALESCE(script_id, $12),
-		    status = CASE WHEN completed_at IS NULL THEN $8 ELSE status END,
-		    outcome = CASE WHEN completed_at IS NULL AND $8 <> 'RUNNING' THEN $9 ELSE outcome END,
-		    error = CASE WHEN completed_at IS NULL AND $8 <> 'RUNNING' THEN $10 ELSE error END,
-		    started_at = COALESCE(started_at, $11),
-		    completed_at = CASE WHEN completed_at IS NULL AND $8 <> 'RUNNING' THEN now() ELSE completed_at END
-		WHERE tenant_uuid = $1 AND id = $2 AND request_id = $3 AND workflow_id = $4
-		AND (run_id IS NULL OR run_id = $5)`,
-		tenantUUID, id, requestID, state.WorkflowID, state.RunID, state.TestWorkflowID, state.TestRunID,
+		SET run_id = COALESCE(run_id, NULLIF($4, '')),
+		    test_workflow_id = COALESCE(test_workflow_id, NULLIF($5, '')),
+		    test_run_id = COALESCE(test_run_id, NULLIF($6, '')),
+		    script_id = COALESCE(script_id, $11),
+		    status = CASE WHEN completed_at IS NULL THEN $7 ELSE status END,
+		    outcome = CASE WHEN completed_at IS NULL AND $7 <> 'RUNNING' THEN $8 ELSE outcome END,
+		    error = CASE WHEN completed_at IS NULL AND $7 <> 'RUNNING' THEN $9 ELSE error END,
+		    started_at = COALESCE(started_at, $10),
+		    completed_at = CASE WHEN completed_at IS NULL AND $7 <> 'RUNNING' THEN now() ELSE completed_at END
+		WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
+		AND (run_id IS NULL OR run_id = $4)`,
+		tenantUUID, id, state.WorkflowID, state.RunID, state.TestWorkflowID, state.TestRunID,
 		state.Status, outcome, state.Error, state.StartedAt, state.ScriptID)
 	if err != nil {
 		return nil, fmt.Errorf("save screen test run state: %w", err)
@@ -136,5 +140,5 @@ func (m *Module) updateScreenTestRun(ctx context.Context, state RunState) (*stru
 }
 
 func invalidRun(message string, err error) error {
-	return temporal.NewNonRetryableApplicationError(message, "InvalidScreenTestRequest", err)
+	return temporal.NewNonRetryableApplicationError(message, "InvalidScreenTestRun", err)
 }

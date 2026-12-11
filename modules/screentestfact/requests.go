@@ -13,20 +13,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"go.temporal.io/api/enums/v1"
-	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -52,6 +47,9 @@ type requestScreenTestArgs struct {
 
 type requestScreenTestResult struct{ RequestID string }
 
+// requestScreenTest is the Starlark binding for submitting a test request.
+// It creates a request ID stable across workflow replays, schedules
+// requestScreenTestActivity as a Temporal activity, and returns the request ID.
 func (m *Module) requestScreenTest(t *starlark.Thread, options map[string]any, prefix string) (string, error) {
 	ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
 	if !ok {
@@ -61,14 +59,17 @@ func (m *Module) requestScreenTest(t *starlark.Thread, options map[string]any, p
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&requestID); err != nil {
 		return "", err
 	}
-	result, err := m.requestScreenTestFn(ctx, requestScreenTestArgs{RequestID: requestID, Options: options, CustomWorkflowIDPrefix: prefix}).Get(ctx)
+	result, err := m.requestScreenTestActivityFn(ctx, requestScreenTestArgs{RequestID: requestID, Options: options, CustomWorkflowIDPrefix: prefix}).Get(ctx)
 	if err != nil {
 		return "", err
 	}
 	return result.RequestID, nil
 }
 
-func (m *Module) recordRequestedScreenTest(ctx context.Context, args requestScreenTestArgs) (*requestScreenTestResult, error) {
+// requestScreenTestActivity is the activity scheduled by requestScreenTest.
+// It validates the settings, records who requested the test, and calls
+// saveRequestAndPublishFact to save the request and publish its fact.
+func (m *Module) requestScreenTestActivity(ctx context.Context, args requestScreenTestArgs) (*requestScreenTestResult, error) {
 	requestID, err := uuid.Parse(args.RequestID)
 	if err != nil {
 		return nil, err
@@ -87,13 +88,17 @@ func (m *Module) recordRequestedScreenTest(ctx context.Context, args requestScre
 	if actor := identity.FromContext(ctx).ActorID; actor != "" {
 		options.RequestedBy = actor
 	}
-	if err = m.recordScreenTestRequest(ctx, requestID, options, args.CustomWorkflowIDPrefix); err != nil {
+	if err = m.saveRequestAndPublishFact(ctx, requestID, options, args.CustomWorkflowIDPrefix); err != nil {
 		return nil, err
 	}
 	return &requestScreenTestResult{RequestID: requestID.String()}, nil
 }
 
-func (m *Module) recordScreenTestRequest(ctx context.Context, requestID uuid.UUID, options screenTestLaunchOptions, customWorkflowIDPrefix string) error {
+// saveRequestAndPublishFact inserts the request in screentestfact_requests, then
+// publishes its requested fact in the knowledge graph. A publication failure
+// returns an error and leaves the request saved. After publication, it attempts
+// to set fact_published_at; failure to save that timestamp is logged.
+func (m *Module) saveRequestAndPublishFact(ctx context.Context, requestID uuid.UUID, options screenTestLaunchOptions, customWorkflowIDPrefix string) error {
 	if m.pool == nil {
 		return fmt.Errorf("screen test request database is not configured")
 	}
@@ -147,66 +152,81 @@ func (m *Module) PrepareFactLaunch(_ context.Context, _ *scriptrt.Entrypoint, tr
 	}}, nil
 }
 
-type startScreenTestRequestArgs struct {
+type getRequestArgs struct {
 	RequestID string
 }
 
-type startScreenTestRequestResult struct {
-	WorkflowID string
-	RunID      string
+type getRequestResult struct {
+	Found           bool
+	RequestID       string
+	Settings        map[string]any
+	CreatedAt       time.Time
+	FactPublishedAt *time.Time
 }
 
-func (m *Module) startRequestedScreenTest(t *starlark.Thread, requestID string) (string, error) {
+// getRequest is the Starlark binding for reading a saved request. It schedules
+// getRequestActivity as a Temporal activity and returns the request
+// dictionary, or None when the current tenant has no matching request.
+func (m *Module) getRequest(t *starlark.Thread, requestID string) (any, error) {
 	ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
 	if !ok {
-		return "", fmt.Errorf("starting a saved screen test request requires a workflow context")
+		return nil, fmt.Errorf("looking up a screen test request requires a workflow context")
 	}
-	result, err := m.startScreenTestRequestFn(ctx, startScreenTestRequestArgs{RequestID: requestID}).Get(ctx)
+	result, err := m.getRequestActivityFn(ctx, getRequestArgs{RequestID: requestID}).Get(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return result.WorkflowID, nil
+	if !result.Found {
+		return nil, nil
+	}
+	var publishedAt any
+	if result.FactPublishedAt != nil {
+		publishedAt = result.FactPublishedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return map[string]any{
+		"request_id":        result.RequestID,
+		"settings":          result.Settings,
+		"created_at":        result.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"fact_published_at": publishedAt,
+	}, nil
 }
 
-func (m *Module) startScreenTestRequest(ctx context.Context, args startScreenTestRequestArgs) (*startScreenTestRequestResult, error) {
+// getRequestActivity is the activity scheduled by getRequest. It reads the
+// current tenant's request settings and timestamps, reporting Found=false when
+// the request does not exist in that tenant.
+func (m *Module) getRequestActivity(ctx context.Context, args getRequestArgs) (*getRequestResult, error) {
 	requestID, err := uuid.Parse(args.RequestID)
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("invalid screen test request ID", "InvalidScreenTestRequest", err)
 	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	request, err := m.loadScreenTestRequest(ctx, tenantUUID, requestID)
+	var request screenTestRequestOptions
+	var result getRequestResult
+	err = m.pool.QueryRow(ctx, `SELECT options, created_at, fact_published_at FROM screentestfact_requests
+		WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&request, &result.CreatedAt, &result.FactPublishedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &result, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load screen test request %s: %w", requestID, err)
 	}
-	options := request.Options
-	prefix := request.CustomWorkflowIDPrefix
-	if prefix == "" {
-		prefix = options.ScriptName
+	result.Found = true
+	result.RequestID = requestID.String()
+	result.Settings = map[string]any{
+		"script_name":               request.Options.ScriptName,
+		"workflow_name":             request.Options.WorkflowName,
+		"args":                      request.Options.Args,
+		"requested_by":              request.Options.RequestedBy,
+		"custom_workflow_id_prefix": request.CustomWorkflowIDPrefix,
 	}
-	logicalID := fmt.Sprintf("screentestfact-%s-%s-%s", prefix, options.WorkflowName, strings.ReplaceAll(requestID.String(), "-", ""))
-	scopedID, scopeErr := m.tenantWorkflowExecutor.ResolveID(ctx, workflowexec.LogicalID(logicalID))
-	if scopeErr != nil {
-		return nil, scopeErr
+	if request.Options.ScriptID != nil {
+		result.Settings["script_id"] = request.Options.ScriptID.String()
 	}
-	workflowID := ClampWorkflowID(scopedID, MaxWorkflowIDLength)
-	id, err := m.admitScreenTestRequest(ctx, activity.GetInfo(ctx).WorkflowExecution.ID, requestID, workflowID)
-	if err != nil {
-		return nil, err
-	}
-	run, err := m.tenantWorkflowExecutor.Execute(ctx, activity.GetClient(ctx), workflowexec.TenantStartRequest{
-		ID: workflowexec.LogicalID(workflowID),
-		Options: client.StartWorkflowOptions{
-			TaskQueue:                core.ScriptWorkflowName,
-			WorkflowIDReusePolicy:    enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
-			WorkflowIDConflictPolicy: enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
-		},
-	}, RunWorkflowName, runScreenTestArgs{ID: id.String(), RequestID: requestID.String()})
-	if err != nil {
-		return nil, fmt.Errorf("start requested screen test: %w", err)
-	}
-	return &startScreenTestRequestResult{WorkflowID: run.GetID(), RunID: run.GetRunID()}, nil
+	return &result, nil
 }
 
+// loadScreenTestRequest reads the saved launch settings for a request in the
+// specified tenant. A missing request returns a nonretryable error.
 func (m *Module) loadScreenTestRequest(ctx context.Context, tenantUUID, requestID uuid.UUID) (*screenTestRequestOptions, error) {
 	var request screenTestRequestOptions
 	err := m.pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
@@ -218,39 +238,4 @@ func (m *Module) loadScreenTestRequest(ctx context.Context, tenantUUID, requestI
 		return nil, fmt.Errorf("load screen test request %s: %w", requestID, err)
 	}
 	return &request, nil
-}
-
-func (m *Module) admitScreenTestRequest(ctx context.Context, callbackID string, requestID uuid.UUID, workflowID string) (uuid.UUID, error) {
-	var id uuid.UUID
-	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		store := orchestration.NewRunStore(tx)
-		run, err := store.GetForUpdate(ctx, ModuleName, callbackID)
-		if errors.Is(err, orchestration.ErrRunNotFound) || (err == nil &&
-			(run.Source != ModuleName || run.Fact != requestedFactName || run.SystemKey != requestID.String())) {
-			return temporal.NewNonRetryableApplicationError("screen test request does not match the callback", "InvalidScreenTestRequest", err)
-		}
-		if err != nil {
-			return err
-		}
-		if run.IngestionState != orchestration.Accepted {
-			if run.IngestionState != orchestration.Ingesting || !time.Now().Before(run.IngestionDeadline) {
-				return temporal.NewNonRetryableApplicationError("screen test request can no longer be accepted", "InvalidScreenTestRequest", nil)
-			}
-			if _, _, err = store.TransitionIngestion(ctx, ModuleName, callbackID, orchestration.Accepted, "screen test request accepted"); err != nil {
-				return err
-			}
-		}
-		err = tx.QueryRow(ctx, `INSERT INTO screentestfact_runs
-			(tenant_uuid, id, request_id, callback_workflow_id, workflow_id)
-			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (tenant_uuid, workflow_id) DO UPDATE
-			SET workflow_id = EXCLUDED.workflow_id
-			WHERE screentestfact_runs.request_id = EXCLUDED.request_id
-			RETURNING id`, run.TenantUUID, uuid.New(), requestID, callbackID, workflowID).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return invalidRun("screen test workflow belongs to another request", err)
-		}
-		return err
-	})
-	return id, err
 }

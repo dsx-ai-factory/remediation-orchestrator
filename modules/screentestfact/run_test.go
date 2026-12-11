@@ -30,6 +30,7 @@ func TestRunScreenTest(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		outcome    any
+		direct     bool
 		startErr   error
 		childErr   error
 		queryErr   error
@@ -40,7 +41,7 @@ func TestRunScreenTest(t *testing.T) {
 		wantError  string
 	}{
 		{name: "opaque outcome", outcome: map[string]any{"diagnostic": "check finished", "nodes": []any{"node-001"}}, wantStatus: RunStatusCompleted},
-		{name: "false outcome", outcome: false, wantStatus: RunStatusCompleted},
+		{name: "direct launch with false outcome", direct: true, outcome: false, wantStatus: RunStatusCompleted},
 		{name: "nil outcome", wantStatus: RunStatusCompleted},
 		{name: "None without a query", queryErr: temporal.NewNonRetryableApplicationError("query not registered", "UnknownQueryType", nil), wantStatus: RunStatusCompleted},
 		{name: "start failed", startErr: errors.New("unable to start test"), wantStatus: RunStatusFailed, wantError: "unable to start test"},
@@ -52,7 +53,10 @@ func TestRunScreenTest(t *testing.T) {
 		{name: "terminal save failed", finalErr: errors.New("save unavailable"), wantStatus: RunStatusCompleted, wantError: "save unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requestID := uuid.NewString()
+			var requestID string
+			if !tc.direct {
+				requestID = uuid.NewString()
+			}
 			id := uuid.NewString()
 			const wrapperID = "screen-test-wrapper"
 			const childID = wrapperID + "-test"
@@ -72,15 +76,15 @@ func TestRunScreenTest(t *testing.T) {
 			const loadActivity = "load_screen_test_run"
 			const updateActivity = "update_screen_test_run"
 			m := &Module{
-				loadScreenTestRunFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestRequestOptions](
+				loadScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestRunInput](
 					ModuleName, loadActivity, nil, temporalutil.DefaultFastTimeout),
-				updateScreenTestRunFn: temporalutil.NewExecuteActivityFunc[RunState, struct{}](
+				updateScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[RunState, struct{}](
 					ModuleName, updateActivity, nil, temporalutil.DefaultFastTimeout),
 			}
 			var loaded loadScreenTestRunArgs
-			env.RegisterActivityWithOptions(func(_ context.Context, args loadScreenTestRunArgs) (*screenTestRequestOptions, error) {
+			env.RegisterActivityWithOptions(func(_ context.Context, args loadScreenTestRunArgs) (*screenTestRunInput, error) {
 				loaded = args
-				return &screenTestRequestOptions{Options: options}, nil
+				return &screenTestRunInput{RequestID: requestID, Options: options}, nil
 			}, activity.RegisterOptions{Name: ModuleName + "/" + loadActivity})
 			var states []RunState
 			env.RegisterActivityWithOptions(func(_ context.Context, state RunState) (*struct{}, error) {
@@ -135,7 +139,7 @@ func TestRunScreenTest(t *testing.T) {
 				return tc.outcome, tc.queryErr
 			}
 
-			env.ExecuteWorkflow(m.runScreenTest, runScreenTestArgs{ID: id, RequestID: requestID})
+			env.ExecuteWorkflow(m.runScreenTest, runScreenTestArgs{ID: id})
 			err := env.GetWorkflowError()
 			switch {
 			case tc.wantStatus == RunStatusCanceled:
@@ -155,8 +159,8 @@ func TestRunScreenTest(t *testing.T) {
 					t.Fatalf("workflow result = %+v, %v, want %v", result, err, tc.outcome)
 				}
 			}
-			if loaded.ID != id || loaded.RequestID != requestID || loaded.WorkflowID != wrapperID || loaded.RunID == "" || loaded.StartedAt.IsZero() {
-				t.Fatalf("request load = %+v, want wrapper identity and start time", loaded)
+			if loaded.ID != id || loaded.WorkflowID != wrapperID || loaded.RunID == "" || loaded.StartedAt.IsZero() {
+				t.Fatalf("run load = %+v, want wrapper identity and start time", loaded)
 			}
 			if len(starts) != 1 {
 				t.Fatalf("child starts = %d, want one", len(starts))

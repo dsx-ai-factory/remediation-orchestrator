@@ -8,31 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/neilotoole/slogt"
-	"github.com/stretchr/testify/mock"
-	"go.temporal.io/api/enums/v1"
-	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/interceptor"
-	"go.temporal.io/sdk/mocks"
 	"go.temporal.io/sdk/temporal"
-	"go.temporal.io/sdk/testsuite"
-	"go.temporal.io/sdk/worker"
-	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
@@ -40,18 +28,17 @@ import (
 func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
-	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	ctx := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String()), "test-tenant")
 	otherTenantUUID := uuid.New()
 	otherTenant := tenantcontext.WithTenantUUIDInContext(t.Context(), otherTenantUUID.String())
 	first := scriptrt.Script{Name: "validation.star", TenantUUID: tenantUUID, ID: uuid.New()}
 	m := &Module{
-		pool:   pool,
-		kg:     knowledge.New(pool),
-		logger: slogt.New(t),
-		store:  mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{first}}),
+		pool:                   pool,
+		kg:                     knowledge.New(pool),
+		logger:                 slogt.New(t),
+		store:                  mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{first}}),
+		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti),
 	}
-	const callbackID = "callback-workflow"
-	const workflowID = "wrapper-workflow"
 	const runID = "wrapper-run"
 	requestID := uuid.New()
 	nodes := make([]any, 1024)
@@ -61,41 +48,47 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	options := screenTestLaunchOptions{
 		ScriptName: first.Name, WorkflowName: "validate", Args: map[string]any{"nodes": nodes, "mode": "full"},
 	}
-	if recordErr := m.recordScreenTestRequest(ctx, requestID, options, "operator"); recordErr != nil {
+	snapshot := screenTestRequestOptions{Options: options, CustomWorkflowIDPrefix: "operator"}
+	if recordErr := m.saveRequestAndPublishFact(ctx, requestID, options, "operator"); recordErr != nil {
 		t.Fatal(recordErr)
 	}
-	_, err := pool.Exec(otherTenant, `INSERT INTO screentestfact_runs (tenant_uuid, id, request_id, callback_workflow_id, workflow_id)
-		VALUES ($1, $2, $3, $4, $5)`, otherTenantUUID, uuid.New(), requestID, callbackID, workflowID)
+	_, err := pool.Exec(otherTenant, `INSERT INTO screentestfact_runs (tenant_uuid, id, request_id, callback_workflow_id, workflow_id, options)
+		VALUES ($1, $2, $3, $4, $5, $6)`, otherTenantUUID, uuid.New(), requestID, "foreign-callback", "foreign-wrapper", snapshot)
 	var foreignKeyErr *pgconn.PgError
 	if !errors.As(err, &foreignKeyErr) || foreignKeyErr.Code != "23503" {
 		t.Fatalf("cross-tenant request link error = %v, want foreign key violation", err)
 	}
-	insertRunStoreCallback(t, ctx, orchestration.NewRunStore(pool), callbackID, requestID)
-	id, err := m.admitScreenTestRequest(ctx, callbackID, requestID, workflowID)
-	if err != nil || id == uuid.Nil || id == requestID {
-		t.Fatalf("admit request = %s, %v, want a distinct run UUID", id, err)
+	callback := callbackExecution{WorkflowID: "callback-workflow", RunID: "callback-run"}
+	store := orchestration.NewRunStore(pool)
+	insertRunStoreCallback(t, ctx, store, callback)
+	setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
+	launch, err := m.createScreenTestRun(ctx, callback, snapshot, &requestID)
+	if err != nil || launch.ID == uuid.Nil || launch.ID == requestID {
+		t.Fatalf("create run = %+v, %v, want a distinct run UUID", launch, err)
 	}
+	id, workflowID := launch.ID, launch.WorkflowID
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
-	loadArgs := loadScreenTestRunArgs{ID: id.String(), RequestID: requestID.String(), WorkflowID: workflowID, RunID: runID, StartedAt: startedAt}
+	loadArgs := loadScreenTestRunArgs{ID: id.String(), WorkflowID: workflowID, RunID: runID, StartedAt: startedAt}
 	wrongID := loadArgs
 	wrongID.ID = uuid.NewString()
-	_, wrongErr := m.loadScreenTestRun(ctx, wrongID)
-	requireInvalidScreenTestRequest(t, wrongErr)
+	_, wrongErr := m.loadScreenTestRunActivity(ctx, wrongID)
+	requireInvalidScreenTestRun(t, wrongErr)
 	wrongWorkflow := loadArgs
 	wrongWorkflow.WorkflowID = "other-wrapper"
-	_, wrongErr = m.loadScreenTestRun(ctx, wrongWorkflow)
-	requireInvalidScreenTestRequest(t, wrongErr)
-	_, foreignErr := m.loadScreenTestRun(otherTenant, loadArgs)
-	requireInvalidScreenTestRequest(t, foreignErr)
+	_, wrongErr = m.loadScreenTestRunActivity(ctx, wrongWorkflow)
+	requireInvalidScreenTestRun(t, wrongErr)
+	_, foreignErr := m.loadScreenTestRunActivity(otherTenant, loadArgs)
+	requireInvalidScreenTestRun(t, foreignErr)
 
 	verifyPin := func() {
 		t.Helper()
-		loaded, loadErr := m.loadScreenTestRun(ctx, loadArgs)
+		loaded, loadErr := m.loadScreenTestRunActivity(ctx, loadArgs)
 		if loadErr != nil || loaded == nil || loaded.Options.ScriptID == nil || *loaded.Options.ScriptID != first.ID {
 			t.Fatalf("load pinned script = %+v, %v, want revision %s", loaded, loadErr, first.ID)
 		}
-		if loaded.Options.ScriptName != options.ScriptName || loaded.Options.WorkflowName != options.WorkflowName || !reflect.DeepEqual(loaded.Options.Args, options.Args) {
-			t.Fatal("runner load changed the requested target or arguments")
+		if loaded.RequestID != requestID.String() || loaded.Options.ScriptName != options.ScriptName ||
+			loaded.Options.WorkflowName != options.WorkflowName || !reflect.DeepEqual(loaded.Options.Args, options.Args) {
+			t.Fatal("runner load changed the request link, target, or arguments")
 		}
 	}
 	verifyPin()
@@ -109,29 +102,29 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	}
 	wrongRun := loadArgs
 	wrongRun.RunID = "other-wrapper-run"
-	_, wrongErr = m.loadScreenTestRun(ctx, wrongRun)
-	requireInvalidScreenTestRequest(t, wrongErr)
+	_, wrongErr = m.loadScreenTestRunActivity(ctx, wrongRun)
+	requireInvalidScreenTestRun(t, wrongErr)
 
 	state := RunState{
 		ID: id.String(), RequestID: requestID.String(), WorkflowID: workflowID, RunID: runID,
 		TestWorkflowID: "test-workflow", TestRunID: "test-run", ScriptID: &first.ID,
 		Status: RunStatusRunning, StartedAt: startedAt,
 	}
-	_, foreignErr = m.updateScreenTestRun(otherTenant, state)
-	requireInvalidScreenTestRequest(t, foreignErr)
+	_, foreignErr = m.updateScreenTestRunActivity(otherTenant, state)
+	requireInvalidScreenTestRun(t, foreignErr)
 	wrongState := state
 	wrongState.ID = wrongID.ID
-	_, wrongErr = m.updateScreenTestRun(ctx, wrongState)
-	requireInvalidScreenTestRequest(t, wrongErr)
+	_, wrongErr = m.updateScreenTestRunActivity(ctx, wrongState)
+	requireInvalidScreenTestRun(t, wrongErr)
 	wrongState = state
 	wrongState.RunID = wrongRun.RunID
-	_, wrongErr = m.updateScreenTestRun(ctx, wrongState)
-	requireInvalidScreenTestRequest(t, wrongErr)
-	if _, updateErr := m.updateScreenTestRun(ctx, state); updateErr != nil {
+	_, wrongErr = m.updateScreenTestRunActivity(ctx, wrongState)
+	requireInvalidScreenTestRun(t, wrongErr)
+	if _, updateErr := m.updateScreenTestRunActivity(ctx, state); updateErr != nil {
 		t.Fatal(updateErr)
 	}
 
-	readState := func(id uuid.UUID) (RunState, *time.Time) {
+	readState := func(id uuid.UUID, callbackID string) (RunState, *time.Time) {
 		t.Helper()
 		var saved RunState
 		var callback, status string
@@ -154,16 +147,18 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 		}
 		return saved, completedAt
 	}
-	if saved, completed := readState(id); !reflect.DeepEqual(saved, state) || completed != nil {
+	if saved, completed := readState(id, callback.WorkflowID); !reflect.DeepEqual(saved, state) || completed != nil {
 		t.Fatalf("running state = %+v, completed_at = %v, want %+v and no completion", saved, completed, state)
 	}
 
 	state.Status = RunStatusCompleted
 	state.Outcome = map[string]any{"result": false, "details": []any{"test returned a failing verdict"}}
-	if _, updateErr := m.updateScreenTestRun(ctx, state); updateErr != nil {
+	finish := state
+	finish.RequestID = ""
+	if _, updateErr := m.updateScreenTestRunActivity(ctx, finish); updateErr != nil {
 		t.Fatal(updateErr)
 	}
-	finished, completed := readState(id)
+	finished, completed := readState(id, callback.WorkflowID)
 	if !reflect.DeepEqual(finished, state) || completed == nil || completed.IsZero() {
 		t.Fatalf("completed state = %+v, completed_at = %v, want %+v and a completion time", finished, completed, state)
 	}
@@ -172,89 +167,126 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	late.Status = RunStatusFailed
 	late.Outcome = nil
 	late.Error = "late failure"
-	if _, updateErr := m.updateScreenTestRun(ctx, late); updateErr != nil {
-		requireInvalidScreenTestRequest(t, updateErr)
+	if _, updateErr := m.updateScreenTestRunActivity(ctx, late); updateErr != nil {
+		requireInvalidScreenTestRun(t, updateErr)
 	}
 	late.Status = RunStatusRunning
 	late.TestWorkflowID = "different-test-workflow"
 	late.Error = ""
-	if _, updateErr := m.updateScreenTestRun(ctx, late); updateErr != nil {
-		requireInvalidScreenTestRequest(t, updateErr)
+	if _, updateErr := m.updateScreenTestRunActivity(ctx, late); updateErr != nil {
+		requireInvalidScreenTestRun(t, updateErr)
 	}
-	_, loadErr := m.loadScreenTestRun(ctx, loadArgs)
-	requireInvalidScreenTestRequest(t, loadErr)
-	retryID, err := m.admitScreenTestRequest(ctx, callbackID, requestID, workflowID)
-	if err != nil || retryID != id {
-		t.Fatalf("retry completed run = %s, %v, want original ID %s", retryID, err, id)
+	_, loadErr := m.loadScreenTestRunActivity(ctx, loadArgs)
+	requireInvalidScreenTestRun(t, loadErr)
+	retry, err := m.createScreenTestRun(ctx, callback, snapshot, &requestID)
+	if err != nil || *retry != *launch {
+		t.Fatalf("retry completed run = %+v, %v, want %+v", retry, err, launch)
 	}
-	if saved, savedCompletion := readState(id); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
+	changed := snapshot
+	changed.Options.WorkflowName = "validate_again"
+	_, settingsErr := m.createScreenTestRun(ctx, callback, changed, &requestID)
+	requireInvalidScreenTestRun(t, settingsErr)
+	_, linkErr := m.createScreenTestRun(ctx, callback, snapshot, nil)
+	requireInvalidScreenTestRun(t, linkErr)
+	if saved, savedCompletion := readState(id, callback.WorkflowID); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
 		t.Fatalf("late updates changed completed state to %+v, completed_at = %v", saved, savedCompletion)
 	}
 
-	const secondWorkflowID = "second-wrapper-workflow"
-	secondID, err := m.admitScreenTestRequest(ctx, callbackID, requestID, secondWorkflowID)
-	if err != nil || secondID == uuid.Nil || secondID == id {
-		t.Fatalf("admit second run = %s, %v, want a new ID", secondID, err)
+	secondCallback := callback
+	secondCallback.WorkflowID = "second-callback-workflow"
+	secondCallback.RunID = "second-callback-run"
+	insertRunStoreCallback(t, ctx, store, secondCallback)
+	setRunStoreCallbackDecision(t, ctx, store, secondCallback, orchestration.Accepted)
+	secondLaunch, err := m.createScreenTestRun(ctx, secondCallback, snapshot, &requestID)
+	if err != nil || secondLaunch.ID == uuid.Nil || secondLaunch.ID == id || secondLaunch.WorkflowID == workflowID {
+		t.Fatalf("create second run = %+v, %v, want distinct run and workflow IDs", secondLaunch, err)
 	}
+	secondID := secondLaunch.ID
 	secondState := RunState{
-		ID: secondID.String(), RequestID: requestID.String(), WorkflowID: secondWorkflowID, RunID: "second-wrapper-run",
+		ID: secondID.String(), RequestID: requestID.String(), WorkflowID: secondLaunch.WorkflowID, RunID: "second-wrapper-run",
 		Status: RunStatusFailed, StartedAt: startedAt.Add(time.Minute), Error: "second run failed",
 	}
-	loaded, err := m.loadScreenTestRun(ctx, loadScreenTestRunArgs{
-		ID: secondState.ID, RequestID: secondState.RequestID, WorkflowID: secondState.WorkflowID,
+	loaded, err := m.loadScreenTestRunActivity(ctx, loadScreenTestRunArgs{
+		ID: secondState.ID, WorkflowID: secondState.WorkflowID,
 		RunID: secondState.RunID, StartedAt: secondState.StartedAt,
 	})
 	if err != nil || loaded == nil || loaded.Options.ScriptID == nil || *loaded.Options.ScriptID != second.ID {
 		t.Fatalf("load second run = %+v, %v, want independently pinned revision %s", loaded, err, second.ID)
 	}
 	secondState.ScriptID = &second.ID
-	if _, err := m.updateScreenTestRun(ctx, secondState); err != nil {
+	if _, err := m.updateScreenTestRunActivity(ctx, secondState); err != nil {
 		t.Fatal(err)
 	}
-	if saved, secondCompletion := readState(secondID); !reflect.DeepEqual(saved, secondState) || secondCompletion == nil {
+	if saved, secondCompletion := readState(secondID, secondCallback.WorkflowID); !reflect.DeepEqual(saved, secondState) || secondCompletion == nil {
 		t.Fatalf("second run = %+v, completed_at = %v, want %+v and a completion time", saved, secondCompletion, secondState)
 	}
-	if saved, savedCompletion := readState(id); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
+	if saved, savedCompletion := readState(id, callback.WorkflowID); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
 		t.Fatalf("second run changed the first to %+v, completed_at = %v", saved, savedCompletion)
 	}
 }
 
-func TestUpdateScreenTestRunPreservesStringOutcome(t *testing.T) {
+func TestRunFromExternalFactPreservesStringOutcome(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
-	tenantUUID, requestID := uuid.New(), uuid.New()
-	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
-	m := &Module{pool: pool, kg: knowledge.New(pool), logger: slogt.New(t)}
-	options := screenTestLaunchOptions{ScriptName: "validation.star", WorkflowName: "validate"}
-	if err := m.recordScreenTestRequest(ctx, requestID, options, ""); err != nil {
-		t.Fatal(err)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String()), "test-tenant")
+	script := scriptrt.Script{Name: "validation.star", TenantUUID: tenantUUID, ID: uuid.New()}
+	m := &Module{
+		pool:                   pool,
+		store:                  mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{script}}),
+		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti),
 	}
-	const callbackID = "callback-workflow"
-	const workflowID = "wrapper-workflow"
-	insertRunStoreCallback(t, ctx, orchestration.NewRunStore(pool), callbackID, requestID)
-	id, err := m.admitScreenTestRequest(ctx, callbackID, requestID, workflowID)
+	options := screenTestRequestOptions{Options: screenTestLaunchOptions{ScriptName: script.Name, WorkflowName: "validate"}}
+	callback := callbackExecution{WorkflowID: "slurm-callback", RunID: "slurm-callback-run"}
+	store := orchestration.NewRunStore(pool)
+	insertRunStoreCallback(t, ctx, store, callback)
+	_, unacceptedErr := m.createScreenTestRun(ctx, callback, options, nil)
+	requireNonRetryableRunStoreError(t, unacceptedErr, "InvalidScreenTestFact")
+	skipped := callback
+	skipped.WorkflowID = "skipped-slurm-callback"
+	skipped.RunID = "skipped-slurm-callback-run"
+	insertRunStoreCallback(t, ctx, store, skipped)
+	setRunStoreCallbackDecision(t, ctx, store, skipped, orchestration.Skipped)
+	_, skippedErr := m.createScreenTestRun(ctx, skipped, options, nil)
+	requireNonRetryableRunStoreError(t, skippedErr, "InvalidScreenTestFact")
+	var count int
+	if scanErr := pool.QueryRow(ctx, `SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = $1`, tenantUUID).Scan(&count); scanErr != nil || count != 0 {
+		t.Fatalf("runs before acceptance = %d, %v, want zero", count, scanErr)
+	}
+	setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
+	wrongExecution := callback
+	wrongExecution.RunID = "another-callback-run"
+	_, executionErr := m.createScreenTestRun(ctx, wrongExecution, options, nil)
+	requireNonRetryableRunStoreError(t, executionErr, "InvalidScreenTestFact")
+	launch, err := m.createScreenTestRun(ctx, callback, options, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.updateScreenTestRun(ctx, RunState{
-		ID: id.String(), RequestID: requestID.String(), WorkflowID: workflowID, RunID: "wrapper-run",
-		Status: RunStatusCompleted, Outcome: "false", StartedAt: time.Now(),
-	}); err != nil {
-		t.Fatal(err)
+	loadArgs := loadScreenTestRunArgs{ID: launch.ID.String(), WorkflowID: launch.WorkflowID, RunID: "wrapper-run", StartedAt: time.Now().UTC()}
+	loaded, loadErr := m.loadScreenTestRunActivity(ctx, loadArgs)
+	if loadErr != nil || loaded.RequestID != "" || loaded.Options.ScriptID == nil || *loaded.Options.ScriptID != script.ID {
+		t.Fatalf("load from external fact = %+v, %v, want a pinned script without a request", loaded, loadErr)
+	}
+	if _, updateErr := m.updateScreenTestRunActivity(ctx, RunState{
+		ID: loadArgs.ID, WorkflowID: loadArgs.WorkflowID, RunID: loadArgs.RunID,
+		Status: RunStatusCompleted, Outcome: "false", StartedAt: loadArgs.StartedAt,
+	}); updateErr != nil {
+		t.Fatal(updateErr)
 	}
 	var saved string
-	if err := pool.QueryRow(ctx, `SELECT outcome::text FROM screentestfact_runs
-		WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id).Scan(&saved); err != nil {
-		t.Fatal(err)
+	var noRequest bool
+	if scanErr := pool.QueryRow(ctx, `SELECT request_id IS NULL, outcome::text FROM screentestfact_runs
+		WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, launch.ID).Scan(&noRequest, &saved); scanErr != nil {
+		t.Fatal(scanErr)
 	}
-	if saved != `"false"` {
-		t.Fatalf("saved JSON outcome = %s, want the JSON string %q", saved, "false")
+	if !noRequest || saved != `"false"` {
+		t.Fatalf("saved request is null = %v, outcome = %s, want a null request and the JSON string %q", noRequest, saved, "false")
 	}
 }
 
 func TestLoadScreenTestRunRejectsMismatchedPinnedScript(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
-	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	ctx := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String()), "test-tenant")
 	const requestedScript = "validation.star"
 	for _, tc := range []struct {
 		name   string
@@ -265,34 +297,32 @@ func TestLoadScreenTestRunRejectsMismatchedPinnedScript(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &Module{
-				pool:   pool,
-				kg:     knowledge.New(pool),
-				logger: slogt.New(t),
-				store:  mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{tc.script}}),
+				pool:                   pool,
+				store:                  mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{tc.script}}),
+				tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti),
 			}
-			requestID := uuid.New()
-			options := screenTestLaunchOptions{ScriptName: requestedScript, ScriptID: &tc.script.ID, WorkflowName: "validate"}
-			if recordErr := m.recordScreenTestRequest(ctx, requestID, options, ""); recordErr != nil {
-				t.Fatal(recordErr)
+			options := screenTestRequestOptions{Options: screenTestLaunchOptions{
+				ScriptName: requestedScript, ScriptID: &tc.script.ID, WorkflowName: "validate",
+			}}
+			callback := callbackExecution{WorkflowID: "callback-" + tc.script.ID.String(), RunID: "callback-run"}
+			store := orchestration.NewRunStore(pool)
+			insertRunStoreCallback(t, ctx, store, callback)
+			setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
+			launch, createErr := m.createScreenTestRun(ctx, callback, options, nil)
+			if createErr != nil {
+				t.Fatal(createErr)
 			}
-			callbackID := "callback-" + requestID.String()
-			workflowID := "wrapper-" + requestID.String()
-			insertRunStoreCallback(t, ctx, orchestration.NewRunStore(pool), callbackID, requestID)
-			id, admitErr := m.admitScreenTestRequest(ctx, callbackID, requestID, workflowID)
-			if admitErr != nil {
-				t.Fatal(admitErr)
-			}
-			loaded, loadErr := m.loadScreenTestRun(ctx, loadScreenTestRunArgs{
-				ID: id.String(), RequestID: requestID.String(), WorkflowID: workflowID, RunID: "wrapper-run", StartedAt: time.Now(),
+			loaded, loadErr := m.loadScreenTestRunActivity(ctx, loadScreenTestRunArgs{
+				ID: launch.ID.String(), WorkflowID: launch.WorkflowID, RunID: "wrapper-run", StartedAt: time.Now(),
 			})
-			requireInvalidScreenTestRequest(t, loadErr)
+			requireInvalidScreenTestRun(t, loadErr)
 			if loaded != nil {
-				t.Fatalf("loaded mismatched request %+v", loaded)
+				t.Fatalf("loaded mismatched run %+v", loaded)
 			}
 			var status string
 			var started bool
 			if scanErr := pool.QueryRow(ctx, `SELECT status, started_at IS NOT NULL FROM screentestfact_runs
-				WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id).Scan(&status, &started); scanErr != nil {
+				WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, launch.ID).Scan(&status, &started); scanErr != nil {
 				t.Fatal(scanErr)
 			}
 			if status != string(RunStatusNotStarted) || started {
@@ -302,108 +332,20 @@ func TestLoadScreenTestRunRejectsMismatchedPinnedScript(t *testing.T) {
 	}
 }
 
-func requireInvalidScreenTestRequest(t *testing.T, err error) {
+func requireInvalidScreenTestRun(t *testing.T, err error) {
+	t.Helper()
+	requireNonRetryableRunStoreError(t, err, "InvalidScreenTestRun")
+}
+
+func requireNonRetryableRunStoreError(t *testing.T, err error, errorType string) {
 	t.Helper()
 	var appErr *temporal.ApplicationError
-	if !errors.As(err, &appErr) || appErr.Type() != "InvalidScreenTestRequest" || !appErr.NonRetryable() {
-		t.Fatalf("error = %v, want nonretryable InvalidScreenTestRequest", err)
+	if !errors.As(err, &appErr) || appErr.Type() != errorType || !appErr.NonRetryable() {
+		t.Fatalf("error = %v, want nonretryable %s", err, errorType)
 	}
 }
 
-func TestStartScreenTestRequestStartsWrapper(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-	tenantUUID := uuid.NewString()
-	const tenantID = "test-tenant"
-	ctx := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID), tenantID)
-	m := &Module{
-		pool:                   pool,
-		kg:                     knowledge.New(pool),
-		logger:                 slogt.New(t),
-		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti),
-	}
-	requestID := uuid.New()
-	options := screenTestLaunchOptions{ScriptName: "validation.star", WorkflowName: "validate"}
-	if recordErr := m.recordScreenTestRequest(ctx, requestID, options, "operator"); recordErr != nil {
-		t.Fatal(recordErr)
-	}
-	const callbackID = "request-callback"
-	store := orchestration.NewRunStore(pool)
-	insertRunStoreCallback(t, ctx, store, callbackID, requestID)
-
-	wantWorkflowID := tenantID + ":" + tenantUUID + ":screentestfact-operator-validate-" + strings.ReplaceAll(requestID.String(), "-", "")
-	const runID = "wrapper-run"
-	run := mocks.NewWorkflowRun(t)
-	run.On("GetID").Return(wantWorkflowID)
-	run.On("GetRunID").Return(runID)
-	temporalClient := mocks.NewClient(t)
-	var wrapperArgs []runScreenTestArgs
-	temporalClient.On("ExecuteWorkflow", mock.Anything, mock.MatchedBy(func(start client.StartWorkflowOptions) bool {
-		return start.ID == wantWorkflowID && start.TaskQueue == core.ScriptWorkflowName &&
-			start.WorkflowIDReusePolicy == enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE &&
-			start.WorkflowIDConflictPolicy == enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING
-	}), RunWorkflowName, mock.MatchedBy(func(args runScreenTestArgs) bool {
-		id, err := uuid.Parse(args.ID)
-		return err == nil && id != uuid.Nil && args.RequestID == requestID.String()
-	})).Run(func(args mock.Arguments) {
-		wrapperArgs = append(wrapperArgs, args.Get(3).(runScreenTestArgs))
-	}).Return(run, nil).Twice()
-
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: callbackID})
-	env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator()})
-	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{temporaltest.ActivityClient(temporalClient)}})
-	const activityName = "start_screen_test_request"
-	env.RegisterActivityWithOptions(m.startScreenTestRequest, activity.RegisterOptions{Name: activityName})
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		ctx = tenantcontext.WithTenantID(tenantcontext.WithTenantUUID(ctx, tenantUUID), tenantID)
-		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-			StartToCloseTimeout: time.Minute,
-			RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 1},
-		})
-		args := startScreenTestRequestArgs{RequestID: requestID.String()}
-		for range 2 {
-			var result startScreenTestRequestResult
-			if activityErr := workflow.ExecuteActivity(ctx, activityName, args).Get(ctx, &result); activityErr != nil {
-				return activityErr
-			}
-			if result.WorkflowID != wantWorkflowID || result.RunID != runID {
-				return fmt.Errorf("start result = %+v, want workflow %q and run %q", result, wantWorkflowID, runID)
-			}
-		}
-		return nil
-	})
-	if workflowErr := env.GetWorkflowError(); workflowErr != nil {
-		t.Fatal(workflowErr)
-	}
-	admitted, getErr := store.Get(ctx, ModuleName, callbackID)
-	if getErr != nil || admitted == nil || admitted.IngestionState != orchestration.Accepted {
-		t.Fatalf("callback run = %+v, %v, want accepted", admitted, getErr)
-	}
-	if len(wrapperArgs) != 2 || wrapperArgs[0] != wrapperArgs[1] {
-		t.Fatalf("wrapper start arguments = %+v, want two calls with the same run and request IDs", wrapperArgs)
-	}
-	var status, savedCallbackID, savedWorkflowID string
-	var startedAt, completedAt *time.Time
-	var count int
-	if scanErr := pool.QueryRow(ctx, `SELECT status, callback_workflow_id, workflow_id, started_at, completed_at,
-		(SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = $1 AND request_id = $2)
-		FROM screentestfact_runs WHERE tenant_uuid = $1 AND request_id = $2 AND id = $3`, tenantUUID, requestID, wrapperArgs[0].ID).Scan(
-		&status, &savedCallbackID, &savedWorkflowID, &startedAt, &completedAt, &count); scanErr != nil {
-		t.Fatal(scanErr)
-	}
-	if count != 1 {
-		t.Fatalf("saved runs = %d, want one after launch retry", count)
-	}
-	if status != string(RunStatusNotStarted) || startedAt != nil || completedAt != nil {
-		t.Fatalf("admitted run status = %q, started_at = %v, completed_at = %v, want NOT_STARTED with no timestamps", status, startedAt, completedAt)
-	}
-	if savedCallbackID != callbackID || savedWorkflowID != wantWorkflowID {
-		t.Fatalf("saved callback ID = %q, workflow ID = %q, want %q and %q", savedCallbackID, savedWorkflowID, callbackID, wantWorkflowID)
-	}
-}
-
-func insertRunStoreCallback(t *testing.T, ctx context.Context, store *orchestration.RunStore, callbackID string, requestID uuid.UUID) {
+func insertRunStoreCallback(t *testing.T, ctx context.Context, store *orchestration.RunStore, callback callbackExecution) {
 	t.Helper()
 	if _, _, err := store.Insert(ctx, orchestration.Run{
 		OrchestrationType: ModuleName,
@@ -411,13 +353,23 @@ func insertRunStoreCallback(t *testing.T, ctx context.Context, store *orchestrat
 		ScriptName:        "request_callback.star",
 		CallbackName:      "start_request",
 		WorkflowName:      "start_request",
-		Source:            ModuleName,
-		Fact:              requestedFactName,
-		SystemKey:         requestID.String(),
-		FactObservedAt:    time.Now(),
-		WorkflowID:        callbackID,
+		Source:            "slurm",
+		Fact:              "node_state",
+		SystemKey:         "test-node-001",
+		FactObservedAt:    time.Now().UTC(),
+		WorkflowID:        callback.WorkflowID,
 		IngestionDeadline: time.Now().Add(time.Minute),
 	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setRunStoreCallbackDecision(t *testing.T, ctx context.Context, store *orchestration.RunStore, callback callbackExecution, state orchestration.IngestionState) {
+	t.Helper()
+	if _, err := store.SetTemporalRunID(ctx, ModuleName, callback.WorkflowID, callback.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.TransitionIngestion(ctx, ModuleName, callback.WorkflowID, state, "test decision"); err != nil {
 		t.Fatal(err)
 	}
 }

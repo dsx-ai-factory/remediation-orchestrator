@@ -20,11 +20,11 @@ const (
 	RunStatusCanceled   RunStatus = "CANCELED"
 )
 
-// RunState records one execution of a saved request. ID is the stable run UUID.
+// RunState records one test execution. ID is the stable run UUID.
 // WorkflowID and RunID identify the wrapper; TestWorkflowID and TestRunID identify its script.
 type RunState struct {
 	ID             string     `json:"id"`
-	RequestID      string     `json:"request_id"`
+	RequestID      string     `json:"request_id,omitempty"`
 	WorkflowID     string     `json:"workflow_id"`
 	RunID          string     `json:"run_id"`
 	TestWorkflowID string     `json:"test_workflow_id"`
