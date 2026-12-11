@@ -12,15 +12,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -28,6 +35,7 @@ type resetBindingRun struct {
 	domainReads []getHostnamesInDomainArgs
 	domainReset []pipeline.ResetPipelineDomainArgs
 	testsReset  []pipeline.ResetPipelineTestsArgs
+	phasesReset []pipeline.ResetNodesFromPhaseArgs
 	err         error
 }
 
@@ -36,12 +44,32 @@ type resetBindingRun struct {
 // names racks only when asked
 func runResetStarlark(t *testing.T, starBody string) resetBindingRun {
 	t.Helper()
+	return runResetWithStore(t, starBody, nil, "")
+}
+
+func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant string) resetBindingRun {
+	t.Helper()
 	var run resetBindingRun
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	registry := newMockNodeRegistryProvider().AddNode("", "h1", "dcn-1").AddNode("", "h2", "dcn-2")
+	registry.AddNode("", "remote", "dcn-3")
+	registry.AddNode("", "other-block", "dcn-4")
+	members := []string{"h1", "h2", "overlap", "unregistered"}
+	for i := 1; i <= 18; i++ {
+		host := fmt.Sprintf("d1r1T-%02d", i)
+		members = append(members, host)
+		registry.AddNode("", host, "id-"+host)
+	}
 	readFn := func(_ context.Context, args getHostnamesInDomainArgs) (*getHostnamesInDomainResult, error) {
 		run.domainReads = append(run.domainReads, args)
-		result := &getHostnamesInDomainResult{Hostnames: []string{"h1", "h2"}, DomainName: "d1"}
+		result := &getHostnamesInDomainResult{Hostnames: members, DomainName: "d1"}
+		if args.Hostname == "other-block" {
+			return &getHostnamesInDomainResult{Hostnames: []string{"other-block"}, DomainName: "d1"}, nil
+		}
+		if args.Hostname == "remote" {
+			return &getHostnamesInDomainResult{Hostnames: []string{"remote", "remote-peer"}, DomainName: "d2"}, nil
+		}
 		if args.ResolveRacks {
 			result.RackNames = []string{"r1"}
 		}
@@ -56,8 +84,34 @@ func runResetStarlark(t *testing.T, starBody string) resetBindingRun {
 		return &pipeline.ResetPipelineTestsResult{}, nil
 	}
 
-	registry := newMockNodeRegistryProvider().AddNode("", "h1", "dcn-1").AddNode("", "h2", "dcn-2")
 	m := &Module{config: &ModuleConfig{}, nodeRegistryProvider: registry}
+	write := func(_ context.Context, args pipeline.ResetNodesFromPhaseArgs) (*[]string, error) {
+		run.phasesReset = append(run.phasesReset, args)
+		return &[]string{"MNST", "MRST"}, nil
+	}
+	if pool != nil {
+		m.pool = pool
+		activities := &screentestActivities{module: m}
+		write = func(ctx context.Context, args pipeline.ResetNodesFromPhaseArgs) (*[]string, error) {
+			run.phasesReset = append(run.phasesReset, args)
+			return activities.resetNodesFromPhase(tenantcontext.WithTenantUUIDInContext(ctx, tenant), args)
+		}
+	}
+	locations := func(_ context.Context, args getNodeLocationsArgs) (*getNodeLocationsResult, error) {
+		res := &getNodeLocationsResult{Locations: map[string]topology.NodeLocation{}}
+		for _, h := range args.Hostnames {
+			domain := "d1"
+			if h == "overlap" || h == "remote" {
+				domain = "d2"
+			}
+			res.Locations[h] = topology.NodeLocation{DomainName: domain}
+		}
+		return res, nil
+	}
+	m.getNodeLocationsFn = temporalutil.NewExecuteActivityFunc("screentest", "locations", locations, temporalutil.DefaultFastTimeout)
+	env.RegisterActivityWithOptions(locations, activity.RegisterOptions{Name: "screentest/locations"})
+	m.resetNodesFromPhaseFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_domain_from_phase", write, temporalutil.DefaultFastTimeout)
+	env.RegisterActivityWithOptions(write, activity.RegisterOptions{Name: "screentest/reset_domain_from_phase"})
 	m.getHostnamesInDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "get_hostnames_in_domain", readFn, temporalutil.DefaultFastTimeout)
 	m.resetPipelineDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_pipeline_domain", resetDomainFn, temporalutil.DefaultFastTimeout)
 	m.resetPipelineTestsFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_pipeline_domain_test", resetTestsFn, temporalutil.DefaultFastTimeout)
@@ -162,7 +216,138 @@ func TestPipelineResetDomainTestBindingScopesTheResetToTheSuite(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("workflow failed: %v", run.err)
 	}
-	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].SuiteName != "gpu_burn" {
+	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].PhaseName != "gpu_burn" {
 		t.Errorf("reset = %+v, want one test scoped to suite gpu_burn", run.testsReset)
+	}
+}
+
+func TestResetFromPhaseBinding(t *testing.T) {
+	t.Parallel()
+	call := func(nodes string) resetBindingRun {
+		return runResetStarlark(t, fmt.Sprintf("def main():\n    result = screentest.pipeline_reset_from_phase('test', 'MNST', %q)\n    if 'domain_name' in result or result['phases'] != ['MNST', 'MRST']:\n        fail('unexpected reset result')\n", nodes))
+	}
+	run := call("h[1-2],h1")
+	if run.err != nil || len(run.phasesReset) != 1 {
+		t.Fatalf("reset: %+v", run)
+	}
+	got := run.phasesReset[0]
+	if got.PipelineName != "test" || got.Phase != "MNST" || !slices.Equal(got.DatacenterNodeIDs, []string{"dcn-1", "dcn-2"}) || got.DomainByHostname["h1"] != "d1" || got.DomainByHostname["h2"] != "d1" || got.ResetAt.IsZero() {
+		t.Fatalf("write: %+v", got)
+	}
+	run = call("d1r1T-[01-10],d1r1T-[16-18]")
+	if run.err != nil || len(run.phasesReset) != 1 || len(run.phasesReset[0].DatacenterNodeIDs) != 13 {
+		t.Fatalf("disjoint ranges: %+v", run)
+	}
+	run = call("h1")
+	if run.err != nil || len(run.phasesReset) != 1 || len(run.phasesReset[0].DatacenterNodeIDs) != 1 {
+		t.Fatalf("subset: %+v", run)
+	}
+	run = call("h1,other-block")
+	if run.err != nil || len(run.phasesReset) != 1 || !slices.Equal(run.phasesReset[0].DatacenterNodeIDs, []string{"dcn-1", "dcn-4"}) {
+		t.Fatalf("two blocks in domain d1: %+v", run)
+	}
+	for _, tc := range []struct{ nodes, want string }{
+		{"h1,overlap", `selection spans domains "d1" and "d2" (host "overlap"), but a phase reset allows only one domain`},
+		{"h1,remote", `a phase reset allows only one domain, and host "remote" is outside domain "d1"`},
+		{"h1,elsewhere", `host "elsewhere" is outside its reported domain "d1"`},
+	} {
+		run := call(tc.nodes)
+		if run.err == nil || !strings.Contains(run.err.Error(), tc.want) || len(run.phasesReset) != 0 {
+			t.Errorf("%q: got error %v and %d writes, want %q and no writes", tc.nodes, run.err, len(run.phasesReset), tc.want)
+		}
+	}
+	for _, nodes := range []string{"h1,unregistered", "h[1-x]", "h1,,h2", ""} {
+		run := call(nodes)
+		if run.err == nil || len(run.phasesReset) != 0 {
+			t.Errorf("%q: %+v", nodes, run)
+		}
+	}
+}
+
+func TestResetFromPhaseRejectsExcessiveExpansion(t *testing.T) {
+	t.Parallel()
+	// Each group doubles the expansion while producing the same hostname.
+	nodes := "node" + strings.Repeat("[1,1]", 13)
+	run := runResetStarlark(t, fmt.Sprintf("def main():\n    screentest.pipeline_reset_from_phase('test', 'MNST', %q)\n", nodes))
+	if run.err == nil || !strings.Contains(run.err.Error(), "node list expansion exceeds limit") {
+		t.Fatalf("expected expansion limit error, got %v", run.err)
+	}
+	if len(run.domainReads) != 0 || len(run.phasesReset) != 0 {
+		t.Fatal("oversized expansion reached topology or reset activities")
+	}
+}
+
+func TestResetFromPhaseUsesActiveRegistration(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.NewString()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)
+	if _, err := pool.Exec(ctx, `INSERT INTO tenants (uuid, id, status) VALUES (@tenant_uuid, @tenant_id, 'active')`,
+		pgx.NamedArgs{"tenant_uuid": tenant, "tenant_id": "reset-" + tenant}); err != nil {
+		t.Fatal(err)
+	}
+	scope := pipeline.PipelineScope{ScriptName: "test.star", EntrypointName: "main"}
+	var version uuid.UUID
+	scriptArgs := pgx.NamedArgs{"tenant_uuid": tenant, "script_name": scope.ScriptName}
+	if err := pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents)
+		VALUES (@tenant_uuid, @script_name, '# example') RETURNING id`, scriptArgs).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	spec := []byte(`{"name":"test","suites":{"a":{"script_name":"screens.star","workflow_name":"first"},"b":{"script_name":"screens.star","workflow_name":"second"}},"phases":[{"name":"SNST","role":"screening","suite":"a","min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to":"MNST","via":"history"}},{"name":"MNST","role":"screening","suite":"b","min_nodes":1,"launch":{"unit":"domain"},"on_pass":{"to_role":"screening"}}]}`)
+	register := func(spec []byte) {
+		t.Helper()
+		if err := pipeline.RegisterPipeline(ctx, pool, pipeline.RegisterPipelineArgs{Scope: scope, ScriptID: version, Name: "test", Spec: spec}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activities := &screentestActivities{module: &Module{pool: pool}}
+	_, err := activities.resetNodesFromPhase(ctx, pipeline.ResetNodesFromPhaseArgs{PipelineName: "test", Phase: "MNST"})
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || appErr.Type() != "InvalidArgument" || !appErr.NonRetryable() {
+		t.Fatalf("missing active registration: got %v, want non-retryable InvalidArgument", err)
+	}
+	register(spec)
+	script := `def main():
+    result = screentest.pipeline_reset_from_phase(pipeline="test", node_list="remote,h1,remote", phase=" mnst ", allow_cross_domain=True)
+    if sorted(result.keys()) != ["phases", "pipeline_name", "reset_at", "reset_hostnames"] or result["reset_hostnames"] != ["h1", "remote"]:
+        fail("unexpected reset result: %s" % result)
+`
+	run := runResetWithStore(t, script, pool, tenant)
+	if run.err != nil {
+		t.Fatal(run.err)
+	}
+	var n int
+	tenantArgs := pgx.NamedArgs{"tenant_uuid": tenant}
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant_uuid AND reset_phase = 'MNST' AND test_workflow_name = 'screen_test_second'`, tenantArgs).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("expected two active-version cutoffs, got %d: %v", n, err)
+	}
+	var markers []string
+	if err = pool.QueryRow(ctx, `SELECT array_agg(hostname || '/' || domain_name ORDER BY hostname)
+		FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid AND transition_type = 'RESET'`, tenantArgs).Scan(&markers); err != nil || !slices.Equal(markers, []string{"h1/d1", "remote/d2"}) {
+		t.Fatalf("reset markers = %v, %v", markers, err)
+	}
+	// Schedule variants can tune thresholds and spell the same validator either way.
+	register([]byte(strings.NewReplacer(`"min_nodes":1`, `"min_nodes":3`, `"second"`, `"screen_test_second"`).Replace(string(spec))))
+	changed := []byte(strings.Replace(string(spec), `"second"`, `"different"`, 1))
+	args := pipeline.RegisterPipelineArgs{Scope: scope, ScriptID: version, Name: "test", Spec: changed}
+	_, err = pipeline.NewActivities(pool, nil, nil).RegisterPipeline(ctx, args)
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "MNST") || !strings.Contains(err.Error(), "screen_test_different") {
+		t.Fatalf("changed MNST validator: got %v, want a non-retryable registration conflict naming the validator", err)
+	}
+	if err = pool.QueryRow(ctx, `INSERT INTO scripts (tenant_uuid, name, contents)
+		VALUES (@tenant_uuid, @script_name, '# updated') RETURNING id`, scriptArgs).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	register(changed)
+	retry := run.phasesReset[0]
+	for range 2 {
+		if _, err = activities.resetNodesFromPhase(ctx, retry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant_uuid AND test_workflow_name = 'screen_test_different'`, tenantArgs).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("retried reset: got %d cutoffs for the new version's validator, %v, want two", n, err)
 	}
 }

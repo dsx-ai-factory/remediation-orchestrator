@@ -57,7 +57,8 @@ type insertScreentestResetsArgs struct {
 	TestScriptName   string
 	TestWorkflowName string
 	// SuiteName scopes a test cutoff to one suite; empty applies it in every suite
-	SuiteName string
+	SuiteName  string
+	ResetPhase PhaseType
 }
 
 // insertScreentestResets bulk-inserts a reset record for each datacenter_node_id with the
@@ -78,8 +79,8 @@ func insertScreentestResets(ctx context.Context, db pgConn, createdBy string, ar
 	// uq_screentest_pipeline_resets rather than accumulating duplicates. Distinct resets carry a
 	// different reset_at and still insert.
 	_, err := db.Exec(ctx, `
-		INSERT INTO screentest_pipeline_resets (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, created_by, reset_at, test_script_name, test_workflow_name, suite_name)
-		SELECT @tenant_uuid, @script_name, @entrypoint_name, unnest(@datacenter_node_ids::text[]), @created_by, @reset_at, @test_script_name, @test_workflow_name, @suite_name
+		INSERT INTO screentest_pipeline_resets (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, created_by, reset_at, test_script_name, test_workflow_name, suite_name, reset_phase)
+		SELECT @tenant_uuid, @script_name, @entrypoint_name, unnest(@datacenter_node_ids::text[]), @created_by, @reset_at, @test_script_name, @test_workflow_name, @suite_name, @reset_phase
 		ON CONFLICT (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, reset_at, test_script_name, test_workflow_name, suite_name) DO NOTHING`,
 		pgx.NamedArgs{
 			"tenant_uuid":         tenantUUID,
@@ -91,6 +92,7 @@ func insertScreentestResets(ctx context.Context, db pgConn, createdBy string, ar
 			"test_script_name":    nilIfEmpty(args.TestScriptName),
 			"test_workflow_name":  nilIfEmpty(args.TestWorkflowName),
 			"suite_name":          nilIfEmpty(args.SuiteName),
+			"reset_phase":         nilIfEmpty(string(args.ResetPhase)),
 		})
 	if err != nil {
 		return fmt.Errorf("failed to insert screentest touchless resets: %w", err)
@@ -104,23 +106,23 @@ func insertScreentestResets(ctx context.Context, db pgConn, createdBy string, ar
 // that spins until its schedule-to-close timeout.
 var ErrResetValidation = errors.New("reset validation failed")
 
-// ResetTest names one screen test a reset clears. WorkflowName may be given with or without
+// Validator names one screen test a reset clears. WorkflowName may be given with or without
 // the screen test entrypoint prefix; the reset normalizes it before matching history or
-// writing the cutoff. SuiteName, when set, is the recorded phase name whose runs the reset
+// writing the cutoff. PhaseName, when set, is the recorded phase name whose runs the reset
 // clears; it is matched exactly against the history phase_name, which for a touchless dispatch
 // run is its pipeline phase's name. The cutoff then applies to that phase alone, since several
 // phases can share one validator
-type ResetTest struct {
+type Validator struct {
 	ScriptName   string
 	WorkflowName string
-	SuiteName    string
+	PhaseName    string `json:"SuiteName"` // Preserve the field name in Temporal activity payloads.
 }
 
-func (t ResetTest) label() string {
-	if t.SuiteName == "" {
+func (t Validator) label() string {
+	if t.PhaseName == "" {
 		return t.ScriptName + "/" + t.WorkflowName
 	}
-	return t.ScriptName + "/" + t.WorkflowName + " in suite " + t.SuiteName
+	return t.ScriptName + "/" + t.WorkflowName + " in suite " + t.PhaseName
 }
 
 // ResetPipelineTestsArgs holds the inputs for a test-level reset. ResetAt is pinned from
@@ -128,7 +130,7 @@ func (t ResetTest) label() string {
 type ResetPipelineTestsArgs struct {
 	Scope                   PipelineScope
 	Phase                   PhaseType
-	Tests                   []ResetTest
+	Tests                   []Validator
 	DomainName              string
 	RackName                string
 	DatacenterNodeIDs       []string
@@ -175,15 +177,15 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 		return nil, fmt.Errorf("reset pipeline test: %w: domain_name is required for registered pipeline scope", ErrResetValidation)
 	}
 
-	var resettable, unrun []ResetTest
+	var resettable, unrun []Validator
 	for _, test := range args.Tests {
 		// normalize here rather than trusting the caller: get_status matches a cutoff against
 		// history by exact string equality, so an unprefixed name would write a row that matches
 		// nothing
-		normalized := ResetTest{
+		normalized := Validator{
 			ScriptName:   test.ScriptName,
 			WorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
-			SuiteName:    strings.TrimSpace(test.SuiteName),
+			PhaseName:    strings.TrimSpace(test.PhaseName),
 		}
 		hasHistory, historyErr := testTargetHasHistory(ctx, db, tenantUUID, args.DatacenterNodeIDs, normalized)
 		if historyErr != nil {
@@ -226,7 +228,7 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 			CreatedBy:         createdBy,
 			TestScriptName:    test.ScriptName,
 			TestWorkflowName:  test.WorkflowName,
-			SuiteName:         test.SuiteName,
+			SuiteName:         test.PhaseName,
 		}); err != nil {
 			return nil, fmt.Errorf("reset pipeline test: %w", err)
 		}
@@ -258,7 +260,7 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 //
 // Nothing in the reset writes screentest history, so this runs before the reset's transaction
 // opens rather than inside it: a mistyped target fails without locking any projection rows.
-func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, datacenterNodeIDs []string, test ResetTest) (bool, error) {
+func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, datacenterNodeIDs []string, test Validator) (bool, error) {
 	var exists bool
 	err := db.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -281,7 +283,7 @@ func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, 
 			"datacenter_node_ids": datacenterNodeIDs,
 			"test_script_name":    test.ScriptName,
 			"test_workflow_name":  test.WorkflowName,
-			"suite_name":          test.SuiteName,
+			"suite_name":          test.PhaseName,
 		}).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("failed to check screentest history for test target: %w", err)
@@ -323,6 +325,35 @@ func ClearNodeState(ctx context.Context, db pgConn, scope PipelineScope, datacen
 		})
 	if err != nil {
 		return fmt.Errorf("failed to clear node state: %w", err)
+	}
+	return nil
+}
+
+// phases starts with the selected phase and includes its successors in pipeline order.
+func rewindNodeStateFromPhase(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, scope PipelineScope, nodeIDs, phases []string, resetAt time.Time) error {
+	target := phases[0]
+	// Link to the same marker on every retry. A later transition wins even if
+	// its timestamp ties the reset's at PostgreSQL precision.
+	_, err := tx.Exec(ctx, `
+		UPDATE screentest_pipeline_node_state ns
+		SET current_phase = t.phase, current_phase_status = @status_discovered, next_step = t.phase,
+			current_test_workflow_name = NULL, current_screentest_orchestration_id = NULL,
+			last_transition_at = t.created_at, last_transition_id = t.id, updated_at = t.created_at
+		FROM screentest_pipeline_node_transitions t
+		WHERE t.tenant_uuid = @tenant AND t.script_name = @script AND t.entrypoint_name = @entrypoint
+			AND t.datacenter_node_id = ANY(@nodes::text[]) AND t.transition_type = @reset_type
+			AND t.created_at = @reset_at AND t.phase = @target
+			AND ns.tenant_uuid = t.tenant_uuid AND ns.script_name = t.script_name
+			AND ns.entrypoint_name = t.entrypoint_name AND ns.datacenter_node_id = t.datacenter_node_id
+			AND ns.current_phase = ANY(@phases::text[])
+			AND (ns.last_transition_at, COALESCE(ns.last_transition_id,0)) < (t.created_at,t.id)`,
+		pgx.NamedArgs{
+			"tenant": tenant, "script": scope.ScriptName, "entrypoint": scope.EntrypointName,
+			"nodes": nodeIDs, "phases": phases, "target": target, "reset_at": resetAt,
+			"status_discovered": PhaseStatusDiscovered, "reset_type": NodeTransitionReset,
+		})
+	if err != nil {
+		return fmt.Errorf("rewind pipeline state to %s: %w", target, err)
 	}
 	return nil
 }
@@ -440,7 +471,7 @@ func GetPipelineRetestMarks(ctx context.Context, db pgConn, args GetPipelineRete
 				AND script_name = @script_name
 				AND entrypoint_name = @entrypoint_name
 				AND datacenter_node_id = ANY(@datacenter_node_ids::text[])
-				AND test_script_name IS NULL
+				AND (test_script_name IS NULL OR reset_phase = @phase)
 			GROUP BY datacenter_node_id
 		)
 		SELECT t.datacenter_node_id,
@@ -1818,6 +1849,18 @@ type GetNodeLastTransitionsArgs struct {
 	TransitionTypes []NodeTransitionType
 }
 
+// LatestHandoffArgs selects the routing record used to pick up a returning host.
+// A later hold or wait can update the projection while breakfix still owns it.
+func LatestHandoffArgs(scope PipelineScope, nodeIDs []string) GetNodeLastTransitionsArgs {
+	return GetNodeLastTransitionsArgs{
+		Scope: scope, DatacenterNodeIDs: nodeIDs, ApplyResets: true,
+		TransitionTypes: []NodeTransitionType{
+			NodeTransitionRoutedToBreakfix, NodeTransitionRoutedToUnhealthy,
+			NodeTransitionMovedToHealthy, NodeTransitionMovedToNextPhaseReservation,
+		},
+	}
+}
+
 // GetNodeLastTransitions returns, for each given datacenter node ID with a
 // state row in scope, that current state and the transition its projection
 // points at. Nodes without a state row (never seen by the pipeline, or reset)
@@ -1852,6 +1895,18 @@ func GetNodeLastTransitions(ctx context.Context, db pgConn, args GetNodeLastTran
 	for i, transitionType := range args.TransitionTypes {
 		transitionTypes[i] = string(transitionType)
 	}
+	// Legacy resets invalidate the whole recorded story. A phase reset
+	// disowns only transitions in the phases whose tests it cleared.
+	visibleAfterPhaseReset := func(alias string) string {
+		if !args.ApplyResets {
+			return ""
+		}
+		return fmt.Sprintf(` AND NOT EXISTS (
+			SELECT 1 FROM screentest_pipeline_resets pr
+			WHERE pr.tenant_uuid = ns.tenant_uuid AND pr.script_name = ns.script_name
+				AND pr.entrypoint_name = ns.entrypoint_name AND pr.datacenter_node_id = ns.datacenter_node_id
+				AND pr.reset_phase = %[1]s.phase AND pr.reset_at > %[1]s.created_at)`, alias)
+	}
 	if len(transitionTypes) > 0 {
 		query += `
 		JOIN LATERAL (
@@ -1881,6 +1936,7 @@ func GetNodeLastTransitions(ctx context.Context, db pgConn, args GetNodeLastTran
 				AND script_name = @script_name
 				AND entrypoint_name = @entrypoint_name
 				AND datacenter_node_id = ANY(@datacenter_node_ids::text[])
+				AND reset_phase IS NULL
 			GROUP BY datacenter_node_id
 		) r ON r.datacenter_node_id = ns.datacenter_node_id
 		`
@@ -1902,7 +1958,7 @@ func GetNodeLastTransitions(ctx context.Context, db pgConn, args GetNodeLastTran
 				  AND pv_t.script_name = @script_name
 				  AND pv_t.entrypoint_name = @entrypoint_name
 				  AND pv_t.datacenter_node_id = ns.datacenter_node_id
-				  AND pv_t.transition_type = 'PHASE_PASSED'` + passedCutoffs + `
+				  AND pv_t.transition_type = 'PHASE_PASSED'` + passedCutoffs + visibleAfterPhaseReset("pv_t") + `
 			) AS pv ON true
 		`
 	}
@@ -1915,7 +1971,7 @@ func GetNodeLastTransitions(ctx context.Context, db pgConn, args GetNodeLastTran
 	if args.ApplyResets {
 		query += `
 			AND t.created_at >= COALESCE(r.last_reset_at, '-infinity'::timestamptz)
-		`
+		` + visibleAfterPhaseReset("t")
 	}
 	rows, err := db.Query(ctx, query, pgx.NamedArgs{
 		"tenant_uuid":         tenantUUID,

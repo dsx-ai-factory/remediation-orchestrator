@@ -353,13 +353,13 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 		name  string
 		phase pipeline.PhaseType
 		test  suite
-		want  pipeline.ResetTest
+		want  pipeline.Validator
 	}{
-		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.ResetTest{ScriptName: "st", WorkflowName: "snst"}},
+		{"plain suite", pipeline.PhaseSNST, suite{ScriptName: "st", WorkflowName: "snst"}, pipeline.Validator{ScriptName: "st", WorkflowName: "snst"}},
 		{
 			"dispatch suite", pipeline.PhaseMNST,
 			suite{ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
-			pipeline.ResetTest{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "MNST"},
+			pipeline.Validator{ScriptName: "dispatch", WorkflowName: "validator", PhaseName: "MNST"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -393,7 +393,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 			if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
 				t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
 			}
-			if wantTests := []pipeline.ResetTest{tc.want}; !slices.Equal(got.Tests, wantTests) {
+			if wantTests := []pipeline.Validator{tc.want}; !slices.Equal(got.Tests, wantTests) {
 				t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
 			}
 		})
@@ -483,7 +483,7 @@ func TestRecordedPhaseNameWritersMatchReaders(t *testing.T) {
 			if err := env.GetWorkflowError(); err != nil || resetErr != nil {
 				t.Fatalf("reset: %v / %v", err, resetErr)
 			}
-			if len(resets.storeResetCalls) != 1 || len(resets.storeResetCalls[0].Tests) != 1 || resets.storeResetCalls[0].Tests[0].SuiteName != tc.want {
+			if len(resets.storeResetCalls) != 1 || len(resets.storeResetCalls[0].Tests) != 1 || resets.storeResetCalls[0].Tests[0].PhaseName != tc.want {
 				t.Errorf("resets = %+v, want key %q", resets.storeResetCalls, tc.want)
 			}
 		})

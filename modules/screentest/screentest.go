@@ -210,8 +210,8 @@ type TopologyProvider interface {
 	GetTopologyHierarchyCtx(ctx context.Context) (*topology.Hierarchy, error)
 
 	// GetHostnamesInDomain returns every hostname that shares a topology domain
-	// with the given hostname. Used by pipeline_reset_domain to bound a reset
-	// to one domain via the topology source of truth.
+	// with the given hostname. A membership miss wraps topology.ErrNoDomainForHostname
+	// so a reset can reject an unknown hostname and retry a provider outage.
 	GetHostnamesInDomain(ctx context.Context, hostname string) ([]string, error)
 
 	// GetDomainName returns the domain a hostname belongs to. Returns
@@ -926,6 +926,7 @@ type Module struct {
 	getScreenTestStatusesByDatacenterNodeIDsFn temporalutil.ExecuteActivityFunc[history.GetScreenTestStatusesByDatacenterNodeIDsArgs, history.GetScreenTestStatusesByDatacenterNodeIDsResult]
 	getRunParticipantsFn                       temporalutil.ExecuteActivityFunc[history.GetRunParticipantsArgs, history.GetRunParticipantsResult]
 	getLatestHistoryEventsByRunFn              temporalutil.ExecuteActivityFunc[history.GetLatestHistoryEventsByRunArgs, history.GetLatestHistoryEventsByRunResult]
+	resetNodesFromPhaseFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetNodesFromPhaseArgs, []string]
 	resetPipelineDomainFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineDomainArgs, pipeline.ResetPipelineDomainResult]
 	resetPipelineTestsFn                       temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineTestsArgs, pipeline.ResetPipelineTestsResult]
 	applyNodeTransitionFn                      temporalutil.ExecuteActivityFunc[pipeline.ApplyNodeTransitionArgs, pipeline.ApplyNodeTransitionResult]
@@ -1658,6 +1659,7 @@ func NewModule(
 	// The batch transition activity resolves hostnames with the same resolver history writes
 	// use, so transitions and history rows attribute a hostname to the same registry node.
 	pipelineActivities := pipeline.NewActivities(pool, mainStore, hm.resolveDatacenterNodeIDsForHistory)
+	hm.resetNodesFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_domain_from_phase", ha.resetNodesFromPhase, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineDomainFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain",
 		pipelineActivities.ResetPipelineDomain, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineTestsFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain_test",
@@ -2451,6 +2453,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 			},
 		),
+		"pipeline_reset_from_phase": scriptrt.MakeStarFn(
+			"Resets progress for the selected hosts from the specified phase onward in one transaction. The selected phase and its successors require fresh evidence. Earlier phases retain their progress. An outstanding remediation handoff on any selected host blocks the entire reset.",
+			[]scriptrt.Param{
+				{Name: "pipeline", Doc: "Name of the registered pipeline."},
+				{Name: "phase", Doc: "First phase to repeat. Earlier phases retain their progress."},
+				{Name: "node_list", Doc: "Case-sensitive hostnames to reset. All supported platforms accept comma-separated hostnames and expand bracketed ranges. For example, node[01-03],node07 selects node01, node02, node03, and node07."},
+				{Name: "allow_cross_domain", Doc: "Allow selected hosts to span topology domains. Defaults to false.", Optional: true, Default: false},
+			},
+			[]scriptrt.Return{{Name: "result", Doc: "Dictionary with pipeline_name, phases in pipeline order, sorted reset_hostnames, and the reset_at timestamp."}},
+			m.resetNodesFromPhase,
+		),
 		"pipeline_reset_domain": scriptrt.MakeStarFn(
 			"Records a reset timestamp for every node in the topology domain containing the given hostname, scoped to the (pipeline_script_name, pipeline_entrypoint_name) pipeline. Subsequent calls to get_status for the same pipeline with apply_resets=True will only consider screentest events that occurred after the most recent reset per node. The reset also closes the domain's threshold override and the overrides of the racks its nodes sit in.",
 			[]scriptrt.Param{
@@ -2637,7 +2650,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				resetRes, err := m.resetPipelineTestsFn(ctx, pipeline.ResetPipelineTestsArgs{
 					Scope:                   scope,
 					Phase:                   pipeline.PhaseType(phase),
-					Tests:                   []pipeline.ResetTest{{ScriptName: testScriptName, WorkflowName: testWorkflowName, SuiteName: suiteName}},
+					Tests:                   []pipeline.Validator{{ScriptName: testScriptName, WorkflowName: testWorkflowName, PhaseName: suiteName}},
 					DomainName:              domainRes.DomainName,
 					RackName:                rackName,
 					DatacenterNodeIDs:       datacenterNodeIDs,

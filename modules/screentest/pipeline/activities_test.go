@@ -490,8 +490,8 @@ func TestActivitiesListAndGetPipeline(t *testing.T) {
 	burnIn := PipelineScope{ScriptName: "burn_in.star", EntrypointName: "burn_in"}
 	soak := PipelineScope{ScriptName: "soak.star", EntrypointName: "soak"}
 	burnInPhases := []SpecPhase{
-		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack},
-		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain},
+		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_FAST_IN_RACK"}},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_WLST"}},
 	}
 	tests := []struct {
 		name       string
@@ -511,7 +511,7 @@ func TestActivitiesListAndGetPipeline(t *testing.T) {
 			tenantUUID := uuid.New()
 			ctx := ctxWithTenant(t, tenantUUID)
 			// soak registers first so the listing's order comes from the name
-			registerTestPipeline(t, ctx, pool, soak, nil)
+			registerTestPipeline(t, ctx, pool, soak, burnInPhases)
 			registerTestPipeline(t, ctx, pool, burnIn, burnInPhases)
 			if tt.dropSpecs {
 				if _, err := pool.Exec(ctx, `
