@@ -24,11 +24,12 @@ const (
 
 // dispatchBuildInput is one dispatch launch in touchless types
 type dispatchBuildInput struct {
-	RunID          string
-	LaunchSequence uint64
-	SentAt         time.Time
-	Nodes          []NodeRef
-	Invocations    []specInvocation
+	RunID           string
+	LaunchSequence  uint64
+	SentAt          time.Time
+	Nodes           []NodeRef
+	Invocations     []specInvocation
+	FrameworkConfig json.RawMessage
 }
 
 // contractInput is the builder input the serial path must hand over for this
@@ -37,6 +38,7 @@ func (in dispatchBuildInput) contractInput(nodes []NodeRef) sharedresultstore.Di
 	return sharedresultstore.DispatchContractInput{
 		RunID: in.RunID, LaunchSequence: in.LaunchSequence, SentAt: in.SentAt, SuiteName: string(pipeline.PhaseSNST),
 		Sender: dispatchSenderTouchless, Nodes: dispatchNodes(nodes), Invocations: dispatchInvocations(in.Invocations),
+		FrameworkConfig: in.FrameworkConfig,
 	}
 }
 
@@ -85,6 +87,7 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 		nil,
 		input.Invocations,
 	)
+	action.FrameworkConfig = input.FrameworkConfig
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetStartTime(input.SentAt)
@@ -160,6 +163,7 @@ func TestDispatchLaunchableNodesRefusesInvalidGateResults(t *testing.T) {
 func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	module := dispatchTestModule()
 	input := validDispatchBuildInput()
+	input.FrameworkConfig = json.RawMessage(`{"execution":{"parallelism":8}}`)
 	message, contract := executeDispatchLaunch(t, module, input)
 	want, err := sharedresultstore.BuildDispatchContract(input.contractInput(input.Nodes))
 	if err != nil {
@@ -170,6 +174,9 @@ func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	}
 	if message.Kind != v3.DispatchKindTestInvocation || message.Sender != dispatchSenderTouchless {
 		t.Errorf("relayed envelope = kind %q sender %q", message.Kind, message.Sender)
+	}
+	if got := string(message.TestInvocation.FrameworkConfig); got != string(input.FrameworkConfig) {
+		t.Errorf("relayed framework_config = %s, want %s", got, input.FrameworkConfig)
 	}
 	if len(message.TestInvocation.Invocations) != len(input.Invocations) {
 		t.Errorf("relayed invocations = %d, want %d", len(message.TestInvocation.Invocations), len(input.Invocations))

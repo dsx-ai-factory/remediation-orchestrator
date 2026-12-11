@@ -144,8 +144,12 @@ loads.
   run-tag length limit.
 - `suites` (top level): each named suite is one validator test dict
   (`script_name`, `workflow_name`, and optionally `advisory_on_failure`,
-  `tags`, `invocations`). Every declared suite must be named by a phase, and
-  no suite runs at two phases.
+  `tags`, `invocations`, `framework_config`). Every declared suite must be
+  named by a phase, and no suite runs at two phases.
+- `framework_config` (on a suite): an optional dict of run-wide settings for
+  a suite with `invocations`. Touchless copies it to
+  `test_invocation.framework_config` in each Dispatch message for that suite.
+  The receiving framework interprets the settings.
 - `suite` (on a phase): the name of the one suite the phase runs, a
   non-empty string; a phase without `suite` is refused. Several tests
   on one validator are one dispatch suite's `invocations`, and different

@@ -13,6 +13,7 @@
 package touchless
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -162,6 +163,7 @@ type LaunchRequest struct {
 	TestScriptName   string
 	TestWorkflowName string
 	Invocations      []specInvocation
+	FrameworkConfig  json.RawMessage
 	Phase            pipeline.PhaseType
 	Group            string
 	// RunTags are the plan-stated tags plus whatever the tick composed above;
@@ -798,6 +800,7 @@ func launchRequestOf(action PlannedAction) LaunchRequest {
 		TestScriptName:   action.TestScriptName,
 		TestWorkflowName: action.TestWorkflowName,
 		Invocations:      action.Invocations,
+		FrameworkConfig:  action.FrameworkConfig,
 		Phase:            action.Phase,
 		Group:            action.Group,
 		RunTags:          action.RunTags,

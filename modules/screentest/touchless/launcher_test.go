@@ -509,9 +509,12 @@ func dispatchFake() *fakeScreentest {
 func TestLauncherLaunchAllBuildsTheBatchCall(t *testing.T) {
 	t.Parallel()
 	fake := dispatchFake()
+	request := dispatchRequest()
+	const config = `{"execution":{"parallelism":8}}`
+	request.FrameworkConfig = []byte(config)
 	launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()),
-		[]LaunchRequest{dispatchRequest(), dispatchRequest()},
-		[]LaunchRequest{dispatchRequest()},
+		[]LaunchRequest{request, request},
+		[]LaunchRequest{request},
 	)
 
 	if len(fake.batchCalls) != 2 {
@@ -538,6 +541,9 @@ func TestLauncherLaunchAllBuildsTheBatchCall(t *testing.T) {
 				!slices.Equal(req.Dispatch.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) {
 				t.Errorf("request = %+v, want a dispatch recording its phase and naming its invocations and node IDs", req)
 				continue
+			}
+			if got := string(req.Dispatch.FrameworkConfig); got != config {
+				t.Errorf("request framework_config = %s, want %s", got, config)
 			}
 			sequences = append(sequences, req.Dispatch.LaunchSequence)
 		}

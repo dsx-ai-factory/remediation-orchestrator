@@ -721,6 +721,29 @@ func TestDispatchSuiteKeyedApartSpeaksAsItsPhase(t *testing.T) {
 	}
 }
 
+func TestParseSuiteFrameworkConfig(t *testing.T) {
+	t.Parallel()
+	raw := map[string]any{
+		"script_name": "screen.star", "workflow_name": "dispatch",
+		"framework_config": map[string]any{"execution": map[string]any{"parallelism": 8}},
+		"invocations": []any{map[string]any{
+			"test_entry_point": map[string]any{"reference": "diagnostic:default", "test_type": "CHECK"},
+		}},
+	}
+	s, err := parseSuite("example", "CHECK", raw)
+	if want := `{"execution":{"parallelism":8}}`; err != nil || string(s.FrameworkConfig) != want {
+		t.Fatalf("framework_config = %s, %v; want %s", s.FrameworkConfig, err, want)
+	}
+	delete(raw, "invocations")
+	if _, err := parseSuite("example", "CHECK", raw); err == nil || !strings.Contains(err.Error(), "framework_config requires invocations") {
+		t.Errorf("parse non-dispatch suite with framework_config: %v", err)
+	}
+	raw["framework_config"] = []any{8}
+	if _, err := parseSuite("example", "CHECK", raw); err == nil || !strings.Contains(err.Error(), "framework_config must be a dict") {
+		t.Errorf("parse suite with non-dict framework_config: %v", err)
+	}
+}
+
 // a trial phase, whose only suite is advisory, launches once and passes
 // every node on any recorded outcome: it records results without gating
 func TestAdvisorySoleSuiteIsATrialPhase(t *testing.T) {
