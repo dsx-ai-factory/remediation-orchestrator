@@ -1,0 +1,77 @@
+# LaunchLayer
+
+The LaunchLayer module inspects compute instances and submits and tracks lifecycle operations through the LaunchLayer Compute API. It uses Starfleet service account OAuth credentials from the worker deployment.
+
+## Prerequisites
+
+- A reachable HTTPS LaunchLayer Compute API gateway with the required lifecycle actions enabled.
+- An SSA client approved for the LaunchLayer organization and actions. Use the scope assigned to that client.
+- The NRO execution tenant UUID and an SSA client secret supplied to each worker that runs its activities.
+
+## Configuration
+
+Enable the module in tenant TOML:
+
+```toml
+[modules.launchlayer]
+```
+
+Set individual environment variables on each worker using the prefix
+`MAESTRO_LAUNCHLAYER_<TENANT_UUID>_`. Uppercase the NRO execution tenant UUID and
+replace its hyphens with underscores. For example, the single-tenant default UUID
+`00000000-0000-0000-0000-000000000001` uses the prefix
+`MAESTRO_LAUNCHLAYER_00000000_0000_0000_0000_000000000001_`.
+
+| Suffix | Value |
+| --- | --- |
+| `BASE_URL` | HTTPS Compute API gateway, including any path prefix before `/v1` |
+| `ORG_ID` | LaunchLayer organization authorized for this client |
+| `SSA_TOKEN_URL` | HTTPS SSA token endpoint |
+| `CLIENT_ID` | SSA client ID |
+| `SCOPE` | OAuth scope assigned to the SSA client |
+| `CLIENT_SECRET` | Client secret injected from a secret manager or Kubernetes Secret |
+| `CLIENT_SECRET_PATH` | Path to a mounted client-secret file, if using a file |
+
+Set exactly one of `CLIENT_SECRET` and `CLIENT_SECRET_PATH`. A secret injected as
+an environment variable changes on worker restart. A mounted secret file is
+read whenever the worker mints a token. Restart workers after changing the
+other settings.
+
+For Kubernetes, use the worker chart's `extraEnv` or `extraEnvFrom` settings.
+For example, inject the client secret with a Secret reference:
+
+```yaml
+- name: MAESTRO_LAUNCHLAYER_00000000_0000_0000_0000_000000000001_CLIENT_SECRET
+  valueFrom:
+    secretKeyRef:
+      name: launchlayer-credentials
+      key: client-secret
+```
+
+The worker uses the execution tenant UUID to select its settings and rejects a
+call without a valid profile. Keep the environment and any mounted secret
+files under deployment-operator control. Both the token endpoint and Compute
+gateway reject redirects.
+
+## Workflow API
+
+```python
+instance = launchlayer.resolve_instance(serial="example-chassis-serial")
+instance = launchlayer.get_instance(instance.instance_id)
+
+submitted = launchlayer.submit_operation(
+    instance.instance_id,
+    "restart-001",
+    "RESTART",
+    "Restart requested by operator",
+)
+state = launchlayer.get_operation(instance.instance_id, submitted.operation_id)
+terminal = launchlayer.wait_for_operation(instance.instance_id, submitted.operation_id)
+print(state.status, terminal.status, terminal.error_code, terminal.retryable)
+```
+
+`resolve_instance` also accepts `machine_id` instead of `serial`. It rejects ambiguous and terminating allocations.
+
+Supported actions are `RESTART`, `POWER_CYCLE`, `ENTER_MAINTENANCE`, and `EXIT_MAINTENANCE`. Virtual machines support `RESTART`. Maintenance and power actions require a reason and a compatible bare-metal provider.
+
+Keep and reuse the same operation ID and body after an uncertain submission. `wait_for_operation` returns on `SUCCEEDED`, `FAILED`, or `NEEDS_ATTENTION`. `NEEDS_ATTENTION` means the outcome is unconfirmed and needs operator review. `POWER_CYCLE` success means the provider accepted the command. Check fresh instance health before proceeding with work that requires a recovered node. The provider's optional `retryable` hint appears as `None` when absent.
