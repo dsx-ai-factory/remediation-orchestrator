@@ -146,7 +146,15 @@ func (e *queryParamError) publicMessage() string {
 		prefix, name = "empty query parameter ", e.empty[0]
 	}
 	if len(name) > maxPublicParamLen {
-		name = name[:maxPublicParamLen]
+		// Cut at a rune start so a multibyte character is never split.
+		cut := 0
+		for i := range name {
+			if i > maxPublicParamLen {
+				break
+			}
+			cut = i
+		}
+		name = name[:cut]
 	}
 	return prefix + strconv.Quote(name)
 }
