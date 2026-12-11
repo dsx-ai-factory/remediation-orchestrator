@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# The policy rules of the cdc-ops script bundle (cdc.rego), their tests
+# (cdc_test.rego) and the example data document (data.json). Nothing here is
+# compiled into the binary: a deployment loads this directory through the agent
+# module's policy_rules_dir (see README.md). The Go test below is how CI runs
+# the rule tests: it runs them in process, as `opa test` does on this directory,
+# and loads the directory through the policy engine with the documented
+# settings. CI does not run the opa binary: `opa fmt --fail -l` and
+# `opa check --strict` are run by hand, with the binary or the OPA image, before
+# a change to the rules.
+
+load("//rules/go:defs.bzl", "go_test")
+
+go_test(
+    name = "policy_test",
+    srcs = ["policy_test.go"],
+    data = [
+        "cdc.rego",
+        "cdc_test.rego",
+        "data.json",
+    ],
+    deps = [
+        "//agentpolicy",
+        "@com_github_open_policy_agent_opa//v1/ast",
+        "@com_github_open_policy_agent_opa//v1/storage/inmem",
+        "@com_github_open_policy_agent_opa//v1/tester",
+    ],
+)

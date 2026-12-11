@@ -1,0 +1,32 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<main
+    nve-layout="column gap:md pad:md"
+    class="text-gray-900 dark:text-gray-100"
+>
+    <div nve-layout="column gap:xxs">
+        <div nve-text="body muted"
+            >Approvals a person gave for more than one call: for the rest of a workflow run, for a workflow on a cluster, or for a cluster. The policy checks
+            each one again at every use; a revoked or ended one asks a person again.</div
+        >
+    </div>
+    {{.TableHTML}}
+</main>
+
+<script>
+    // End one remembered approval; the next call it covered asks a person again.
+    async function revokeGrant(id) {
+        try {
+            const response = await window.maestro.fetch(`/system/agent-approvals/${id}/revoke`, { method: 'POST' })
+            if (!response.ok) {
+                throw new Error(await response.text())
+            }
+            window.location.reload()
+        } catch (error) {
+            maestro.displayNotification({ title: 'The approval was not revoked', description: error.message, type: 'error' })
+        }
+    }
+</script>
+{{end}}

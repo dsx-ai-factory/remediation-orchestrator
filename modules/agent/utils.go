@@ -137,6 +137,20 @@ func ValidateAgentCode(code string, allowedTools []string, registeredTools map[s
 	return validator.Validate(code)
 }
 
+// ValidateAgentCodeStrict is ValidateAgentCode with one more rule: a
+// function-tool call must be exactly name(), with nothing nested in it, so
+// that no expression can run beside the tool the approval and the policy
+// decide on (functionToolValidator.rejectArguments).
+func ValidateAgentCodeStrict(code string, allowedTools []string, registeredTools map[string]*RegisteredTool, validChoices map[string]string) (*ValidateResult, error) {
+	validator := &CodeValidator{
+		allowedTools:        allowedTools,
+		registeredTools:     registeredTools,
+		validChoices:        validChoices,
+		rejectToolArguments: true,
+	}
+	return validator.Validate(code)
+}
+
 // validateToolParams validates that all required parameters are present for the specified tools
 func validateToolParams(tools []RegisteredTool, toolParams map[string]map[string]any) error {
 	type toolMissing struct {

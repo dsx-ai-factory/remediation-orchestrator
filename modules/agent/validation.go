@@ -26,6 +26,9 @@ type CodeValidator struct {
 	allowedTools    []string
 	registeredTools map[string]*RegisteredTool
 	validChoices    map[string]string
+	// rejectToolArguments refuses a function-tool call that is anything but
+	// name(): see functionToolValidator.rejectArguments.
+	rejectToolArguments bool
 }
 
 func (cv *CodeValidator) Validate(code string) (*ValidateResult, error) {
@@ -54,8 +57,9 @@ func (cv *CodeValidator) Validate(code string) (*ValidateResult, error) {
 
 	// Function tool validator handles all remaining cases
 	functionValidator := &functionToolValidator{
-		allowedTools: cv.allowedTools,
-		validChoices: cv.validChoices,
+		allowedTools:    cv.allowedTools,
+		validChoices:    cv.validChoices,
+		rejectArguments: cv.rejectToolArguments,
 	}
 	return functionValidator.validate(expr)
 }
@@ -89,6 +93,15 @@ func (v *expressionToolValidator) validate(code string) (*ValidateResult, error)
 type functionToolValidator struct {
 	allowedTools []string
 	validChoices map[string]string
+	// rejectArguments makes a function-tool call valid only as name(): a bare
+	// tool name and no argument. Function tools take no parameters (a tool
+	// that declares one is refused at registration), so an argument can only
+	// be an expression the model added, and Starlark evaluates arguments
+	// before the call fails on its arity. A module call placed there, as in
+	// read_tool(module.mutate()), would run under the read tool's name: no
+	// approval wait and no policy check. The workflow turns this on behind its
+	// approval version, so histories recorded with the looser check replay.
+	rejectArguments bool
 }
 
 func (v *functionToolValidator) validate(expr syntax.Expr) (*ValidateResult, error) {
@@ -115,6 +128,15 @@ func (v *functionToolValidator) validate(expr syntax.Expr) (*ValidateResult, err
 	// Validate the top-level call is in the allowed list
 	if err := starlarkutil.ValidateFunctionInList(fnName, v.allowedTools); err != nil {
 		return nil, fmt.Errorf("tool %q is not allowed in this context. Allowed tools: %v", fnName, v.allowedTools)
+	}
+
+	if v.rejectArguments {
+		if _, bare := call.Fn.(*syntax.Ident); !bare {
+			return nil, fmt.Errorf("tool %q must be called by its bare name: %s()", fnName, fnName)
+		}
+		if len(call.Args) > 0 {
+			return nil, fmt.Errorf("tool %q takes no arguments: the whole expression must be %s(). Nothing may be nested in a tool call; call one tool, read its output, then decide the next call", fnName, fnName)
+		}
 	}
 
 	return &ValidateResult{
