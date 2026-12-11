@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
 	"path"
@@ -105,8 +104,8 @@ var reportAnchors, reportAnchorsErr = htmlutil.NewAnchorNamespace("screen-test-r
 func (m *Module) apiReportOverview(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
 	query := r.URL.Query()
-	if err := validateQueryParams(query, "run_id"); err != nil {
-		return &restapi.Error{Status: http.StatusBadRequest, Message: "invalid query parameters", Cause: err, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
+	if apiErr := reportQueryError(query, "run_id"); apiErr != nil {
+		return apiErr
 	}
 	if !query.Has("run_id") {
 		return &restapi.Error{Status: http.StatusBadRequest, Message: "run_id is required"}

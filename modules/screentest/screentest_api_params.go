@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
 )
@@ -77,6 +79,23 @@ func (m *Module) ensureOrchestrationExists(w http.ResponseWriter, r *http.Reques
 // validateQueryParams rejects a parameter the endpoint does not read, or one
 // supplied blank. Either way the filter drops out and the caller gets a 200.
 func validateQueryParams(query url.Values, allowed ...string) error {
+	if rejected := rejectedQueryParams(query, allowed...); rejected != nil {
+		return rejected
+	}
+	return nil
+}
+
+// reportQueryError returns nil when the query is valid. Otherwise the client
+// gets a fixed message, and the full validator text stays in the log.
+func reportQueryError(query url.Values, allowed ...string) *restapi.Error {
+	rejected := rejectedQueryParams(query, allowed...)
+	if rejected == nil {
+		return nil
+	}
+	return &restapi.Error{Status: http.StatusBadRequest, Message: rejected.publicMessage(), Cause: rejected, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
+}
+
+func rejectedQueryParams(query url.Values, allowed ...string) *queryParamError {
 	// Middleware resolves ?tenant= on every route and leaves it in the URL.
 	accepted := append(slices.Clone(allowed), router.TenantQueryParam)
 
@@ -90,20 +109,46 @@ func validateQueryParams(query url.Values, allowed ...string) error {
 			empty = append(empty, name)
 		}
 	}
+	if len(unknown) == 0 && len(empty) == 0 {
+		return nil
+	}
 
 	// Sorted because map iteration order would otherwise vary between requests.
 	slices.Sort(accepted)
-	if len(unknown) > 0 {
-		slices.Sort(unknown)
-		return fmt.Errorf("unknown query parameter(s): %s; this endpoint accepts %s",
-			strings.Join(unknown, ", "), strings.Join(accepted, ", "))
+	slices.Sort(unknown)
+	slices.Sort(empty)
+	return &queryParamError{unknown: unknown, empty: empty, accepted: accepted}
+}
+
+// maxPublicParamLen bounds a caller-supplied key echoed back in a response.
+const maxPublicParamLen = 64
+
+type queryParamError struct {
+	unknown, empty, accepted []string
+}
+
+func (e *queryParamError) Error() string {
+	if len(e.unknown) > 0 {
+		return fmt.Sprintf("unknown query parameter(s): %s; this endpoint accepts %s",
+			strings.Join(e.unknown, ", "), strings.Join(e.accepted, ", "))
 	}
-	if len(empty) > 0 {
-		slices.Sort(empty)
-		return fmt.Errorf("empty query parameter(s): %s; omit a parameter rather than sending it blank",
-			strings.Join(empty, ", "))
+	return fmt.Sprintf("empty query parameter(s): %s; omit a parameter rather than sending it blank",
+		strings.Join(e.empty, ", "))
+}
+
+// publicMessage names only the first rejected key, so the response never
+// lists the accepted parameters or echoes an unbounded caller string.
+func (e *queryParamError) publicMessage() string {
+	prefix, name := "unsupported query parameter ", ""
+	if len(e.unknown) > 0 {
+		name = e.unknown[0]
+	} else {
+		prefix, name = "empty query parameter ", e.empty[0]
 	}
-	return nil
+	if len(name) > maxPublicParamLen {
+		name = name[:maxPublicParamLen]
+	}
+	return prefix + strconv.Quote(name)
 }
 
 // parseCSVParam splits a comma-separated parameter, rejecting one that is present

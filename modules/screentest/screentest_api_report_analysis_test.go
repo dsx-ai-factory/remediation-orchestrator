@@ -328,7 +328,7 @@ func testAPIReportAnalysis(t *testing.T, pool *pgxpool.Pool) {
 		{name: "zero", id: "0", status: 400, message: "summaryID must be a positive integer"},
 		{name: "negative", id: "-1", status: 400, message: "summaryID must be a positive integer"},
 		{name: "text", id: "abc", status: 400, message: "summaryID must be a positive integer"},
-		{name: "unknown query", query: "?workflow_id=ignored", status: 400, message: "invalid query parameters", marker: "unknown query parameter(s): workflow_id; this endpoint accepts tenant"},
+		{name: "unknown query", query: "?workflow_id=ignored", status: 400, message: `unsupported query parameter "workflow_id"`, marker: "unknown query parameter(s): workflow_id; this endpoint accepts tenant"},
 		{name: "tenant query", query: "?tenant=demo", status: 200},
 		{name: "missing summary", id: "9223372036854775807", status: 404, message: "summary not found"},
 		{name: "foreign tenant", status: 404, otherTenant: true, message: "summary not found"},

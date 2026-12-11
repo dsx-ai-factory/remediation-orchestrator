@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -64,8 +63,8 @@ type reportRecommendationResponse struct {
 // @Router /api/v1/screen-test/summaries/{summaryID}/report-data [get]
 func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
-	if err := validateQueryParams(r.URL.Query()); err != nil {
-		return &restapi.Error{Status: http.StatusBadRequest, Message: "invalid query parameters", Cause: err, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
+	if apiErr := reportQueryError(r.URL.Query()); apiErr != nil {
+		return apiErr
 	}
 	summaryID, err := strconv.ParseInt(r.PathValue("summaryID"), 10, 64)
 	if err != nil || summaryID <= 0 {
