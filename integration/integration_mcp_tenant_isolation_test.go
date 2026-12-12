@@ -20,6 +20,7 @@ import (
 
 // mcpIsolationTenantTOML is the minimal tenant config for MCP history tools:
 // the history module backs node_history, and recidivism rides history.
+// node_registry_lookup needs no table: noderegistry loads on every tenant.
 const mcpIsolationTenantTOML = `
 [modules.history]
 `
