@@ -6,7 +6,6 @@ package ssh
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -148,32 +147,34 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 	defer closeClient()
 
 	executor := &sshexec.Executor{Client: client, Logger: activity.GetLogger(ctx)}
-	result, err := executor.ExecuteDirectly(ctx, sshexec.TerminationCommand(managementDirectory, args.KeepDescendantsAlive, args.CancellationGracePeriod))
-	if err != nil {
+	outcome, kind, err := sshexec.RunCleanup(ctx, executor, managementDirectory, args.KeepDescendantsAlive, args.CancellationGracePeriod)
+	switch kind {
+	case sshexec.CleanupFailureNone:
+		// Success continues below the switch, where the outcome is recorded.
+	case sshexec.CleanupFailureExecute:
 		if sa.metrics != nil {
 			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
 		}
 		return nil, fmt.Errorf("execute SSH cancellation cleanup: %w", err)
-	}
-	outcome := strings.TrimSpace(result.Stdout)
-	if result.ExitCode != 0 {
+	case sshexec.CleanupFailureExitStatus:
 		if sa.metrics != nil {
 			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeTerminationFailure)
 		}
 		return nil, temporal.NewNonRetryableApplicationError(
 			"remote command cancellation cleanup failed",
 			nonretryableErrorTypeSSHCleanupFailed,
-			fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr)),
+			err,
 		)
-	}
-	if !sshexec.IsCleanupOutcome(outcome) {
+	default:
+		// default, not CleanupFailureInvalidOutcome: a kind added later must
+		// fail the activity instead of being recorded as an outcome.
 		if sa.metrics != nil {
 			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
 		}
 		return nil, temporal.NewNonRetryableApplicationError(
 			"remote command cancellation cleanup returned an invalid outcome",
 			nonretryableErrorTypeSSHCleanupFailed,
-			fmt.Errorf("invalid cleanup outcome"),
+			err,
 		)
 	}
 	if sa.metrics != nil {

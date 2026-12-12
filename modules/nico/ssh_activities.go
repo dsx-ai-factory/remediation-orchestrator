@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -448,23 +447,23 @@ func (a *activities) CancelSSHBashActivity(ctx context.Context, args CancelSSHBa
 	defer closeClient()
 
 	executor := &sshexec.Executor{Client: client, Logger: activity.GetLogger(ctx), RetryWait: a.sshConfig.commandRetryWait()}
-	result, err := executor.ExecuteDirectly(tunnelCtx, sshexec.TerminationCommand(managementDirectory, args.KeepDescendantsAlive, 0))
-	if err != nil {
+	outcome, kind, err := sshexec.RunCleanup(tunnelCtx, executor, managementDirectory, args.KeepDescendantsAlive, 0)
+	switch kind {
+	case sshexec.CleanupFailureNone:
+		// Success continues below the switch, where the outcome is recorded.
+	case sshexec.CleanupFailureExecute:
 		a.recordSSHCleanup(ctx, sshCleanupOutcomeExecutionFailure)
 		return nil, fmt.Errorf("execute SSH cancellation cleanup: %w", err)
-	}
-	outcome := strings.TrimSpace(result.Stdout)
-	if result.ExitCode != 0 {
+	case sshexec.CleanupFailureExitStatus:
 		a.recordSSHCleanup(ctx, sshCleanupOutcomeTerminationFailure)
 		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup failed", nicoSSHCleanupFailedErrorType,
-			fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr)))
-	}
-	if !sshexec.IsCleanupOutcome(outcome) {
+			"remote command cancellation cleanup failed", nicoSSHCleanupFailedErrorType, err)
+	default:
+		// default, not CleanupFailureInvalidOutcome: a kind added later must
+		// fail the activity instead of being recorded as an outcome.
 		a.recordSSHCleanup(ctx, sshCleanupOutcomeExecutionFailure)
 		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup returned an invalid outcome", nicoSSHCleanupFailedErrorType,
-			errors.New("invalid cleanup outcome"))
+			"remote command cancellation cleanup returned an invalid outcome", nicoSSHCleanupFailedErrorType, err)
 	}
 	a.recordSSHCleanup(ctx, outcome)
 	return &CancelSSHBashResult{Outcome: outcome}, nil
