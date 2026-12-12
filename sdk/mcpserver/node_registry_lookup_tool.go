@@ -19,7 +19,7 @@ type nodeRegistryReader interface {
 
 var nodeRegistryLookupTool = &mcp.Tool{
 	Name:        "node_registry_lookup",
-	Description: "Get one node's registry identifiers and sync status in the caller's tenant. Supply either its hostname or its datacenter node ID.",
+	Description: "Get the latest matching node registry record in the caller's tenant, including system identifiers and sync status. Supply exactly one of hostname or datacenter_node_id.",
 }
 
 type nodeRegistryLookupParams struct {
