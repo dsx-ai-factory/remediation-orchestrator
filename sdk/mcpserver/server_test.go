@@ -25,6 +25,7 @@ const mcpSessionIDHeader = "Mcp-Session-Id"
 var expectedMCPToolNames = []string{
 	"node_history",
 	"node_history_batch",
+	"node_registry_lookup",
 	"node_status",
 	"recidivist_check",
 	"recidivist_check_batch",
@@ -82,12 +83,11 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 }
 
 func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
-	// Tools register only when their backend exists, so the full list needs
-	// both backends present.
 	handler := NewStreamableHTTPHandlerWithOptions(
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),
 		WithNodeEventQuerier(&mockHistoryQueryProvider{}),
+		func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} },
 		WithValidationReader(&mockValidationReader{}),
 	)
 	sessionID := streamableHTTPInit(t, handler)
@@ -128,6 +128,12 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	gotNames := make(map[string]bool)
 	for _, tool := range out.Result.Tools {
 		gotNames[tool.Name] = true
+		if tool.Name == "node_registry_lookup" {
+			props, ok := tool.InputSchema["properties"].(map[string]any)
+			if !ok || len(props) != 2 || props["hostname"] == nil || props["datacenter_node_id"] == nil {
+				t.Errorf("registry lookup properties = %v, want hostname and datacenter_node_id only", props)
+			}
+		}
 	}
 	for _, name := range expectedMCPToolNames {
 		if !gotNames[name] {
