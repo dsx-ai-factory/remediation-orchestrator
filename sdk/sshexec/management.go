@@ -4,9 +4,12 @@
 package sshexec
 
 import (
+	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -260,4 +263,55 @@ done
 printf 'ssh_cancel_cleanup_survived_kill\n' >&2
 exit 1
 `, quotedDirectory, pidFileName, processIdentityFileName, exitCodeFileName, cancellationRequestedFileName, target, probe, graceAttempts)
+}
+
+// CleanupFailureKind says which step of RunCleanup failed. Callers choose
+// their metric label and whether to retry from the kind rather than from the
+// error text: the kinds are finer than the labels callers record, and only
+// CleanupFailureExecute means no exit status came back from the host.
+type CleanupFailureKind string
+
+const (
+	// CleanupFailureNone accompanies a nil error.
+	CleanupFailureNone CleanupFailureKind = ""
+	// CleanupFailureExecute means no exit status came back: the script may not
+	// have started, or may still be running. It is the only kind callers retry.
+	CleanupFailureExecute CleanupFailureKind = "execute"
+	// CleanupFailureExitStatus means the remote shell ended with a non-zero
+	// status: the script refused or failed to stop the process, or was itself
+	// killed. The process may still be running.
+	CleanupFailureExitStatus CleanupFailureKind = "exit_status"
+	// CleanupFailureInvalidOutcome means the shell exited 0 but its trimmed
+	// stdout is not one of the Outcome constants.
+	CleanupFailureInvalidOutcome CleanupFailureKind = "invalid_outcome"
+)
+
+// RunCleanup runs the termination script for managementDirectory through
+// executor and classifies the result. A nil error comes with the outcome the
+// script printed, one of the Outcome constants; otherwise kind names the step
+// that failed and err is its cause. Recording the metric and building the
+// Temporal error stay with the callers: each module has its own counter and
+// its own error type. See TerminationCommand for keepDescendantsAlive and
+// gracePeriod.
+func RunCleanup(
+	ctx context.Context,
+	executor *Executor,
+	managementDirectory string,
+	keepDescendantsAlive bool,
+	gracePeriod time.Duration,
+) (outcome string, kind CleanupFailureKind, err error) {
+	result, err := executor.ExecuteDirectly(ctx, TerminationCommand(managementDirectory, keepDescendantsAlive, gracePeriod))
+	if err != nil {
+		return "", CleanupFailureExecute, err
+	}
+	if result.ExitCode != 0 {
+		return "", CleanupFailureExitStatus, fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+	}
+	// The script ends every outcome with a newline, which IsCleanupOutcome
+	// rejects.
+	outcome = strings.TrimSpace(result.Stdout)
+	if !IsCleanupOutcome(outcome) {
+		return "", CleanupFailureInvalidOutcome, errors.New("invalid cleanup outcome")
+	}
+	return outcome, CleanupFailureNone, nil
 }

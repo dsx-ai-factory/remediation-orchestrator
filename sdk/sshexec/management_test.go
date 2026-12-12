@@ -5,7 +5,11 @@ package sshexec
 
 import (
 	"bufio"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/neilotoole/slogt"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestTerminationCommandUsesRequestedGracePeriod(t *testing.T) {
@@ -368,5 +375,162 @@ func TestIsCleanupOutcome(t *testing.T) {
 		if IsCleanupOutcome(outcome) {
 			t.Errorf("IsCleanupOutcome(%q) = true, want false", outcome)
 		}
+	}
+}
+
+// cleanupReply is how the stand-in SSH server answers the cleanup script.
+type cleanupReply struct {
+	stdout     string
+	stderr     string
+	exitStatus uint32
+	// dropSession ends the session without an exit status, as a connection
+	// lost mid-script does.
+	dropSession bool
+}
+
+func TestRunCleanupClassifiesTheScriptResult(t *testing.T) {
+	tests := []struct {
+		name        string
+		reply       cleanupReply
+		wantOutcome string
+		wantKind    CleanupFailureKind
+		wantErr     string
+	}{
+		{
+			name:        "printed outcome is returned without its newline",
+			reply:       cleanupReply{stdout: "terminated\n"},
+			wantOutcome: OutcomeTerminated,
+			wantKind:    CleanupFailureNone,
+		},
+		{
+			name:     "non-zero exit carries the script's stderr",
+			reply:    cleanupReply{stderr: "ssh_cancel_cleanup_missing_pid\n", exitStatus: 1},
+			wantKind: CleanupFailureExitStatus,
+			wantErr:  "cleanup exited with status 1: ssh_cancel_cleanup_missing_pid",
+		},
+		{
+			name:     "non-zero exit wins over a printed outcome",
+			reply:    cleanupReply{stdout: "terminated\n", exitStatus: 1},
+			wantKind: CleanupFailureExitStatus,
+			wantErr:  "cleanup exited with status 1: ",
+		},
+		{
+			name:     "clean exit without an outcome",
+			reply:    cleanupReply{stdout: "stopped\n"},
+			wantKind: CleanupFailureInvalidOutcome,
+			wantErr:  "invalid cleanup outcome",
+		},
+		{
+			name:     "session lost before the script reports",
+			reply:    cleanupReply{dropSession: true},
+			wantKind: CleanupFailureExecute,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executor, commands := startCleanupServer(t, tt.reply)
+
+			outcome, kind, err := RunCleanup(t.Context(), executor, "/tmp/run", true, 12*time.Second)
+
+			if outcome != tt.wantOutcome || kind != tt.wantKind {
+				t.Errorf("RunCleanup() = (%q, %q), want (%q, %q)", outcome, kind, tt.wantOutcome, tt.wantKind)
+			}
+			switch {
+			case tt.wantKind == CleanupFailureNone:
+				if err != nil {
+					t.Errorf("RunCleanup() error = %v, want nil", err)
+				}
+			case tt.wantKind == CleanupFailureExecute:
+				// Callers wrap this error themselves, so its chain must survive.
+				var missing *ssh.ExitMissingError
+				if !errors.As(err, &missing) {
+					t.Errorf("RunCleanup() error = %v, want the executor's error", err)
+				}
+			case err == nil || err.Error() != tt.wantErr:
+				t.Errorf("RunCleanup() error = %v, want %q", err, tt.wantErr)
+			}
+			select {
+			case command := <-commands:
+				if command != TerminationCommand("/tmp/run", true, 12*time.Second) {
+					t.Errorf("RunCleanup() ran a script that differs from TerminationCommand for the same arguments")
+				}
+			default:
+				t.Errorf("RunCleanup() ran no command")
+			}
+		})
+	}
+}
+
+// startCleanupServer returns an executor connected to an in-process SSH server
+// that answers its first command with reply, and the channel that command
+// arrives on. A real host cannot stand in: the cleanup script never prints an
+// invalid outcome.
+func startCleanupServer(t *testing.T, reply cleanupReply) (*Executor, <-chan string) {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey() error = %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatalf("NewSignerFromKey() error = %v", err)
+	}
+	serverConfig := &ssh.ServerConfig{NoClientAuth: true}
+	serverConfig.AddHostKey(signer)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen() error = %v", err)
+	}
+	t.Cleanup(func() { listener.Close() })
+
+	commands := make(chan string, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		serveCleanupSession(conn, serverConfig, reply, commands)
+	}()
+
+	client, err := ssh.Dial("tcp", listener.Addr().String(), &ssh.ClientConfig{
+		User:            "tester",
+		HostKeyCallback: ssh.FixedHostKey(signer.PublicKey()),
+	})
+	if err != nil {
+		t.Fatalf("ssh.Dial() error = %v", err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return &Executor{Logger: slogt.New(t), Client: client}, commands
+}
+
+func serveCleanupSession(conn net.Conn, config *ssh.ServerConfig, reply cleanupReply, commands chan<- string) {
+	_, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(requests)
+	for newChannel := range channels {
+		channel, channelRequests, acceptErr := newChannel.Accept()
+		if acceptErr != nil {
+			return
+		}
+		for request := range channelRequests {
+			if request.Type != "exec" {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			var payload struct{ Command string }
+			_ = ssh.Unmarshal(request.Payload, &payload)
+			commands <- payload.Command
+			_ = request.Reply(true, nil)
+			if !reply.dropSession {
+				_, _ = io.WriteString(channel, reply.stdout)
+				_, _ = io.WriteString(channel.Stderr(), reply.stderr)
+				_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{reply.exitStatus}))
+			}
+			break
+		}
+		channel.Close()
 	}
 }
