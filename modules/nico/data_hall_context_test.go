@@ -111,7 +111,7 @@ halls = nico.get_data_hall_contexts()
 [h.rest_enabled for h in halls] == [False, True, True] or fail("REST")
 [h.grpc_enabled for h in halls] == [True, False, True] or fail("gRPC")
 [h.preferred_api for h in halls] == ["grpc", "rest", "rest"] or fail("preference")
-halls[0].site_id == "site-a" or fail("site")
+hasattr(halls[0], "site_id") == False or fail("site_id exposed")
 hasattr(halls[0], "client_secret") == False or fail("credentials exposed")
 `
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -128,7 +128,7 @@ hasattr(halls[0], "client_secret") == False or fail("credentials exposed")
 				if _, _, err := repl.Execute(check); err != nil {
 					return err
 				}
-				for _, field := range []string{"name", "site_id", "rest_enabled", "grpc_enabled", "preferred_api"} {
+				for _, field := range []string{"name", "rest_enabled", "grpc_enabled", "preferred_api"} {
 					if _, _, err := repl.Execute("halls[0]." + field + " = None"); err == nil {
 						return fmt.Errorf("context field %s is mutable", field)
 					}
@@ -154,7 +154,7 @@ func TestAgentDataHallContexts(t *testing.T) {
 		DataHalls: []DataHallConfig{
 			{Cluster: "rest-agent", AgentRESTURL: "https://agent.example.test", AgentTLSServerName: "agent.example.test"},
 			{Cluster: "grpc-agent", AgentGRPCAddr: "agent.example.test:9443", AgentTLSServerName: "agent.example.test"},
-			{Cluster: "call-home", AgentCallHome: true, SiteID: "site-c"},
+			{Cluster: "call-home", AgentCallHome: true},
 		},
 	}
 	mod, err := NewModule(&cfg, workertest.NewRecordingWorker(), WithCallHomeBindingsOnly())
@@ -198,7 +198,14 @@ halls[0].grpc_enabled or fail("lost gRPC capability")
 	}, workflow.RegisterOptions{Name: workflowName})
 	events := []*historypb.HistoryEvent{nicoReplayStart(workflowName)}
 	events = append(events, nicoWorkflowTask(2, 3, 4)...)
-	events = append(events, nicoSideEffectMarker(t, 4, []*DataHallContext{{Name: "original", RESTEnabled: true, GRPCEnabled: true}}),
+	// Include a legacy site_id field to confirm histories recorded before its
+	// removal replay cleanly into the current DataHallContext struct.
+	events = append(events, nicoSideEffectMarker(t, 4, []map[string]any{{
+		"name":         "original",
+		"site_id":      "site-a",
+		"rest_enabled": true,
+		"grpc_enabled": true,
+	}}),
 		&historypb.HistoryEvent{
 			EventId: 6, EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED,
 			Attributes: &historypb.HistoryEvent_WorkflowExecutionCompletedEventAttributes{WorkflowExecutionCompletedEventAttributes: &historypb.WorkflowExecutionCompletedEventAttributes{WorkflowTaskCompletedEventId: 4}},
@@ -215,7 +222,7 @@ func mixedDataHallConfig() ModuleConfig {
 	cfg.AdminClientKeyPath = "/run/client.key"
 	cfg.AdminRootCAPath = "/run/ca.crt"
 	cfg.DataHalls = []DataHallConfig{
-		{Cluster: "grpc-only", SiteID: "site-a", AdminGRPCAddr: "grpc.example.test:443"},
+		{Cluster: "grpc-only", AdminGRPCAddr: "grpc.example.test:443"},
 		{Cluster: "rest-only", RESTBaseURL: "https://rest.example.test"},
 		{Cluster: "both", RESTBaseURL: "https://both.example.test", AdminGRPCAddr: "both.example.test:443"},
 	}

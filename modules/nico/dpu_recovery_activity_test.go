@@ -176,7 +176,7 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 					t.Error(encodeErr)
 				}
 			})
-			acts := &activities{dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", admin: admin, client: rest}}}
+			acts := &activities{dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", admin: admin, client: rest}}}
 			args := recoveryTestArgs(tt.action)
 			if tt.confirmed {
 				args.ExpectedInstanceID = "instance-1"

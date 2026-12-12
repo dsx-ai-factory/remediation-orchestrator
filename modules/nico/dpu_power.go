@@ -51,16 +51,16 @@ func (r *DpuPowerResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-// validateDpuPowerTarget uses the same site-bound connection for validation and
-// dispatch. The existing power RPC cannot condition a restart on an Instance, so
-// an attached Instance is checked here, immediately before dispatch, and the
-// host must already be excluded from allocation.
-func (a *adminClient) validateDpuPowerTarget(ctx context.Context, siteID string, rest *client, req DpuTargetRequest) error {
+// validateDpuPowerTarget verifies the host-to-DPU relationship, site, and
+// attached-instance preconditions immediately before dispatch. The existing
+// power RPC cannot condition a restart on an Instance, so an attached Instance
+// is checked here and the host must already be excluded from allocation.
+func (a *adminClient) validateDpuPowerTarget(ctx context.Context, rest *client, req DpuTargetRequest) error {
 	if strings.TrimSpace(req.HostMachineID) == "" || strings.TrimSpace(req.DpuMachineID) == "" {
 		return dpuSafetyError("host_machine_id and dpu_machine_id are required")
 	}
-	if strings.TrimSpace(siteID) == "" || (req.SiteID != "" && req.SiteID != siteID) {
-		return dpuSafetyError("requested site must match the configured NICo site")
+	if strings.TrimSpace(req.SiteID) == "" {
+		return dpuSafetyError("site_id is required")
 	}
 	if err := a.init(); err != nil {
 		return err
@@ -104,23 +104,23 @@ func (a *adminClient) validateDpuPowerTarget(ctx context.Context, siteID string,
 		if req.AcknowledgeAttachedInstance || req.ExpectedInstanceID != "" || req.ExpectedTenantID != "" {
 			return dpuSafetyError("unassigned host cannot carry attached-instance acknowledgement or expected IDs")
 		}
-		return nil
-	}
-	// The host health was read before the Instance, and Core refuses allocation
-	// while the hold is present, so no other Instance can attach between the
-	// Instance check and AdminPower. Recovery requires the same hold.
-	if !hostUpdateHeld(host) {
-		return dpuSafetyError("host with an attached instance must hold the host-update health override (HostUpdateInProgress with PreventAllocations) before a DPU restart")
-	}
-	if rest == nil {
-		return dpuSafetyError("NICo REST client is required to validate an attached instance tenant")
+	} else {
+		// The host health was read before the Instance, and Core refuses allocation
+		// while the hold is present, so no other Instance can attach between the
+		// Instance check and AdminPower. Recovery requires the same hold.
+		if !hostUpdateHeld(host) {
+			return dpuSafetyError("host with an attached instance must hold the host-update health override (HostUpdateInProgress with PreventAllocations) before a DPU restart")
+		}
 	}
 	hostREST, err := rest.GetMachine(ctx, req.HostMachineID)
 	if err != nil {
-		return fmt.Errorf("read host tenant identity: %w", err)
+		return fmt.Errorf("read host identity: %w", err)
 	}
-	if hostREST == nil || hostREST.ID != req.HostMachineID {
-		return dpuSafetyError("NICo REST host identity is mismatched")
+	if hostREST == nil || hostREST.ID != req.HostMachineID || hostREST.SiteID != req.SiteID {
+		return dpuSafetyError("NICo REST host identity or site is mismatched")
+	}
+	if attached == 0 {
+		return nil
 	}
 	return validateAttachedInstance(instances.GetInstances()[0], hostREST, req.ExpectedInstanceID, req.ExpectedTenantID)
 }
@@ -187,26 +187,29 @@ func (a *activities) DpuPowerActivity(ctx context.Context, args DpuPowerArgs) (r
 	if err != nil {
 		return nil, err
 	}
+	restClient, err := entry.restClient()
+	if err != nil {
+		return nil, err
+	}
 	outcome, stage = "preflight_failure", "preflight"
-	if err := adminClient.validateDpuPowerTarget(ctx, entry.siteID, entry.client, args.DpuTargetRequest); err != nil {
+	if err := adminClient.validateDpuPowerTarget(ctx, restClient, args.DpuTargetRequest); err != nil {
 		outcome = dpuPreflightOutcome(err)
 		return nil, err
 	}
 	stage = "submission"
-	args.SiteID = entry.siteID
 	if err := adminClient.AdminPower(ctx, args.DpuMachineID, "GracefulRestart"); err != nil {
 		outcome = dpuPowerFailureOutcome(err)
 		log.Error("nico.dpu_power: request failed", "cluster", entry.cluster,
-			"site_id", entry.siteID, "dpu_machine_id", args.DpuMachineID,
+			"site_id", args.SiteID, "dpu_machine_id", args.DpuMachineID,
 			"outcome", outcome, "error", err.Error())
 		return nil, err
 	}
 	outcome = "accepted"
 	log.Info("nico.dpu_power: graceful restart accepted", "cluster", entry.cluster,
-		"site_id", entry.siteID, "dpu_machine_id", args.DpuMachineID)
+		"site_id", args.SiteID, "dpu_machine_id", args.DpuMachineID)
 	return &DpuPowerResult{
 		Accepted: true, Cluster: entry.cluster, DpuMachineID: args.DpuMachineID,
-		SiteID: entry.siteID, Action: "GracefulRestart",
+		SiteID: args.SiteID, Action: "GracefulRestart",
 	}, nil
 }
 
@@ -222,12 +225,12 @@ func (m *Module) registerDpuPowerActivity(w worker.Worker, moduleName string) {
 
 func (m *Module) addDpuPowerBinding(dict scriptrt.StarDict) {
 	dict["dpu_power"] = scriptrt.MakeStarFn(
-		"Submit a guarded GracefulRestart for one DPU using the existing admin gRPC power operation. Admin gRPC and a configured site are required. A host with an Instance additionally requires the REST client and the host-update health override (HostUpdateInProgress with PreventAllocations, set by nico.health_override_add(data_hall, host_machine_id, \"host-update\")), held until recovery is observed, and is refused unless the caller acknowledges that Instance and its tenant UUID; multiple Instances are refused. A host without an Instance is refused when the acknowledgement or expected IDs are supplied. The caller decides whether restarting the DPU of an attached host is safe; the tenant state is not checked. Acceptance is not completion; the workflow must observe the DPU going down and returning healthy. Ambiguous failures are never retried automatically. Example: nico.dpu_power('hall', 'host-id', 'dpu-id').accepted",
+		"Submit a guarded GracefulRestart for one DPU using the existing admin gRPC power operation. Admin gRPC and NICo REST are required. A host with an Instance additionally requires the host-update health override (HostUpdateInProgress with PreventAllocations, set by nico.health_override_add(data_hall, host_machine_id, \"host-update\")), held until recovery is observed, and is refused unless the caller acknowledges that Instance and its tenant UUID; multiple Instances are refused. A host without an Instance is refused when the acknowledgement or expected IDs are supplied. The caller decides whether restarting the DPU of an attached host is safe; the tenant state is not checked. Acceptance is not completion; the workflow must observe the DPU going down and returning healthy. Ambiguous failures are never retried automatically. Example: nico.dpu_power('hall', 'host-id', 'dpu-id', 'site-id').accepted",
 		[]scriptrt.Param{
 			{Name: "data_hall", Doc: dataHallParamDoc},
 			{Name: "host_machine_id", Doc: "Expected NICo host machine ID."},
 			{Name: "dpu_machine_id", Doc: "NICo DPU machine ID attached to that host."},
-			{Name: "site_id", Doc: "Expected site UUID; omit to use the configured NICo site.", Optional: true, Default: ""},
+			{Name: "site_id", Doc: "Expected NICo site UUID, verified against the NICo host record."},
 			{Name: "incident_key", Doc: "Incident correlation key for audit records; does not grant approval or deduplicate the external action.", Optional: true, Default: ""},
 			{Name: "expected_instance_id", Doc: "Current attached instance ID, required for a host with an Instance.", Optional: true, Default: ""},
 			{Name: "expected_tenant_id", Doc: "Current owning tenant UUID, as returned in nico.validate_dpu_target(...).target.tenant_id; required for a host with an Instance.", Optional: true, Default: ""},

@@ -70,7 +70,7 @@ def main():
     receipt = None
     versions = {}
     if "` + action + `" == "restart":
-        nico.dpu_power("dh1", "host-1", "dpu-1")
+        nico.dpu_power("dh1", "host-1", "dpu-1", site_id="site-1")
     else:
         receipt = nico.dpu_reprovision_set("dh1", "host-1", "dpu-1", site_id="site-1", incident_key="incident-1")
         versions = {"nic":"approved-version"}

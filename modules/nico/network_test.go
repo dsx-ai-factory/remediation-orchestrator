@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"go.temporal.io/sdk/testsuite"
@@ -29,8 +30,8 @@ func TestGetVPCActivityUsesNamedDataHall(t *testing.T) {
 		writeJSON(t, w, &VPC{ID: "vpc-1", SiteID: "site-2", Status: "Ready"})
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: dh1Client},
-		{cluster: "dh2", siteID: "site-2", client: dh2Client},
+		{cluster: "dh1", client: dh1Client},
+		{cluster: "dh2", client: dh2Client},
 	}}
 
 	var suite testsuite.WorkflowTestSuite
@@ -82,8 +83,8 @@ func TestCreateVPCActivityRoutesByDataHall(t *testing.T) {
 		writeJSON(t, w, &VPC{ID: vpcID, Name: request.Name, SiteID: siteID, Status: "Pending", Labels: request.Labels})
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "34f5c98e-f430-457b-a812-92637d0c6fd0", client: dh1Client},
-		{cluster: "dh2", siteID: siteID, client: dh2Client},
+		{cluster: "dh1", client: dh1Client},
+		{cluster: "dh2", client: dh2Client},
 	}}
 
 	var suite testsuite.WorkflowTestSuite
@@ -148,8 +149,8 @@ func TestEnsureTenantOperationsVPCActivityCreatesInNamedDataHall(t *testing.T) {
 		}
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "34f5c98e-f430-457b-a812-92637d0c6fd0", client: dh1Client},
-		{cluster: "dh2", siteID: testTenantOperationsSiteID, client: dh2Client},
+		{cluster: "dh1", client: dh1Client},
+		{cluster: "dh2", client: dh2Client},
 	}}
 
 	var suite testsuite.WorkflowTestSuite
@@ -190,7 +191,7 @@ func TestResolveMachineNetworkContextActivityUsesNestedInstanceVPC(t *testing.T)
 			},
 		})
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveMachineNetworkContextActivity(t, activities, ResolveMachineNetworkContextArgs{DataHall: "dh1", MachineID: "machine-1"})
 	assertResolvedMachineNetworkContext(t, result, "dh1", "site-1", "tenant-1", "instance-1", "tenant-vpc", []string{"10.0.0.5"})
@@ -227,7 +228,7 @@ func TestResolveMachineNetworkContextActivityLooksUpInstance(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveMachineNetworkContextActivity(t, activities, ResolveMachineNetworkContextArgs{DataHall: "dh1", MachineID: "machine-1"})
 	assertResolvedMachineNetworkContext(t, result, "dh1", "site-1", "tenant-1", "instance-1", "tenant-vpc", []string{"10.0.0.5"})
@@ -245,7 +246,7 @@ func TestResolveMachineNetworkContextActivityReadsMachineFromNamedHall(t *testin
 		}
 		writeJSON(t, w, &Machine{ID: "machine-1", SiteID: "site-2", TenantID: "tenant-1", Instance: &Instance{ID: "instance-1", VPCID: "tenant-vpc"}})
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: dh1Client}, {cluster: "dh2", siteID: "site-2", client: dh2Client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: dh1Client}, {cluster: "dh2", client: dh2Client}}}
 
 	result := executeResolveMachineNetworkContextActivity(t, activities, ResolveMachineNetworkContextArgs{DataHall: "dh2", MachineID: "machine-1"})
 	assertResolvedMachineNetworkContext(t, result, "dh2", "site-2", "tenant-1", "instance-1", "tenant-vpc", nil)
@@ -285,7 +286,7 @@ func TestResolveMachineNetworkContextActivityFallsBackToSubnet(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveMachineNetworkContextActivity(t, activities, ResolveMachineNetworkContextArgs{DataHall: "dh1", MachineID: "machine-1"})
 	assertResolvedMachineNetworkContext(t, result, "dh1", "site-1", "tenant-1", "instance-1", "tenant-vpc", []string{"10.0.0.5"})
@@ -306,7 +307,7 @@ func TestResolveMachineNetworkContextActivityReturnsSuccessFalseWhenVPCCannotBeR
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveMachineNetworkContextActivity(t, activities, ResolveMachineNetworkContextArgs{DataHall: "dh1", MachineID: "machine-1"})
 	if result.Success {
@@ -314,6 +315,33 @@ func TestResolveMachineNetworkContextActivityReturnsSuccessFalseWhenVPCCannotBeR
 	}
 	if result.Error == "" {
 		t.Fatal("expected unresolved context error")
+	}
+}
+
+func TestResolveMachineNetworkContextActivityReturnsSuccessFalseWhenSiteCannotBeResolved(t *testing.T) {
+	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, &Machine{
+				ID:       "machine-1",
+				TenantID: "tenant-1",
+				Instance: &Instance{ID: "instance-1", VPCID: "tenant-vpc"},
+			})
+		case "/v2/org/test/nico/vpc/tenant-vpc":
+			writeJSON(t, w, &VPC{ID: "tenant-vpc", TenantID: "tenant-1"})
+		default:
+			t.Errorf("unexpected path = %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
+
+	result := executeResolveMachineNetworkContextActivity(t, activities, ResolveMachineNetworkContextArgs{DataHall: "dh1", MachineID: "machine-1"})
+	if result.Success {
+		t.Fatalf("Success = true, want false")
+	}
+	if !strings.Contains(result.Error, "does not have a resolvable site_id") {
+		t.Fatalf("Error = %q, want unresolved site_id error", result.Error)
 	}
 }
 
@@ -335,7 +363,7 @@ func TestResolveBreakfixNetworkContextActivityUsesConfiguredMaestroVPC(t *testin
 		}
 	})
 	activities := &activities{
-		halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", maestroVPCID: "maestro-vpc", client: client}},
+		halls: []dataHallEntry{{cluster: "dh1", maestroVPCID: "maestro-vpc", client: client}},
 	}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
@@ -367,8 +395,8 @@ func TestResolveBreakfixNetworkContextActivityUsesSelectedDataHallMaestroVPC(t *
 		}
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", maestroVPCID: "maestro-vpc-dh1", client: dh1Client},
-		{cluster: "dh2", siteID: "site-2", maestroVPCID: "maestro-vpc-dh2", client: dh2Client},
+		{cluster: "dh1", maestroVPCID: "maestro-vpc-dh1", client: dh1Client},
+		{cluster: "dh2", maestroVPCID: "maestro-vpc-dh2", client: dh2Client},
 	}}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
@@ -385,7 +413,6 @@ func TestResolveBreakfixNetworkContextActivityUsesSelectedDataHallMaestroVPC(t *
 func TestResolveBreakfixNetworkContextActivityRequiresConfiguredMaestroVPC(t *testing.T) {
 	activities := &activities{halls: []dataHallEntry{{
 		cluster: "dh1",
-		siteID:  "site-1",
 		client: restClient(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}),
@@ -410,7 +437,7 @@ func TestResolveBreakfixNetworkContextActivityRejectsIdenticalVPCs(t *testing.T)
 		}
 		writeJSON(t, w, &VPC{ID: "shared-vpc", SiteID: "site-1", Status: "Ready"})
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
 		DataHall:      "dh1",
@@ -449,7 +476,7 @@ func TestResolveBreakfixNetworkContextActivityLooksUpVPCs(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
 		DataHall:         "dh1",
@@ -489,7 +516,7 @@ func TestResolveBreakfixNetworkContextActivityLooksUpVPCOnSecondPage(t *testing.
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
 		DataHall:         "dh1",
@@ -510,7 +537,7 @@ func TestResolveBreakfixNetworkContextActivityRejectsVPCFromAnotherSite(t *testi
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
 		DataHall:      "dh1",
@@ -541,7 +568,7 @@ func TestResolveBreakfixNetworkContextActivityRejectsAmbiguousVPCQuery(t *testin
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result := executeResolveBreakfixNetworkContextActivity(t, activities, ResolveBreakfixNetworkContextArgs{
 		DataHall:         "dh1",
@@ -709,7 +736,7 @@ func TestLookupActivitiesReturnSuccessFalseForFastPathNotFound(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	tests := []struct {
 		name string
@@ -801,8 +828,8 @@ func TestCreateVPCPeeringActivityRoutesByDataHall(t *testing.T) {
 		})
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: dh1Client},
-		{cluster: "dh2", siteID: "site-2", client: dh2Client},
+		{cluster: "dh1", client: dh1Client},
+		{cluster: "dh2", client: dh2Client},
 	}}
 
 	var suite testsuite.WorkflowTestSuite
@@ -847,8 +874,8 @@ func TestListVPCPeeringsActivityRoutesByDataHall(t *testing.T) {
 		}})
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: dh1Client},
-		{cluster: "dh2", siteID: "site-2", client: dh2Client},
+		{cluster: "dh1", client: dh1Client},
+		{cluster: "dh2", client: dh2Client},
 	}}
 
 	var suite testsuite.WorkflowTestSuite
@@ -882,8 +909,8 @@ func TestGetVPCPeeringActivityUsesNamedDataHall(t *testing.T) {
 		})
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: dh1Client},
-		{cluster: "dh2", siteID: "site-2", client: dh2Client},
+		{cluster: "dh1", client: dh1Client},
+		{cluster: "dh2", client: dh2Client},
 	}}
 
 	var suite testsuite.WorkflowTestSuite
@@ -909,7 +936,7 @@ func TestDeleteVPCPeeringActivityIsIdempotent(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestActivityEnvironment()
@@ -949,7 +976,7 @@ func TestEnsureVPCPeeringActivityTreatsExistingReadyAsSuccess(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result, err := executeEnsureVPCPeeringActivity(t, activities, EnsureVPCPeeringArgs{
 		DataHall: "dh1",
@@ -1003,7 +1030,7 @@ func TestEnsureVPCPeeringActivityFindsExistingReadyOnSecondPage(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result, err := executeEnsureVPCPeeringActivity(t, activities, EnsureVPCPeeringArgs{
 		DataHall: "dh1",
@@ -1056,7 +1083,7 @@ func TestEnsureVPCPeeringActivityCreatesAndWaitsForReady(t *testing.T) {
 		}
 	})
 	activities := &activities{
-		halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}},
+		halls: []dataHallEntry{{cluster: "dh1", client: client}},
 		waitForVPCPeeringPoll: func(context.Context) error {
 			pollWaits++
 			return nil
@@ -1095,7 +1122,7 @@ func TestEnsureVPCPeeringActivityReturnsErrorForCreateFailure(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	_, err := executeEnsureVPCPeeringActivity(t, activities, EnsureVPCPeeringArgs{
 		DataHall: "dh1",
@@ -1120,7 +1147,7 @@ func TestEnsureVPCPeeringActivityReturnsSuccessFalseForStuckDeleting(t *testing.
 			ID: "peering-1", VPC1ID: "maestro-vpc", VPC2ID: "breakfix-vpc", SiteID: "site-1", Status: VPCPeeringStatusDeleting,
 		}})
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result, err := executeEnsureVPCPeeringActivity(t, activities, EnsureVPCPeeringArgs{
 		DataHall: "dh1",
@@ -1153,7 +1180,7 @@ func TestEnsureVPCPeeringActivityReturnsSuccessFalseForReadyTimeout(t *testing.T
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: client}}}
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
 	result, err := executeEnsureVPCPeeringActivity(t, activities, EnsureVPCPeeringArgs{
 		DataHall: "dh1",
@@ -1243,7 +1270,6 @@ func TestModuleExportsFunctions(t *testing.T) {
 		DataHalls: []DataHallConfig{{
 			Cluster:     "dh1",
 			RESTBaseURL: "https://nico.example.com",
-			SiteID:      "site-1",
 		}},
 	}, worker.NewMockWorker())
 	if err != nil {
@@ -1262,7 +1288,6 @@ func TestModuleExportsFunctions(t *testing.T) {
 		"set_repair_outcome_labels",
 		"release_repair_instance",
 		"get_instance",
-		"list_instances",
 		"get_subnet",
 		"get_vpc",
 		"create_vpc",

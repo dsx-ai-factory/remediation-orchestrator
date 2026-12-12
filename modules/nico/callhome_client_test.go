@@ -24,6 +24,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome"
 	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome/v1"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 type recordingCallHomeDispatcher struct {
@@ -72,12 +73,12 @@ func (d *recordingCallHomeDispatcher) OpenTunnel(ctx context.Context, key callho
 	return d.tunnelConn, nil
 }
 
-func TestCallHomeRESTClientRoutesByTenantAndSite(t *testing.T) {
+func TestCallHomeRESTClientRoutesByTenantAndCluster(t *testing.T) {
 	tenantUUID := uuid.New()
 	dispatcher := &recordingCallHomeDispatcher{
 		restResult: &callhomev1.RestResponse{StatusCode: http.StatusOK, BodyJson: []byte(`{"id":"machine-1"}`)},
 	}
-	client := &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second}
+	client := &callHomeRESTClient{dispatcher: dispatcher, cluster: "hall-1", requestTimeout: 5 * time.Second}
 	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenantUUID.String())
 	var result struct {
 		ID string `json:"id"`
@@ -86,7 +87,7 @@ func TestCallHomeRESTClientRoutesByTenantAndSite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("doJSON() error = %v", err)
 	}
-	if dispatcher.restKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "site-1"}) {
+	if dispatcher.restKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "hall-1"}) {
 		t.Fatalf("REST key = %+v", dispatcher.restKey)
 	}
 	if dispatcher.restRequest.GetPath() != "v2/org/example/nico/machine/machine-1" {
@@ -103,7 +104,7 @@ func TestCallHomeRESTClientAppliesRequestTimeout(t *testing.T) {
 	}
 	client := &callHomeRESTClient{
 		dispatcher:     dispatcher,
-		siteID:         "site-1",
+		cluster:        "hall-1",
 		requestTimeout: 5 * time.Second,
 	}
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
@@ -127,12 +128,12 @@ func TestCallHomeGRPCClientRoutesUnaryRequest(t *testing.T) {
 	dispatcher := &recordingCallHomeDispatcher{
 		grpcResult: &callhomev1.GrpcResponse{Payload: payload},
 	}
-	client := &callHomeGRPCClient{dispatcher: dispatcher, siteID: "site-1"}
+	client := &callHomeGRPCClient{dispatcher: dispatcher, cluster: "hall-1"}
 	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenantUUID.String())
 	if err := client.Invoke(ctx, "/example.Service/Get", &emptypb.Empty{}, &emptypb.Empty{}); err != nil {
 		t.Fatalf("Invoke() error = %v", err)
 	}
-	if dispatcher.grpcKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "site-1"}) {
+	if dispatcher.grpcKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "hall-1"}) {
 		t.Fatalf("gRPC key = %+v", dispatcher.grpcKey)
 	}
 	if dispatcher.grpcRequest.GetMethod() != "/example.Service/Get" {
@@ -144,7 +145,7 @@ func TestCallHomeGRPCClientPreservesUpstreamStatus(t *testing.T) {
 	dispatcher := &recordingCallHomeDispatcher{
 		grpcResult: &callhomev1.GrpcResponse{StatusCode: int32(codes.NotFound), StatusMessage: "machine not found"},
 	}
-	client := &callHomeGRPCClient{dispatcher: dispatcher, siteID: "site-1"}
+	client := &callHomeGRPCClient{dispatcher: dispatcher, cluster: "hall-1"}
 	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), uuid.NewString())
 	err := client.Invoke(ctx, "/example.Service/Get", &emptypb.Empty{}, &emptypb.Empty{})
 	if status.Code(err) != codes.NotFound {
@@ -158,7 +159,7 @@ func TestBmcResetRetriesWhileAgentReconnects(t *testing.T) {
 			dispatcher := &recordingCallHomeDispatcher{restErr: reconnectErr}
 			acts := rackActivities(t, &client{
 				cfg:      &resolvedRESTConfig{},
-				callHome: &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second},
+				callHome: &callHomeRESTClient{dispatcher: dispatcher, cluster: "dh1", requestTimeout: 5 * time.Second},
 			})
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			env.SetWorkerOptions(temporalworker.Options{
@@ -179,7 +180,7 @@ func TestBmcResetRetriesWhileAgentReconnects(t *testing.T) {
 
 func TestCallHomeRequiresTenantContext(t *testing.T) {
 	dispatcher := &recordingCallHomeDispatcher{restResult: &callhomev1.RestResponse{StatusCode: http.StatusOK}}
-	client := &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second}
+	client := &callHomeRESTClient{dispatcher: dispatcher, cluster: "hall-1", requestTimeout: 5 * time.Second}
 	err := client.doJSON(context.Background(), http.MethodGet, "status", nil, nil, nil, http.StatusOK)
 	if err == nil {
 		t.Fatal("doJSON() error = nil")
@@ -189,7 +190,6 @@ func TestCallHomeRequiresTenantContext(t *testing.T) {
 func TestAgentCallHomeConfigDoesNotRequireIngressEndpoints(t *testing.T) {
 	config := ModuleConfig{DataHalls: []DataHallConfig{{
 		Cluster:       "data-hall-one",
-		SiteID:        "site-one",
 		AgentCallHome: true,
 	}}}
 	if err := config.Validate(); err != nil {
@@ -200,11 +200,47 @@ func TestAgentCallHomeConfigDoesNotRequireIngressEndpoints(t *testing.T) {
 func TestAgentCallHomeConfigRejectsAmbiguousIngressEndpoint(t *testing.T) {
 	config := ModuleConfig{DataHalls: []DataHallConfig{{
 		Cluster:       "data-hall-one",
-		SiteID:        "site-one",
 		AgentCallHome: true,
 		AgentRESTURL:  "https://agent.example.test",
 	}}}
 	if err := config.Validate(); err == nil {
 		t.Fatal("Validate() error = nil")
+	}
+}
+
+func TestNewModuleRoutesCallHomeTransportsByCluster(t *testing.T) {
+	tenantUUID := uuid.New()
+	payload, err := proto.Marshal(&emptypb.Empty{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := &recordingCallHomeDispatcher{
+		restResult: &callhomev1.RestResponse{StatusCode: http.StatusOK, BodyJson: []byte(`{"id":"m1"}`)},
+		grpcResult: &callhomev1.GrpcResponse{Payload: payload},
+	}
+	cfg := ModuleConfig{DataHalls: []DataHallConfig{{
+		Cluster:       "hall-two",
+		AgentCallHome: true,
+	}}}
+	mod, err := NewModule(&cfg, workertest.NewRecordingWorker(), WithCallHomeDispatcher(dispatcher))
+	if err != nil {
+		t.Fatalf("NewModule() error = %v", err)
+	}
+	t.Cleanup(func() { _ = mod.Close() })
+
+	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenantUUID.String())
+	wantKey := callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "hall-two"}
+
+	if _, getErr := mod.activities.halls[0].client.GetMachine(ctx, "m1"); getErr != nil {
+		t.Fatalf("REST GetMachine() error = %v", getErr)
+	}
+	if dispatcher.restKey != wantKey {
+		t.Fatalf("REST key = %+v, want %+v", dispatcher.restKey, wantKey)
+	}
+	if invokeErr := mod.activities.halls[0].admin.Invoke(ctx, "/example.Service/Get", &emptypb.Empty{}, &emptypb.Empty{}); invokeErr != nil {
+		t.Fatalf("gRPC Invoke() error = %v", invokeErr)
+	}
+	if dispatcher.grpcKey != wantKey {
+		t.Fatalf("gRPC key = %+v, want %+v", dispatcher.grpcKey, wantKey)
 	}
 }

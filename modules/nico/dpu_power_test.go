@@ -26,6 +26,7 @@ import (
 )
 
 func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
 	tests := []struct {
 		name                string
 		noAdmin             bool
@@ -35,8 +36,8 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		missingDpu          bool
 		conflictingRelation bool
 		readErr             error
-		siteID              string
-		expectedSiteID      string
+		siteID              *string
+		restErr             bool
 		acknowledged        bool
 		expectedInstanceID  string
 		expectedTenantID    string
@@ -51,29 +52,30 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		wantOutcome         string
 		wantStage           string
 	}{
-		{name: "admin transport required", wantOutcome: "configuration_failure", wantStage: "configuration", siteID: dpuTestSiteID, noAdmin: true, wantError: "admin gRPC client not configured"},
-		{name: "unassigned protected host via gRPC only", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, noRest: true, wantDispatch: 1},
-		{name: "unprotected unassigned host", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, unprotected: true, wantDispatch: 1},
-		{name: "unprotected attached host blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, unprotected: true, wantError: "HostUpdateInProgress"},
-		{name: "attached host with another PreventAllocations alert blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, otherHold: true, wantError: "HostUpdateInProgress"},
-		{name: "attached instance blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, wantError: "attached or ambiguous instance"},
-		{name: "acknowledged attached instance", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantDispatch: 1},
-		{name: "mismatched expected instance", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, expectedInstanceID: "instance-2", wantError: "matching instance and tenant IDs"},
-		{name: "tenant organization is not the tenant UUID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, expectedTenantID: "tenant-org-1", wantError: "matching instance and tenant IDs"},
-		{name: "REST tenant organization differs from Core", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, restTenantOrg: "tenant-org-2", wantError: "matching instance and tenant IDs"},
-		{name: "attached instance requires REST client", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, noRest: true, wantError: "REST client is required"},
-		{name: "unassigned host rejects acknowledgement with expected IDs", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, acknowledged: true, wantError: "unassigned host cannot carry"},
-		{name: "unassigned host rejects acknowledgement alone", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, acknowledgeOnly: true, wantError: "unassigned host cannot carry"},
-		{name: "unassigned host rejects expected instance ID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, expectedInstanceID: "instance-1", wantError: "unassigned host cannot carry"},
-		{name: "unassigned host rejects expected tenant ID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, expectedTenantID: "tenant-1", wantError: "unassigned host cannot carry"},
-		{name: "multiple attached instances", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, ambiguous: true, acknowledged: true, wantError: "attached or ambiguous instance"},
-		{name: "missing DPU", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, missingDpu: true, wantError: "identity is missing"},
-		{name: "conflicting host relations", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, conflictingRelation: true, wantError: "host relation"},
-		{name: "failed read prevents dispatch", wantOutcome: "preflight_failure", wantStage: "preflight", siteID: dpuTestSiteID, readErr: status.Error(codes.Unavailable, "read failed"), wantError: "read failed"},
-		{name: "wrong host relation", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, wrongRelation: true, wantError: "host relation"},
-		{name: "missing configured site", wantOutcome: "rejected", wantStage: "preflight", wantError: "configured NICo site"},
-		{name: "wrong requested site", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, expectedSiteID: "other-site", wantError: "configured NICo site"},
-		{name: "ambiguous dispatch surfaces without a retry", wantOutcome: "ambiguous_failure", wantStage: "submission", siteID: dpuTestSiteID, powerErr: status.Error(codes.DeadlineExceeded, "response lost"), wantError: "response lost", wantDispatch: 1},
+		{name: "admin transport required", wantOutcome: "configuration_failure", wantStage: "configuration", noAdmin: true, wantError: "admin gRPC client not configured"},
+		{name: "REST transport required", wantOutcome: "configuration_failure", wantStage: "configuration", noRest: true, wantError: "REST client not configured"},
+		{name: "unassigned protected host", wantOutcome: "accepted", wantStage: "submission", wantDispatch: 1},
+		{name: "unprotected unassigned host", wantOutcome: "accepted", wantStage: "submission", unprotected: true, wantDispatch: 1},
+		{name: "unprotected attached host blocked", wantOutcome: "rejected", wantStage: "preflight", assigned: true, acknowledged: true, unprotected: true, wantError: "HostUpdateInProgress"},
+		{name: "attached host with another PreventAllocations alert blocked", wantOutcome: "rejected", wantStage: "preflight", assigned: true, acknowledged: true, otherHold: true, wantError: "HostUpdateInProgress"},
+		{name: "attached instance blocked", wantOutcome: "rejected", wantStage: "preflight", assigned: true, wantError: "attached or ambiguous instance"},
+		{name: "acknowledged attached instance", wantOutcome: "accepted", wantStage: "submission", assigned: true, acknowledged: true, wantDispatch: 1},
+		{name: "mismatched expected instance", wantOutcome: "rejected", wantStage: "preflight", assigned: true, acknowledged: true, expectedInstanceID: "instance-2", wantError: "matching instance and tenant IDs"},
+		{name: "tenant organization is not the tenant UUID", wantOutcome: "rejected", wantStage: "preflight", assigned: true, acknowledged: true, expectedTenantID: "tenant-org-1", wantError: "matching instance and tenant IDs"},
+		{name: "REST tenant organization differs from Core", wantOutcome: "rejected", wantStage: "preflight", assigned: true, acknowledged: true, restTenantOrg: "tenant-org-2", wantError: "matching instance and tenant IDs"},
+		{name: "unassigned host rejects acknowledgement with expected IDs", wantOutcome: "rejected", wantStage: "preflight", acknowledged: true, wantError: "unassigned host cannot carry"},
+		{name: "unassigned host rejects acknowledgement alone", wantOutcome: "rejected", wantStage: "preflight", acknowledgeOnly: true, wantError: "unassigned host cannot carry"},
+		{name: "unassigned host rejects expected instance ID", wantOutcome: "rejected", wantStage: "preflight", expectedInstanceID: "instance-1", wantError: "unassigned host cannot carry"},
+		{name: "unassigned host rejects expected tenant ID", wantOutcome: "rejected", wantStage: "preflight", expectedTenantID: "tenant-1", wantError: "unassigned host cannot carry"},
+		{name: "multiple attached instances", wantOutcome: "rejected", wantStage: "preflight", ambiguous: true, acknowledged: true, wantError: "attached or ambiguous instance"},
+		{name: "missing DPU", wantOutcome: "rejected", wantStage: "preflight", missingDpu: true, wantError: "identity is missing"},
+		{name: "conflicting host relations", wantOutcome: "rejected", wantStage: "preflight", conflictingRelation: true, wantError: "host relation"},
+		{name: "failed read prevents dispatch", wantOutcome: "preflight_failure", wantStage: "preflight", readErr: status.Error(codes.Unavailable, "read failed"), wantError: "read failed"},
+		{name: "failed REST host read prevents dispatch", wantOutcome: "preflight_failure", wantStage: "preflight", restErr: true, wantError: "read host identity"},
+		{name: "wrong host relation", wantOutcome: "rejected", wantStage: "preflight", wrongRelation: true, wantError: "host relation"},
+		{name: "missing requested site", wantOutcome: "rejected", wantStage: "preflight", siteID: strPtr(""), wantError: "site_id is required"},
+		{name: "wrong requested site", wantOutcome: "rejected", wantStage: "preflight", siteID: strPtr("other-site"), wantError: "host identity or site is mismatched"},
+		{name: "ambiguous dispatch surfaces without a retry", wantOutcome: "ambiguous_failure", wantStage: "submission", powerErr: status.Error(codes.DeadlineExceeded, "response lost"), wantError: "response lost", wantDispatch: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -153,16 +155,27 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 						w.WriteHeader(http.StatusNotFound)
 						return
 					}
-					host := dpuTestAssignedHost()
-					host.Tenant = &TenantSummary{Org: "tenant-org-1"}
-					if tt.restTenantOrg != "" {
-						host.Tenant.Org = tt.restTenantOrg
+					if tt.restErr {
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					host := dpuTestHost()
+					if tt.assigned {
+						host = dpuTestAssignedHost()
+						host.Tenant = &TenantSummary{Org: "tenant-org-1"}
+						if tt.restTenantOrg != "" {
+							host.Tenant.Org = tt.restTenantOrg
+						}
 					}
 					writeJSON(t, w, host)
 				})
 			}
-			a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin, client: rest}}}
-			req := DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: tt.expectedSiteID}
+			a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", admin: admin, client: rest}}}
+			siteID := dpuTestSiteID
+			if tt.siteID != nil {
+				siteID = *tt.siteID
+			}
+			req := DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: siteID}
 			if tt.acknowledgeOnly {
 				req.AcknowledgeAttachedInstance = true
 			}

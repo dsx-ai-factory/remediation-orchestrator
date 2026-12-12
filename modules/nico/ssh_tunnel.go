@@ -144,7 +144,7 @@ func (a *activities) dialAgentTunnel(ctx context.Context, dataHall, address stri
 	if a.callHomeDispatcher == nil {
 		return nil, fmt.Errorf("%w: no Agent call-home dispatcher is configured", errSSHRoute)
 	}
-	key, err := callHomeSessionKey(ctx, entry.siteID)
+	key, err := callHomeSessionKey(ctx, entry.cluster)
 	if err != nil {
 		// A missing tenant UUID is a context-propagation wiring fault no
 		// retry fixes; classify it with the configuration errors.

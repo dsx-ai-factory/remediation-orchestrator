@@ -345,7 +345,7 @@ func TestScreeningManifestStubDispatchesToRegisteredActivity(t *testing.T) {
 func TestScheduleSpecs(t *testing.T) {
 	newModule := func(t *testing.T, cfg ModuleConfig) *Module {
 		t.Helper()
-		cfg.DataHalls = append(cfg.DataHalls, DataHallConfig{Cluster: "dh2", RESTBaseURL: "https://nico2.example.com", SiteID: "site-2"})
+		cfg.DataHalls = append(cfg.DataHalls, DataHallConfig{Cluster: "dh2", RESTBaseURL: "https://nico2.example.com"})
 		m, err := NewModule(&cfg, worker.NewMockWorker())
 		if err != nil {
 			t.Fatalf("NewModule: %v", err)
@@ -463,13 +463,13 @@ func TestScheduleSpecs(t *testing.T) {
 			t.Fatalf("schedule IDs %q and %q must stay the same so the loader updates in place", currentSpec.ID, nextSpec.ID)
 		}
 	})
-	t.Run("one connection per site", func(t *testing.T) {
+	t.Run("all configured halls in config order", func(t *testing.T) {
 		cfg := screeningConfig()
-		cfg.DataHalls = append(cfg.DataHalls, DataHallConfig{Cluster: "dh1-direct", RESTBaseURL: "https://nico1b.example.com", SiteID: cfg.DataHalls[0].SiteID})
+		cfg.DataHalls = append(cfg.DataHalls, DataHallConfig{Cluster: "dh3", RESTBaseURL: "https://nico3.example.com"})
 		m := newModule(t, cfg)
 		_, args := scheduleArgs(t, m)
-		if got := strings.Join(args.DataHalls, ","); got != "dh1,dh2" {
-			t.Fatalf("halls = %q, want the first entry per site", got)
+		if got := strings.Join(args.DataHalls, ","); got != "dh1,dh3,dh2" {
+			t.Fatalf("halls = %q, want all configured halls in config order", got)
 		}
 	})
 }

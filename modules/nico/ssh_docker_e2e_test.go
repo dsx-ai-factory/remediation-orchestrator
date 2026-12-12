@@ -98,7 +98,7 @@ echo 'TrustedUserCAKeys /etc/ssh/maestro_user_ca.pub' >> /etc/ssh/sshd_config
 	}
 
 	acts := &activities{
-		halls:              []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:              []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		callHomeDispatcher: &containerDialingDispatcher{addr: sim.GetContainerAddress("node")},
 		sshSigner:          signerSource,
 		sshConfig: &SSHConfig{

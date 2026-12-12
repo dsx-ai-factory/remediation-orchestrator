@@ -78,7 +78,7 @@ func TestDpuActionAuditCorrelatesRejectedRequest(t *testing.T) {
 	suite := &testsuite.WorkflowTestSuite{}
 	suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewJSONHandler(&records, nil))))
 	env := suite.NewTestActivityEnvironment()
-	a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, halls: []dataHallEntry{{cluster: "hall", siteID: "site-1"}}}
+	a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, halls: []dataHallEntry{{cluster: "hall"}}}
 	env.RegisterActivity(a.DpuPowerActivity)
 	_, err = env.ExecuteActivity(a.DpuPowerActivity, DpuPowerArgs{DataHall: "hall", IncidentKey: "incident-1", DpuTargetRequest: DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: "site-1"}})
 	if err == nil {

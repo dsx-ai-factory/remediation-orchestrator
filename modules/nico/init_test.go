@@ -16,7 +16,6 @@ import (
 func callHomeConfig() *ModuleConfig {
 	return &ModuleConfig{DataHalls: []DataHallConfig{{
 		Cluster:       "data-hall-one",
-		SiteID:        "site-one",
 		AgentCallHome: true,
 	}}}
 }

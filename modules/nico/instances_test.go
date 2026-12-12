@@ -7,15 +7,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
-
-	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/testsuite"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func TestClientListInstancesBuildsFilters(t *testing.T) {
@@ -81,7 +75,7 @@ func instancePage(page, n int) []*Instance {
 	return instances
 }
 
-func TestListAllInstancesInVPCPagesUntilShortPage(t *testing.T) {
+func TestListAllInstancesPagesUntilShortPage(t *testing.T) {
 	c := restClient(t, func(w http.ResponseWriter, r *http.Request) {
 		page, err := strconv.Atoi(r.URL.Query().Get("pageNumber"))
 		if err != nil {
@@ -100,9 +94,9 @@ func TestListAllInstancesInVPCPagesUntilShortPage(t *testing.T) {
 		}
 	})
 
-	instances, err := listAllInstancesInVPC(context.Background(), c, InstanceFilter{VPCID: "vpc-1"})
+	instances, err := listAllInstances(context.Background(), c, InstanceFilter{VPCID: "vpc-1"})
 	if err != nil {
-		t.Fatalf("listAllInstancesInVPC returned error: %v", err)
+		t.Fatalf("listAllInstances returned error: %v", err)
 	}
 	if len(instances) != defaultPageSize+3 {
 		t.Fatalf("len(instances) = %d, want %d", len(instances), defaultPageSize+3)
@@ -112,68 +106,48 @@ func TestListAllInstancesInVPCPagesUntilShortPage(t *testing.T) {
 	}
 }
 
-func TestListInstancesActivityRejectsUnknownStatusWithoutIO(t *testing.T) {
+func TestListInstancesCtxRejectsUnknownStatusWithoutIO(t *testing.T) {
 	failing := restClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("request sent for an invalid status")
 		w.WriteHeader(http.StatusInternalServerError)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: tenantOpsTestSiteID, client: failing}}}
-	_, err := a.listInstancesActivity(context.Background(), ListInstancesArgs{DataHall: "dh1", Status: "ready"})
+	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "dh1", client: failing}}}}
+	_, err := m.ListInstancesCtx(context.Background(), "dh1", "ready")
 	assertNonRetryableNICoError(t, err, `unknown instance status "ready"`)
 }
 
-func TestListInstancesActivityRequiresDataHall(t *testing.T) {
-	a := &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1"}, {cluster: "dh2", siteID: "site-2"}}}
-	_, err := a.listInstancesActivity(context.Background(), ListInstancesArgs{})
-	assertNonRetryableNICoError(t, err, "data_hall is required; configured: dh1, dh2")
-}
-
-func TestListInstancesActivityRoutesByDataHallToItsTenantOperationsVPC(t *testing.T) {
-	tenantOpsVPC, err := deriveTenantOperationsVPCID(tenantOpsTestSiteID)
-	if err != nil {
-		t.Fatalf("deriveTenantOperationsVPCID: %v", err)
-	}
+func TestListInstancesCtxRoutesByDataHall(t *testing.T) {
 	served := restClient(t, func(w http.ResponseWriter, r *http.Request) {
-		wantQueryValues(t, r.URL.Query(), map[string]string{"vpcId": tenantOpsVPC, "status": InstanceStatusReady, "includeRelation": "Machine"})
+		wantQueryValues(t, r.URL.Query(), map[string]string{"status": InstanceStatusReady, "includeRelation": "Machine"})
 		writeJSON(t, w, []*Instance{{ID: "inst-1", Machine: &Machine{SerialNumber: "S1"}}})
 	})
 	failing := restClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("wrong data hall received the request")
 		w.WriteHeader(http.StatusInternalServerError)
 	})
-	a := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: failing},
-		{cluster: "dh2", siteID: tenantOpsTestSiteID, client: served},
-	}}
+	m := &Module{activities: &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: failing},
+		{cluster: "dh2", client: served},
+	}}}
 
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestActivityEnvironment()
-	env.RegisterActivity(a.listInstancesActivity)
-	encoded, err := env.ExecuteActivity(a.listInstancesActivity, ListInstancesArgs{DataHall: "dh2", Status: InstanceStatusReady})
+	instances, err := m.ListInstancesCtx(context.Background(), "dh2", InstanceStatusReady)
 	if err != nil {
-		t.Fatalf("ExecuteActivity returned error: %v", err)
+		t.Fatalf("ListInstancesCtx returned error: %v", err)
 	}
-	var result ListInstancesResult
-	if err := encoded.Get(&result); err != nil {
-		t.Fatalf("decode activity result: %v", err)
-	}
-	if !result.Success || result.DataHall != "dh2" || result.Count != 1 {
-		t.Fatalf("result = %+v, want success from dh2 with one instance", result)
+	if len(instances) != 1 || instances[0].ID != "inst-1" {
+		t.Fatalf("instances = %+v, want inst-1 from dh2", instances)
 	}
 }
 
-const tenantOpsTestSiteID = "72771e6a-6f5e-4de4-a5b9-1266c4197811"
-
-// statusFilteringTenantOpsModule serves instances like NICo does: honoring the
-// status query parameter server-side.
-func statusFilteringTenantOpsModule(t *testing.T, instances []*Instance) *Module {
+// statusFilteringInstancesModule serves instances like NICo does: honoring the
+// status query parameter server-side without requiring a vpcId filter.
+func statusFilteringInstancesModule(t *testing.T, instances []*Instance) *Module {
 	t.Helper()
-	vpcID, err := deriveTenantOperationsVPCID(tenantOpsTestSiteID)
-	if err != nil {
-		t.Fatalf("deriveTenantOperationsVPCID: %v", err)
-	}
 	c := restClient(t, func(w http.ResponseWriter, r *http.Request) {
-		wantQueryValues(t, r.URL.Query(), map[string]string{"vpcId": vpcID, "includeRelation": "Machine"})
+		if r.URL.Query().Has("vpcId") {
+			t.Errorf("unexpected vpcId filter %q", r.URL.Query().Get("vpcId"))
+		}
+		wantQueryValues(t, r.URL.Query(), map[string]string{"includeRelation": "Machine"})
 		status := r.URL.Query().Get("status")
 		matched := make([]*Instance, 0, len(instances))
 		for _, instance := range instances {
@@ -184,12 +158,12 @@ func statusFilteringTenantOpsModule(t *testing.T, instances []*Instance) *Module
 		writeJSON(t, w, matched)
 	})
 	return &Module{activities: &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: tenantOpsTestSiteID, client: c},
+		{cluster: "dh1", client: c},
 	}}}
 }
 
-func TestListTenantOperationsInstancesReturnsRawInstances(t *testing.T) {
-	m := statusFilteringTenantOpsModule(t, []*Instance{
+func TestListInstancesCtxReturnsRawInstances(t *testing.T) {
+	m := statusFilteringInstancesModule(t, []*Instance{
 		{
 			ID:         "inst-1",
 			Status:     InstanceStatusReady,
@@ -214,8 +188,8 @@ func TestListTenantOperationsInstancesReturnsRawInstances(t *testing.T) {
 	}
 }
 
-func TestListTenantOperationsInstancesPassesStatusFilter(t *testing.T) {
-	m := statusFilteringTenantOpsModule(t, []*Instance{
+func TestListInstancesCtxPassesStatusFilter(t *testing.T) {
+	m := statusFilteringInstancesModule(t, []*Instance{
 		{ID: "inst-ready", Status: InstanceStatusReady},
 		{ID: "inst-repairing", Status: InstanceStatusRepairing},
 	})
@@ -228,47 +202,10 @@ func TestListTenantOperationsInstancesPassesStatusFilter(t *testing.T) {
 	}
 }
 
-func TestListTenantOperationsInstancesRefusesUnknownAndEmptyHall(t *testing.T) {
-	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1"}, {cluster: "dh2", siteID: "site-2"}}}}
+func TestListInstancesCtxRefusesUnknownAndEmptyHall(t *testing.T) {
+	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "dh1"}, {cluster: "dh2"}}}}
 	_, err := m.ListInstancesCtx(context.Background(), "dh99", "")
 	assertNonRetryableNICoError(t, err, `unknown data hall "dh99"`)
 	_, err = m.ListInstancesCtx(context.Background(), "", "")
 	assertNonRetryableNICoError(t, err, "data_hall is required")
-}
-
-func TestListTenantOperationsInstancesRequiresSiteID(t *testing.T) {
-	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "dh1"}}}}
-	_, err := m.ListInstancesCtx(context.Background(), "dh1", "")
-	assertNonRetryableNICoError(t, err, "site_id")
-}
-
-// Exercises the Starlark binding end to end, including the optional status
-// keyword: MakeStarFn validates optional-parameter handling only when the
-// binding is actually called.
-func TestListInstancesBindingFiltersByStatusFromStarlark(t *testing.T) {
-	m := statusFilteringTenantOpsModule(t, []*Instance{
-		{
-			ID:         "inst-ready",
-			Status:     InstanceStatusReady,
-			Machine:    &Machine{ID: "fm-1", SerialNumber: "S1"},
-			Interfaces: []InstanceInterface{{IPAddresses: []string{"10.0.0.7"}}},
-		},
-		{ID: "inst-repairing", Status: InstanceStatusRepairing, Machine: &Machine{ID: "fm-2", SerialNumber: "S2"}},
-	})
-	m.listInstancesActFn = temporalutil.NewExecuteActivityFunc[ListInstancesArgs, ListInstancesResult](
-		"nico", "list_instances", nil, temporalutil.DefaultFastTimeout,
-	)
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.RegisterActivityWithOptions(m.activities.listInstancesActivity, activity.RegisterOptions{Name: "nico/list_instances"})
-	result, err := executeRackBinding(t, env, m, `def main():
-    r = nico.list_instances("dh1", status=nico.INSTANCE_STATUS_READY)
-    return [[i.machine.serial_number, i.status] for i in r.instances]
-`)
-	if err != nil {
-		t.Fatalf("list_instances binding: %v", err)
-	}
-	want := []any{[]any{"S1", InstanceStatusReady}}
-	if got, ok := result.([]any); !ok || !reflect.DeepEqual(got, want) {
-		t.Fatalf("result = %#v, want %#v", result, want)
-	}
 }

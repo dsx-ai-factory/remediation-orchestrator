@@ -167,9 +167,8 @@ type NodeRegistryProvider interface {
 	WaitForNodeRegistryUpdate(ctx workflow.Context) error
 }
 
-// NicoProvider reports the raw instances in a data hall's tenant-operations
-// VPC; screentest projects its claimed-node view on top. Satisfied by the nico
-// module.
+// NicoProvider reports the raw instances in a data hall; screentest projects
+// its claimed-node view on top. Satisfied by the nico module.
 type NicoProvider interface {
 	ListInstancesCtx(ctx context.Context, dataHall, status string) ([]*nico.Instance, error)
 	// DataHallContexts describes the data halls a selection may scope to.

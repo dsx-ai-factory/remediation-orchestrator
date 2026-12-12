@@ -198,12 +198,6 @@ type DataHallConfig struct {
 	// RESTBaseURL is the endpoint for this data hall's carbide-rest-api.
 	RESTBaseURL string `toml:"rest_base_url"`
 
-	// SiteID supplies the site for this connection's tenant-operations VPC and
-	// is a fallback when resolving a machine's network context. It does not
-	// select a connection or filter list_machines, which forwards
-	// the caller's optional site_id to NICo.
-	SiteID string `toml:"site_id"`
-
 	// MaestroVPCID is the authoritative Remediation Orchestrator/Agent VPC for this data hall.
 	// Dynamic break-fix peering connects this VPC to the site's deterministic
 	// Break-Fix VPC.
@@ -307,9 +301,8 @@ func (c ModuleConfig) Validate() error {
 
 // validateScreeningHalls refuses a screening image the reconciler could not
 // register everywhere: the definition carries the CA public key read from the
-// Vault SSH table, it is created over REST, and the site is what lets
-// screeningHallClusterNames tell two entries for one hall apart, so a deployment missing
-// any of the three would fail on every run instead of at load.
+// Vault SSH table and is created over REST, so a deployment missing either
+// would fail on every run instead of at load.
 func (c ModuleConfig) validateScreeningHalls() error {
 	if !c.ScreeningImage.configured() {
 		return nil
@@ -321,26 +314,15 @@ func (c ModuleConfig) validateScreeningHalls() error {
 		if !dh.restEnabled() {
 			return fmt.Errorf("data_halls[%d]: screening_image requires NICo REST", i)
 		}
-		if dh.SiteID == "" {
-			return fmt.Errorf("data_halls[%d].site_id is required when screening_image is configured", i)
-		}
 	}
 	return nil
 }
 
-// screeningHallClusterNames picks one cluster name per site. Several data hall entries may
-// reach the same site over different routes, and that site's NICo holds the
-// definition, so a second entry would only race the first to a conflict.
-// Config order decides which entry does the work, and Validate has already
-// required a site on every entry.
+// screeningHallClusterNames returns every configured data hall cluster name in
+// configuration order.
 func (c ModuleConfig) screeningHallClusterNames() []string {
 	halls := make([]string, 0, len(c.DataHalls))
-	seenSites := make(map[string]bool, len(c.DataHalls))
 	for _, dh := range c.DataHalls {
-		if seenSites[dh.SiteID] {
-			continue
-		}
-		seenSites[dh.SiteID] = true
 		halls = append(halls, dh.Cluster)
 	}
 	return halls
@@ -357,9 +339,6 @@ func (c ModuleConfig) validateDataHall(idx int, dh DataHallConfig) error {
 		}
 	}
 	if dh.AgentCallHome {
-		if dh.SiteID == "" {
-			return fmt.Errorf("%s: site_id is required for Agent call-home", prefix)
-		}
 		if dh.RESTBaseURL != "" || dh.AgentRESTURL != "" || dh.AgentGRPCAddr != "" || dh.AdminGRPCAddr != "" {
 			return fmt.Errorf("%s: Agent call-home cannot be combined with direct or Agent ingress endpoints", prefix)
 		}

@@ -27,10 +27,6 @@ func (m *Module) registerNetworkActivities(w worker.Worker) {
 		w, moduleName, "get_instance",
 		m.activities.GetInstanceActivity, temporalutil.DefaultFastTimeout,
 	)
-	m.listInstancesActFn = temporalutil.RegisterActivity(
-		w, moduleName, "list_instances",
-		m.activities.listInstancesActivity, temporalutil.DefaultFastTimeout,
-	)
 	m.getSubnetActFn = temporalutil.RegisterActivity(
 		w, moduleName, "get_subnet",
 		m.activities.GetSubnetActivity, temporalutil.DefaultFastTimeout,
@@ -91,7 +87,6 @@ func (m *Module) networkStarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A NICo VPC", &VPC{}),
 		scriptrt.MakeStarType("A NICo VPC peering", &VPCPeering{}),
 		scriptrt.MakeStarType("Result of nico.get_instance()", &GetInstanceResult{}),
-		scriptrt.MakeStarType("Result of nico.list_instances()", &ListInstancesResult{}),
 		scriptrt.MakeStarType("Result of nico.get_subnet()", &GetSubnetResult{}),
 		scriptrt.MakeStarType("Result of nico.get_vpc()", &GetVPCResult{}),
 		scriptrt.MakeStarType("Result of nico.create_vpc()", &CreateVPCResult{}),
@@ -113,7 +108,7 @@ func (m *Module) networkStarTypes() []scriptrt.StarType {
 func (m *Module) networkStarDict() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"INSTANCE_STATUS_READY": scriptrt.MakeStarValue(
-			"NICo instance status Ready, for use as the status filter in nico.list_instances. If the instance was created with phone home enabled, Ready also means cloud-init has run.", InstanceStatusReady),
+			"NICo instance status Ready. If the instance was created with phone home enabled, Ready also means cloud-init has run.", InstanceStatusReady),
 		"get_instance": scriptrt.MakeStarFn(
 			"Retrieve a NICo tenant instance by ID.",
 			[]scriptrt.Param{
@@ -129,27 +124,6 @@ func (m *Module) networkStarDict() scriptrt.StarDict {
 				result, err := m.getInstanceActFn(ctx, GetInstanceArgs{InstanceID: instanceID, DataHall: dataHall}).Get(ctx)
 				if err != nil {
 					return nil, fmt.Errorf("get_instance activity failed: %w", err)
-				}
-				return result, nil
-			},
-		),
-		"list_instances": scriptrt.MakeStarFn(
-			"List the NICo instances in a data hall's tenant-operations VPC, each with its .machine "+
-				"relation expanded so the hardware serial number is available in one call. Example: "+
-				"r = nico.list_instances(\"dh1\", status=nico.INSTANCE_STATUS_READY)",
-			[]scriptrt.Param{
-				{Name: "data_hall", Doc: dataHallParamDoc},
-				{Name: "status", Doc: "Keep only instances whose status matches exactly (e.g. \"Ready\"); empty keeps all.", Optional: true, Default: ""},
-			},
-			[]scriptrt.Return{{Name: "result", Doc: "ListInstancesResult with the matching instances and source data hall."}},
-			func(ctx workflow.Context, dataHall, status string) (*ListInstancesResult, error) {
-				dataHall, err := m.routeDataHall(ctx, dataHall)
-				if err != nil {
-					return nil, err
-				}
-				result, err := m.listInstancesActFn(ctx, ListInstancesArgs{DataHall: dataHall, Status: status}).Get(ctx)
-				if err != nil {
-					return nil, fmt.Errorf("list_instances activity failed: %w", err)
 				}
 				return result, nil
 			},

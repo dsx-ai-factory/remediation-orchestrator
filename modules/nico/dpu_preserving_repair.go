@@ -138,9 +138,6 @@ func (a *activities) dpuPreservingRepair(ctx context.Context, args dpuPreserving
 	if err != nil {
 		return nil, err
 	}
-	if entry.siteID != args.SiteID {
-		return nil, dpuSafetyError("preserving repair site mismatch")
-	}
 	admin, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
@@ -272,7 +269,7 @@ func (m *Module) addDpuPreservingRepairBindings(dict scriptrt.StarDict) {
 	})
 	dict["dpu_preserving_reprovision_restart"] = scriptrt.MakeStarFn("Restart an existing tenant-approved reprovision request set while retaining its assigned Instance. Requires the reviewed contract, a pre-established allocation/deletion hold, a durable host claim and maintenance freeze. Uses existing Core TriggerDpuReprovisioning Restart once; ambiguous results require observation and operator review. It may restart the host and apply site-configured DPU firmware. Acceptance does not prove recovery or data integrity.", []scriptrt.Param{
 		{Name: "data_hall", Doc: dataHallParamDoc},
-		{Name: "site_id", Doc: "Expected site UUID, matching the configured NICo connection."},
+		{Name: "site_id", Doc: "Expected site UUID, verified against the NICo host record."},
 		{Name: "host_machine_id", Doc: "Authoritative assigned host ID."},
 		{Name: "dpu_machine_id", Doc: "Failed DPU ID attached to the expected host."},
 		{Name: "incident_key", Doc: "Durable incident key matching the owner host claim and audit record."},

@@ -16,7 +16,6 @@ import (
 // not endpoint health.
 type DataHallContext struct {
 	Name        string `json:"name"`
-	SiteID      string `json:"site_id"`
 	RESTEnabled bool   `json:"rest_enabled"`
 	GRPCEnabled bool   `json:"grpc_enabled"`
 }
@@ -26,7 +25,6 @@ type DataHallContext struct {
 func (d *DataHallContext) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"name":          scriptrt.MakeStarValue("Connection name passed as data_hall to NICo calls.", d.Name),
-		"site_id":       scriptrt.MakeStarValue("Configured NICo site ID, or empty when not configured. This does not automatically filter requests.", d.SiteID),
 		"rest_enabled":  scriptrt.MakeStarValue("Whether a NICo REST route is configured.", d.RESTEnabled),
 		"grpc_enabled":  scriptrt.MakeStarValue("Whether a NICo gRPC route is configured.", d.GRPCEnabled),
 		"preferred_api": scriptrt.MakeStarValue("Preferred inventory API: rest when enabled, otherwise grpc.", d.preferredAPI()),
@@ -40,7 +38,6 @@ func (m *Module) DataHallContexts() []*DataHallContext {
 	for _, dh := range m.config.DataHalls {
 		contexts = append(contexts, &DataHallContext{
 			Name:        dh.Cluster,
-			SiteID:      dh.SiteID,
 			RESTEnabled: dh.restEnabled(),
 			GRPCEnabled: dh.grpcEnabled(),
 		})
