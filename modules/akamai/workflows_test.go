@@ -360,6 +360,9 @@ def main():
     inventory = akamai.list_instances()
     if inventory.complete or len(inventory.issues) != 1 or inventory.issues[0].index != 1 or inventory.items[0].id != 42:
         fail("partial inventory contract lost")
+    tickets = akamai.list_support_tickets()
+    if not tickets.complete or len(tickets.items) != 1 or tickets.items[0].id != 12:
+        fail("ticket page contract lost")
     pools = akamai.list_lke_node_pools(7)
     if not pools.complete or len(pools.issues) != 0:
         fail("complete inventory contract lost")
@@ -388,6 +391,11 @@ def invalid():
 					return &result{Receipt: receipt(r)}, nil
 				case "list_instances":
 					return &result{Instances: &InstancePage{Items: []Instance{{ID: 42}}, Page: 1, Pages: 1, Results: 2, Issues: []PageIssue{{Index: 1, Reason: "id is missing"}}}}, nil
+				case "list_support_tickets":
+					if r.Page != 1 || r.PageSize != 100 {
+						return nil, fmt.Errorf("unexpected page defaults: %+v", r)
+					}
+					return &result{Tickets: &TicketPage{Items: []Ticket{{ID: 12, Status: "open"}}, Page: 1, Pages: 1, Results: 1}}, nil
 				case "list_lke_node_pools":
 					if r.Page != 1 || r.PageSize != 100 {
 						return nil, fmt.Errorf("unexpected page defaults: %+v", r)

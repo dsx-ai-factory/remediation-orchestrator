@@ -67,6 +67,7 @@ func TestRequestContracts(t *testing.T) {
 		method, path, body string
 	}{
 		{request{Action: "get_instance", InstanceID: 42}, "GET", "/v4/linode/instances/42", ""},
+		{request{Action: "list_support_tickets", Page: 2, PageSize: 50}, "GET", "/v4/support/tickets?page=2&page_size=50", ""},
 		{request{Action: "get_lke_node", ClusterID: 7, NodeID: "opaque:worker"}, "GET", "/v4/lke/clusters/7/nodes/opaque:worker", ""},
 		{request{Action: "reboot_instance", InstanceID: 42, ConfigID: &config}, "POST", "/v4/linode/instances/42/reboot", `{"config_id":17}`},
 		{request{Action: "start_instance", InstanceID: 42}, "POST", "/v4/linode/instances/42/boot", `{}`},
@@ -97,6 +98,8 @@ func TestRequestContracts(t *testing.T) {
 					body = strings.ReplaceAll(nodeJSON, "7-opaque", "opaque:worker")
 				case "create_support_ticket":
 					body = ticketJSON
+				case "list_support_tickets":
+					body = `{"data":[` + ticketJSON + `],"page":2,"pages":2,"results":51}`
 				}
 				return response(200, body), nil
 			})
@@ -382,7 +385,7 @@ func TestInternalLKEReads(t *testing.T) {
 }
 
 func TestPaginatedReadContracts(t *testing.T) {
-	for _, action := range []string{"list_instances", "list_lke_node_pools"} {
+	for _, action := range []string{"list_instances", "list_lke_node_pools", "list_support_tickets"} {
 		t.Run(action, func(t *testing.T) {
 			r := request{Action: action, ClusterID: 7, TicketID: 12, Page: 1, PageSize: 100}
 			for _, body := range []string{
@@ -405,6 +408,7 @@ func TestPaginatedReadContracts(t *testing.T) {
 func TestPartialInventory(t *testing.T) {
 	for _, tc := range []struct{ action, good, bad string }{
 		{"list_instances", instanceJSON, `{"id":"not-a-number"}`},
+		{"list_support_tickets", ticketJSON, `{"id":"not-a-number"}`},
 		{"list_lke_node_pools", `{"id":9,"nodes":[{"id":"pending"},{"id":"worker","instance_id":42}]}`, `{"id":10,"nodes":[{"id":"broken","instance_id":"unknown"}]}`},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
@@ -419,6 +423,8 @@ func TestPartialInventory(t *testing.T) {
 			switch tc.action {
 			case "list_instances":
 				count, issues = len(v.Instances.Items), v.Instances.Issues
+			case "list_support_tickets":
+				count, issues = len(v.Tickets.Items), v.Tickets.Issues
 			case "list_lke_node_pools":
 				count, issues = len(v.Pools.Items), v.Pools.Issues
 				if v.Pools.Items[0].Nodes[0].InstanceID != nil {
