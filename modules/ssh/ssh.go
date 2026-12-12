@@ -642,7 +642,17 @@ func teleportJumpboxHostname(config ModuleConfig, skipJumpbox bool) string {
 	return strings.Split(config.Jumpbox, ".")[0]
 }
 
-func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, clientOptionsName string, targetHost string, teleportNodeID string) (targetClient *ssh.Client, closeClient func(), err error) {
+func (sa *sshActivities) skipTeleportJumpbox(ctx context.Context) (bool, error) {
+	if sa.config.TeleportSkipJumpbox != nil {
+		return *sa.config.TeleportSkipJumpbox, nil
+	}
+	if sa.featureFlags == nil {
+		return false, nil
+	}
+	return sa.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHTeleportSkipJumpbox)
+}
+
+func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, clientOptionsName, targetHost, teleportNodeID string, selectedSkipJumpbox *bool) (targetClient *ssh.Client, closeClient func(), err error) {
 	logger := activity.GetLogger(ctx)
 
 	teleportCreds, err := loadTeleportCreds(ctx, sa.config.Teleport.IdentityPath)
@@ -656,15 +666,12 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 		return nil, nil, fmt.Errorf("failed to get SSH client config: %w", err)
 	}
 	skipJumpbox := false
-	if sa.config.TeleportSkipJumpbox != nil {
-		skipJumpbox = *sa.config.TeleportSkipJumpbox
-	} else if sa.featureFlags != nil {
-		enabled, ffErr := sa.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHTeleportSkipJumpbox)
-		if ffErr != nil {
-			logger.Warn("failed to check Teleport direct-to-target feature flag, defaulting to Teleport jumpbox flow", "error", ffErr)
-		} else {
-			skipJumpbox = enabled
-		}
+	if selectedSkipJumpbox != nil {
+		skipJumpbox = *selectedSkipJumpbox
+	} else if skip, ffErr := sa.skipTeleportJumpbox(ctx); ffErr != nil {
+		logger.Warn("failed to check Teleport direct-to-target feature flag, defaulting to Teleport jumpbox flow", "error", ffErr)
+	} else {
+		skipJumpbox = skip
 	}
 	jumpboxHostname := teleportJumpboxHostname(sa.config, skipJumpbox)
 	useTeleportJumpbox := jumpboxHostname != ""
@@ -1051,11 +1058,11 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 	logger := activity.GetLogger(ctx)
 
 	if useTeleport {
-		client, close, teleportErr := sa.makeClientToHostViaTeleport(ctx, clientOptionsName, targetHost, teleportNodeID)
+		client, close, teleportErr := sa.makeClientToHostViaTeleport(ctx, clientOptionsName, targetHost, teleportNodeID, nil)
 		if teleportErr != nil && teleportNodeID != "" && classifyConnectionError(teleportErr) == errorCategoryNodeUnreachable {
 			logger.Warn("Cached Teleport node ID may be stale, retrying with fresh API lookup",
 				"host", targetHost, "cached_node_id", teleportNodeID, "error", teleportErr)
-			return sa.makeClientToHostViaTeleport(ctx, clientOptionsName, targetHost, "")
+			return sa.makeClientToHostViaTeleport(ctx, clientOptionsName, targetHost, "", nil)
 		}
 		return client, close, teleportErr
 	}
@@ -2149,6 +2156,37 @@ func (m *Module) ResolveHostAddress(ctx workflow.Context, nodeID, hostname strin
 	return info.Host, nil
 }
 
+// NodeTarget keeps the workflow's transport choice and registry identity
+// together across the activity boundary.
+type NodeTarget struct {
+	Host           string `json:"host"`
+	UseTeleport    bool   `json:"use_teleport"`
+	TeleportNodeID string `json:"teleport_node_id,omitempty"`
+}
+
+// ResolveNodeTarget selects an address from a registry row the caller has
+// already verified. Looking it up again could select a different record.
+func (m *Module) ResolveNodeTarget(ctx workflow.Context, node *noderegistry.DatacenterNode) (NodeTarget, error) {
+	useTeleport, err := m.useTeleport(ctx)
+	if err != nil {
+		return NodeTarget{}, err
+	}
+	host, err := prioritizeHostAddresses(node, "", netip.Addr{}, useTeleport)
+	if err != nil {
+		return NodeTarget{}, err
+	}
+	if strings.TrimSpace(host) == "" {
+		return NodeTarget{}, errors.New("missing SSH target address")
+	}
+	target := NodeTarget{Host: host, UseTeleport: useTeleport}
+	if useTeleport {
+		if id := node.Identifiers["teleport"]; id != nil {
+			target.TeleportNodeID = id.SystemNodeID
+		}
+	}
+	return target, nil
+}
+
 // CreateTunnel creates an SSH tunnel through the tunnel host to the target
 func (m *Module) CreateTunnel(ctx context.Context, args TunnelArgs) (*Tunnel, error) {
 	if m.sa == nil {
@@ -2284,6 +2322,49 @@ func (m *Module) ExecuteWith(ctx context.Context, host, clusterID string, fn fun
 	}
 	defer handle.Close()
 	return fn(handle.Client)
+}
+
+// ExecuteWithTarget connects an activity to the target selected by
+// ResolveNodeTarget. Direct Teleport must use the selected node ID:
+// even an unreachable ID cannot be replaced by a hostname match.
+func (m *Module) ExecuteWithTarget(ctx context.Context, target NodeTarget, fn func(*ssh.Client) error) error {
+	if m.sa == nil {
+		return errors.New("SSH activities not initialized")
+	}
+	useDirectOptions, err := m.useTeleportDirectGlobally(ctx)
+	if err != nil {
+		return fmt.Errorf("select SSH client options: %w", err)
+	}
+	options := clientOptionsNameDefault
+	if useDirectOptions {
+		options = clientOptionsNameTeleportDirect
+	}
+
+	client, closeClient, err := m.sa.connectTarget(ctx, target, options, m.sa.makeClientToHostViaTeleport)
+	if err != nil {
+		return err
+	}
+	defer closeClient()
+	return fn(client)
+}
+
+type teleportDial func(ctx context.Context, options, host, nodeID string, skipJumpbox *bool) (*ssh.Client, func(), error)
+
+func (sa *sshActivities) connectTarget(ctx context.Context, target NodeTarget, options string, dial teleportDial) (*ssh.Client, func(), error) {
+	if !target.UseTeleport {
+		return sa.makeClientToHost(ctx, target.Host, options, false, "")
+	}
+	skip, err := sa.skipTeleportJumpbox(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("select Teleport route: %w", err)
+	}
+	// A jumpbox uses native SSH for the final hop. Only a direct
+	// Teleport connection needs the target's own ID.
+	if teleportJumpboxHostname(sa.config, skip) == "" && strings.TrimSpace(target.TeleportNodeID) == "" {
+		return nil, nil, errors.New("direct connection requires a Teleport node ID")
+	}
+	// Use this route once. makeClientToHost can retry a cached ID by name.
+	return dial(ctx, options, target.Host, target.TeleportNodeID, &skip)
 }
 
 // resolveTeleportNodeID is a cache optimization: noderegistry may already have
