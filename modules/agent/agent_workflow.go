@@ -24,6 +24,8 @@ var approveOrDenySignalName = "approve-deny-code"
 
 const agentAmbientFeatureFlagsVersionKey = "agent-ambient-feature-flags"
 
+const agentCodeValidationVersionKey = "agent-code-validation"
+
 const responseFormatInstruction = "Return exactly one ```starlark code block per reply, with the closing ``` on its own line."
 
 // AgentWorkflow is the Temporal-compatible wrapper.
@@ -48,6 +50,33 @@ func (mod *Module) AgentWorkflow(ctx workflow.Context, args AgentWorkflowArgs) (
 func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArgs, approvalState *ApprovalState) *AgentWorkflowResults {
 	// Version gate: (v0) skip indexing, new workflows (v1+) enable it
 	enableIndexing := workflow.GetVersion(ctx, "agent-self-indexing", workflow.DefaultVersion, 1) >= 1
+
+	// Validation changes which commands are emitted; old histories need their original decisions.
+	validateCode := ValidateAgentCode
+	validationVersion := workflow.GetVersion(ctx, agentCodeValidationVersionKey, workflow.DefaultVersion, 1)
+	if validationVersion == workflow.DefaultVersion {
+		validateCode = validateAgentCodeLegacy
+	}
+
+	// The mode is frozen in the child input. Histories written before the field existed
+	// follow the original command path, including their original approval and validation versions.
+	var remediation *remediationPolicy
+	if len(args.RemediationGrant) > 0 && args.ExecutionMode != remediationMode {
+		return &AgentWorkflowResults{Choice: "ERROR", Description: "a remediation grant requires remediation mode", TotalErrors: 1}
+	}
+	if args.ExecutionMode != "" {
+		if !supportsExecutionMode(ctx, args.ExecutionMode) || validationVersion < 1 || approvalState.ProtocolVersion < 1 {
+			return &AgentWorkflowResults{Choice: "ERROR", Description: "unsupported agent execution policy or workflow version", TotalErrors: 1}
+		}
+		var err error
+		args.Tools, err = policyTools(args.Tools, args.ExecutionMode)
+		if err == nil && args.ExecutionMode == remediationMode {
+			remediation, err = newRemediationPolicy(args, workflow.GetInfo(ctx).Attempt <= 1)
+		}
+		if err != nil {
+			return &AgentWorkflowResults{Choice: "ERROR", Description: err.Error(), TotalErrors: 1}
+		}
+	}
 
 	workflowTimeout := mod.config.GetWorkflowTimeout(ctx)
 	workflowStartTime := workflow.Now(ctx)
@@ -139,7 +168,11 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 	}
 
 	// Preload tools
-	if err := mod.preloadTools(repl, args.Tools, execOpts...); err != nil {
+	preload := args.Tools
+	if remediation != nil {
+		preload = remediation.helpers
+	}
+	if err := mod.preloadTools(repl, preload, execOpts...); err != nil {
 		mod.recordChoiceMade(ctx, "ERROR", 0)
 		mod.recordCompletion(ctx, enableIndexing, wfID, runID, "ERROR", fmt.Sprintf("Failed to preload tools: %v", err), 1, workflowStartTime, recordedAgentUsage("", 0, 0))
 		return &AgentWorkflowResults{Choice: "ERROR", Description: fmt.Sprintf("Failed to preload tools: %v", err), TotalErrors: 1, AgentLabel: agentLabel}
@@ -158,6 +191,12 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 		mod.recordChoiceMade(ctx, "ERROR", 0)
 		mod.recordCompletion(ctx, enableIndexing, wfID, runID, "ERROR", fmt.Sprintf("Failed to get require approval: %v", err), 1, workflowStartTime, recordedAgentUsage("", 0, 0))
 		return &AgentWorkflowResults{Choice: "ERROR", Description: fmt.Sprintf("Failed to get require approval: %v", err), TotalErrors: 1, AgentLabel: agentLabel}
+	}
+
+	// Explicit tool approvals remain binding in policy-enabled runs, including when
+	// existing runs in the same tenant use the global approval opt-out.
+	if args.ExecutionMode != "" {
+		requireApproval = true
 	}
 
 	if enableIndexing {
@@ -267,7 +306,16 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 
 		// Validate code
 		toolNames := extractToolNames(args.Tools)
-		validateResult, vErr := ValidateAgentCode(result.StarlarkCode, toolNames, toolsMap, args.Choices)
+		validateResult, vErr := validateCode(result.StarlarkCode, toolNames, toolsMap, args.Choices)
+		if vErr == nil && remediation != nil && validateResult.IsExpression && strings.TrimSpace(result.StarlarkCode) != strings.TrimSpace(validateResult.Expression) {
+			vErr = fmt.Errorf("use the exact registered expression for %q", validateResult.Command)
+		}
+		if vErr == nil && remediation != nil && !validateResult.IsChooseCall {
+			tool := toolsMap[validateResult.Command]
+			if !tool.ReadOnly && remediation.literalCalls[tool.Name] == "" && tool.ApprovalTarget == "" {
+				vErr = fmt.Errorf("tool %q requires a parent-bound approval target for its action", tool.Name)
+			}
+		}
 		if vErr != nil {
 			lastError = vErr.Error()
 			totalErrors++
@@ -288,8 +336,19 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 		var approvalErr error
 		if !validateResult.IsChooseCall {
 			if approvalState.ProtocolVersion >= 1 {
-				if callNeedsApproval(validateResult.Command, requireApproval, toolsMap) {
-					approved, approvalErr = awaitCallApproval(ctx, approvalState, ApprovalRequest{ToolName: validateResult.Command, Code: result.StarlarkCode, Iteration: currentIteration}, deadline)
+				request := ApprovalRequest{ToolName: validateResult.Command, Code: result.StarlarkCode, Iteration: currentIteration}
+				needsApproval := callNeedsApproval(validateResult.Command, requireApproval, toolsMap)
+				if remediation != nil {
+					tool := toolsMap[validateResult.Command]
+					needsApproval = tool.ApprovalRequired || (!tool.ReadOnly && (remediation.grant == "" || tool.Name != remediation.grant))
+					request.Action = remediation.literalCalls[tool.Name]
+					if request.Action == "" {
+						request.Action = tool.Source
+						request.Target = tool.ApprovalTarget
+					}
+				}
+				if needsApproval {
+					approved, approvalErr = awaitCallApproval(ctx, approvalState, request, deadline)
 				}
 			} else {
 				if callNeedsApproval(validateResult.Command, requireApproval, toolsMap) {
@@ -336,10 +395,14 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 		var output string
 		var execErr error
 
+		code := result.StarlarkCode
 		if validateResult.IsExpression {
-			val, output, execErr = repl.Execute(validateResult.Expression, execOpts...)
+			code = validateResult.Expression
+		}
+		if remediation != nil && !validateResult.IsChooseCall {
+			val, output, execErr = remediation.execute(ctx, deadline, mod, repl, threadModifiers, toolsMap[validateResult.Command], code, execOpts)
 		} else {
-			val, output, execErr = repl.Execute(result.StarlarkCode, execOpts...)
+			val, output, execErr = repl.Execute(code, execOpts...)
 		}
 		execDuration := int(workflow.Now(ctx).Sub(execStart).Milliseconds())
 
