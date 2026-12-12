@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "restapitest",
+    srcs = ["restapitest.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/restapi",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)

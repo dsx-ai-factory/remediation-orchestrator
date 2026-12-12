@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
 )
@@ -26,20 +27,6 @@ const (
 	apiScreenTestDefaultPageSize = 100
 	maxPhaseNumber               = 100
 )
-
-// apiError requires a valid HTTP status and a public message that excludes cause.
-// Classified errors log only when logMessage is set. A nil logLevel uses ERROR.
-type apiError struct {
-	httpStatus int
-	message    string
-	cause      error
-	logMessage string
-	logLevel   slog.Leveler
-	logAttrs   []any
-}
-
-func (e *apiError) Error() string { return e.message }
-func (e *apiError) Unwrap() error { return e.cause }
 
 // writeJSON marshals before writing, so an encoding failure yields a 500 rather
 // than a truncated body under a 200 that has already been sent.
@@ -56,32 +43,6 @@ func (m *Module) writeJSON(w http.ResponseWriter, r *http.Request, value any) {
 	if _, err := w.Write(body); err != nil {
 		m.logger.Error("failed to write API response", "error", err, "path", r.URL.Path)
 	}
-}
-
-func (m *Module) appHandler(handler func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if err := handler(w, r); err != nil {
-			m.writeAPIError(w, r, err)
-		}
-	}
-}
-
-func (m *Module) writeAPIError(w http.ResponseWriter, r *http.Request, err error) {
-	var failure *apiError
-	if !errors.As(err, &failure) {
-		m.logger.ErrorContext(r.Context(), "unhandled API error", "error", err)
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return
-	}
-	if failure.logMessage != "" {
-		level := slog.LevelError
-		if failure.logLevel != nil {
-			level = failure.logLevel.Level()
-		}
-		attrs := append([]any{"status", failure.httpStatus, "error", failure.cause}, failure.logAttrs...)
-		m.logger.Log(r.Context(), level, failure.logMessage, attrs...)
-	}
-	http.Error(w, failure.message, failure.httpStatus)
 }
 
 // pageResponse is the offset-paginated envelope for the screen-test read
@@ -135,6 +96,23 @@ func internalError(message string) error {
 // validateQueryParams rejects a parameter the endpoint does not read, or one
 // supplied blank. Either way the filter drops out and the caller gets a 200.
 func validateQueryParams(query url.Values, allowed ...string) error {
+	if rejected := rejectedQueryParams(query, allowed...); rejected != nil {
+		return rejected
+	}
+	return nil
+}
+
+// reportQueryError returns nil when the query is valid. Otherwise the client
+// gets a fixed message, and the full validator text stays in the log.
+func reportQueryError(query url.Values, allowed ...string) *restapi.Error {
+	rejected := rejectedQueryParams(query, allowed...)
+	if rejected == nil {
+		return nil
+	}
+	return &restapi.Error{Status: http.StatusBadRequest, Message: rejected.publicMessage(), Cause: rejected, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
+}
+
+func rejectedQueryParams(query url.Values, allowed ...string) *queryParamError {
 	// Middleware resolves ?tenant= on every route and leaves it in the URL.
 	accepted := append(slices.Clone(allowed), router.TenantQueryParam)
 
@@ -148,20 +126,54 @@ func validateQueryParams(query url.Values, allowed ...string) error {
 			empty = append(empty, name)
 		}
 	}
+	if len(unknown) == 0 && len(empty) == 0 {
+		return nil
+	}
 
 	// Sorted because map iteration order would otherwise vary between requests.
 	slices.Sort(accepted)
-	if len(unknown) > 0 {
-		slices.Sort(unknown)
-		return fmt.Errorf("unknown query parameter(s): %s; this endpoint accepts %s",
-			strings.Join(unknown, ", "), strings.Join(accepted, ", "))
+	slices.Sort(unknown)
+	slices.Sort(empty)
+	return &queryParamError{unknown: unknown, empty: empty, accepted: accepted}
+}
+
+// maxPublicParamLen bounds a caller-supplied key echoed back in a response.
+const maxPublicParamLen = 64
+
+type queryParamError struct {
+	unknown, empty, accepted []string
+}
+
+func (e *queryParamError) Error() string {
+	if len(e.unknown) > 0 {
+		return fmt.Sprintf("unknown query parameter(s): %s; this endpoint accepts %s",
+			strings.Join(e.unknown, ", "), strings.Join(e.accepted, ", "))
 	}
-	if len(empty) > 0 {
-		slices.Sort(empty)
-		return fmt.Errorf("empty query parameter(s): %s; omit a parameter rather than sending it blank",
-			strings.Join(empty, ", "))
+	return fmt.Sprintf("empty query parameter(s): %s; omit a parameter rather than sending it blank",
+		strings.Join(e.empty, ", "))
+}
+
+// publicMessage names only the first rejected key, so the response never
+// lists the accepted parameters or echoes an unbounded caller string.
+func (e *queryParamError) publicMessage() string {
+	prefix, name := "unsupported query parameter ", ""
+	if len(e.unknown) > 0 {
+		name = e.unknown[0]
+	} else {
+		prefix, name = "empty query parameter ", e.empty[0]
 	}
-	return nil
+	if len(name) > maxPublicParamLen {
+		// Cut at a rune start so a multibyte character is never split.
+		cut := 0
+		for i := range name {
+			if i > maxPublicParamLen {
+				break
+			}
+			cut = i
+		}
+		name = name[:cut]
+	}
+	return prefix + strconv.Quote(name)
 }
 
 // parseCSVParam splits a comma-separated parameter, rejecting one that is present

@@ -23,10 +23,9 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/factory"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest"
 )
 
 const reportReadDocument = `{
@@ -50,6 +49,8 @@ const reportReadDocument = `{
 
 type reportReadFixture struct {
 	module    *Module
+	mux       http.Handler
+	logs      *restapitest.Logs
 	ctx       context.Context
 	summaryID int64
 	child     string
@@ -76,16 +77,15 @@ func newReportReadFixture(t *testing.T, pool *pgxpool.Pool) reportReadFixture {
 	}
 	m := newCorrectionsTestModule(t, pool, true)
 	m.pool, m.resultsStore, m.runAnalysisStore = pool, store, NewRunAnalysisStore(pool)
-	return reportReadFixture{m, ctx, id, child, updated}
+	logger, logs := restapitest.NewLogger(t)
+	m.logger = logger
+	return reportReadFixture{m, newAPITestMux(m), logs, ctx, id, child, updated}
 }
 
-func (f reportReadFixture) read(ctx context.Context, id, query string) *httptest.ResponseRecorder {
+func (f reportReadFixture) read(t *testing.T, ctx context.Context, id, query, accept string) *httptest.ResponseRecorder {
+	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/screen-test/summaries/"+id+"/report-data"+query, nil).WithContext(ctx)
-	mux := http.NewServeMux()
-	f.module.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
-	recorder := httptest.NewRecorder()
-	mux.ServeHTTP(recorder, request)
-	return recorder
+	return restapitest.Serve(t, f.mux, request, accept)
 }
 
 type failingReportStore struct {
@@ -116,7 +116,7 @@ func (s failingReportStore) GetSummariesForExecution(ctx context.Context, workfl
 
 func readReportAnalysis(t *testing.T, f reportReadFixture, ctx context.Context) reportAnalysisResponse {
 	t.Helper()
-	response := f.read(ctx, strconv.FormatInt(f.summaryID, 10), "")
+	response := f.read(t, ctx, strconv.FormatInt(f.summaryID, 10), "", "")
 	if response.Code != http.StatusOK {
 		t.Fatalf("read=%d %s", response.Code, response.Body.String())
 	}
@@ -320,20 +320,21 @@ func testAPIReportAnalysis(t *testing.T, pool *pgxpool.Pool) {
 		}
 	})
 	for _, tc := range []struct {
-		name, id, query, message string
-		status                   int
-		otherTenant              bool
-		summaryErr, outcomesErr  error
+		name, id, query, message, marker string
+		status                           int
+		otherTenant, noStore             bool
+		summaryErr, outcomesErr          error
 	}{
 		{name: "zero", id: "0", status: 400, message: "summaryID must be a positive integer"},
 		{name: "negative", id: "-1", status: 400, message: "summaryID must be a positive integer"},
 		{name: "text", id: "abc", status: 400, message: "summaryID must be a positive integer"},
-		{name: "unknown query", query: "?workflow_id=ignored", status: 400, message: "unknown query parameter(s): workflow_id; this endpoint accepts tenant"},
+		{name: "unknown query", query: "?workflow_id=ignored", status: 400, message: `unsupported query parameter "workflow_id"`, marker: "unknown query parameter(s): workflow_id; this endpoint accepts tenant"},
 		{name: "tenant query", query: "?tenant=demo", status: 200},
 		{name: "missing summary", id: "9223372036854775807", status: 404, message: "summary not found"},
 		{name: "foreign tenant", status: 404, otherTenant: true, message: "summary not found"},
-		{name: "summary read fails", status: 500, message: "failed to read report summary", summaryErr: errors.New("private summary failure")},
-		{name: "metric read fails", status: 500, message: "failed to read report data", outcomesErr: errors.New("private metric failure")},
+		{name: "results store absent", status: 503, message: "report dependencies not configured", noStore: true, marker: errResultsStoreNotConfigured.Error()},
+		{name: "summary read fails", status: 500, message: "failed to read report summary", marker: "private summary failure", summaryErr: errors.New("private summary failure")},
+		{name: "metric read fails", status: 500, message: "failed to read report data", marker: "private metric failure", outcomesErr: errors.New("private metric failure")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := f.ctx
@@ -346,13 +347,24 @@ func testAPIReportAnalysis(t *testing.T, pool *pgxpool.Pool) {
 			}
 			store := f.module.resultsStore
 			f.module.resultsStore = failingReportStore{ResultsStoreProvider: store, summaryErr: tc.summaryErr, outcomesErr: tc.outcomesErr}
-			t.Cleanup(func() { f.module.resultsStore = store })
-			rec := f.read(ctx, id, tc.query)
-			if rec.Code != tc.status || rec.Header().Get("Cache-Control") != "private, no-store" {
-				t.Fatalf("read=%d %s", rec.Code, rec.Body.String())
+			if tc.noStore {
+				f.module.resultsStore = nil
 			}
-			if tc.message != "" && strings.TrimSpace(rec.Body.String()) != tc.message {
-				t.Errorf("response message = %q, want %q", rec.Body.String(), tc.message)
+			t.Cleanup(func() { f.module.resultsStore = store })
+			mark := f.logs.Mark()
+			rec := f.read(t, ctx, id, tc.query, "application/json")
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("Cache-Control = %q", got)
+			}
+			if tc.status == http.StatusOK {
+				if rec.Code != http.StatusOK {
+					t.Errorf("read=%d %s", rec.Code, rec.Body.String())
+				}
+				return
+			}
+			restapitest.AssertError(t, rec, tc.status, tc.message, "", true)
+			if tc.marker != "" {
+				restapitest.AssertPrivate(t, f.logs, mark, tc.marker, rec.Body.String())
 			}
 		})
 	}
