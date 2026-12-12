@@ -176,28 +176,42 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.refreshGeneration++
+	generation := r.refreshGeneration
 
 	for key, sub := range wanted {
-		current, exists := r.machineStateSubs[key]
-		if exists && current.topic == sub.topic {
-			r.machineStateSubs[key] = sub
-			continue
+		if generation != r.refreshGeneration {
+			return errors.New("machine-state subscription refresh superseded")
 		}
-		if exists {
+		current, exists := r.machineStateSubs[key]
+		if exists && current.topic != sub.topic {
 			delete(r.machineStateSubs, key)
 			if r.topicSubscriptionCountLocked(current.topic) == 0 {
 				r.unsubscribeLocked(current.topic)
 			}
 		}
-		if r.topicSubscriptionCountLocked(sub.topic) == 0 && r.client != nil {
-			if err := r.subscribeLocked(sub.topic); err != nil {
+		r.machineStateSubs[key] = sub
+		if r.client != nil && !r.activeTopics[sub.topic] {
+			err := r.subscribeLocked(sub.topic)
+			if generation != r.refreshGeneration {
+				return errors.New("machine-state subscription refresh superseded")
+			}
+			if err != nil {
 				errs = append(errs, err)
+				if (!exists || current.topic != sub.topic) && r.machineStateSubs[key].entrypoint == sub.entrypoint && r.machineStateSubs[key].topic == sub.topic {
+					delete(r.machineStateSubs, key)
+					if r.topicSubscriptionCountLocked(sub.topic) == 0 {
+						r.invalidateAttemptLocked(sub.topic)
+					}
+				}
 				continue
 			}
 		}
-		r.machineStateSubs[key] = sub
 	}
 
+	if generation != r.refreshGeneration {
+		return errors.New("machine-state subscription refresh superseded")
+	}
 	for key, current := range r.machineStateSubs {
 		if _, ok := wanted[key]; ok {
 			continue
