@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "cancellation.go",
         "config.go",
+        "direct.go",
         "init.go",
         "metrics.go",
         "smoketest.go",
@@ -57,6 +58,7 @@ go_test(
         "cancellation_replay_test.go",
         "cancellation_test.go",
         "config_test.go",
+        "direct_metrics_test.go",
         "execution_artifacts_test.go",
         "metrics_test.go",
         "sftp_test.go",
@@ -96,6 +98,8 @@ go_test(
         "@com_github_gravitational_teleport_api//types",
         "@com_github_neilotoole_slogt//:slogt",
         "@io_opentelemetry_go_otel_metric//noop",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
         "@io_temporal_go_api//common/v1:common",
         "@io_temporal_go_api//enums/v1:enums",
         "@io_temporal_go_api//history/v1:history",
@@ -110,5 +114,6 @@ go_test(
         "@io_temporal_go_sdk//workflow",
         "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_x_crypto//ssh",
+        "@org_golang_x_crypto//ssh/knownhosts",
     ],
 )

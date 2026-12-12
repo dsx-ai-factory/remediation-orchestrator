@@ -26,6 +26,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/workflow"
 	"go.temporal.io/server/common/authorization"
 	"go.temporal.io/server/common/cluster"
@@ -358,6 +359,16 @@ func WithFastScheduling() ServerOption {
 
 type TemporalClientOption func(*client.Options)
 
+// WithMetricsHandler routes SDK metrics to the caller-owned handler.
+func WithMetricsHandler(handler client.MetricsHandler) TemporalClientOption {
+	return func(o *client.Options) { o.MetricsHandler = handler }
+}
+
+// WithInterceptors appends interceptors without replacing namespace context propagation.
+func WithInterceptors(interceptors ...interceptor.ClientInterceptor) TemporalClientOption {
+	return func(o *client.Options) { o.Interceptors = append(o.Interceptors, interceptors...) }
+}
+
 func WithContextPropagators(propagators ...workflow.ContextPropagator) TemporalClientOption {
 	return func(o *client.Options) {
 		o.ContextPropagators = propagators
@@ -420,6 +431,26 @@ func (s *Server) NewNamespace(ctx context.Context, namespaceLogger *slog.Logger,
 	}); err != nil {
 		return nil, fmt.Errorf("register namespace: %w", err)
 	}
+	return s.connectNamespace(ctx, namespaceLogger, namespace, options...)
+}
+
+// ConnectNamespace opens an application-owned client without creating or replacing
+// a namespace. Closing it leaves the server and its durable executions intact.
+func (s *Server) ConnectNamespace(ctx context.Context, logger *slog.Logger, namespace string, options ...TemporalClientOption) (TemporalInstance, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if namespace == "" {
+		return nil, fmt.Errorf("existing Temporal namespace is required")
+	}
+	if _, err := s.client.WorkflowService().DescribeNamespace(ctx, &workflowservice.DescribeNamespaceRequest{Namespace: namespace}); err != nil {
+		return nil, fmt.Errorf("describe existing namespace: %w", err)
+	}
+	return s.connectNamespace(ctx, logger, namespace, options...)
+}
+
+func (s *Server) connectNamespace(ctx context.Context, namespaceLogger *slog.Logger, namespace string, options ...TemporalClientOption) (TemporalInstance, error) {
+	logger := namespaceLogger.With("namespace", namespace)
 	clientOpts := client.Options{
 		HostPort:  s.GetAddress(),
 		Namespace: namespace,
@@ -428,7 +459,7 @@ func (s *Server) NewNamespace(ctx context.Context, namespaceLogger *slog.Logger,
 	for _, option := range options {
 		option(&clientOpts)
 	}
-	c, err := client.Dial(clientOpts)
+	c, err := client.DialContext(ctx, clientOpts)
 	if err != nil {
 		return nil, fmt.Errorf("create namespace client: %w", err)
 	}
@@ -800,13 +831,18 @@ func TriggerScheduledWorkflowRun(t *testing.T, ctx context.Context, tc client.Cl
 
 // TriggerScheduledWorkflow waits for the execution created by this trigger.
 func TriggerScheduledWorkflow(ctx context.Context, tc client.Client, scheduleID string, options client.ScheduleTriggerOptions) (client.WorkflowRun, error) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 	start := time.Now()
 
 	if err := tc.ScheduleClient().GetHandle(ctx, scheduleID).Trigger(ctx, options); err != nil {
 		return nil, fmt.Errorf("failed to trigger schedule: %w", err)
 	}
 
-	var workflowID string
+	var workflowID, runID string
 
 	for {
 		resp, err := tc.ListWorkflow(ctx, &workflowservice.ListWorkflowExecutionsRequest{Query: fmt.Sprintf("TemporalScheduledById = '%s'", scheduleID)})
@@ -817,6 +853,7 @@ func TriggerScheduledWorkflow(ctx context.Context, tc client.Client, scheduleID 
 		for _, exec := range resp.Executions {
 			if exec.GetStartTime().AsTime().After(start) {
 				workflowID = exec.Execution.GetWorkflowId()
+				runID = exec.Execution.GetRunId()
 				break
 			}
 		}
@@ -825,14 +862,11 @@ func TriggerScheduledWorkflow(ctx context.Context, tc client.Client, scheduleID 
 			break
 		}
 
-		if time.Since(start) > 10*time.Second {
-			return nil, errors.New("scheduled workflow execution did not start within 10 seconds")
-		}
 		if err := waitForRetry(ctx, 10*time.Millisecond); err != nil {
 			return nil, err
 		}
 	}
-	return tc.GetWorkflow(ctx, workflowID, ""), nil
+	return tc.GetWorkflow(ctx, workflowID, runID), nil
 }
 
 // WaitForAnyActivityRetry waits for any activity retry in a running workflow to occur.

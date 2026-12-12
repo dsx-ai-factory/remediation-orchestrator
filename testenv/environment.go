@@ -6,6 +6,7 @@ package testenv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
@@ -117,10 +120,13 @@ type Environment struct {
 	executeFunctionWorkflow        executeFunctionWorkflowFunc
 	executeFunctionDurableWorkflow executeFunctionWorkflowFunc
 
-	runtimeBuilder scriptworkflow.RuntimeBuilder
-	cleanups       []func() error
-	closeMu        sync.Mutex
-	closed         bool
+	runtimeBuilder  scriptworkflow.RuntimeBuilder
+	cleanups        []func() error
+	closeMu         sync.Mutex
+	activityDrain   *activityDrain
+	stopWorker      func()
+	closed          bool
+	releaseServices func() error
 
 	callsMu sync.Mutex
 	calls   []Call
@@ -141,6 +147,20 @@ type Config struct {
 	PostgreSQL postgres.Config
 	// TemporalServer is borrowed by Go suites that share a server. Nil owns a new server.
 	TemporalServer *temporaltest.Server
+	// MetricsHandler receives Temporal and script execution metrics. The caller
+	// owns its lifetime; nil preserves the SDK's default metrics behavior.
+	MetricsHandler client.MetricsHandler
+	// TracingInterceptor is installed on the namespace client; Temporal forwards
+	// its worker hooks automatically.
+	// The caller owns its tracer provider/exporter and keeps them alive through Close.
+	TracingInterceptor interceptor.Interceptor
+	// TraceScriptFunctions opts in to function spans; requires TracingInterceptor.
+	TraceScriptFunctions bool
+	// Services supplies persistent dependencies for application restart tests.
+	// The application borrows them and owns only its clients and runtime.
+	Services *Services
+	// WorkerIdentity distinguishes application instances in actual Temporal history.
+	WorkerIdentity string
 	Simulators     map[string]Simulator
 
 	// Test metadata
@@ -158,6 +178,9 @@ type Config struct {
 
 	// Context timeout (0 = use default of 120 seconds)
 	Timeout time.Duration
+	// ActivityDrainTimeout bounds each Close attempt while canceled handlers unwind.
+	// Zero uses ten seconds; a timeout preserves resources and the Services lease.
+	ActivityDrainTimeout time.Duration
 	// SkipSleep advances sleeps in branches that execute script calls.
 	// Background branches and timers keep their normal waits.
 	SkipSleep bool
@@ -234,6 +257,9 @@ func New(parent context.Context, logger *slog.Logger, cfg Config, opts ...Option
 		// Fatal/Skip use Goexit, and panics do not set the returned error.
 		if !initialized {
 			closeErr := env.Close()
+			if closeErr != nil && env.releaseServices != nil {
+				env.Config.Services.retainApplicationCleanup(env.Close)
+			}
 			if resultErr == nil && closeErr != nil {
 				logger.Error("cleanup after aborted initialization", "error", closeErr)
 			}
@@ -285,6 +311,22 @@ func (env *Environment) Close() error {
 		return nil
 	}
 	env.cancel()
+	if env.stopWorker != nil {
+		env.stopWorker()
+		env.stopWorker = nil
+	}
+	if env.activityDrain != nil {
+		timeout := env.Config.ActivityDrainTimeout
+		if timeout <= 0 {
+			timeout = 10 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		err := env.activityDrain.wait(ctx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("drain application activities: %w", err)
+		}
+	}
 	var errs []error
 	for i := len(env.cleanups) - 1; i >= 0; i-- {
 		if env.cleanups[i] == nil {
@@ -294,6 +336,13 @@ func (env *Environment) Close() error {
 			errs = append(errs, err)
 		} else {
 			env.cleanups[i] = nil
+		}
+	}
+	if len(errs) == 0 && env.releaseServices != nil {
+		if err := env.releaseServices(); err != nil {
+			errs = append(errs, err)
+		} else {
+			env.releaseServices = nil
 		}
 	}
 	env.closed = len(errs) == 0

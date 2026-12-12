@@ -9,10 +9,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/client"
 )
 
 func TestStartServerRespectsCancelledContext(t *testing.T) {
@@ -95,5 +97,39 @@ func TestNamespacesUseTheirOwnersLogger(t *testing.T) {
 	}
 	if got := serverMessages.Load(); got != 0 {
 		t.Errorf("shared server received %d namespace messages, want 0", got)
+	}
+}
+
+func TestNamespaceDialRespectsCallerCancellation(t *testing.T) {
+	server, err := StartServer(t.Context(), slogt.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Shutdown)
+	namespace, err := server.NewNamespace(t.Context(), slogt.New(t), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(namespace.Shutdown)
+	for _, mode := range []string{"new", "connect"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// Cancel after registration/description, immediately before the final dial.
+			option := TemporalClientOption(func(*client.Options) { cancel() })
+			var instance TemporalInstance
+			var dialErr error
+			if mode == "new" {
+				instance, dialErr = server.NewNamespace(ctx, slogt.New(t), t.Name(), option)
+			} else {
+				instance, dialErr = server.ConnectNamespace(ctx, slogt.New(t), namespace.GetNamespace(), option)
+			}
+			if instance != nil {
+				instance.Shutdown()
+			}
+			if dialErr == nil || ctx.Err() != context.Canceled || !strings.Contains(dialErr.Error(), context.Canceled.Error()) {
+				t.Fatalf("namespace dial error = %v, want context.Canceled", dialErr)
+			}
+		})
 	}
 }
