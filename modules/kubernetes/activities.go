@@ -1764,8 +1764,21 @@ func (a *Activities) listCRs(ctx context.Context, args listCRsArgs) (*listCRsRes
 			cr.CreatedAt = created.Format(time.RFC3339)
 		}
 
-		nodeName, _, _ := unstructured.NestedString(item.Object, "spec", "nodeName")
-		cr.NodeName = nodeName
+		if gvr == DefaultMaintenanceRequestGVR().GroupVersionResource {
+			// MaintenanceRequests bind their node in the health event, as on the watch path.
+			names, err := nodeNamesForWatchedCR(item, args.GVR)
+			if err != nil && activity.IsActivity(ctx) {
+				// Log the field, not the malformed value, which can contain arbitrary data.
+				activity.GetLogger(ctx).Warn("couldn't read MaintenanceRequest node name",
+					"namespace", item.GetNamespace(), "name", item.GetName(),
+					"field", "spec.healthEvent.nodeName")
+			}
+			if len(names) == 1 {
+				cr.NodeName = names[0]
+			}
+		} else {
+			cr.NodeName, _, _ = unstructured.NestedString(item.Object, "spec", "nodeName")
+		}
 
 		completionTime, _, _ := unstructured.NestedString(item.Object, "status", "completionTime")
 		cr.CompletionTime = completionTime
