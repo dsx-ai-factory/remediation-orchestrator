@@ -17,12 +17,13 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 type workloadProbeArgs struct {
-	Host     string `json:"host"`
+	sshmod.NodeTarget
 	Hostname string `json:"hostname"`
 }
 
@@ -66,7 +67,11 @@ func (sm *Module) schedulerWorkload(ctx workflow.Context, hostname string) *Sche
 	// GetScontrolNode can fall back to a compute node. These reads must use
 	// the same tagged control host and local Slurm configuration throughout.
 	var filters noderegistry.ListNodesWithFiltersArgs
-	err := workflow.SideEffect(ctx, func(workflow.Context) any { return sm.scontrolHostFilters() }).Get(&filters)
+	err := workflow.SideEffect(ctx, func(workflow.Context) any {
+		args := sm.scontrolHostFilters()
+		args.PageSize = 1
+		return args
+	}).Get(&filters)
 	if err != nil || len(filters.Tags) != 1 || strings.TrimSpace(filters.Tags[0]) == "" {
 		return &SchedulerWorkload{Status: workloadUnknown, Reason: "control_tag_unavailable"}
 	}
@@ -75,12 +80,12 @@ func (sm *Module) schedulerWorkload(ctx workflow.Context, hostname string) *Sche
 		!slices.Contains(nodes.Nodes[0].Tags, filters.Tags[0]) {
 		return &SchedulerWorkload{Status: workloadUnknown, Reason: "control_host_unavailable"}
 	}
-	host, err := sm.resolveWorkloadHost(ctx, nodes.Nodes[0])
-	if err != nil || host == "" {
+	target, err := sm.ssh.ResolveNodeTarget(ctx, nodes.Nodes[0])
+	if err != nil {
 		return &SchedulerWorkload{Status: workloadUnknown, Reason: "control_address_unavailable"}
 	}
 	sm.waitForRateLimitPermission(ctx)
-	result, err := sm.inspectSchedulerFn(ctx, workloadProbeArgs{Host: host, Hostname: hostname}).Get(ctx)
+	result, err := sm.inspectSchedulerFn(ctx, workloadProbeArgs{NodeTarget: target, Hostname: hostname}).Get(ctx)
 	if err != nil || result == nil {
 		return &SchedulerWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "scheduler_probe_failed")}
 	}
@@ -97,11 +102,11 @@ func (sm *Module) localWorkload(ctx workflow.Context, hostname string) *LocalWor
 		!currentWorkloadHost(nodes.Nodes[0]) || nodes.Nodes[0].Hostname != hostname {
 		return &LocalWorkload{Status: workloadUnknown, Reason: "target_identity_unverified"}
 	}
-	host, err := sm.resolveWorkloadHost(ctx, nodes.Nodes[0])
-	if err != nil || host == "" {
+	target, err := sm.ssh.ResolveNodeTarget(ctx, nodes.Nodes[0])
+	if err != nil {
 		return &LocalWorkload{Status: workloadUnknown, Reason: "target_address_unavailable"}
 	}
-	result, err := sm.inspectLocalFn(ctx, workloadProbeArgs{Host: host, Hostname: hostname}).Get(ctx)
+	result, err := sm.inspectLocalFn(ctx, workloadProbeArgs{NodeTarget: target, Hostname: hostname}).Get(ctx)
 	if err != nil || result == nil {
 		return &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}
 	}
@@ -110,12 +115,6 @@ func (sm *Module) localWorkload(ctx workflow.Context, hostname string) *LocalWor
 
 func currentWorkloadHost(n *noderegistry.DatacenterNode) bool {
 	return n != nil && n.Sync.Status == noderegistry.SyncStatusCurrent && strings.TrimSpace(n.DatacenterNodeID) != ""
-}
-
-func (sm *Module) resolveWorkloadHost(ctx workflow.Context, node *noderegistry.DatacenterNode) (string, error) {
-	// Passing the ID would let SSH use a newer registry row whose control
-	// tag or compute hostname we didn't verify.
-	return sm.ssh.ResolveHostAddress(ctx, "", node.Hostname, node.IP)
 }
 
 const workloadSSHTimeoutType = "SlurmWorkloadSSHConnectionTimeout"
@@ -135,7 +134,7 @@ type workloadCommand func(ctx context.Context, command string, read func(io.Read
 func workloadActivity[T any](sm *Module, inspect func(context.Context, string, workloadCommand) *T) func(context.Context, workloadProbeArgs) (*T, error) {
 	return func(ctx context.Context, args workloadProbeArgs) (*T, error) {
 		var result *T
-		err := sm.ssh.ExecuteWith(ctx, args.Host, sm.GetClusterID(), func(client *ssh.Client) error {
+		err := sm.ssh.ExecuteWithTarget(ctx, args.NodeTarget, func(client *ssh.Client) error {
 			result = inspect(ctx, args.Hostname, streamWorkloadCommand(client))
 			return nil
 		})
@@ -149,8 +148,8 @@ func workloadActivity[T any](sm *Module, inspect func(context.Context, string, w
 	}
 }
 
-// Temporal records the cause chain. Preserve the shorter SSH timeout
-// by type without putting the host details in workflow history.
+// Temporal records the cause chain. Preserve SSH timeouts by type
+// without including the raw dial error in the activity failure.
 func workloadConnectionError(err error) error {
 	netErr, ok := errors.AsType[net.Error](err)
 	if errors.Is(err, context.DeadlineExceeded) || ok && netErr.Timeout() {
@@ -166,7 +165,7 @@ func streamWorkloadCommand(client *ssh.Client) workloadCommand {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// ExecuteWith owns this connection exclusively. Closing it also
+		// Each probe owns its connection exclusively. Closing it also
 		// interrupts a blocked NewSession or Start before a pipe is available.
 		stop := context.AfterFunc(ctx, func() { client.Close() })
 		defer stop()

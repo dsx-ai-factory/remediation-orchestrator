@@ -462,6 +462,7 @@ func TestInspectNodeWorkloadResponsiveIdle(t *testing.T) {
 		{"IDLE"},
 		{"DRAIN", "IDLE"},
 		{"IDLE", "RESERVED"},
+		{"IDLE", "PLANNED"},
 		{"IDLE", "RESERVED", "DRAIN", "MAINTENANCE"},
 		{"IDLE", "RESERVED", "MAINTENANCE"},
 		{"IDLE", "BLOCKED"},

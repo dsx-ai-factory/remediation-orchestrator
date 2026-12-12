@@ -59,7 +59,7 @@ type inspectionFixture struct {
 	local                    *LocalWorkload
 	schedulerErr, localErr   error
 	schedulerRuns, localRuns int
-	wantControl, wantCompute string
+	wantControl, wantCompute ssh.NodeTarget
 }
 
 func newInspection(t *testing.T) *inspectionFixture {
@@ -75,6 +75,11 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 		{DatacenterNodeID: "control", Hostname: "management", Tags: []string{"control-host"}, Sync: current},
 		{DatacenterNodeID: "compute", Hostname: workloadTarget, Sync: current},
 	}
+	for _, node := range r.Nodes {
+		node.Identifiers = map[string]*noderegistry.SystemNodeIdentifier{
+			"teleport": {SystemNodeID: "tp-" + node.DatacenterNodeID},
+		}
+	}
 	w := worker.NewMockWorker()
 	nr, err := noderegistry.NewModule(w, nil, metrics.NewModule(w, noop.NewMeterProvider(), "test", slogt.New(t)),
 		nil, nil, nil, "", nil, workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
@@ -88,14 +93,18 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 		t.Fatal(err)
 	}
 	m := &Module{noderegistry: r, ssh: transport, scontrolNodeTag: "control-host", disableRateLimiter: true}
-	m.resolveScontrolHostFn = m.resolveScontrolHost
 	m.registerWorkloadActivities(w)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	f := &inspectionFixture{
 		sm: m, registry: r, env: env,
-		wantControl: "management", wantCompute: workloadTarget,
-		scheduler: idleScheduler().inspect(t, "CLEAR", true),
-		local:     localResult(t, emptyScopeOutput),
+		wantControl: ssh.NodeTarget{Host: "management", UseTeleport: useTeleport},
+		wantCompute: ssh.NodeTarget{Host: workloadTarget, UseTeleport: useTeleport},
+		scheduler:   idleScheduler().inspect(t, "CLEAR", true),
+		local:       localResult(t, emptyScopeOutput),
+	}
+	if useTeleport {
+		f.wantControl.TeleportNodeID = "tp-control"
+		f.wantCompute.TeleportNodeID = "tp-compute"
 	}
 	// A sync after the filtered listing can change both the address and the tags.
 	env.RegisterActivityWithOptions(func(_ context.Context, args struct{ DatacenterNodeID string }) (map[string]any, error) {
@@ -107,15 +116,15 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 	}, activity.RegisterOptions{Name: "noderegistry/get_node_by_id"})
 	env.RegisterActivityWithOptions(func(_ context.Context, args workloadProbeArgs) (*SchedulerWorkload, error) {
 		f.schedulerRuns++
-		if args.Host != f.wantControl || args.Hostname != workloadTarget {
-			t.Errorf("scheduler destination: %+v, want %s for %s", args, f.wantControl, workloadTarget)
+		if args.NodeTarget != f.wantControl || args.Hostname != workloadTarget {
+			t.Errorf("scheduler destination: %+v, want %+v for %s", args, f.wantControl, workloadTarget)
 		}
 		return f.scheduler, f.schedulerErr
 	}, activity.RegisterOptions{Name: "slurm/inspect_scheduler_workload"})
 	env.RegisterActivityWithOptions(func(_ context.Context, args workloadProbeArgs) (*LocalWorkload, error) {
 		f.localRuns++
-		if args.Host != f.wantCompute || args.Hostname != workloadTarget {
-			t.Errorf("local destination: %+v, want %s for %s", args, f.wantCompute, workloadTarget)
+		if args.NodeTarget != f.wantCompute || args.Hostname != workloadTarget {
+			t.Errorf("local destination: %+v, want %+v for %s", args, f.wantCompute, workloadTarget)
 		}
 		return f.local, f.localErr
 	}, activity.RegisterOptions{Name: "slurm/inspect_local_workload"})
@@ -218,9 +227,21 @@ func TestInspectNodeWorkloadVerifiedAddresses(t *testing.T) {
 			f := newInspectionWithTransport(t, tc.teleport)
 			f.registry.Nodes[0].IP = netip.MustParseAddr("192.0.2.1")
 			f.registry.Nodes[1].IP = netip.MustParseAddr("192.0.2.2")
-			f.wantControl, f.wantCompute = tc.control, tc.compute
+			// The latest row by hostname need not have the control tag.
+			f.registry.Nodes[0].Version = 1
+			f.registry.Nodes = append(f.registry.Nodes, &noderegistry.DatacenterNode{
+				DatacenterNodeID: "other", Hostname: "management", Sync: f.registry.Nodes[0].Sync, Version: 2,
+				Identifiers: map[string]*noderegistry.SystemNodeIdentifier{"teleport": {SystemNodeID: "tp-other"}},
+			})
+			f.wantControl.Host, f.wantCompute.Host = tc.control, tc.compute
 			if got := f.run(t); got.Status != "CLEAR" || f.schedulerRuns != 1 || f.localRuns != 1 {
 				t.Fatalf("scheduler = %+v, local = %+v", got.Scheduler, got.Local)
+			}
+			if !slices.ContainsFunc(f.registry.lookups, func(a noderegistry.ListNodesWithFiltersArgs) bool {
+				return a.Page == 1 && a.PageSize == 1 && a.Randomize && a.SyncStatus == noderegistry.SyncStatusCurrent &&
+					slices.Equal(a.Tags, []string{"control-host"})
+			}) {
+				t.Fatalf("expected one random control host, got lookups: %+v", f.registry.lookups)
 			}
 		})
 	}
@@ -459,17 +480,15 @@ func TestInspectNodeWorkloadBoundedDetails(t *testing.T) {
 }
 
 func TestInspectNodeWorkloadStarlark(t *testing.T) {
-	f := newInspection(t)
-	s := idleScheduler()
-	s.jobs = slurmList("jobs", jobRow(9, "RUNNING"))
-	f.scheduler = s.inspect(t, "BUSY", false)
-	f.scheduler.OmittedJobs = 3
-	f.local = localResult(t, "v2\n10 extern 1\ndone\n")
-	f.local.OmittedSteps = 4
-	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
-		scriptrt.WithBuiltin(workflows.NewModule(nil)),
-		scriptrt.WithModule("slurm", scriptrt.ModuleFunc(f.sm.Doc(), f.sm.ToStarDict, f.sm.StarTypes()...))))
-	session, err := rt.LoadScript(&scriptrt.Script{Name: "workload.star", Contents: `
+	t.Run("populated", func(t *testing.T) {
+		f := newInspection(t)
+		s := idleScheduler()
+		s.jobs = slurmList("jobs", jobRow(9, "RUNNING"))
+		f.scheduler = s.inspect(t, "BUSY", false)
+		f.scheduler.OmittedJobs = 3
+		f.local = localResult(t, "v2\n10 extern 1\ndone\n")
+		f.local.OmittedSteps = 4
+		f.runStarlark(t, `
 def main():
     r = slurm.inspect_node_workload(hostname="node01")
     s, l = r.scheduler, r.local
@@ -483,7 +502,32 @@ def main():
         fail("missing omissions")
     if hasattr(s, "stdout") or hasattr(l, "stderr") or hasattr(s.jobs[0], "comment"):
         fail("unprojected output")
-`})
+`)
+	})
+
+	t.Run("unavailable", func(t *testing.T) {
+		f := newInspection(t)
+		f.registry.Nodes = nil
+		f.runStarlark(t, `
+def main():
+    r = slurm.inspect_node_workload(hostname="node01")
+    s, l = r.scheduler, r.local
+    if r.status != "UNKNOWN" or s.status != "UNKNOWN" or l.status != "UNKNOWN" or l.empty:
+        fail("unavailable probes must be inconclusive")
+    if s.alloc_cpus != None or s.alloc_memory != None or s.tres_used != None:
+        fail("unavailable allocations must be None")
+    if s.node_states != [] or s.jobs != [] or l.steps != []:
+        fail("expected empty evidence lists")
+`)
+	})
+}
+
+func (f *inspectionFixture) runStarlark(t *testing.T, contents string) {
+	t.Helper()
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		scriptrt.WithBuiltin(workflows.NewModule(nil)),
+		scriptrt.WithModule("slurm", scriptrt.ModuleFunc(f.sm.Doc(), f.sm.ToStarDict, f.sm.StarTypes()...))))
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "workload.star", Contents: contents})
 	if err != nil {
 		t.Fatal(err)
 	}

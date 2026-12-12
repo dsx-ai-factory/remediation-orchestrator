@@ -5,6 +5,7 @@ package ssh
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -291,6 +292,44 @@ func TestTeleportJumpboxHostname(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := teleportJumpboxHostname(tc.config, tc.skipJumpbox); got != tc.want {
 				t.Errorf("teleportJumpboxHostname() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPinnedTeleportTarget(t *testing.T) {
+	unreachable := errors.New("unable to locate node")
+	for _, tc := range []struct {
+		name, jumpbox, id string
+		skip              bool
+		wantDials         int
+	}{
+		{"missing ID", "", "", false, 0},
+		{"blank ID", "", "  ", false, 0},
+		{"skipped jumpbox", "gateway", "", true, 0},
+		{"jumpbox needs no target ID", "gateway", "", false, 1},
+		{"direct route stays selected", "gateway", "tp-control", true, 1},
+		{"unreachable ID never retries by hostname", "", "tp-control", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sa := &sshActivities{
+				config: ModuleConfig{Teleport: TeleportConfig{Jumpbox: tc.jumpbox}},
+				featureFlags: featureflags.NewMockFeatureFlags(map[string]bool{
+					FeatureFlagSSHTeleportSkipJumpbox: tc.skip,
+				}),
+			}
+			target := NodeTarget{Host: "management", UseTeleport: true, TeleportNodeID: tc.id}
+			dials := 0
+			dial := func(_ context.Context, _, host, id string, skip *bool) (*ssh.Client, func(), error) {
+				dials++
+				if host != target.Host || id != tc.id || skip == nil || *skip != tc.skip {
+					t.Errorf("unexpected Teleport destination: host = %q, id = %q, skip = %v", host, id, skip)
+				}
+				return nil, nil, unreachable
+			}
+			_, _, err := sa.connectTarget(t.Context(), target, clientOptionsNameDefault, dial)
+			if err == nil || dials != tc.wantDials || tc.wantDials == 1 && !errors.Is(err, unreachable) {
+				t.Fatalf("dials = %d, want %d; error = %v", dials, tc.wantDials, err)
 			}
 		})
 	}

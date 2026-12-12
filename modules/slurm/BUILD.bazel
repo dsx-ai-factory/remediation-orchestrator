@@ -110,8 +110,10 @@ go_test(
     ],
     deps = [
         "//mcs",
+        "//mcs/simcore",
         "//modules",
         "//modules/command",
+        "//modules/featureflags",
         "//modules/history",
         "//modules/metrics",
         "//modules/noderegistry",
