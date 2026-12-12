@@ -6,6 +6,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -348,8 +349,8 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	f.activeTenant(t)
 	older := f.script(t, registryScope.ScriptName)
 	active := f.script(t, registryScope.ScriptName)
-	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain}}
-	olderPhases := []SpecPhase{{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack}}
+	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_snst"}}
+	olderPhases := []SpecPhase{{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_fast_in_rack", Dispatch: true}}
 	f.registerPhases(t, active, activePhases)
 	f.registerPhases(t, older, olderPhases)
 	// the older script's spec is the newer record, so the fallback below
@@ -357,11 +358,11 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	recordedAt := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	f.specRecordedAt(t, active, recordedAt)
 	f.specRecordedAt(t, older, recordedAt.Add(time.Hour))
-	if got := f.specPhases(t); !slices.Equal(got, activePhases) {
+	if got := f.specPhases(t); !reflect.DeepEqual(got, activePhases) {
 		t.Fatalf("phases = %+v, want the active script's %+v", got, activePhases)
 	}
 	f.script(t, registryScope.ScriptName)
-	if got := f.specPhases(t); !slices.Equal(got, olderPhases) {
+	if got := f.specPhases(t); !reflect.DeepEqual(got, olderPhases) {
 		t.Fatalf("phases = %+v, want the newest spec's %+v while the active script has none", got, olderPhases)
 	}
 }
@@ -448,5 +449,100 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 		if !override.Dangling {
 			t.Errorf("override on %s at %s is not dangling against the active spec", override.Phase, override.ScopeLevel)
 		}
+	}
+}
+
+// the store reads the one suite each phase runs the way the parser does: its
+// suite, matched to the declared suites in any case, and a dispatch phase is
+// keyed by its own name, which its runs record
+func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
+	t.Parallel()
+	suites := map[string]any{
+		"snst": map[string]any{"workflow_name": "snst"},
+		" Burn ": map[string]any{"workflow_name": "screen_test_dispatch", "invocations": []any{
+			map[string]any{"test_entry_point": map[string]any{"reference": "diag:burn", "test_type": "smoke"}},
+		}},
+	}
+	decode := func(t *testing.T, phases ...map[string]any) ([]SpecPhase, error) {
+		t.Helper()
+		raw := make([]any, len(phases))
+		for i, phase := range phases {
+			raw[i] = phase
+		}
+		encoded, err := EncodeSpec(map[string]any{"name": "nightly", "suites": suites, "phases": raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return DecodeSpecPhases(encoded)
+	}
+
+	got, err := decode(t,
+		map[string]any{"name": "snst", "suite": "SNST"},
+		map[string]any{"name": "MNST", "grouping": map[string]any{"unit": "rack"}, "suite": " snst "},
+		map[string]any{"name": "WLST", "suite": "burn"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SpecPhase{
+		{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_snst"},
+		{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_snst"},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_dispatch", Dispatch: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("phases = %+v, want %+v", got, want)
+	}
+
+	for name, tc := range map[string]struct {
+		phase map[string]any
+		want  string
+	}{
+		"no suite":                 {map[string]any{"name": "SNST"}, "phase SNST names no suite"},
+		"empty suite":              {map[string]any{"name": "SNST", "suite": " "}, "phase SNST names no suite"},
+		"undeclared suite":         {map[string]any{"name": "SNST", "suite": "mnst"}, `phase SNST names suite "mnst", which the spec does not declare`},
+		"empty phase name":         {map[string]any{"name": " ", "suite": "snst"}, `phase name "" must use only letters`},
+		"phase named NONE":         {map[string]any{"name": "none", "suite": "snst"}, `phase name "NONE"`},
+		"phase name with a hyphen": {map[string]any{"name": "fast-in-rack", "suite": "snst"}, `phase name "FAST-IN-RACK" must use only letters`},
+	} {
+		name, tc := name, tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if phases, err := decode(t, tc.phase); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("decode = %+v, %v, want an error containing %q", phases, err, tc.want)
+			}
+		})
+	}
+}
+
+// a suite the parser refuses is refused here too, rather than read as a
+// phase whose runs land nowhere or as a plain suite that should dispatch
+func TestDecodeSpecPhasesRefusesSuitesTheParserRefuses(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		suite map[string]any
+		key   string
+		want  string
+	}{
+		"empty key":            {map[string]any{"workflow_name": "snst"}, " ", "spec declares a suite with an empty name"},
+		"no workflow":          {map[string]any{"script_name": "screen.star"}, "snst", `suite "SNST" carries a test without workflow_name`},
+		"blank workflow":       {map[string]any{"workflow_name": " "}, "snst", `suite "SNST" carries a test without workflow_name`},
+		"empty invocations":    {map[string]any{"workflow_name": "snst", "invocations": []any{}}, "snst", `suite "SNST" declares an empty invocations list`},
+		"invocations not list": {map[string]any{"workflow_name": "snst", "invocations": "diag"}, "snst", `suite "SNST" invocations:`},
+	} {
+		name, tc := name, tc
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := EncodeSpec(map[string]any{
+				"name":   "nightly",
+				"suites": map[string]any{tc.key: tc.suite},
+				"phases": []any{map[string]any{"name": "SNST", "suite": "snst"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phases, err := DecodeSpecPhases(encoded); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("decode = %+v, %v, want an error containing %q", phases, err, tc.want)
+			}
+		})
 	}
 }

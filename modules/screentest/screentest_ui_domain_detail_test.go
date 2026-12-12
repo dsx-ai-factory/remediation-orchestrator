@@ -140,11 +140,11 @@ func TestHandleDomainDetail(t *testing.T) {
 		}
 	}
 
-	// n1's MNST superseded a failure with a pass under a different kind: the
-	// cell must surface both attempts, latest badge with a failure-colored ×2.
+	// n1's MNST superseded a failure with a pass: the cell must surface both
+	// attempts, latest badge with a failure-colored ×2.
 	insert(t, "n1", "screen_test_snst_phase", "", history.EventTypePassed, now.Add(-4*time.Hour), 1)
 	insert(t, "n1", "screen_test_mnst_phase", "", history.EventTypeFailed, now.Add(-2*time.Hour), 2)
-	insert(t, "n1", "screen_test_screentest_sequence", "MNST", history.EventTypePassed, now.Add(-1*time.Hour), 3)
+	insert(t, "n1", "screen_test_mnst_phase", "", history.EventTypePassed, now.Add(-1*time.Hour), 3)
 	insert(t, "n2", "screen_test_snst_phase", "", history.EventTypePassed, now.Add(-3*time.Hour), 4)
 	// A newer manual MNST attempt must not enter the pipeline run tooltip.
 	manualHostname := "n1"
@@ -221,7 +221,7 @@ func TestHandleDomainDetail(t *testing.T) {
 			`href="/screen-test/node/n1"`,
 			// The DCN column carries the datacenter node ID on its own.
 			`title="Datacenter node ID (the node argument for runbooks/REPL commands)">dcn-n1</span>`,
-			`<nve-toggletip id="domain-phase-runs-n1-MNST"`,
+			`<nve-toggletip id="domain-phase-runs-2-n1-MNST"`,
 			// Latest MNST attempt passed; the earlier failure colors the count.
 			`<nve-badge status="finished">passed</nve-badge>`,
 			`2 MNST runs</span>`,
@@ -628,7 +628,7 @@ func TestHandleDomainDetailSpecViewRendersFastPhaseEvents(t *testing.T) {
 
 	body := domainDetailPageForView(t, module, "dom1", specResultsView, http.StatusOK, false)
 	for _, want := range []string{
-		`id="domain-phase-runs-n1-FAST_IN_DOMAIN"`,
+		`id="domain-phase-runs-2-n1-FAST_IN_DOMAIN"`,
 		`1 FAST_IN_DOMAIN run</span>`,
 		`<nve-badge status="finished">passed</nve-badge>`,
 		`href="/screen-test/status/wf-orch-1"`,
@@ -637,7 +637,7 @@ func TestHandleDomainDetailSpecViewRendersFastPhaseEvents(t *testing.T) {
 			t.Errorf("spec page missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{`id="domain-phase-runs-n1-SNST"`, `href="/screen-test/status/wf-orch-2"`} {
+	for _, unwanted := range []string{`id="domain-phase-runs-2-n1-SNST"`, `href="/screen-test/status/wf-orch-2"`} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("spec page contains Touchless result %q", unwanted)
 		}
@@ -781,8 +781,8 @@ func TestDomainDetailCellFormatters(t *testing.T) {
 			},
 		}))
 		wantContains := []string{
-			`<nve-toggletip id="domain-phase-runs-gpu-rack-b152-T02-SNST"`,
-			`popovertarget="domain-phase-runs-gpu-rack-b152-T02-SNST"`,
+			`<nve-toggletip id="domain-phase-runs-17-gpu-rack-b152-T02-SNST"`,
+			`popovertarget="domain-phase-runs-17-gpu-rack-b152-T02-SNST"`,
 			`<nve-badge status="finished">passed</nve-badge>`,
 			`2 SNST runs</span>`,
 			`<a nve-text="link" href="/screen-test/status/orch-retry">view run</a>`,
@@ -1091,4 +1091,13 @@ func TestDomainDetailRendersDepartedDomain(t *testing.T) {
 			t.Errorf("domainHostnames() = %v, %v; want dep-01 and dep-02", hostnames, err)
 		}
 	})
+}
+
+// a hostname and a phase may both hold hyphens, so where one ends and the
+// other starts must not move without changing the ID
+func TestDomainPhaseRunsTipIDTellsHostAndPhaseApart(t *testing.T) {
+	t.Parallel()
+	if a, b := domainPhaseRunsTipID("node", "a-B"), domainPhaseRunsTipID("node-a", "B"); a == b {
+		t.Errorf("node/a-B and node-a/B share toggletip ID %q", a)
+	}
 }
