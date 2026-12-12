@@ -6,11 +6,17 @@ package redfish
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -989,4 +995,257 @@ func TestNewModuleTunnelOptional(t *testing.T) {
 			t.Fatal("expected ssh module to be retained when tunnel_host is set")
 		}
 	})
+}
+
+const fakeDumpServicePath = "/redfish/v1/Oem/Supermicro/DumpService/Actions/OemDumpService.Collect"
+
+// cleanupEvents records BMC session logouts and tunnel teardowns in the order
+// they happen.
+type cleanupEvents struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (e *cleanupEvents) add(event string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.events = append(e.events, event)
+}
+
+func (e *cleanupEvents) list() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.events)
+}
+
+// fakeTunnelCreator returns tunnels whose listener is the fake BMC's own
+// listener, so requests reach the BMC without an SSH hop.
+type fakeTunnelCreator struct {
+	listener net.Listener
+	events   *cleanupEvents
+}
+
+func (f *fakeTunnelCreator) CreateTunnel(context.Context, ssh.TunnelArgs) (*ssh.Tunnel, error) {
+	return &ssh.Tunnel{
+		Listener: f.listener,
+		Cancel:   func() { f.events.add("cancel") },
+	}, nil
+}
+
+// fakeBMCOptions controls how the fake BMC answers screen capture actions.
+type fakeBMCOptions struct {
+	noDumpService  bool // answer 404 like a BMC without the OEM DumpService
+	downloadStatus int  // status for the Download action; 0 means 200
+}
+
+// newFakeBMC serves the Redfish endpoints this module uses, with session
+// authentication, and records every session logout.
+func newFakeBMC(t *testing.T, events *cleanupEvents, opts fakeBMCOptions) *httptest.Server {
+	t.Helper()
+	const sessionPath = "/redfish/v1/SessionService/Sessions/1"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.TrimSuffix(r.URL.Path, "/") == "/redfish/v1":
+			fmt.Fprint(w, `{"@odata.id":"/redfish/v1/","Id":"RootService",`+
+				`"Managers":{"@odata.id":"/redfish/v1/Managers"},`+
+				`"Links":{"Sessions":{"@odata.id":"/redfish/v1/SessionService/Sessions"}}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/redfish/v1/SessionService/Sessions":
+			w.Header().Set("X-Auth-Token", "test-token")
+			w.Header().Set("Location", sessionPath)
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintf(w, `{"@odata.id":%q,"Id":"1"}`, sessionPath)
+		case r.Method == http.MethodDelete && r.URL.Path == sessionPath:
+			events.add("logout")
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Managers":
+			fmt.Fprint(w, `{"@odata.id":"/redfish/v1/Managers","Members@odata.count":1,`+
+				`"Members":[{"@odata.id":"/redfish/v1/Managers/1"}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Managers/1":
+			fmt.Fprint(w, `{"@odata.id":"/redfish/v1/Managers/1","Id":"1","Name":"Manager",`+
+				`"LastResetTime":"2026-01-02T03:04:05Z"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/redfish/v1/Systems":
+			fmt.Fprint(w, `{"@odata.id":"/redfish/v1/Systems","Members":[]}`)
+		case r.Method == http.MethodPost && r.URL.Path == fakeDumpServicePath && !opts.noDumpService:
+			var req oemDumpServiceRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.ActionType != "Download" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if opts.downloadStatus != 0 {
+				w.WriteHeader(opts.downloadStatus)
+				return
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			fmt.Fprint(w, "not really a jpeg")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// newTunneledModule returns a module that reaches the fake BMC through a fake
+// tunnel that records its teardown in events.
+func newTunneledModule(srv *httptest.Server, events *cleanupEvents) *Module {
+	return &Module{
+		config:      ModuleConfig{TunnelHost: "bastion.example.com"},
+		ssh:         &fakeTunnelCreator{listener: srv.Listener, events: events},
+		credentials: &staticCredentialProvider{password: "password"},
+	}
+}
+
+// useFakeTesseract puts a stand-in tesseract alone on PATH. It writes text to
+// the output base named by its second argument and exits with exitCode.
+func useFakeTesseract(t *testing.T, text string, exitCode int) {
+	t.Helper()
+	dir := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' '%s' > \"$2.txt\"\nexit %d\n", text, exitCode)
+	if err := os.WriteFile(filepath.Join(dir, "tesseract"), []byte(script), 0o755); err != nil {
+		t.Fatalf("failed to write fake tesseract: %v", err)
+	}
+	t.Setenv("PATH", dir)
+}
+
+// assertLogoutThenCancel checks that the BMC session was closed while the
+// tunnel was still up, and that the tunnel was closed exactly once.
+func assertLogoutThenCancel(t *testing.T, events *cleanupEvents) {
+	t.Helper()
+	if got, want := events.list(), []string{"logout", "cancel"}; !slices.Equal(got, want) {
+		t.Errorf("cleanup events = %v, want %v", got, want)
+	}
+}
+
+func TestGetConsoleTextReleasesTunnelAndTempFiles(t *testing.T) {
+	tests := []struct {
+		name      string
+		bmc       fakeBMCOptions
+		tesseract func(t *testing.T)
+		wantText  string
+		wantErr   string
+	}{
+		{
+			name:      "success",
+			tesseract: func(t *testing.T) { useFakeTesseract(t, "console text", 0) },
+			wantText:  "console text",
+		},
+		{
+			name:      "BMC without OEM DumpService",
+			bmc:       fakeBMCOptions{noDumpService: true},
+			tesseract: func(t *testing.T) { useFakeTesseract(t, "unused", 0) },
+			wantErr:   "error creating screen capture",
+		},
+		{
+			name:      "screen capture download fails",
+			bmc:       fakeBMCOptions{downloadStatus: http.StatusInternalServerError},
+			tesseract: func(t *testing.T) { useFakeTesseract(t, "unused", 0) },
+			wantErr:   "error downloading screen capture",
+		},
+		{
+			name:      "tesseract not on PATH",
+			tesseract: func(t *testing.T) { t.Setenv("PATH", t.TempDir()) },
+			wantErr:   "tesseract binary not found in PATH",
+		},
+		{
+			name:      "tesseract fails after writing output",
+			tesseract: func(t *testing.T) { useFakeTesseract(t, "partial", 1) },
+			wantErr:   "tesseract execution failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := &cleanupEvents{}
+			srv := newFakeBMC(t, events, tt.bmc)
+			tt.tesseract(t)
+			tmpDir := t.TempDir()
+			t.Setenv("TMPDIR", tmpDir)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			text, err := getConsoleText(ctx, newTunneledModule(srv, events), "bmc.example.com", "admin", "")
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("getConsoleText() error = %v, want error containing %q", err, tt.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("getConsoleText() unexpected error: %v", err)
+				}
+				if *text != tt.wantText {
+					t.Errorf("getConsoleText() text = %q, want %q", *text, tt.wantText)
+				}
+			}
+
+			assertLogoutThenCancel(t, events)
+			left, err := filepath.Glob(filepath.Join(tmpDir, "bmc-screencap-*"))
+			if err != nil {
+				t.Fatalf("glob temp dir: %v", err)
+			}
+			if len(left) != 0 {
+				t.Errorf("screen capture files left behind: %v", left)
+			}
+		})
+	}
+}
+
+func TestTunneledActivitiesLogOutBeforeClosingTunnel(t *testing.T) {
+	const target = "bmc.example.com"
+	tests := []struct {
+		name    string
+		run     func(ctx context.Context, m *Module) error
+		wantErr bool
+	}{
+		{
+			name: "get_redfish_availability",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := getRedfishAvailability(ctx, m, target, "admin", "")
+				return err
+			},
+		},
+		{
+			name: "get_bmc_last_reset_timestamp",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := getLastResetTimestamp(ctx, m, target, "admin", "")
+				return err
+			},
+		},
+		{
+			name: "request",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := redfishRequest(ctx, m, target, "admin", "", http.MethodGet, "/redfish/v1/Systems", "")
+				return err
+			},
+		},
+		{
+			name: "request to a missing resource",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := redfishRequest(ctx, m, target, "admin", "", http.MethodGet, "/redfish/v1/Missing", "")
+				return err
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := &cleanupEvents{}
+			srv := newFakeBMC(t, events, fakeBMCOptions{})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := tt.run(ctx, newTunneledModule(srv, events))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			assertLogoutThenCancel(t, events)
+		})
+	}
 }
