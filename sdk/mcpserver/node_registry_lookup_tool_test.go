@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"reflect"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+)
+
+type recordingNodeRegistry struct {
+	calls []nodeRegistryLookupParams
+	scope string
+	ctx   context.Context
+	node  *noderegistry.DatacenterNode
+	err   error
+}
+
+func (r *recordingNodeRegistry) GetNodeCtx(ctx context.Context, id string) (*noderegistry.DatacenterNode, error) {
+	r.calls = append(r.calls, nodeRegistryLookupParams{DatacenterNodeID: id})
+	r.ctx = ctx
+	return r.node, r.err
+}
+
+func (r *recordingNodeRegistry) GetNodeByHostnameCtx(ctx context.Context, scope, hostname string) (*noderegistry.DatacenterNode, error) {
+	r.calls = append(r.calls, nodeRegistryLookupParams{Hostname: hostname})
+	r.ctx = ctx
+	r.scope = scope
+	return r.node, r.err
+}
+
+func TestNodeRegistryLookup(t *testing.T) {
+	const tenantID = "00000000-0000-4000-8000-000000000017"
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantID)
+	want := &noderegistry.DatacenterNode{
+		DatacenterNodeID: "serial-17",
+		Hostname:         "worker-17",
+		IP:               netip.MustParseAddr("192.0.2.17"),
+		Identifiers: map[string]*noderegistry.SystemNodeIdentifier{
+			"slurm": {SystemName: "slurm", SystemNodeID: "worker-17"},
+		},
+		Sync: noderegistry.SyncInfo{Status: noderegistry.SyncStatusStale},
+	}
+
+	for _, params := range []nodeRegistryLookupParams{
+		{Hostname: want.Hostname},
+		{DatacenterNodeID: want.DatacenterNodeID},
+	} {
+		registry := &recordingNodeRegistry{node: want}
+		result, _, err := handleNodeRegistryLookup(registry)(ctx, nil, &params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(registry.calls, []nodeRegistryLookupParams{params}) || registry.scope != "" {
+			t.Fatalf("lookup for %+v made calls %+v with cluster %q", params, registry.calls, registry.scope)
+		}
+		if got := tenantcontext.ResolveUUIDFromContext(registry.ctx); got == nil || got.String() != tenantID {
+			t.Fatalf("lookup tenant = %v, want %s", got, tenantID)
+		}
+		if result == nil || len(result.Content) != 1 {
+			t.Fatalf("expected one result item, got %+v", result)
+		}
+		payload, ok := result.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("content type = %T, want *mcp.TextContent", result.Content[0])
+		}
+		var got noderegistry.DatacenterNode
+		if err := json.Unmarshal([]byte(payload.Text), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(&got, want) {
+			t.Fatalf("returned record = %+v, want %+v", got, want)
+		}
+	}
+}
+
+func TestNodeRegistryLookupRejectsInvalidSelectors(t *testing.T) {
+	for _, params := range []nodeRegistryLookupParams{
+		{},
+		{Hostname: "worker-17", DatacenterNodeID: "serial-17"},
+	} {
+		registry := &recordingNodeRegistry{}
+		_, _, err := handleNodeRegistryLookup(registry)(t.Context(), nil, &params)
+		if err == nil || len(registry.calls) != 0 {
+			t.Fatalf("input %+v: error = %v, backend calls = %+v", params, err, registry.calls)
+		}
+	}
+}
+
+func TestNodeRegistryLookupPropagatesBackendErrors(t *testing.T) {
+	tests := []struct {
+		params nodeRegistryLookupParams
+		err    error
+	}{
+		{nodeRegistryLookupParams{Hostname: "worker-17"}, pgx.ErrNoRows},
+		{nodeRegistryLookupParams{DatacenterNodeID: "serial-17"}, noderegistry.ErrNodeNotFound},
+		{nodeRegistryLookupParams{Hostname: "worker-17"}, errors.New("registry unavailable")},
+	}
+	for _, tt := range tests {
+		registry := &recordingNodeRegistry{err: tt.err}
+		result, _, err := handleNodeRegistryLookup(registry)(t.Context(), nil, &tt.params)
+		if result != nil || !errors.Is(err, tt.err) {
+			t.Fatalf("input %+v: result = %+v, error = %v, want error %v", tt.params, result, err, tt.err)
+		}
+	}
+}
