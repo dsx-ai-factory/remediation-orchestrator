@@ -88,6 +88,10 @@ Example (partial):
 
 - **Mock behavior:** Same as single check: `is_recidivist` is `true` when `len(identifier)` is odd for each identifier.
 
+## Tool: `node_registry_lookup`
+
+Look up one node in the caller’s tenant. Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`. The registry returns the latest matching record, including system identifiers and sync status.
+
 ## Tool: `node_history`
 
 Get node history (breakfix and state events for a single node).

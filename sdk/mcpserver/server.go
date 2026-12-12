@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
@@ -48,6 +49,7 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	nodeRegistry       nodeRegistryReader
 	nodeEventQuerier   nodeEventQuerier
 	validationReader   validationReader
 	meterProvider      metric.MeterProvider
@@ -102,9 +104,10 @@ type ModuleRegistry interface {
 }
 
 const (
-	moduleNameRecidivism = "recidivism"
-	moduleNameHistory    = "history"
-	moduleNameScreentest = "screentest"
+	moduleNameRecidivism   = "recidivism"
+	moduleNameHistory      = "history"
+	moduleNameNodeRegistry = "noderegistry"
+	moduleNameScreentest   = "screentest"
 )
 
 // moduleRegistryFromModules adapts *scriptrt.Modules to ModuleRegistry.
@@ -140,7 +143,6 @@ func NewModuleRegistryFromMap(mods map[string]scriptrt.Module) ModuleRegistry {
 }
 
 // NewMcpServer creates an MCP server with the Streamable HTTP handler and registered tools.
-// When reg is non-nil, the recidivism, history and screentest modules are looked up and wired as backends if present.
 func NewMcpServer(reg ModuleRegistry) *McpServer {
 	var o serverOptions
 	if reg != nil {
@@ -155,6 +157,11 @@ func NewMcpServer(reg ModuleRegistry) *McpServer {
 		if mod, ok := reg.GetModule(moduleNameHistory); ok {
 			if hMod, ok := mod.(*history.Module); ok {
 				historyMod = hMod
+			}
+		}
+		if mod, ok := reg.GetModule(moduleNameNodeRegistry); ok {
+			if registry, ok := mod.(*noderegistry.Module); ok && registry != nil {
+				o.nodeRegistry = registry
 			}
 		}
 		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
@@ -202,6 +209,9 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	if o.nodeHistoryAdapter != nil {
 		registerTool(server, &toolNames, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
 		registerTool(server, &toolNames, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+	}
+	if o.nodeRegistry != nil {
+		registerTool(server, &toolNames, nodeRegistryLookupTool, handleNodeRegistryLookup(o.nodeRegistry))
 	}
 	if o.nodeEventQuerier != nil {
 		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
