@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "nicoadmin",
+    srcs = [
+        "client.go",
+        "config.go",
+        "init.go",
+        "module.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nicoadmin",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules",
+        "//modules/nico/common",
+        "//modules/nico/grpc",
+        "//sdk/agentrelay",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/worker",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)
+
+go_test(
+    name = "nicoadmin_test",
+    srcs = [
+        "config_test.go",
+        "module_test.go",
+    ],
+    embed = [":nicoadmin"],
+    deps = [
+        "//moduleloader",
+        "//modules",
+        "//modules/nico",
+        "//modules/nico/grpc/gen",
+        "//sdk/scriptrt",
+        "//sdk/worker/workertest",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_github_nvidia_infra_controller_rest_api//proto/core/gen/v1:gen",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials",
+    ],
+)

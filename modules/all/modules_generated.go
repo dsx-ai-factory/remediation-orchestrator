@@ -44,6 +44,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nebius"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nexus"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nicoadmin"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
