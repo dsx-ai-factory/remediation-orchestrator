@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/contrib/opentelemetry"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -366,7 +367,11 @@ func executeOnCancelHandler(
 // GetScriptWorkflowDefinition returns the Temporal workflow function definition.
 // It uses the dependencies configured in the WorkflowRunner.
 func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Context, args *core.ScriptWorkflowArgs) error {
-	return func(ctx workflow.Context, args *core.ScriptWorkflowArgs) error {
+	return func(ctx workflow.Context, args *core.ScriptWorkflowArgs) (retErr error) {
+		var originalFailure error
+		defer func() {
+			retErr = preserveNonRetryableWorkflowError(ctx, retErr, originalFailure)
+		}()
 		if args.BoundHistory {
 			ctx = temporalutil.WithIncidentSafety(ctx)
 		}
@@ -775,6 +780,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				}
 
 				if onErrorErr != nil {
+					originalFailure = err
 					return fmt.Errorf("on_failure handler failed after %d attempts: %w, original error: %w",
 						maxRetryAttempts, lastOnFailureErr, err)
 				}
@@ -882,6 +888,56 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			}
 		}
 	}
+}
+
+// Script handlers run before this boundary. Only an unhandled, already terminal
+// application failure should disable workflow retries; wrapping it for Starlark
+// context must not turn it into a retryable failure during Temporal conversion.
+func preserveNonRetryableWorkflowError(ctx workflow.Context, err, originalFailure error) error {
+	if err == nil || ctx.Err() != nil || temporal.IsCanceledError(err) || workflow.IsContinueAsNewError(err) {
+		return err
+	}
+	original := findNonRetryableApplicationError(originalFailure)
+	timedOut := temporal.IsTimeoutError(err)
+	if timedOut && original == nil {
+		return err
+	}
+	appErr := findNonRetryableApplicationError(err)
+	if appErr == nil {
+		return err
+	}
+	version := workflow.GetVersion(ctx, "script-workflow-preserve-nonretryable-errors", workflow.DefaultVersion, 2)
+	// Previous timeout paths recorded no marker and must keep their old outcome
+	// during replay. Version 1 also retains its original timeout precedence.
+	if version == workflow.DefaultVersion || (version < 2 && timedOut) {
+		return err
+	}
+	// Existing histories retain handler-first selection. New runs preserve the
+	// original terminal failure even when the recovery handler times out.
+	if version >= 2 && original != nil {
+		appErr = original
+	}
+	// Temporal serializes only single-error unwrap chains. Keep the full script
+	// context in the message and the original typed failure as the cause, so an
+	// errors.Join from Starlark or a failed on_failure handler cannot erase it.
+	return temporal.NewNonRetryableApplicationError(err.Error(), appErr.Type(), appErr)
+}
+
+func findNonRetryableApplicationError(err error) *temporal.ApplicationError {
+	if appErr, ok := err.(*temporal.ApplicationError); ok && appErr.NonRetryable() {
+		return appErr
+	}
+	switch err := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, cause := range err.Unwrap() {
+			if appErr := findNonRetryableApplicationError(cause); appErr != nil {
+				return appErr
+			}
+		}
+	case interface{ Unwrap() error }:
+		return findNonRetryableApplicationError(err.Unwrap())
+	}
+	return nil
 }
 
 // queryHandler executes the Starlark query function.
