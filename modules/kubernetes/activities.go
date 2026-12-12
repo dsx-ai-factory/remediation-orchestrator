@@ -1766,7 +1766,14 @@ func (a *Activities) listCRs(ctx context.Context, args listCRsArgs) (*listCRsRes
 
 		if gvr == DefaultMaintenanceRequestGVR().GroupVersionResource {
 			// MaintenanceRequests bind their node in the health event, as on the watch path.
-			if names, _ := nodeNamesForWatchedCR(item, args.GVR); len(names) == 1 {
+			names, err := nodeNamesForWatchedCR(item, args.GVR)
+			if err != nil && activity.IsActivity(ctx) {
+				// Log the field, not the malformed value, which can contain arbitrary data.
+				activity.GetLogger(ctx).Warn("couldn't read MaintenanceRequest node name",
+					"namespace", item.GetNamespace(), "name", item.GetName(),
+					"field", "spec.healthEvent.nodeName")
+			}
+			if len(names) == 1 {
 				cr.NodeName = names[0]
 			}
 		} else {

@@ -4,17 +4,21 @@
 package kubernetes
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
+	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -115,13 +119,15 @@ func TestListCRsNodeName(t *testing.T) {
 		gvr  *GVR
 		spec map[string]any
 		want string
+		warn bool
 	}{
-		{"maintenance", maintenance, map[string]any{"healthEvent": event}, "worker-1"},
-		{"maintenance with conflicting top-level name", maintenance, map[string]any{"healthEvent": event, "nodeName": "wrong"}, "worker-1"},
-		{"missing maintenance node", maintenance, map[string]any{}, ""},
-		{"malformed maintenance node", maintenance, map[string]any{"healthEvent": map[string]any{"nodeName": 42}, "nodeName": "wrong"}, ""},
-		{"custom resource with same plural", custom, map[string]any{"healthEvent": event, "nodeName": "worker-2"}, "worker-2"},
-		{"custom resource without a node", custom, map[string]any{}, ""},
+		{"maintenance", maintenance, map[string]any{"healthEvent": event}, "worker-1", false},
+		{"maintenance with conflicting top-level name", maintenance, map[string]any{"healthEvent": event, "nodeName": "wrong"}, "worker-1", false},
+		{"missing maintenance node", maintenance, map[string]any{}, "", false},
+		{"empty maintenance node", maintenance, map[string]any{"healthEvent": map[string]any{"nodeName": ""}}, "", false},
+		{"malformed maintenance node", maintenance, map[string]any{"healthEvent": map[string]any{"nodeName": 42}, "nodeName": "wrong"}, "", true},
+		{"custom resource with same plural", custom, map[string]any{"healthEvent": event, "nodeName": "worker-2"}, "worker-2", false},
+		{"custom resource without a node", custom, map[string]any{}, "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +137,7 @@ func TestListCRsNodeName(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				list := &unstructured.UnstructuredList{
 					Object: map[string]any{"apiVersion": tt.gvr.Group + "/" + tt.gvr.Version, "kind": "List"},
-					Items:  []unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "request"}, "spec": tt.spec}}},
+					Items:  []unstructured.Unstructured{{Object: map[string]any{"metadata": map[string]any{"name": "request", "namespace": "team-a"}, "spec": tt.spec}}},
 				}
 				if err := json.NewEncoder(w).Encode(list); err != nil {
 					t.Errorf("encode CR list: %v", err)
@@ -140,8 +146,17 @@ func TestListCRsNodeName(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			a := NewActivities(writeTestKubeconfig(t, server.URL))
-			got, err := a.listCRs(t.Context(), listCRsArgs{ClusterName: "test", GVR: tt.gvr})
+			var logs bytes.Buffer
+			var suite testsuite.WorkflowTestSuite
+			suite.SetLogger(temporallog.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
+			env := suite.NewTestActivityEnvironment()
+			env.RegisterActivity(a.listCRs)
+			result, err := env.ExecuteActivity(a.listCRs, listCRsArgs{ClusterName: "test", GVR: tt.gvr})
 			if err != nil {
+				t.Fatal(err)
+			}
+			var got listCRsResult
+			if err := result.Get(&got); err != nil {
 				t.Fatal(err)
 			}
 			if len(got.CRs) != 1 {
@@ -149,6 +164,11 @@ func TestListCRsNodeName(t *testing.T) {
 			}
 			if name := got.CRs[0].NodeName; name != tt.want {
 				t.Errorf("node_name = %q, want %q", name, tt.want)
+			}
+			fields := `"namespace":"team-a","name":"request","field":"spec.healthEvent.nodeName"`
+			gotWarnings := strings.Count(logs.String(), fields)
+			if (tt.warn && gotWarnings != 1) || (!tt.warn && gotWarnings != 0) {
+				t.Errorf("got %d malformed-node warnings, want warning = %t; logs: %s", gotWarnings, tt.warn, &logs)
 			}
 		})
 	}
