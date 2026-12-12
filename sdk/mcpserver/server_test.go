@@ -83,6 +83,8 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 }
 
 func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
+	// Tools register only when their backend exists, so the full list needs
+	// every backend present.
 	handler := NewStreamableHTTPHandlerWithOptions(
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),

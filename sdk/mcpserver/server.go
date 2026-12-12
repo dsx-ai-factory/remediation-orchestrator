@@ -143,6 +143,7 @@ func NewModuleRegistryFromMap(mods map[string]scriptrt.Module) ModuleRegistry {
 }
 
 // NewMcpServer creates an MCP server with the Streamable HTTP handler and registered tools.
+// When reg is non-nil, the recidivism, history, noderegistry, and screentest modules are looked up and wired as backends if present.
 func NewMcpServer(reg ModuleRegistry) *McpServer {
 	var o serverOptions
 	if reg != nil {
