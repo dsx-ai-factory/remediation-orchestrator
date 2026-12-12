@@ -29,6 +29,10 @@ type nodeRegistryLookupParams struct {
 
 func handleNodeRegistryLookup(registry nodeRegistryReader) mcp.ToolHandlerFor[*nodeRegistryLookupParams, any] {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, params *nodeRegistryLookupParams) (*mcp.CallToolResult, any, error) {
+		// params is nil when the call sends null arguments.
+		if params == nil {
+			params = &nodeRegistryLookupParams{}
+		}
 		var node *noderegistry.DatacenterNode
 		var err error
 		switch {

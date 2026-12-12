@@ -85,12 +85,13 @@ func TestNodeRegistryLookup(t *testing.T) {
 }
 
 func TestNodeRegistryLookupRejectsInvalidSelectors(t *testing.T) {
-	for _, params := range []nodeRegistryLookupParams{
+	for _, params := range []*nodeRegistryLookupParams{
+		nil,
 		{},
 		{Hostname: "worker-17", DatacenterNodeID: "serial-17"},
 	} {
 		registry := &recordingNodeRegistry{}
-		_, _, err := handleNodeRegistryLookup(registry)(t.Context(), nil, &params)
+		_, _, err := handleNodeRegistryLookup(registry)(t.Context(), nil, params)
 		if err == nil || len(registry.calls) != 0 {
 			t.Fatalf("input %+v: error = %v, backend calls = %+v", params, err, registry.calls)
 		}
