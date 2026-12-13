@@ -201,7 +201,7 @@ func TestInspectNodeWorkloadStopsOnConfirmedUnavailability(t *testing.T) {
 	for _, name := range []string{workloadTarget, "missing", "other-node"} {
 		f := newInspection(t)
 		f.cutoff = d.at
-		f.hostname, f.wantCompute.Host, f.registry.Nodes[1].Hostname = name, name, name
+		f.hostname, f.wantCompute, f.registry.Nodes[1].Hostname = name, name, name
 		f.env.RegisterActivityWithOptions(d.pollWorkload, activity.RegisterOptions{Name: "slurm/poll_workload", DisableAlreadyRegisteredCheck: true})
 		start := f.env.Now()
 		if got := f.run(t); got.Scheduler.Status != "UNKNOWN" || got.Scheduler.ReadAt != nil || f.localRuns != 1 || !f.env.Now().Equal(start) {

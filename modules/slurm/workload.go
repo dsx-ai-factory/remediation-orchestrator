@@ -17,14 +17,13 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
-	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 type workloadProbeArgs struct {
-	sshmod.NodeTarget
+	Host       string    `json:"host"`
 	TenantUUID uuid.UUID `json:"tenant_uuid"`
 	Hostname   string    `json:"hostname"`
 }
@@ -139,7 +138,7 @@ func (sm *Module) localWorkload(ctx workflow.Context, id uuid.UUID, hostname str
 		!currentWorkloadHost(nodes.Nodes[0], id) || nodes.Nodes[0].Hostname != hostname {
 		return &LocalWorkload{Status: workloadUnknown, Reason: "target_identity_unverified"}, nil
 	}
-	target, err := sm.ssh.ResolveNodeTarget(ctx, nodes.Nodes[0])
+	host, err := sm.resolveWorkloadHost(ctx, nodes.Nodes[0])
 	if err != nil {
 		return &LocalWorkload{Status: workloadUnknown, Reason: "target_address_unavailable"}, nil
 	}
@@ -147,12 +146,25 @@ func (sm *Module) localWorkload(ctx workflow.Context, id uuid.UUID, hostname str
 	if remaining <= 0 || ctx.Err() != nil {
 		return nil, context.DeadlineExceeded
 	}
-	return sm.inspectLocalFn(ctx, workloadProbeArgs{NodeTarget: target, TenantUUID: id, Hostname: hostname},
+	return sm.inspectLocalFn(ctx, workloadProbeArgs{Host: host, TenantUUID: id, Hostname: hostname},
 		temporalutil.WithActivityStartToCloseTimeout(remaining), temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
 }
 
 func currentWorkloadHost(n *noderegistry.DatacenterNode, id uuid.UUID) bool {
 	return n != nil && n.TenantUUID == id && n.Sync.Status == noderegistry.SyncStatusCurrent && strings.TrimSpace(n.DatacenterNodeID) != ""
+}
+
+func (sm *Module) resolveWorkloadHost(ctx workflow.Context, node *noderegistry.DatacenterNode) (string, error) {
+	// Passing the node ID would fetch a newer row whose control tag or
+	// compute hostname we haven't verified.
+	host, err := sm.ssh.ResolveHostAddress(ctx, "", node.Hostname, node.IP)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(host) == "" {
+		return "", errors.New("missing SSH target address")
+	}
+	return host, nil
 }
 
 const workloadSSHTimeoutType = "SlurmWorkloadSSHConnectionTimeout"
@@ -181,7 +193,7 @@ func (sm *Module) inspectLocalWorkload(ctx context.Context, args workloadProbeAr
 		return nil, err
 	}
 	var result *LocalWorkload
-	err := sm.ssh.ExecuteWithTarget(ctx, args.NodeTarget, func(client *ssh.Client) error {
+	err := sm.ssh.ExecuteWith(ctx, args.Host, sm.GetClusterID(), func(client *ssh.Client) error {
 		result = inspectLocal(ctx, args.Hostname, streamWorkloadCommand(client))
 		return nil
 	})

@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"golang.org/x/crypto/ssh"
 
-	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
@@ -27,7 +26,7 @@ type workloadSettings struct {
 }
 
 type workloadRefreshArgs struct {
-	sshmod.NodeTarget
+	Host       string    `json:"host"`
 	TenantUUID uuid.UUID `json:"tenant_uuid"`
 	ControlTag string    `json:"control_tag"`
 }
@@ -102,7 +101,7 @@ func (sm *Module) refreshAfterDispatch(ctx workflow.Context) {
 			!slices.Contains(nodes.Nodes[0].Tags, settings.ControlTag) {
 			return nil, errors.New("no verified workload control host")
 		}
-		target, err := sm.ssh.ResolveNodeTarget(ctx, nodes.Nodes[0])
+		host, err := sm.resolveWorkloadHost(ctx, nodes.Nodes[0])
 		if err != nil {
 			return nil, errors.New("workload control address unavailable")
 		}
@@ -110,7 +109,7 @@ func (sm *Module) refreshAfterDispatch(ctx workflow.Context) {
 		if remaining <= 0 || ctx.Err() != nil {
 			return nil, context.DeadlineExceeded
 		}
-		return sm.refreshWorkloadFn(ctx, workloadRefreshArgs{NodeTarget: target, TenantUUID: id, ControlTag: settings.ControlTag},
+		return sm.refreshWorkloadFn(ctx, workloadRefreshArgs{Host: host, TenantUUID: id, ControlTag: settings.ControlTag},
 			temporalutil.WithActivityStartToCloseTimeout(remaining), temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
 	}, func(*struct{}) bool { return true })
 	if refreshErr != nil && ctx.Err() == nil {
@@ -126,7 +125,7 @@ func (sm *Module) refreshWorkload(ctx context.Context, args workloadRefreshArgs)
 		return nil, errors.New("workload control tag changed")
 	}
 	var refreshErr error
-	err := sm.ssh.ExecuteWithTarget(ctx, args.NodeTarget, func(client *ssh.Client) error {
+	err := sm.ssh.ExecuteWith(ctx, args.Host, sm.GetClusterID(), func(client *ssh.Client) error {
 		refreshErr = sm.collectWorkload(ctx, args.TenantUUID, streamWorkloadCommand(client))
 		return refreshErr
 	})

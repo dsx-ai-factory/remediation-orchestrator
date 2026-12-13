@@ -46,7 +46,12 @@ type syncFixture struct {
 
 func newSyncFixture(t *testing.T) *syncFixture {
 	t.Helper()
-	f := &syncFixture{inspectionFixture: newInspection(t)}
+	return newSyncFixtureWithTransport(t, false)
+}
+
+func newSyncFixtureWithTransport(t *testing.T, useTeleport bool) *syncFixture {
+	t.Helper()
+	f := &syncFixture{inspectionFixture: newInspectionWithTransport(t, useTeleport)}
 	sm := newCallbackCandidateTestModule(slurmCallbackCandidatePageSize)
 	sm.ssh, sm.noderegistry, sm.command = f.sm.ssh, f.registry, commandtest.NewMockCommandExecutor(nil)
 	sm.workloadSyncEnabled, sm.syncEnabled, sm.syncInterval = true, true, time.Minute
@@ -136,7 +141,7 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	register("refresh_workload", func(ctx context.Context, args workloadRefreshArgs) (*struct{}, error) {
 		f.refresh++
 		f.events = append(f.events, "refresh")
-		if args.NodeTarget != f.wantControl || args.TenantUUID != f.id || args.ControlTag != "control-host" {
+		if args.Host != f.wantControl || args.TenantUUID != f.id || args.ControlTag != "control-host" {
 			t.Errorf("unexpected control target: %+v", args)
 		}
 		if f.refreshFn != nil {
@@ -283,11 +288,22 @@ func TestWorkloadRefreshFailureStage(t *testing.T) {
 	}
 }
 
+func TestWorkloadSyncTeleportWithoutCachedID(t *testing.T) {
+	f := newSyncFixtureWithTransport(t, true)
+	f.registry.Nodes[0].IP = netip.MustParseAddr("192.0.2.1")
+	f.runSync(t, "")
+	if f.refresh != 1 || f.byID != 1 {
+		t.Fatalf("control host lookups by ID = %d, events = %v", f.byID, f.events)
+	}
+}
+
 func TestWorkloadSyncControlHost(t *testing.T) {
-	for _, problem := range []string{"untagged", "stale", "no ID", "no address", "blank tag", "wrong tenant", "valid"} {
+	for _, problem := range []string{"untagged", "stale", "no datacenter ID", "no address", "blank tag", "wrong tenant", "valid"} {
 		f := newSyncFixture(t)
 		n := f.registry.Nodes[0]
-		f.registry.Nodes[1].Identifiers["slurm"] = &noderegistry.SystemNodeIdentifier{SystemNodeID: workloadTarget}
+		f.registry.Nodes[1].Identifiers = map[string]*noderegistry.SystemNodeIdentifier{
+			"slurm": {SystemNodeID: workloadTarget},
+		}
 		switch problem {
 		case "untagged":
 			n.Tags = nil
@@ -299,14 +315,14 @@ func TestWorkloadSyncControlHost(t *testing.T) {
 			n.TenantUUID = uuid.New()
 		case "valid":
 			n.IP = netip.MustParseAddr("192.0.2.1")
-			f.wantControl.Host = n.IP.String()
+			f.wantControl = n.IP.String()
 			f.registry.Nodes = append(f.registry.Nodes, &noderegistry.DatacenterNode{
 				TenantUUID: f.id, Hostname: n.Hostname, DatacenterNodeID: "other", Version: 2, Sync: n.Sync,
 			})
 		default:
 			f.registry.beforeLookup = func(_ workflow.Context, args noderegistry.ListNodesWithFiltersArgs) error {
 				if args.PageSize == 1 {
-					if problem == "no ID" {
+					if problem == "no datacenter ID" {
 						n.DatacenterNodeID = " "
 					} else {
 						n.Hostname = ""

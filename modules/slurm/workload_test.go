@@ -73,7 +73,7 @@ type inspectionFixture struct {
 	hostname                          string
 	pending                           int
 	polls                             []workloadPollArgs
-	wantControl, wantCompute          ssh.NodeTarget
+	wantControl, wantCompute          string
 }
 
 func newInspection(t *testing.T) *inspectionFixture {
@@ -91,9 +91,6 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 	}
 	for _, node := range r.Nodes {
 		node.TenantUUID = tenant.DefaultTenantUUID
-		node.Identifiers = map[string]*noderegistry.SystemNodeIdentifier{
-			"teleport": {SystemNodeID: "tp-" + node.DatacenterNodeID},
-		}
 	}
 	w := worker.NewMockWorker()
 	nr, err := noderegistry.NewModule(w, nil, metrics.NewModule(w, noop.NewMeterProvider(), "test", slogt.New(t)),
@@ -117,14 +114,9 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 	f := &inspectionFixture{
 		sm: m, registry: r, registryModule: nr, env: env, hostname: workloadTarget,
 		id: tenant.DefaultTenantUUID, cutoff: time.Unix(1700000000, 0).UTC(),
-		wantControl: ssh.NodeTarget{Host: "management", UseTeleport: useTeleport},
-		wantCompute: ssh.NodeTarget{Host: workloadTarget, UseTeleport: useTeleport},
-		scheduler:   idleScheduler().inspect(t, "CLEAR", true),
-		local:       localResult(t, emptyScopeOutput),
-	}
-	if useTeleport {
-		f.wantControl.TeleportNodeID = "tp-control"
-		f.wantCompute.TeleportNodeID = "tp-compute"
+		wantControl: "management", wantCompute: workloadTarget,
+		scheduler: idleScheduler().inspect(t, "CLEAR", true),
+		local:     localResult(t, emptyScopeOutput),
 	}
 	// A sync after the filtered listing can change both the address and the tags.
 	env.RegisterActivityWithOptions(func(_ context.Context, args struct{ DatacenterNodeID string }) (map[string]any, error) {
@@ -158,8 +150,8 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 	}, activity.RegisterOptions{Name: "slurm/poll_workload"})
 	env.RegisterActivityWithOptions(func(ctx context.Context, args workloadProbeArgs) (*LocalWorkload, error) {
 		f.localRuns++
-		if args.NodeTarget != f.wantCompute || args.Hostname != f.hostname || args.TenantUUID != f.id || tenantcontext.FromActivityContext(ctx) != f.id.String() {
-			t.Errorf("local destination: %+v, want %+v for %s", args, f.wantCompute, workloadTarget)
+		if args.Host != f.wantCompute || args.Hostname != f.hostname || args.TenantUUID != f.id || tenantcontext.FromActivityContext(ctx) != f.id.String() {
+			t.Errorf("local destination: %+v, want %q for %s", args, f.wantCompute, f.hostname)
 		}
 		return f.local, f.localErr
 	}, activity.RegisterOptions{Name: "slurm/inspect_local_workload"})
@@ -206,7 +198,7 @@ func TestInspectNodeWorkloadDoesNotQueryController(t *testing.T) {
 	published := make(chan struct{})
 	for _, r := range readers {
 		f := r.f
-		f.hostname, f.wantCompute.Host, f.registry.Nodes[1].Hostname = r.host, r.host, r.host
+		f.hostname, f.wantCompute, f.registry.Nodes[1].Hostname = r.host, r.host, r.host
 		f.env.RegisterActivityWithOptions(d.workloadCutoff, activity.RegisterOptions{Name: "slurm/workload_cutoff", DisableAlreadyRegisteredCheck: true})
 		ready := sync.OnceFunc(waiting.Done)
 		poll := func(ctx context.Context, args workloadPollArgs) (*SchedulerWorkload, error) {
@@ -331,12 +323,12 @@ func TestInspectNodeWorkloadVerifiedAddresses(t *testing.T) {
 		compute  string
 	}{
 		{"native SSH", false, "192.0.2.2"},
-		{"Teleport", true, workloadTarget},
+		{"Teleport without cached ID", true, workloadTarget},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInspectionWithTransport(t, tc.teleport)
 			f.registry.Nodes[1].IP = netip.MustParseAddr("192.0.2.2")
-			f.wantCompute.Host = tc.compute
+			f.wantCompute = tc.compute
 			if got := f.run(t); got.Status != "CLEAR" || f.schedulerRuns != 1 || f.localRuns != 1 {
 				t.Fatalf("scheduler = %+v, local = %+v", got.Scheduler, got.Local)
 			}

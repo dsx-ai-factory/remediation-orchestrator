@@ -144,6 +144,7 @@ func TestInspectNodeWorkloadReplay(t *testing.T) {
 				h.expireDuringLookup(probe)
 			} else {
 				h.listNode(f.registry.Nodes[1])
+				h.version("ssh_resolve_host_address_use_teleport", 1)
 				h.version("ssh_use_teleport_config", 1)
 				h.effect(false)
 				switch tc.name {

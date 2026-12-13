@@ -21,7 +21,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
@@ -158,7 +157,7 @@ func (idleComputeHost) HandleCommand(_, command string) *simcore.CommandResult {
 	return &simcore.CommandResult{Stdout: emptyScopeOutput}
 }
 
-func TestInspectNodeWorkloadPinnedTransport(t *testing.T) {
+func TestInspectNodeWorkloadSSHActivity(t *testing.T) {
 	bridge := simcore.NewSSHBridge(simcore.SSHBridgeConfig{
 		Handler: idleComputeHost{}, User: "test", Password: "test", Logger: slogt.New(t),
 	})
@@ -169,34 +168,28 @@ func TestInspectNodeWorkloadPinnedTransport(t *testing.T) {
 	t.Cleanup(bridge.Stop)
 
 	for _, tc := range []struct {
-		name                    string
-		teleport, schedulerBusy bool
-		wantLocal, wantStatus   string
+		name     string
+		teleport bool
+		want     string
 	}{
-		{"native with global Teleport", false, false, "CLEAR", "CLEAR"},
-		{"direct Teleport without ID", true, false, "UNKNOWN", "UNKNOWN"},
-		{"independent allocation", true, true, "UNKNOWN", "BUSY"},
+		{"native SSH", false, "CLEAR"},
+		{"Teleport unavailable on activity worker", true, "UNKNOWN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newInspectionWithTransport(t, tc.teleport)
-			f.registry.Nodes[1].Identifiers = nil
-			if tc.schedulerBusy {
-				f.scheduler = &SchedulerWorkload{Status: "BUSY"}
-			}
-			// Only native SSH can reach the idle host. Give the activity
-			// the opposite global flag to expose any transport re-selection.
-			flags := featureflags.NewMockFeatureFlags(map[string]bool{sshmod.FeatureFlagSSHUseTeleport: !tc.teleport})
+			f := newInspection(t)
+			// The activity worker's SSH configuration must govern the connection
+			// even when native SSH could reach the same hostname.
 			transport, err := sshmod.NewModule(&sshmod.ModuleConfig{
 				User: "test", Password: "test", AllowInsecureHostKey: true, DialAddress: addr,
-				Teleport: sshmod.TeleportConfig{IdentityPath: t.TempDir() + "/missing"},
-			}, worker.NewMockWorker(), nil, flags, "test")
+				UseTeleport: &tc.teleport, Teleport: sshmod.TeleportConfig{IdentityPath: t.TempDir() + "/missing"},
+			}, worker.NewMockWorker(), nil, nil, "test")
 			if err != nil {
 				t.Fatal(err)
 			}
 			f.env.RegisterActivityWithOptions((&Module{ssh: transport}).inspectLocalWorkload,
 				activity.RegisterOptions{Name: "slurm/inspect_local_workload", DisableAlreadyRegisteredCheck: true})
 			got := f.run(t)
-			if got.Local.Status != tc.wantLocal || got.Status != tc.wantStatus || tc.teleport && got.Local.Reason != "local_probe_failed" {
+			if got.Local.Status != tc.want || got.Status != tc.want || tc.teleport && got.Local.Reason != "local_probe_failed" {
 				t.Fatalf("status = %s, scheduler = %+v, local = %+v", got.Status, got.Scheduler, got.Local)
 			}
 		})
