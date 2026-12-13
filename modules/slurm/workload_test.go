@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,6 +171,11 @@ func (f *inspectionFixture) inspect(ctx workflow.Context) (*NodeWorkload, error)
 func (f *inspectionFixture) run(t *testing.T) *NodeWorkload {
 	t.Helper()
 	f.env.ExecuteWorkflow(f.inspect)
+	return f.result(t)
+}
+
+func (f *inspectionFixture) result(t *testing.T) *NodeWorkload {
+	t.Helper()
 	if err := f.env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
@@ -183,17 +189,63 @@ func (f *inspectionFixture) run(t *testing.T) *NodeWorkload {
 func TestInspectNodeWorkloadDoesNotQueryController(t *testing.T) {
 	d := newWorkloadDB(t, workloadTarget, "node02")
 	s := twoNodeScheduler()
-	if err := d.collectWorkload(d.ctx, d.id, s.runner(t, s.responses(t))); err != nil {
+	s.jobs = slurmList("jobs", assignedJob(42, "node02", "RUNNING"))
+	run := s.runner(t, s.responses(t))
+	readers := []struct {
+		host, want string
+		f          *inspectionFixture
+	}{
+		{workloadTarget, "CLEAR", newInspection(t)},
+		{"node02", "BUSY", newInspection(t)},
+		{workloadTarget, "CLEAR", newInspection(t)},
+	}
+	var waiting, running sync.WaitGroup
+	waiting.Add(len(readers))
+	published := make(chan struct{})
+	for _, r := range readers {
+		f := r.f
+		f.hostname, f.wantCompute.Host, f.registry.Nodes[1].Hostname = r.host, r.host, r.host
+		f.env.RegisterActivityWithOptions(d.workloadCutoff, activity.RegisterOptions{Name: "slurm/workload_cutoff", DisableAlreadyRegisteredCheck: true})
+		ready := sync.OnceFunc(waiting.Done)
+		poll := func(ctx context.Context, args workloadPollArgs) (*SchedulerWorkload, error) {
+			// Each Temporal test clock can exhaust its retries before the other inspections start.
+			attempt := activity.GetInfo(ctx).Attempt
+			if attempt == 2 {
+				ready()
+				<-published
+			}
+			f.polls = append(f.polls, args)
+			result, err := d.pollWorkload(ctx, args)
+			if attempt == 1 && !errors.Is(err, errWorkloadPending) {
+				t.Errorf("%s: first poll = %+v, %v, want pending", r.host, result, err)
+			}
+			return result, err
+		}
+		f.env.RegisterActivityWithOptions(poll, activity.RegisterOptions{Name: "slurm/poll_workload", DisableAlreadyRegisteredCheck: true})
+		running.Go(func() {
+			defer ready() // An early exit must not strand the other inspections.
+			f.env.ExecuteWorkflow(f.inspect)
+		})
+	}
+	waiting.Wait()
+	err := d.collectWorkload(d.ctx, d.id, run)
+	close(published)
+	running.Wait()
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"node01", "node02", "node01"} {
-		f := newInspection(t)
-		f.hostname, f.wantCompute.Host, f.registry.Nodes[1].Hostname = name, name, name
-		f.env.RegisterActivityWithOptions(d.pollWorkload, activity.RegisterOptions{Name: "slurm/poll_workload", DisableAlreadyRegisteredCheck: true})
-		got := f.run(t)
-		if got.Status != "CLEAR" || !got.Scheduler.ReadAt.Equal(d.marker(t)) || f.localRuns != 1 ||
-			len(f.registry.lookups) != 1 || !slices.Equal(f.registry.lookups[0].ExactHostnamesFilter, []string{name}) {
-			t.Fatalf("inspection must look up only the compute host: %+v, %+v", f.registry.lookups, got)
+	at := d.marker(t)
+	for _, r := range readers {
+		f := r.f
+		got := f.result(t)
+		if len(f.polls) != 2 || f.polls[0] != f.polls[1] || f.polls[0].Hostname != r.host || !at.After(f.polls[0].Cutoff) {
+			t.Fatalf("%s: expected one retry across publication at %v, got %+v", r.host, at, f.polls)
+		}
+		if got.Status != r.want || got.Scheduler.ReadAt == nil || !got.Scheduler.ReadAt.Equal(at) {
+			t.Fatalf("%s: got %s with %+v, want %s at %v", r.host, got.Status, got.Scheduler, r.want, at)
+		}
+		if f.localRuns != 1 || len(f.registry.lookups) != 1 || !slices.Equal(f.registry.lookups[0].ExactHostnamesFilter, []string{r.host}) {
+			t.Fatalf("%s: local probes = %d, registry lookups = %+v", r.host, f.localRuns, f.registry.lookups)
 		}
 	}
 	if len(s.commands) != 3 {
