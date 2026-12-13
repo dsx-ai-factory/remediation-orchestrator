@@ -60,7 +60,7 @@ slurmd_location() {
 	raw=$(awk 'NR == 1 { print } END { if (NR != 1) exit 1 }' "$proc/cgroup") || return 1
 	[[ $raw == 0::/* ]] || return 1
 	path=${raw#0::}
-	[[ $path =~ ^(/[a-zA-Z0-9_.:@-]+)+$ && $path != */../* && $path != */./* ]] || return 1
+	[[ $path =~ ^(/[a-zA-Z0-9_.:@+-]+)+$ && $path != */../* && $path != */./* ]] || return 1
 	# mountinfo has six fixed fields before the optional tags and dash.
 	# Counting from the end misses mounts with an empty source.
 	mount=$(awk '

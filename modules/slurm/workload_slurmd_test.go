@@ -133,6 +133,17 @@ func TestLocalWorkloadSlurmdMountSource(t *testing.T) {
 	f.inspect(t, "BUSY")
 }
 
+func TestLocalWorkloadSlurmdPathPlus(t *testing.T) {
+	f := newSlurmdFixture(t)
+	f.write(t, "proc/self/mountinfo", strings.Replace(cgroupMount, "/tenant", "/tenant+1", 1))
+	f.write(t, "proc/42/cgroup", strings.Replace(daemonGroup, "/tenant", "/tenant+1", 1))
+	f.write(t, nestedScope+"/job_17/step_batch/user/cgroup.events", "populated 1\n")
+	got := f.inspect(t, "BUSY")
+	if len(got.Steps) != 1 || *got.Steps[0] != (WorkloadStep{JobID: 17, Step: "batch", Populated: true}) {
+		t.Fatalf("missing populated step: %+v", got)
+	}
+}
+
 func TestLocalWorkloadSlurmdAmbiguity(t *testing.T) {
 	for _, tc := range []struct{ name, file, contents string }{
 		{"two daemons", "proc/pids", "42\n43\n"},
