@@ -287,13 +287,15 @@ func TestInspectNodeWorkloadInventoryIntegrity(t *testing.T) {
 		{"raw JSON", s.nodes},
 		{"truncated trailer", compressed[:len(compressed)-1]},
 		{"bad checksum", string(badCRC)},
+		{"trailing data", compressed + "extra"},
+		{"empty inventory warning", compressedResponse(t, `{"nodes":[],"errors":[],"warnings":[{"description":"No nodes to dump"}]}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			responses := s.responses(t)
 			responses[1] = tc.data
 			got, err := collectScheduler(t.Context(), s.runner(t, responses), []string{workloadTarget}, defaultWorkloadLimits)
-			if err == nil || got != nil {
-				t.Fatalf("untrusted inventory: %+v", got)
+			if err == nil || err.Error() != "workload node inventory failed" || got != nil || len(s.commands) != 2 {
+				t.Fatalf("inventory: %+v, error=%v, commands=%v", got, err, s.commands)
 			}
 		})
 	}
@@ -324,10 +326,6 @@ func TestInspectNodeWorkloadUniqueTarget(t *testing.T) {
 				t.Fatalf("unverified target %v: %+v", rows, got)
 			}
 		}
-	}
-	s.nodes, s.failCommand = slurmList("nodes", idleNode), "show node"
-	if got, err := collectScheduler(t.Context(), s.runner(t, s.responses(t)), []string{workloadTarget}, defaultWorkloadLimits); err == nil || got != nil {
-		t.Errorf("failed node command after a valid response: %+v", got)
 	}
 	for _, hosts := range []string{"node010", "NODE01", "node[02-03]", ""} {
 		s := idleScheduler()

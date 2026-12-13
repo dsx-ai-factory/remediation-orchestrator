@@ -335,8 +335,13 @@ func TestWorkloadSnapshotProjection(t *testing.T) {
 	s.nodes = slurmList("nodes", strings.Replace(idleNode, `"alloc_cpus":0,`, "", 1))
 	busy := busyScheduler(t)
 	busy.OmittedJobs = 11
+	queue, config := idleScheduler(), idleScheduler()
+	queue.failCommand, config.failCommand = "squeue", "show config"
 	clear := idleScheduler().inspect(t, "CLEAR", true)
-	for i, want := range []*SchedulerWorkload{busy, s.inspect(t, "UNKNOWN", false), clear} {
+	for i, want := range []*SchedulerWorkload{
+		busy, s.inspect(t, "UNKNOWN", false),
+		queue.inspect(t, "UNKNOWN", false), config.inspect(t, "UNKNOWN", true), clear,
+	} {
 		at := d.at.Add(time.Duration(i+1) * time.Second)
 		d.publish(t, at, map[string]*SchedulerWorkload{workloadTarget: want})
 		got := d.expect(t, workloadTarget, d.at, at, want.Status)
@@ -370,6 +375,8 @@ func TestWorkloadSnapshotProjection(t *testing.T) {
 	}
 	for _, patch := range []string{
 		`{"status":"unrecognized"}`, `{"reason":"active_job"}`, `{"read_at":"2000-01-01T00:00:00Z"}`,
+		`{"status":"UNKNOWN","reason":"timeout","tracking":""}`,
+		`{"status":"UNKNOWN","reason":"timeout","tracking":"timeout"}`,
 		`{"tracking":"unrecognized"}`, `{"alloc_cpus":null}`, `{"alloc_memory":12}`, `{"node_states":["DOWN"]}`,
 		`{"jobs":[{"job_id":0}]}`, `{"jobs":[{"job_id":1,"states":["RUNNING"]}]}`, `{"omitted_jobs":-1}`,
 		`{"node_truncated":true}`, `{"raw":"extra"}`, `{"jobs":null}`, `{"tracking":null}`,

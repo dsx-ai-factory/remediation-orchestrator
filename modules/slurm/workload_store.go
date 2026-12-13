@@ -272,8 +272,8 @@ func schedulerProjection(s *SchedulerWorkload) ([]byte, error) {
 			if !validWorkloadTracking(s.Tracking) {
 				return nil, invalid
 			}
-		case "config_read_failed", "timeout":
-			if s.Tracking != s.Reason && (s.Reason != "timeout" || s.Tracking != "") {
+		case "config_read_failed":
+			if s.Tracking != s.Reason {
 				return nil, invalid
 			}
 		case "node_unverified", "cleanup_conflict", "job_unverified", "queue_read_failed":

@@ -52,30 +52,16 @@ func TestWorkloadInventoryFailureKeepsInspectionPending(t *testing.T) {
 	d.publish(t, d.at, idleScheduler().collect(t, workloadTarget))
 	s := idleScheduler()
 	s.jobs = slurmList("jobs", jobRow(1, "RUNNING"))
-	for _, kind := range []string{"truncated", "checksum", "exit", "trailing", "warning"} {
-		responses := s.responses(t)
-		s.failCommand = ""
-		switch kind {
-		case "truncated":
-			responses[1] = responses[1][:len(responses[1])-1]
-		case "checksum":
-			wire := []byte(responses[1])
-			wire[len(wire)-8] ^= 1
-			responses[1] = string(wire)
-		case "exit":
-			s.failCommand = "show node"
-		case "trailing":
-			responses[1] += "extra"
-		case "warning":
-			responses[1] = compressedResponse(t, `{"nodes":[],"errors":[],"warnings":[{"description":"No nodes to dump"}]}`)
-		}
-		if err := d.collectWorkload(d.ctx, d.id, s.runner(t, responses)); err == nil || err.Error() != "workload node inventory failed" || len(s.commands) != 2 {
-			t.Fatalf("%s: inventory error=%v, commands=%v", kind, err, s.commands)
-		}
-		d.expect(t, workloadTarget, d.at, time.Time{}, "pending")
-		d.expect(t, workloadTarget, d.at.Add(-time.Second), d.at, "CLEAR")
+	responses := s.responses(t)
+	s.failCommand = "show node"
+	if err := d.collectWorkload(d.ctx, d.id, s.runner(t, responses)); err == nil || err.Error() != "workload node inventory failed" || len(s.commands) != 2 {
+		t.Fatalf("inventory error=%v, commands=%v", err, s.commands)
 	}
-	if err := d.collectWorkload(d.ctx, d.id, s.runner(t, s.responses(t))); err != nil {
+	d.expect(t, workloadTarget, d.at, time.Time{}, "pending")
+	d.expect(t, workloadTarget, d.at.Add(-time.Second), d.at, "CLEAR")
+
+	s.failCommand = ""
+	if err := d.collectWorkload(d.ctx, d.id, s.runner(t, responses)); err != nil {
 		t.Fatal(err)
 	}
 	d.expect(t, workloadTarget, d.at, d.marker(t), "BUSY")

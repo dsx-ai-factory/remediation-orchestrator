@@ -104,7 +104,7 @@ func collectScheduler(ctx context.Context, run workloadCommand, members []string
 		})
 		reason, tracking := config.jobRestriction(), config.tracking()
 		if err != nil {
-			reason = workloadFailure(err, "config_read_failed")
+			reason = "config_read_failed"
 			tracking = reason
 		}
 		for _, result := range candidates {
@@ -151,7 +151,7 @@ func (j *hostJobs) apply(result *SchedulerWorkload, jobErr error, uncertain bool
 		// A streamed job can precede a JSON error or a failed command exit.
 		// Only the independent node read can establish scheduler work here.
 		if result.Status != workloadBusy {
-			result.Status, result.Reason = workloadUnknown, workloadFailure(jobErr, "queue_read_failed")
+			result.Status, result.Reason = workloadUnknown, "queue_read_failed"
 		}
 		result.Jobs = []*WorkloadJob{}
 		return
