@@ -364,12 +364,12 @@ func TestLocalWorkloadBoundedSteps(t *testing.T) {
 		fmt.Fprintf(&local, "%d 0 0\n", i+1)
 	}
 	local.WriteString("16001 extern 1\n16002 extern+2 1\n")
-	got := localResult(t, local.String()+"16003 batch 1\ndone\n")
+	got := localResult(t, local.String()+"16003 batch 1\n"+systemdDone)
 	if payloadBytes(t, got) > limit || got.Status != "BUSY" || got.OmittedSteps <= 0 || len(got.Steps)+got.OmittedSteps != count+3 ||
 		len(got.Steps) < 4 || got.Steps[0].JobID != 16003 || got.Steps[1].JobID != 16001 || got.Steps[2].JobID != 16002 || got.Steps[3].Populated {
 		t.Fatalf("status %s, returned %d steps and omitted %d", got.Status, len(got.Steps), got.OmittedSteps)
 	}
-	partial := localResult(t, "v2\n1 extern 1\nincomplete\ndone\n")
+	partial := localResult(t, "v2\n1 extern 1\nincomplete\n"+systemdDone)
 	for _, r := range []*LocalWorkload{got, partial} {
 		truncated, err := r.Attrs()["truncated"].ToStarValue(nil, "truncated")
 		if err != nil || bool(truncated.Truth()) != (r == got) {
@@ -383,7 +383,7 @@ func TestLocalWorkloadBoundedSteps(t *testing.T) {
 
 func TestLocalWorkloadStarlark(t *testing.T) {
 	f := newInspection(t)
-	f.local = localResult(t, "v2\n10 extern 1\ndone\n")
+	f.local = localResult(t, "v2\n10 extern 1\n"+systemdDone)
 	f.local.OmittedSteps = 4
 	f.runStarlark(t, `
 def main():

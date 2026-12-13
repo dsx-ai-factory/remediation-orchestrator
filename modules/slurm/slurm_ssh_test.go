@@ -151,7 +151,7 @@ type idleComputeHost struct{}
 
 func (idleComputeHost) HandleCommand(_, command string) *simcore.CommandResult {
 	if strings.Contains(command, "systemctl") {
-		return &simcore.CommandResult{Stdout: activeStepUnit}
+		return &simcore.CommandResult{Stdout: scopeCheckOutput}
 	}
 	return &simcore.CommandResult{Stdout: emptyScopeOutput}
 }

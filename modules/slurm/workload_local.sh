@@ -236,6 +236,11 @@ fi
 
 resolve_scope || unverified
 before=$identity
+if [[ -z $before ]]; then
+	# The unit can be recreated at the same path. A failed stat rules out
+	# EMPTY, but the listing can still prove BUSY.
+	systemd_id=$(stat -c '%d:%i' "$scope") || systemd_id=
+fi
 echo v2
 directories "$scope" | while IFS= read -r -d '' job; do
 	# The system helper and a manually started slurmd can outlive all jobs.
@@ -253,9 +258,10 @@ if [[ -n $before ]]; then
 else
 	# An active standard unit can be stale while slurmd uses a different
 	# tree. Report the conflict after the rows so a live step still wins.
+	[[ $systemd_id =~ ^[0-9]+:[0-9]+$ ]] || unverified
 	slurmd_location || unverified
 	case "$daemon_path" in
-	"" | /system.slice/slurmstepd.scope/slurmd | /system.slice/slurmd.service | /system.slice/slurmd.service/slurmd) echo done ;;
+	"" | /system.slice/slurmstepd.scope/slurmd | /system.slice/slurmd.service | /system.slice/slurmd.service/slurmd) echo "done $systemd_id" ;;
 	*) unverified ;;
 	esac
 fi

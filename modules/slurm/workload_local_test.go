@@ -18,7 +18,7 @@ func localResult(t *testing.T, output string) *LocalWorkload {
 	t.Helper()
 	return inspectLocal(t.Context(), workloadTarget, func(_ context.Context, cmd string, read func(io.Reader) error) error {
 		if strings.Contains(cmd, "systemctl") {
-			return read(strings.NewReader(activeStepUnit))
+			return read(strings.NewReader(scopeCheckOutput))
 		}
 		return read(strings.NewReader(output))
 	})
@@ -27,11 +27,12 @@ func localResult(t *testing.T, output string) *LocalWorkload {
 func TestLocalWorkloadStatus(t *testing.T) {
 	for _, tc := range []struct{ output, status, reason string }{
 		{"v1\ndone\n", "EMPTY", ""},
-		{"v2\n1 batch 0\ndone\n", "EMPTY", ""},
+		{"v2\n1 batch 0\n" + systemdDone, "EMPTY", ""},
+		{"v2\ndone\n", "UNKNOWN", "scope_unverified"},
 		{"v2\n1 4+2 0\nslurmd_verified\n", "EMPTY", ""},
-		{"v2\n1 extern 1\ndone\n", "UNKNOWN", "extern_only"},
-		{"v2\n1 extern+2 1\n1 batch 0\ndone\n", "UNKNOWN", "extern_only"},
-		{"v2\n1 extern 1\n1 interactive 1\ndone\n", "BUSY", "populated_step"},
+		{"v2\n1 extern 1\n" + systemdDone, "UNKNOWN", "extern_only"},
+		{"v2\n1 extern+2 1\n1 batch 0\n" + systemdDone, "UNKNOWN", "extern_only"},
+		{"v2\n1 extern 1\n1 interactive 1\n" + systemdDone, "BUSY", "populated_step"},
 		{"v1\n1 batch 1\nincomplete\n", "BUSY", "populated_step"},
 		{"v2\n1 0 1\nscope_unverified\n", "BUSY", "populated_step"},
 		{"hostname_mismatch\n", "UNKNOWN", "hostname_mismatch"},
@@ -40,8 +41,9 @@ func TestLocalWorkloadStatus(t *testing.T) {
 		{"", "UNKNOWN", "local_read_failed"},
 		{"v2\n", "UNKNOWN", "incomplete_scan"},
 		{"v2\n17 0 0\n", "UNKNOWN", "incomplete_scan"},
-		{"v2\nbad\ndone\n", "UNKNOWN", "incomplete_scan"},
-		{"v2\n17 2 0\ndone\ntrailing\n", "UNKNOWN", "incomplete_scan"},
+		{"v2\nbad\n" + systemdDone, "UNKNOWN", "incomplete_scan"},
+		{"v2\n17 2 0\n" + systemdDone + "trailing\n", "UNKNOWN", "incomplete_scan"},
+		{"v1\n" + systemdDone, "UNKNOWN", "incomplete_scan"},
 		{"v1\nslurmd_verified\n", "UNKNOWN", "incomplete_scan"},
 	} {
 		got := localResult(t, tc.output)
@@ -57,9 +59,9 @@ func TestLocalWorkloadIncompleteExternScan(t *testing.T) {
 		err    error
 		reason string
 	}{
-		{"incomplete\ndone\n", nil, "incomplete_scan"},
+		{"incomplete\n" + systemdDone, nil, "incomplete_scan"},
 		{"", nil, "incomplete_scan"},
-		{"done\n", io.ErrUnexpectedEOF, "incomplete_scan"},
+		{systemdDone, io.ErrUnexpectedEOF, "incomplete_scan"},
 		{"", context.DeadlineExceeded, "timeout"},
 	} {
 		got := inspectLocal(t.Context(), workloadTarget, func(_ context.Context, _ string, read func(io.Reader) error) error {
@@ -83,12 +85,16 @@ type cgroupFixture struct {
 const (
 	stepScope        = "system.slice/slurmstepd.scope"
 	activeStepUnit   = "Slice=system.slice\nControlGroup=/" + stepScope + "\nActiveState=active\n"
-	emptyScopeOutput = "v2\ndone\n"
+	scopeCheckOutput = activeStepUnit + "ScopeID=25:123\n"
+	systemdDone      = "done 25:123\n"
+	emptyScopeOutput = "v2\n" + systemdDone
 )
 
 func newCgroupFixture(t *testing.T) *cgroupFixture {
 	t.Helper()
-	return newScopeFixture(t, stepScope, activeStepUnit)
+	f := newScopeFixture(t, stepScope, activeStepUnit)
+	f.write(t, stepScope+"/identity", "25:123\n")
+	return f
 }
 
 func newScopeFixture(t *testing.T, scope, unit string) *cgroupFixture {
@@ -140,6 +146,7 @@ stat() {
             esac ;;
         "-Lc %i") shift 2; cat "$@" ;;
         "-c %d:%i") cat "$3/identity" ;;
+        "-c ScopeID=%d:%i") printf 'ScopeID='; cat "$3/identity" ;;
         *) return 1 ;;
     esac
 }
@@ -153,7 +160,6 @@ export -f hostname pgrep stat systemctl
 `
 		fixture := strings.NewReplacer(
 			"root=/sys/fs/cgroup", "root=$(pwd -P)",
-			"/sys/fs/cgroup/(null)", "./(null)",
 			"/proc/", "./proc/",
 		).Replace(command)
 		cmd := exec.CommandContext(ctx, "/bin/bash", "-c", shell+f.extra+fixture)
@@ -346,6 +352,25 @@ export -f find
 	}
 }
 
+func TestLocalWorkloadSystemdScopeReplacement(t *testing.T) {
+	f := newCgroupFixture(t)
+	f.write(t, "replacement/identity", "25:124\n")
+	f.write(t, "replacement/job_17/step_batch/user/cgroup.events", "populated 1\n")
+	// The new unit reports exactly the same properties as the one we scanned.
+	f.extra = `systemctl() {
+    mv system.slice/slurmstepd.scope original &&
+        mv replacement system.slice/slurmstepd.scope &&
+        printf '%s' "$FAKE_UNIT"
+}
+export -f systemctl
+`
+	if got := f.scan(t); got.Status != "UNKNOWN" || got.Reason != "scope_unverified" {
+		t.Errorf("scope replaced during verification: %+v", got)
+	}
+	f.extra = ""
+	f.inspect(t, "BUSY")
+}
+
 func TestLocalWorkloadSystemdTiming(t *testing.T) {
 	for _, tc := range []struct {
 		step, events, status string
@@ -386,7 +411,22 @@ func TestLocalWorkloadSystemdScope(t *testing.T) {
 		tree.write(t, "other.slice/slurmstepd.scope/job_17/step_0/user/cgroup.events", "populated 1\n")
 		checkUnverified(t, tree)
 	})
+	t.Run("unreadable identity", func(t *testing.T) {
+		f := newCgroupFixture(t)
+		if err := os.Remove(filepath.Join(f.root, stepScope, "identity")); err != nil {
+			t.Fatal(err)
+		}
+		checkUnverified(t, f)
+		f.write(t, stepScope+"/job_17/step_batch/user/cgroup.events", "populated 1\n")
+		f.inspect(t, "BUSY")
+	})
 	for _, tc := range []struct{ name, unit, extra string }{
+		{"device changed during listing", activeStepUnit, `find() {
+    command find "$@" || return 1
+    if [[ $1 == */slurmstepd.scope ]]; then echo 26:123 > "$1/identity"; fi
+}
+export -f find
+`},
 		{"missing", "", ""},
 		{"failed", activeStepUnit, "export FAKE_UNIT_STATUS=1\n"},
 		{"inactive", strings.Replace(activeStepUnit, "=active", "=inactive", 1), ""},

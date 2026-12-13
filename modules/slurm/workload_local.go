@@ -23,6 +23,7 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	result := &LocalWorkload{Status: workloadUnknown, Reason: "local_read_failed"}
 	var steps stepDetails
 	var busy, extern, complete, freezer, slurmdVerified bool
+	var systemdID string
 	err := run(ctx, cmd, func(r io.Reader) error {
 		s := bufio.NewScanner(r)
 		if !s.Scan() {
@@ -44,6 +45,10 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 			if line == "scope_unverified" {
 				result.Reason = line
 				return errors.New("scope changed during scan")
+			}
+			if id, ok := strings.CutPrefix(line, "done "); ok && !freezer {
+				systemdID = id
+				line = "done"
 			}
 			if line == "done" || (!freezer && line == "slurmd_verified") {
 				slurmdVerified = line == "slurmd_verified"
@@ -80,7 +85,7 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	case complete:
 		// The standard v2 tree can outlive its systemd unit. Only a
 		// possible negative on that path needs a second command.
-		if freezer || slurmdVerified || hasActiveSystemdScope(ctx, run) {
+		if freezer || slurmdVerified || hasActiveSystemdScope(ctx, run, systemdID) {
 			result.Status, result.Reason = workloadEmpty, ""
 		} else {
 			result.Reason = "scope_unverified"
@@ -90,15 +95,21 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	return result
 }
 
-func hasActiveSystemdScope(ctx context.Context, run workloadCommand) bool {
+func hasActiveSystemdScope(ctx context.Context, run workloadCommand, before string) bool {
+	if before == "" {
+		return false
+	}
 	// Slurm can reuse a literal "(null)" hierarchy while an old unit is active.
-	const check = `other="/sys/fs/cgroup/(null)"
+	const check = `root=/sys/fs/cgroup
+other="$root/(null)"
 [[ ! -e "$other" && ! -L "$other" ]] &&
-    LC_ALL=C systemctl --no-pager show slurmstepd.scope -p ActiveState -p Slice -p ControlGroup`
+    LC_ALL=C systemctl --no-pager show slurmstepd.scope -p ActiveState -p Slice -p ControlGroup &&
+    stat -c 'ScopeID=%d:%i' "$root/system.slice/slurmstepd.scope"`
 	required := map[string]bool{
 		"ActiveState=active":                          true,
 		"Slice=system.slice":                          true,
 		"ControlGroup=/system.slice/slurmstepd.scope": true,
+		"ScopeID=" + before:                           true,
 	}
 	err := run(ctx, "bash -c "+command.ShellQuote(check), func(r io.Reader) error {
 		s := bufio.NewScanner(r)

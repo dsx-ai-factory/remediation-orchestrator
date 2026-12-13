@@ -45,7 +45,7 @@ func TestLocalWorkloadReplay(t *testing.T) {
 				h.marker("SideEffect", map[string]*commonpb.Payloads{"side-effect-id": h.payload(1), "data": h.payload(false)})
 				probe := h.schedule(localActivity)
 				if tc.name == "delayed busy" {
-					f.local = localResult(t, "v2\n7 batch 1\ndone\n")
+					f.local = localResult(t, "v2\n7 batch 1\n"+systemdDone)
 				}
 				var delay time.Duration
 				if tc.name != "ready" {

@@ -44,6 +44,7 @@ func TestLocalWorkloadCompetingScopes(t *testing.T) {
 	// An old unit can still look active after the daemon has moved.
 	f.unit = activeStepUnit
 	f.write(t, stepScope+"/cgroup.events", "populated 1\n")
+	f.write(t, stepScope+"/identity", "25:124\n")
 	f.write(t, "nested.calls", "")
 	f.extra = `find() {
     if [[ $1 == */instance.scope/system.slice/slurmstepd.scope ]]; then printf x >>nested.calls; fi
