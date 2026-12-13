@@ -44,12 +44,14 @@ slurmd_location() {
 	fi
 	[[ $status == 0 && $pid =~ ^[1-9][0-9]*$ ]] || return 1
 	proc=/proc/$pid
-	[[ $(<"$proc/comm") == slurmd ]] || return 1
+	# Bash 5.2 can exit before reporting scope_unverified if the daemon
+	# disappears during a $(<file) expansion. Let awk check both files.
 	awk '
+        FILENAME == ARGV[1] { daemon = (FNR == 1 && $0 == "slurmd"); next }
         $1 == "Uid:" { root = ($2 == "0" && $3 == "0") }
         $1 == "State:" { live = ($2 ~ /^[RSDI]$/) }
-        END { exit !(root && live) }
-    ' "$proc/status" || return 1
+        END { exit !(daemon && root && live) }
+    ' "$proc/comm" "$proc/status" || return 1
 	start=$(awk -v pid="$pid" '$1 == pid && $2 == "(slurmd)" { print $22 }' "$proc/stat") || return 1
 	[[ $start =~ ^[0-9]+$ ]] || return 1
 
