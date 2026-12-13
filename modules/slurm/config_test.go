@@ -5,11 +5,9 @@ package slurm
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
@@ -185,73 +183,10 @@ func TestPollingIntervalOverride(t *testing.T) {
 	}
 }
 
-func validSlurmTestConfig() ModuleConfig {
-	return ModuleConfig{SyncInterval: "1s", ClusterID: "cluster", BreakfixBatchSize: 1, ScontrolNodeTag: "scontrol-host"}
-}
-
-func TestWorkloadSyncConfig(t *testing.T) {
-	const key = "workload_sync_enabled"
-	var fields []modules.FormField
-	for _, group := range (ModuleConfig{}).ConfigDescriptor().FieldGroups {
-		for _, row := range group.Rows {
-			for _, field := range row.Fields {
-				if field.JSONPath == key {
-					fields = append(fields, field)
-				}
-			}
-		}
-	}
-	if len(fields) != 1 || fields[0].Type != "checkbox" || fields[0].Required {
-		t.Fatalf("expected one optional workload checkbox, got %+v", fields)
-	}
-	for _, prerequisite := range []string{"Sync Enabled", "positive Sync Interval", "nonblank Scontrol Node Tag", "skip_real_sync = false"} {
-		if !strings.Contains(fields[0].HelpText, prerequisite) {
-			t.Errorf("workload help omits %q: %s", prerequisite, fields[0].HelpText)
-		}
-	}
-	cfg := validSlurmTestConfig()
-	if cfg.WorkloadSyncEnabled || cfg.Validate() != nil {
-		t.Fatal("workload sync must default to off")
-	}
-	cfg.SyncEnabled = true
-	if _, err := toml.Decode(fields[0].JSONPath+" = true", &cfg); err != nil || !cfg.WorkloadSyncEnabled {
-		t.Fatalf("TOML opt-in: %v", err)
-	}
-	data, err := json.Marshal(cfg)
-	if err != nil || !strings.Contains(string(data), `"`+key+`":true`) {
-		t.Fatalf("JSON opt-in: %s, %v", data, err)
-	}
-	var on ModuleConfig
-	if err := json.Unmarshal(data, &on); err != nil || !on.WorkloadSyncEnabled || on.Validate() != nil {
-		t.Fatalf("round trip: %v, %v", err, on.Validate())
-	}
-	for _, tc := range []struct {
-		key    string
-		change func(*ModuleConfig)
-	}{
-		{"sync_enabled", func(c *ModuleConfig) { c.SyncEnabled = false }},
-		{"skip_real_sync", func(c *ModuleConfig) { c.SkipRealSync = true }},
-		{"sync_interval", func(c *ModuleConfig) { c.SyncInterval = "0s" }},
-		{"sync_interval", func(c *ModuleConfig) { c.SyncInterval = "-1m" }},
-		{"scontrol_node_tag", func(c *ModuleConfig) { c.ScontrolNodeTag = "  " }},
-		{"scontrol_node_tag", func(c *ModuleConfig) { c.ScontrolNodeTag = "" }},
-	} {
-		c := on
-		tc.change(&c)
-		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), tc.key) {
-			t.Errorf("%s: got %v", tc.key, err)
-		}
-		c.WorkloadSyncEnabled = false
-		if err := c.Validate(); (err != nil) != (c.ScontrolNodeTag == "") {
-			t.Errorf("opted out: unexpected validation for %s: %v", tc.key, err)
-		}
-	}
-}
-
 func TestTopologySourceValidate(t *testing.T) {
 	t.Parallel()
 
-	base := validSlurmTestConfig()
+	base := ModuleConfig{SyncInterval: "1s", ClusterID: "cluster", BreakfixBatchSize: 1, ScontrolNodeTag: "scontrol-host"}
 	rackNaming := RackNamingConfig{NodeIDPattern: `^(pool\d+-(\d+))$`, RackNameMatchGroup: 1, NodeIndexMatchGroup: 2, NodesPerRack: 1}
 
 	tests := []struct {

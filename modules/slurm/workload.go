@@ -22,30 +22,18 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
+const workloadProbeBudget = 2 * time.Minute
+
 type workloadProbeArgs struct {
 	Host       string    `json:"host"`
 	TenantUUID uuid.UUID `json:"tenant_uuid"`
 	Hostname   string    `json:"hostname"`
 }
 
-func (sm *Module) registerWorkloadActivities(w worker.Worker, pollingOverride string) {
+func (sm *Module) registerWorkloadActivity(w worker.Worker) {
 	timeout := temporalutil.Timeout{StartToClose: workloadProbeBudget, ScheduleToClose: workloadProbeBudget}
-	once := temporalutil.WithActivityMaximumAttempts(1)
-	sm.refreshWorkloadFn = temporalutil.RegisterActivity(w, "slurm", "refresh_workload", sm.refreshWorkload, timeout, once)
-	sm.workloadCutoffFn = temporalutil.RegisterActivity(w, "slurm", "workload_cutoff", sm.workloadCutoff, temporalutil.DefaultFastTimeout)
-	sm.pollWorkloadFn = temporalutil.RegisterActivity(w, "slurm", "poll_workload", sm.pollWorkload,
-		temporalutil.DefaultFastTimeout, workloadPollingPolicy(pollingOverride))
 	sm.inspectLocalFn = temporalutil.RegisterActivity(w, "slurm", "inspect_local_workload",
-		sm.inspectLocalWorkload, timeout, once)
-}
-
-func workloadPollingPolicy(override string) temporalutil.ActivityOption {
-	if override != "" {
-		return pollingRetryPolicy(override)
-	}
-	return temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
-		InitialInterval: 5 * time.Second, BackoffCoefficient: 1.4, MaximumInterval: 30 * time.Second,
-	})
+		sm.inspectLocalWorkload, timeout, temporalutil.WithActivityMaximumAttempts(1))
 }
 
 func workloadTenant(ctx workflow.Context) (uuid.UUID, error) {
@@ -66,66 +54,45 @@ func checkWorkloadTenant(ctx context.Context, expected uuid.UUID) error {
 	return ctx.Err()
 }
 
-// InspectNodeWorkload waits for one shared observation before checking the
-// compute node. A released allocation can still have live tasks.
-func (sm *Module) InspectNodeWorkload(ctx workflow.Context, hostname string) (*NodeWorkload, error) {
-	// squeue maps "localhost" to the host running the command.
+// InspectLocalWorkload checks one compute node's Slurm step cgroups over SSH.
+// An empty tree does not rule out an allocation or processes outside the tree.
+func (sm *Module) InspectLocalWorkload(parent workflow.Context, hostname string) (*LocalWorkload, error) {
 	if !validResolveIdentifier.MatchString(hostname) || strings.EqualFold(hostname, "localhost") {
 		return nil, errors.New("expected one literal Slurm hostname other than localhost")
 	}
-	if err := ctx.Err(); err != nil {
+	if err := parent.Err(); err != nil {
 		return nil, err
 	}
-
-	id, err := workloadTenant(ctx)
+	id, err := workloadTenant(parent)
 	if err != nil {
 		return nil, err
 	}
-	scheduler := sm.schedulerWorkload(ctx, id, hostname)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	scan, err := withWorkloadBudget(ctx, workloadProbeBudget, func(ctx workflow.Context, deadline time.Time) (*LocalWorkload, error) {
-		return sm.localWorkload(ctx, id, hostname, deadline)
-	}, func(r *LocalWorkload) bool { return r.Status == workloadBusy })
-	if err != nil || scan == nil {
-		scan = &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return summarizeWorkload(scheduler, scan), nil
-}
 
-func (sm *Module) schedulerWorkload(ctx workflow.Context, id uuid.UUID, hostname string) *SchedulerWorkload {
-	settings, err := sm.recordWorkloadSettings(ctx, false)
-	if err != nil {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: "workload_settings_unavailable"}
+	// Registry and transport lookups must share the probe's budget.
+	ctx, cancel := workflow.WithCancel(parent)
+	defer cancel()
+	deadline := workflow.Now(ctx).Add(workloadProbeBudget)
+	timer := workflow.NewTimer(ctx, workloadProbeBudget)
+	workflow.Go(ctx, func(ctx workflow.Context) {
+		if timer.Get(ctx, nil) == nil {
+			cancel()
+		}
+	})
+	result, err := sm.localWorkload(ctx, id, hostname, deadline)
+	if parent.Err() != nil {
+		return nil, parent.Err()
 	}
-	if !settings.Enabled {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: "workload_sync_disabled"}
+	// A completed activity can prove work even if the workflow resumes late.
+	if err == nil && result != nil && result.Status == workloadBusy {
+		return result, nil
 	}
-	budget := 2 * min(max(settings.Interval, time.Minute), 15*time.Minute/2)
-	result, err := withWorkloadBudget(ctx, budget, func(ctx workflow.Context, deadline time.Time) (*SchedulerWorkload, error) {
-		cutoff, cutoffErr := sm.workloadCutoffFn(ctx, workloadCutoffArgs{TenantUUID: id},
-			temporalutil.WithActivityScheduleToCloseTimeout(budget)).Get(ctx)
-		if cutoffErr != nil {
-			return nil, cutoffErr
-		}
-		if cutoff == nil || cutoff.Cutoff.IsZero() {
-			return nil, errors.New("missing workload cutoff")
-		}
-		remaining := deadline.Sub(workflow.Now(ctx))
-		if remaining <= 0 || ctx.Err() != nil {
-			return nil, context.DeadlineExceeded
-		}
-		return sm.pollWorkloadFn(ctx, workloadPollArgs{TenantUUID: id, Hostname: hostname, Cutoff: cutoff.Cutoff},
-			temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
-	}, func(r *SchedulerWorkload) bool { return r.Status == workloadBusy })
+	if ctx.Err() != nil || !workflow.Now(ctx).Before(deadline) {
+		err = context.DeadlineExceeded
+	}
 	if err != nil || result == nil {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "snapshot_unavailable")}
+		return &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}, nil
 	}
-	return result
+	return result, nil
 }
 
 func (sm *Module) localWorkload(ctx workflow.Context, id uuid.UUID, hostname string, deadline time.Time) (*LocalWorkload, error) {
@@ -155,8 +122,7 @@ func currentWorkloadHost(n *noderegistry.DatacenterNode, id uuid.UUID) bool {
 }
 
 func (sm *Module) resolveWorkloadHost(ctx workflow.Context, node *noderegistry.DatacenterNode) (string, error) {
-	// Passing the node ID would fetch a newer row whose control tag or
-	// compute hostname we haven't verified.
+	// Passing the ID would fetch another row whose hostname we haven't verified.
 	host, err := sm.ssh.ResolveHostAddress(ctx, "", node.Hostname, node.IP)
 	if err != nil {
 		return "", err
@@ -173,15 +139,8 @@ func workloadFailure(err error, reason string) string {
 	if temporal.IsTimeoutError(err) || errors.Is(err, context.DeadlineExceeded) {
 		return "timeout"
 	}
-	if app, ok := errors.AsType[*temporal.ApplicationError](err); ok {
-		// The poll can return its last pending failure when the next
-		// retry would exceed ScheduleToClose.
-		switch app.Type() {
-		case workloadSSHTimeoutType, workloadPendingType:
-			return "timeout"
-		case workloadSyncDisabledType:
-			return "workload_sync_disabled"
-		}
+	if app, ok := errors.AsType[*temporal.ApplicationError](err); ok && app.Type() == workloadSSHTimeoutType {
+		return "timeout"
 	}
 	return reason
 }
@@ -216,8 +175,8 @@ func workloadConnectionError(err error) error {
 	return errors.New("workload probe SSH connection failed")
 }
 
-// A full inventory can be large. Consume stdout while the command runs and
-// require a successful exit even when it printed a complete-looking response.
+// Stream step rows so a long listing does not have to fit in memory. A
+// complete-looking response can still be followed by a failed exit.
 func streamWorkloadCommand(client *ssh.Client) workloadCommand {
 	return func(ctx context.Context, command string, read func(io.Reader) error) error {
 		if err := ctx.Err(); err != nil {

@@ -27,16 +27,22 @@ unverified() {
 	exit 1
 }
 
-# A manually started slurmd moves into a child of the scope it gives to
-# slurmstepd. An arbitrary directory with the same name can be left over.
-slurmd_scope() {
-	local pid proc start raw path mount dir base magic inode
+# A login can see the standard unit without seeing slurmd. Only an explicit
+# no-match is different from a failed lookup or unverifiable process.
+slurmd_location() {
+	local pid proc start raw path mount dir magic status=0
 	if command -v pgrep >/dev/null; then
-		pid=$(pgrep -x slurmd) || return 1
+		pid=$(pgrep -x slurmd) || status=$?
+	elif command -v pidof >/dev/null; then
+		pid=$(pidof slurmd) || status=$?
 	else
-		pid=$(pidof slurmd) || return 1
+		return 1
 	fi
-	[[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+	if [[ $status == 1 && -z $pid ]]; then
+		daemon_path=
+		return 0
+	fi
+	[[ $status == 0 && $pid =~ ^[1-9][0-9]*$ ]] || return 1
 	proc=/proc/$pid
 	[[ $(<"$proc/comm") == slurmd ]] || return 1
 	awk '
@@ -61,19 +67,27 @@ slurmd_scope() {
 		[[ $mount == /* && $path == "$mount/"* ]] || return 1
 		path=${path#"$mount"}
 	fi
-	[[ $path == */system.slice/slurmstepd.scope/slurmd ]] || return 1
 	dir=$root$path
 	[[ $(cd -P -- "$dir" && pwd -P) == "$dir" ]] || return 1
 	magic=$(stat -f -c %t "$dir") || return 1
 	[[ $magic == 63677270 ]] || return 1
 	awk -v pid="$pid" '$1 == pid { found = 1 } END { exit !found }' "$dir/cgroup.procs" || return 1
+	daemon_path=$path
+	daemon_identity="$pid:$start:$mount:$raw"
+}
 
-	scope=${dir%/slurmd}
+# A manually started slurmd moves into a child of the scope it gives to
+# slurmstepd. An arbitrary directory with the same name can be left over.
+slurmd_scope() {
+	local base inode
+	slurmd_location || return 1
+	[[ $daemon_path == */system.slice/slurmstepd.scope/slurmd ]] || return 1
+	scope=$root${daemon_path%/slurmd}
 	base=${scope%/system.slice/slurmstepd.scope}
 	[[ ! -e "$base/(null)" && ! -L "$base/(null)" && ! -e "$root/(null)" && ! -L "$root/(null)" ]] || return 1
 	inode=$(stat -c '%d:%i' "$scope") || return 1
 	[[ $inode =~ ^[0-9]+:[0-9]+$ ]] || return 1
-	identity="$pid:$start:$inode:$mount:$raw"
+	identity="$daemon_identity:$inode"
 }
 
 scope_candidates() {
@@ -194,7 +208,7 @@ scan_job() {
 			fi
 		done
 		# A job can disappear during teardown. A failed or empty listing
-		# rules out CLEAR, but a later job can still prove BUSY.
+		# rules out EMPTY, but a later job can still prove BUSY.
 		[[ "$seen" == true ]]
 	} || echo incomplete
 }
@@ -237,5 +251,11 @@ if [[ -n $before ]]; then
 	[[ "$identity" == "$before" ]] || unverified
 	echo slurmd_verified
 else
-	echo done
+	# An active standard unit can be stale while slurmd uses a different
+	# tree. Report the conflict after the rows so a live step still wins.
+	slurmd_location || unverified
+	case "$daemon_path" in
+	"" | /system.slice/slurmstepd.scope/slurmd | /system.slice/slurmd.service | /system.slice/slurmd.service/slurmd) echo done ;;
+	*) unverified ;;
+	esac
 fi

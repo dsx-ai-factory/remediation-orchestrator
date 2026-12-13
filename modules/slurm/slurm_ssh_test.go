@@ -8,7 +8,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os/exec"
@@ -123,7 +122,7 @@ func TestRunSSHCommandGzip(t *testing.T) {
 	})
 }
 
-func TestInspectNodeWorkloadSSH(t *testing.T) {
+func TestLocalWorkloadSSH(t *testing.T) {
 	run := streamWorkloadCommand(newSlurmSSHClient(t))
 	var n int64
 	read := func(r io.Reader) error {
@@ -157,7 +156,7 @@ func (idleComputeHost) HandleCommand(_, command string) *simcore.CommandResult {
 	return &simcore.CommandResult{Stdout: emptyScopeOutput}
 }
 
-func TestInspectNodeWorkloadSSHActivity(t *testing.T) {
+func TestLocalWorkloadSSHActivity(t *testing.T) {
 	bridge := simcore.NewSSHBridge(simcore.SSHBridgeConfig{
 		Handler: idleComputeHost{}, User: "test", Password: "test", Logger: slogt.New(t),
 	})
@@ -172,7 +171,7 @@ func TestInspectNodeWorkloadSSHActivity(t *testing.T) {
 		teleport bool
 		want     string
 	}{
-		{"native SSH", false, "CLEAR"},
+		{"native SSH", false, "EMPTY"},
 		{"Teleport unavailable on activity worker", true, "UNKNOWN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,63 +186,10 @@ func TestInspectNodeWorkloadSSHActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.env.RegisterActivityWithOptions((&Module{ssh: transport}).inspectLocalWorkload,
-				activity.RegisterOptions{Name: "slurm/inspect_local_workload", DisableAlreadyRegisteredCheck: true})
+				activity.RegisterOptions{Name: localActivity, DisableAlreadyRegisteredCheck: true})
 			got := f.run(t)
-			if got.Local.Status != tc.want || got.Status != tc.want || tc.teleport && got.Local.Reason != "local_probe_failed" {
-				t.Fatalf("status = %s, scheduler = %+v, local = %+v", got.Status, got.Scheduler, got.Local)
-			}
-		})
-	}
-}
-
-func TestInspectNodeWorkloadInventoryGzip(t *testing.T) {
-	run := streamWorkloadCommand(newSlurmSSHClient(t))
-	rows := make([]string, 1000)
-	for i := range rows {
-		rows[i] = fmt.Sprintf(`{"name":"other%d","hostname":"other%d"}`, i, i)
-	}
-	nodes := slurmList("nodes", append(rows, idleNode)...)
-	t.Setenv("TEST_NODES", nodes)
-	t.Setenv("TEST_JOBS", slurmList("jobs", jobRow(42, "RUNNING")))
-	const prelude = `
-squeue() {
-    if [[ $1 == --version ]]; then echo 'slurm 24.05.5'; return; fi
-    [[ $1 == --json ]] && printf '%s' "$TEST_JOBS"
-}
-scontrol() {
-    if [[ $1 == --version ]]; then echo 'slurm 24.05.5'; return; fi
-    [[ $1 == --json ]] || return 1
-    printf '%s' "$TEST_NODES"
-    return "$TEST_EXIT"
-}
-export -f squeue scontrol
-`
-	for _, exit := range []string{"0", "7"} {
-		t.Run("scontrol exit "+exit, func(t *testing.T) {
-			t.Setenv("TEST_EXIT", exit)
-			var wire strings.Builder
-			results, collectErr := collectScheduler(t.Context(), func(ctx context.Context, cmd string, read func(io.Reader) error) error {
-				if !strings.Contains(cmd, "show node") {
-					return run(ctx, prelude+cmd, read)
-				}
-				return run(ctx, prelude+cmd, func(r io.Reader) error {
-					if err := read(io.TeeReader(r, &wire)); err != nil {
-						t.Fatalf("expected a complete inventory before command exit: %v", err)
-					}
-					return nil
-				})
-			}, []string{workloadTarget}, defaultWorkloadLimits)
-			t.Logf("node inventory: %d bytes, %d bytes over SSH", len(nodes), wire.Len())
-			if wire.Len() == 0 || wire.Len() >= len(nodes) {
-				t.Error("expected compressed node inventory")
-			}
-			if exit == "0" {
-				got := results[workloadTarget]
-				if collectErr != nil || got == nil || got.Status != "BUSY" || len(got.Jobs) != 1 || got.Jobs[0].JobID != 42 {
-					t.Fatalf("lost active job: %+v, %v", got, collectErr)
-				}
-			} else if collectErr == nil || results != nil {
-				t.Fatalf("accepted failed scontrol output: %+v", results)
+			if got.Status != tc.want || tc.teleport && got.Reason != "local_probe_failed" {
+				t.Fatalf("local: %+v", got)
 			}
 		})
 	}

@@ -13,18 +13,11 @@ Observations from the target's Slurm cgroups.
 
 ## Members
 
-- [empty](#empty)
 - [omitted_steps](#omitted_steps)
 - [reason](#reason)
 - [status](#status)
 - [steps](#steps)
 - [truncated](#truncated)
-
-## empty
-
-<StarlarkMember signature="slurm.LocalWorkload.empty" type="bool">
-A complete scan found no step tasks. The local status remains UNKNOWN if the cgroup hierarchy or process tracking is unverified.
-</StarlarkMember>
 
 ## omitted_steps
 
@@ -35,23 +28,23 @@ Number of observed steps omitted from steps.
 ## reason
 
 <StarlarkMember signature="slurm.LocalWorkload.reason" type="string">
-Reason for the finding. extern\_only cannot distinguish a helper from an adopted session.
+Reason for the finding, blank for EMPTY. extern\_only cannot distinguish a helper from an adopted session.
 </StarlarkMember>
 
 ## status
 
 <StarlarkMember signature="slurm.LocalWorkload.status" type="string">
-Compute-node finding: BUSY, CLEAR or UNKNOWN.
+BUSY for a populated non-extern step, EMPTY for a verified tree with no observed step tasks, UNKNOWN otherwise.
 </StarlarkMember>
 
 ## steps
 
 <StarlarkMember signature="slurm.LocalWorkload.steps" type="list[slurm.WorkloadStep]">
-Observed steps, with populated steps first.
+Observed steps, with populated non-extern steps first, then populated extern steps, then inactive steps.
 </StarlarkMember>
 
 ## truncated
 
 <StarlarkMember signature="slurm.LocalWorkload.truncated" type="bool">
-Whether the result size limit omitted step details.
+Whether the 512 KiB result limit omitted details. False does not imply a complete scan.
 </StarlarkMember>

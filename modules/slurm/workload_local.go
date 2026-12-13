@@ -21,7 +21,7 @@ var workloadLocalScript string
 func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *LocalWorkload {
 	cmd := "bash -c " + command.ShellQuote(workloadLocalScript) + " -- " + command.ShellQuote(hostname)
 	result := &LocalWorkload{Status: workloadUnknown, Reason: "local_read_failed"}
-	var steps workloadDetails[*WorkloadStep]
+	var steps stepDetails
 	var busy, extern, complete, freezer, slurmdVerified bool
 	err := run(ctx, cmd, func(r io.Reader) error {
 		s := bufio.NewScanner(r)
@@ -78,15 +78,15 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	case complete && extern:
 		result.Reason = "extern_only"
 	case complete:
-		result.Empty, result.Reason = true, "tracking_unverified"
-		result.VerifiedFreezer = freezer
-		result.ActiveSlurmdScope = slurmdVerified
-		// Only an empty v2 scope managed by systemd needs a second command.
-		if !freezer && !slurmdVerified {
-			result.ActiveSystemdScope = hasActiveSystemdScope(ctx, run)
+		// The standard v2 tree can outlive its systemd unit. Only a
+		// possible negative on that path needs a second command.
+		if freezer || slurmdVerified || hasActiveSystemdScope(ctx, run) {
+			result.Status, result.Reason = workloadEmpty, ""
+		} else {
+			result.Reason = "scope_unverified"
 		}
 	}
-	steps.finish(result, &result.Steps, &result.OmittedSteps)
+	steps.finish(result)
 	return result
 }
 

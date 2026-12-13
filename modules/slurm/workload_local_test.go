@@ -24,24 +24,34 @@ func localResult(t *testing.T, output string) *LocalWorkload {
 	})
 }
 
-func TestInspectNodeWorkloadExternOnly(t *testing.T) {
-	for _, label := range []string{"extern", "extern+2"} {
-		s := idleScheduler()
-		local := localResult(t, "v2\n41 "+label+" 1\n41 batch 0\ndone\n")
-		got := summarizeWorkload(s.inspect(t, "CLEAR", true), local)
-		if got.Status != "UNKNOWN" || got.Local.Reason != "extern_only" || got.Local.Empty ||
-			len(local.Steps) != 2 || local.Steps[0].JobID != 41 || local.Steps[0].Step != label || !local.Steps[0].Populated {
-			t.Fatalf("extern observation = %+v", got.Local)
-		}
-		s.jobs = slurmList("jobs", jobRow(41, "RUNNING"))
-		got = summarizeWorkload(s.inspect(t, "BUSY", false), local)
-		if got.Status != "BUSY" || got.Local.Reason != "extern_only" || got.Scheduler.Jobs[0].JobID != 41 {
-			t.Fatalf("lost separate scheduler observation: %+v", got)
+func TestLocalWorkloadStatus(t *testing.T) {
+	for _, tc := range []struct{ output, status, reason string }{
+		{"v1\ndone\n", "EMPTY", ""},
+		{"v2\n1 batch 0\ndone\n", "EMPTY", ""},
+		{"v2\n1 4+2 0\nslurmd_verified\n", "EMPTY", ""},
+		{"v2\n1 extern 1\ndone\n", "UNKNOWN", "extern_only"},
+		{"v2\n1 extern+2 1\n1 batch 0\ndone\n", "UNKNOWN", "extern_only"},
+		{"v2\n1 extern 1\n1 interactive 1\ndone\n", "BUSY", "populated_step"},
+		{"v1\n1 batch 1\nincomplete\n", "BUSY", "populated_step"},
+		{"v2\n1 0 1\nscope_unverified\n", "BUSY", "populated_step"},
+		{"hostname_mismatch\n", "UNKNOWN", "hostname_mismatch"},
+		{"unsupported_cgroup\n", "UNKNOWN", "unsupported_cgroup"},
+		{"scope_unverified\n", "UNKNOWN", "scope_unverified"},
+		{"", "UNKNOWN", "local_read_failed"},
+		{"v2\n", "UNKNOWN", "incomplete_scan"},
+		{"v2\n17 0 0\n", "UNKNOWN", "incomplete_scan"},
+		{"v2\nbad\ndone\n", "UNKNOWN", "incomplete_scan"},
+		{"v2\n17 2 0\ndone\ntrailing\n", "UNKNOWN", "incomplete_scan"},
+		{"v1\nslurmd_verified\n", "UNKNOWN", "incomplete_scan"},
+	} {
+		got := localResult(t, tc.output)
+		if got.Status != tc.status || got.Reason != tc.reason {
+			t.Errorf("%q: got %s/%s, want %s/%s", tc.output, got.Status, got.Reason, tc.status, tc.reason)
 		}
 	}
 }
 
-func TestInspectNodeWorkloadIncompleteExternScan(t *testing.T) {
+func TestLocalWorkloadIncompleteExternScan(t *testing.T) {
 	for _, tc := range []struct {
 		suffix string
 		err    error
@@ -58,7 +68,7 @@ func TestInspectNodeWorkloadIncompleteExternScan(t *testing.T) {
 			}
 			return tc.err
 		})
-		if got.Status != "UNKNOWN" || got.Reason != tc.reason || got.Empty ||
+		if got.Status != "UNKNOWN" || got.Reason != tc.reason ||
 			len(got.Steps) != 1 || got.Steps[0].Step != "extern" || !got.Steps[0].Populated {
 			t.Errorf("suffix=%q err=%v: %+v", tc.suffix, tc.err, got)
 		}
@@ -110,12 +120,17 @@ func (f *cgroupFixture) scan(t *testing.T) *LocalWorkload {
 		if ctx != t.Context() {
 			t.Fatal("local command changed the probe context")
 		}
-		if strings.Contains(command, "sudo") || !strings.Contains(command, "/sys/fs/cgroup") {
+		if strings.Contains(command, "sudo") || strings.Contains(command, "squeue") || strings.Contains(command, "scontrol") ||
+			!strings.Contains(command, "/sys/fs/cgroup") {
 			t.Fatalf("unexpected probe: %s", command)
 		}
 		const shell = `
 hostname() { echo "$FAKE_HOST"; }
-pgrep() { [[ "$*" == "-x slurmd" ]] && cat proc/pids; }
+pgrep() {
+    [[ "$*" == "-x slurmd" ]] || return 2
+    [[ -f proc/pids ]] || return 1
+    cat proc/pids
+}
 stat() {
     case "$1 $2" in
         "-f -c")
@@ -150,31 +165,60 @@ export -f hostname pgrep stat systemctl
 		}
 		return err
 	})
-	want := 1
-	if result.Empty && f.magic == "63677270" && !result.ActiveSlurmdScope {
-		want++
-	}
-	if calls != want {
-		t.Fatalf("local probe ran %d commands, want %d", calls, want)
+	if calls > 2 {
+		t.Fatalf("local probe ran %d commands", calls)
 	}
 	return result
 }
 
 func (f *cgroupFixture) inspect(t *testing.T, want string) *LocalWorkload {
 	t.Helper()
-	result := f.scan(t)
-	got := summarizeWorkload(idleScheduler().inspect(t, "CLEAR", true), result)
-	if got.Status != want || got.Local.Status != want || (want == "UNKNOWN" && (got.Local.Reason == "" || got.Local.Empty)) {
-		t.Fatalf("status = %s, local = %+v, want %s", got.Status, got.Local, want)
+	got := f.scan(t)
+	if got.Status != want || (got.Reason == "") != (want == "EMPTY") {
+		t.Fatalf("got %+v, want %s", got, want)
 	}
-	return result
+	return got
 }
 
-func TestInspectNodeWorkloadLocalLayout(t *testing.T) {
+func TestLocalWorkloadStepEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T) *cgroupFixture
+		scope string
+	}{
+		{"freezer", newFreezerFixture, freezerRoot},
+		{"systemd", newCgroupFixture, stepScope},
+		{"nested", newSlurmdFixture, nestedScope},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.setup(t)
+			if tc.scope == freezerRoot {
+				f.addFreezerJob(t)
+			} else {
+				f.write(t, tc.scope+"/job_17/step_batch/slurm/cgroup.events", "populated 1\n")
+				f.write(t, tc.scope+"/job_17/step_batch/user/cgroup.events", "populated 0\n")
+			}
+			// Only the manager or persistent helper remains.
+			if got := f.inspect(t, "EMPTY"); len(got.Steps) != 1 || got.Steps[0].Populated {
+				t.Fatalf("counted a helper as a task: %+v", got)
+			}
+			if tc.scope == freezerRoot {
+				f.write(t, freezerStep+"/cgroup.procs", "105\n")
+			} else {
+				f.write(t, tc.scope+"/job_17/step_batch/user/cgroup.events", "populated 1\n")
+			}
+			if got := f.inspect(t, "BUSY"); len(got.Steps) != 1 || *got.Steps[0] != (WorkloadStep{JobID: 17, Step: "batch", Populated: true}) {
+				t.Fatalf("missing populated step: %+v", got)
+			}
+		})
+	}
+}
+
+func TestLocalWorkloadLayout(t *testing.T) {
 	f := newCgroupFixture(t)
 	const events = stepScope + "/job_17/step_4+2/user/cgroup.events"
 	f.write(t, events, "populated 0\nfrozen 0\n")
-	f.inspect(t, "CLEAR")
+	f.inspect(t, "EMPTY")
 	for _, bad := range []string{"", "frozen 1\n", "populated 0\npopulated 1\n", "populated 2\n", "populated 0 extra\n"} {
 		f.write(t, events, bad)
 		f.inspect(t, "UNKNOWN")
@@ -186,85 +230,21 @@ func TestInspectNodeWorkloadLocalLayout(t *testing.T) {
 	}
 	f.write(t, stepScope+"/job_18/step_0/user/cgroup.events", "")
 	f.inspect(t, "BUSY")
-	f.hostname = "node010"
-	if got := f.inspect(t, "UNKNOWN"); len(got.Steps) != 0 {
-		t.Fatalf("accepted data from wrong host: %+v", got)
-	}
-	f.hostname, f.magic = workloadTarget, "27e0eb"
-	unsupported := f.inspect(t, "UNKNOWN")
-	s := idleScheduler()
-	s.jobs = slurmList("jobs", jobRow(17, "RUNNING"))
-	if summarizeWorkload(s.inspect(t, "BUSY", false), unsupported).Status != "BUSY" {
-		t.Fatal("unsupported layout erased scheduler evidence")
+	f.magic = "27e0eb"
+	if got := f.inspect(t, "UNKNOWN"); got.Reason != "unsupported_cgroup" {
+		t.Fatalf("unsupported filesystem: %+v", got)
 	}
 	f.magic, f.extra = "63677270", "find() { return 1; }; export -f find\n"
 	f.inspect(t, "UNKNOWN")
-	for _, data := range []string{"", "v2\n", "v2\n17 0 0\n", "v2\nbad\ndone\n", "v2\n17 2 0\ndone\ntrailing\n"} {
-		if result := localResult(t, data); result.Empty || result.Status != "UNKNOWN" {
-			t.Fatalf("incomplete local read %q: %+v", data, result)
-		}
-	}
 }
 
-func TestInspectNodeWorkloadTracking(t *testing.T) {
-	for _, backend := range []string{"autodetect", "cgroup/v2"} {
-		s := idleScheduler()
-		s.config = strings.Replace(standardConfig, "autodetect", backend, 1)
-		got := summarizeWorkload(s.inspect(t, "CLEAR", true), localResult(t, emptyScopeOutput))
-		if got.Status != "CLEAR" || !got.Local.Empty {
-			t.Fatalf("tracking %q: %+v", backend, got.Local)
-		}
-	}
-	for _, change := range [][2]string{
-		{"proctrack/cgroup", "proctrack/linuxproc\nTaskPlugin = none\nJobAcctGatherType = none"},
-		{"proctrack/cgroup", "proctrack/pgid"},
-		{"proctrack/cgroup", "unknown"},
-		{"autodetect", "cgroup/v1"},
-		{"autodetect", "disabled"},
-		{"autodetect", "unknown"},
-		{"CgroupPlugin", "NoPlugin"},
-		{"ProctrackType", "NoTracker"},
-		{"autodetect", "autodetect\nCgroupPlugin = autodetect"},
-		{"proctrack/cgroup", "proctrack/cgroup\nProctrackType = proctrack/cgroup"},
-		{"autodetect", "autodetect garbage"},
-	} {
-		s := idleScheduler()
-		s.config = strings.Replace(standardConfig, change[0], change[1], 1)
-		scheduler := s.inspect(t, "CLEAR", true)
-		got := summarizeWorkload(scheduler, localResult(t, emptyScopeOutput))
-		if got.Status != "UNKNOWN" || !got.Local.Empty || got.Local.Status != "UNKNOWN" || got.Local.Reason != "tracking_unverified" {
-			t.Fatalf("tracking %v: %+v", change, got.Local)
-		}
-		if summarizeWorkload(scheduler, localResult(t, "v2\n1 interactive 1\ndone\n")).Status != "BUSY" ||
-			summarizeWorkload(scheduler, localResult(t, "v2\n1 extern 1\ndone\n")).Local.Reason != "extern_only" {
-			t.Fatalf("tracking %v erased observed population", change)
-		}
-	}
-}
-
-func TestInspectNodeWorkloadStandardScope(t *testing.T) {
+func TestLocalWorkloadStandardScope(t *testing.T) {
 	f := newCgroupFixture(t)
-	f.inspect(t, "CLEAR")
+	f.inspect(t, "EMPTY")
 	f.write(t, stepScope+"/job_17/step_batch/slurm/cgroup.events", "populated 1\n")
 	f.inspect(t, "UNKNOWN")
 	f.write(t, stepScope+"/job_17/step_batch/user/cgroup.events", "populated 0\n")
-	empty := f.inspect(t, "CLEAR")
-	for _, change := range [][2]string{
-		{"system.slice", "(null)"},
-		{"system.slice", "custom.slice"},
-		{"/sys/fs/cgroup", "/custom"},
-		{"CgroupSlice", "AbsentSlice"},
-		{"CgroupMountpoint", "AbsentRoot"},
-		{"system.slice", "system.slice\nCgroupSlice = system.slice"},
-		{"/sys/fs/cgroup", "/sys/fs/cgroup\nCgroupMountpoint = /sys/fs/cgroup"},
-	} {
-		s := idleScheduler()
-		s.config = strings.Replace(standardConfig, change[0], change[1], 1)
-		got := summarizeWorkload(s.inspect(t, "CLEAR", true), empty)
-		if got.Status != "UNKNOWN" || got.Local.Reason == "" || !got.Local.Empty {
-			t.Fatalf("accepted unverified scope %v: %+v", change, got.Local)
-		}
-	}
+	f.inspect(t, "EMPTY")
 	f.write(t, "system.slice/node01_slurmstepd.scope/job_12/step_0/user/cgroup.events", "populated 1\n")
 	f.inspect(t, "UNKNOWN")
 	if err := os.Rename(filepath.Join(f.root, stepScope), filepath.Join(f.root, "old")); err != nil {
@@ -285,17 +265,16 @@ func TestInspectNodeWorkloadStandardScope(t *testing.T) {
 	}
 }
 
-func TestInspectNodeWorkloadDaemonDirectory(t *testing.T) {
+func TestLocalWorkloadDaemonDirectory(t *testing.T) {
 	t.Run("manual startup", func(t *testing.T) {
 		f := newCgroupFixture(t)
 		f.write(t, stepScope+"/slurmd/cgroup.events", "populated 1\n")
-		if got := f.inspect(t, "CLEAR"); !got.Empty || len(got.Steps) != 0 {
+		if got := f.inspect(t, "EMPTY"); len(got.Steps) != 0 {
 			t.Fatalf("daemon counted as a job: %+v", got)
 		}
 		f.unit = ""
-		got := summarizeWorkload(idleScheduler().inspect(t, "CLEAR", true), f.scan(t))
-		if got.Status != "UNKNOWN" || !got.Local.Empty || got.Local.Reason != "scope_unverified" {
-			t.Fatalf("daemon without an active unit: %+v", got.Local)
+		if got := f.inspect(t, "UNKNOWN"); got.Reason != "scope_unverified" {
+			t.Fatalf("daemon without an active unit: %+v", got)
 		}
 		f.write(t, stepScope+"/job_17/step_batch/user/cgroup.events", "populated 1\n")
 		if busy := f.inspect(t, "BUSY"); len(busy.Steps) != 1 || busy.Steps[0].JobID != 17 {
@@ -322,7 +301,7 @@ func TestInspectNodeWorkloadDaemonDirectory(t *testing.T) {
 	}
 }
 
-func TestInspectNodeWorkloadScopeListingFailure(t *testing.T) {
+func TestLocalWorkloadScopeListingFailure(t *testing.T) {
 	f := newCgroupFixture(t)
 	// Let the slice lookup succeed. A failed scope listing can look empty.
 	f.extra = `find() {
@@ -336,7 +315,7 @@ export -f find
 	}
 }
 
-func TestInspectNodeWorkloadJobListingFailure(t *testing.T) {
+func TestLocalWorkloadJobListingFailure(t *testing.T) {
 	f := newCgroupFixture(t)
 	// Force the failed listing first, independent of filesystem order.
 	f.extra = `find() {
@@ -367,7 +346,7 @@ export -f find
 	}
 }
 
-func TestInspectNodeWorkloadSystemdTiming(t *testing.T) {
+func TestLocalWorkloadSystemdTiming(t *testing.T) {
 	for _, tc := range []struct {
 		step, events, status string
 		calls                int
@@ -376,7 +355,7 @@ func TestInspectNodeWorkloadSystemdTiming(t *testing.T) {
 		{"extern", "populated 1\n", "UNKNOWN", 0},
 		{"0", "frozen 0\n", "UNKNOWN", 0},
 		{"TDB", "populated 0\n", "UNKNOWN", 0},
-		{"interactive", "populated 0\n", "CLEAR", 1},
+		{"interactive", "populated 0\n", "EMPTY", 1},
 	} {
 		t.Run(tc.step, func(t *testing.T) {
 			f := newCgroupFixture(t)
@@ -394,36 +373,18 @@ func TestInspectNodeWorkloadSystemdTiming(t *testing.T) {
 	}
 }
 
-func TestInspectNodeWorkloadSystemdScope(t *testing.T) {
-	s := idleScheduler()
-	s.nodes = slurmList("nodes", nodeWithStates("IDLE", "RESERVED", "DRAIN"))
-	explicit := s.inspect(t, "CLEAR", true)
-	s.config = strings.Replace(standardConfig, "system.slice", "(null)\nIgnoreSystemd = no\nIgnoreSystemdOnFailure = no", 1)
-	implicit := s.inspect(t, "CLEAR", true)
-	f := newCgroupFixture(t)
-	empty := f.inspect(t, "CLEAR")
-
-	// Both observations must survive serialization through their separate activities.
-	inspection := newInspection(t)
-	inspection.scheduler, inspection.local = implicit, empty
-	if got := inspection.run(t); got.Status != "CLEAR" || got.Local.Status != "CLEAR" || !got.Local.Empty || got.Local.Reason != "" {
-		t.Fatalf("active default scope: %s, local = %+v", got.Status, got.Local)
-	}
-
-	checkUnverified := func(t *testing.T, controller *SchedulerWorkload, scan *LocalWorkload) {
+func TestLocalWorkloadSystemdScope(t *testing.T) {
+	checkUnverified := func(t *testing.T, f *cgroupFixture) {
 		t.Helper()
-		got := summarizeWorkload(controller, scan)
-		if got.Scheduler.Status != "CLEAR" || got.Status != "UNKNOWN" || got.Local.Status != "UNKNOWN" || !got.Local.Empty || got.Local.Reason != "scope_unverified" {
-			t.Errorf("unverified scope: %s, scheduler = %+v, local = %+v", got.Status, got.Scheduler, got.Local)
+		if got := f.inspect(t, "UNKNOWN"); got.Reason != "scope_unverified" {
+			t.Errorf("unverified scope: %+v", got)
 		}
 	}
 	t.Run("active scope elsewhere", func(t *testing.T) {
 		tree := newCgroupFixture(t)
 		tree.unit = strings.ReplaceAll(activeStepUnit, "system.slice", "other.slice")
 		tree.write(t, "other.slice/slurmstepd.scope/job_17/step_0/user/cgroup.events", "populated 1\n")
-		scan := tree.scan(t)
-		checkUnverified(t, explicit, scan)
-		checkUnverified(t, implicit, scan)
+		checkUnverified(t, tree)
 	})
 	for _, tc := range []struct{ name, unit, extra string }{
 		{"missing", "", ""},
@@ -437,24 +398,16 @@ func TestInspectNodeWorkloadSystemdScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tree := newCgroupFixture(t)
 			tree.unit, tree.extra = tc.unit, tc.extra
-			scan := tree.scan(t)
-			checkUnverified(t, explicit, scan)
-			checkUnverified(t, implicit, scan)
+			checkUnverified(t, tree)
 		})
-	}
-	for _, key := range []string{"IgnoreSystemd", "IgnoreSystemdOnFailure"} {
-		manual := idleScheduler()
-		manual.config = strings.Replace(s.config, key+" = no", key+" = yes", 1)
-		checkUnverified(t, manual.inspect(t, "CLEAR", true), empty)
 	}
 
 	// Slurm can reuse an existing path even when the standard unit is active.
+	f := newCgroupFixture(t)
 	f.write(t, "(null)/slurmstepd.scope/cgroup.events", "populated 1\n")
-	conflict := f.scan(t)
-	checkUnverified(t, explicit, conflict)
-	checkUnverified(t, implicit, conflict)
+	checkUnverified(t, f)
 	f.write(t, stepScope+"/job_17/step_0/user/cgroup.events", "populated 1\n")
-	if got := summarizeWorkload(implicit, f.inspect(t, "BUSY")); got.Status != "BUSY" || got.Local.Reason != "populated_step" {
-		t.Fatalf("lost populated step: %+v", got.Local)
+	if got := f.inspect(t, "BUSY"); got.Reason != "populated_step" {
+		t.Fatalf("lost populated step: %+v", got)
 	}
 }

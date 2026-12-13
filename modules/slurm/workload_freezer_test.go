@@ -18,13 +18,6 @@ const (
 	freezerStep  = freezerJob + "/step_batch"
 )
 
-func freezerScheduler() *schedulerInput {
-	s := idleScheduler()
-	// Slurm 24.05 has no CgroupSlice setting.
-	s.config = strings.Replace(standardConfig, "CgroupSlice             = system.slice\n", "", 1)
-	return s
-}
-
 func newFreezerFixture(t *testing.T) *cgroupFixture {
 	t.Helper()
 	f := &cgroupFixture{root: filepath.Join(t.TempDir(), "node's cgroups"), hostname: workloadTarget, magic: "1021994"}
@@ -47,17 +40,10 @@ func (f *cgroupFixture) addFreezerJob(t *testing.T) {
 	f.write(t, freezerStep+"/cgroup.procs", "")
 }
 
-func TestInspectNodeWorkloadFreezer(t *testing.T) {
+func TestLocalWorkloadFreezer(t *testing.T) {
 	f := newFreezerFixture(t)
-	f.inspect(t, "CLEAR")
+	f.inspect(t, "EMPTY")
 	f.addFreezerJob(t)
-	// Empty step directories can survive teardown. The manager is outside the step.
-	inspection := newInspection(t)
-	inspection.scheduler, inspection.local = freezerScheduler().inspect(t, "CLEAR", true), f.scan(t)
-	got := inspection.run(t)
-	if got.Status != "CLEAR" || !got.Local.Empty || got.Local.Reason != "" || len(got.Local.Steps) != 1 || got.Local.Steps[0].Populated {
-		t.Fatalf("idle with residual step: %+v, %+v", got.Scheduler, got.Local)
-	}
 	f.write(t, freezerJob+"/step_extern/cgroup.procs", "101\n")
 	if local := f.inspect(t, "UNKNOWN"); local.Reason != "extern_only" {
 		t.Fatalf("extern only: %+v", local)
@@ -65,40 +51,14 @@ func TestInspectNodeWorkloadFreezer(t *testing.T) {
 	f.write(t, freezerJob+"/step_4+2/cgroup.procs", "105\n106\n")
 	f.write(t, freezerJob+"/step_4+2/task_0/cgroup.procs", "")
 	f.write(t, freezerRoot+"/uid_1002/cgroup.procs", "invalid\n")
-	got = summarizeWorkload(&SchedulerWorkload{Status: "UNKNOWN"}, f.scan(t))
-	if got.Status != "BUSY" || got.Local.Reason != "populated_step" || len(got.Local.Steps) != 3 ||
-		*got.Local.Steps[0] != (WorkloadStep{JobID: 17, Step: "4+2", Populated: true}) {
-		t.Fatalf("lost surviving work: %+v", got.Local)
+	got := f.inspect(t, "BUSY")
+	if got.Reason != "populated_step" || len(got.Steps) != 3 ||
+		*got.Steps[0] != (WorkloadStep{JobID: 17, Step: "4+2", Populated: true}) {
+		t.Fatalf("lost surviving work: %+v", got)
 	}
 }
 
-func TestInspectNodeWorkloadFreezerTracking(t *testing.T) {
-	local := newFreezerFixture(t).scan(t)
-	for _, tc := range []struct{ from, to, want string }{
-		{"autodetect", "cgroup/v1", "CLEAR"},
-		{"system.slice", "(null)", "CLEAR"},
-		{"autodetect", "cgroup/v2", "UNKNOWN"},
-		{"autodetect", "autodetect\nCgroupPlugin = cgroup/v1", "UNKNOWN"},
-		{"proctrack/cgroup", "proctrack/linuxproc", "UNKNOWN"},
-		{"/sys/fs/cgroup", "/custom", "UNKNOWN"},
-	} {
-		s := idleScheduler()
-		s.config = strings.Replace(standardConfig, tc.from, tc.to, 1)
-		if got := summarizeWorkload(s.inspect(t, "CLEAR", true), local); got.Status != tc.want {
-			t.Errorf("%s -> %s: %+v, %+v", tc.from, tc.to, got.Scheduler, got.Local)
-		}
-	}
-	s := freezerScheduler()
-	if got := summarizeWorkload(s.inspect(t, "CLEAR", true), localResult(t, emptyScopeOutput)); got.Status != "UNKNOWN" {
-		t.Fatal("missing slice verified a v2 scan")
-	}
-	s.failCommand = "show config"
-	if got := summarizeWorkload(s.inspect(t, "UNKNOWN", true), local); got.Local.Status != "UNKNOWN" || got.Local.Reason != "config_read_failed" {
-		t.Fatalf("used partial config: %+v", got.Local)
-	}
-}
-
-func TestInspectNodeWorkloadFreezerAmbiguity(t *testing.T) {
+func TestLocalWorkloadFreezerAmbiguity(t *testing.T) {
 	for _, tc := range []struct{ name, path, data string }{
 		{"hybrid", "proc/self/mountinfo", freezerMount + cgroupMount},
 		{"two mounts", "proc/self/mountinfo", freezerMount + strings.Replace(freezerMount, "/freezer", "/alias", 1)},
@@ -134,7 +94,7 @@ func TestInspectNodeWorkloadFreezerAmbiguity(t *testing.T) {
 	}
 }
 
-func TestInspectNodeWorkloadFreezerChanged(t *testing.T) {
+func TestLocalWorkloadFreezerChanged(t *testing.T) {
 	f := newFreezerFixture(t)
 	f.addFreezerJob(t)
 	f.extra = `find() {
