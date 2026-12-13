@@ -2536,6 +2536,15 @@ func TestModule_PersistentWorkflowSpecsDisabled(t *testing.T) {
 	}
 }
 
+func TestWorkloadSyncReusesSlurmSchedule(t *testing.T) {
+	sm := &Module{syncEnabled: true, syncInterval: 5 * time.Minute}
+	off := sm.ScheduleSpecs("queue")
+	sm.workloadSyncEnabled = true
+	if on := sm.ScheduleSpecs("queue"); len(on) != 1 || on[0].ID != SyncSlurmDBScheduleID || !reflect.DeepEqual(off, on) {
+		t.Fatalf("workload opt-in changed the sync schedule: off=%+v on=%+v", off, on)
+	}
+}
+
 func newCallbackCandidateTestModule(batchSize int) *Module {
 	sm := &Module{breakfixBatchSize: batchSize}
 	sm.getDrainedNodesFn = temporalutil.NewExecuteActivityFunc[getDrainedNodesArgs, getDrainedNodesResult](

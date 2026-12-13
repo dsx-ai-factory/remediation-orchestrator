@@ -6,6 +6,7 @@ package slurm
 import (
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
@@ -28,7 +29,7 @@ type NodeWorkload struct {
 func (r *NodeWorkload) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"status":    scriptrt.MakeStarValue("BUSY if either source found work, CLEAR if both found none, UNKNOWN otherwise.", r.Status),
-		"scheduler": scriptrt.MakeStarValue("Live scheduler evidence.", r.Scheduler),
+		"scheduler": scriptrt.MakeStarValue("Scheduler evidence from the shared Slurm sync.", r.Scheduler),
 		"local":     scriptrt.MakeStarValue("Compute-node evidence.", r.Local),
 	}
 }
@@ -36,6 +37,7 @@ func (r *NodeWorkload) Attrs() scriptrt.StarDict {
 // SchedulerWorkload retains only the verified target. Missing allocation
 // fields must remain distinguishable from explicit zero values.
 type SchedulerWorkload struct {
+	ReadAt        *time.Time     `json:"read_at"`
 	Status        string         `json:"status"`
 	Reason        string         `json:"reason"`
 	NodeStates    []string       `json:"node_states"`
@@ -50,13 +52,14 @@ type SchedulerWorkload struct {
 
 func (r *SchedulerWorkload) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"read_at":      scriptrt.MakeStarValue("Database time when the scheduler read began, including partial observations. None if no observation qualified.", r.ReadAt),
 		"status":       scriptrt.MakeStarValue("Scheduler finding: BUSY, CLEAR or UNKNOWN.", r.Status),
 		"reason":       scriptrt.MakeStarValue("Reason for the finding, or an empty string for a complete negative.", r.Reason),
 		"node_states":  scriptrt.MakeStarValue("Target node state and flags.", r.NodeStates),
 		"alloc_cpus":   scriptrt.MakeStarValue("Allocated CPUs, or None if unavailable.", r.AllocCPUs),
 		"alloc_memory": scriptrt.MakeStarValue("Allocated memory in MB, or None if unavailable.", r.AllocMemory),
 		"tres_used":    scriptrt.MakeStarValue("Allocated trackable resources, or None if unavailable.", r.TRESUsed),
-		"jobs":         scriptrt.MakeStarValue("Target jobs, including retained finished records. Deciding evidence comes first.", r.Jobs),
+		"jobs":         scriptrt.MakeStarValue("Target jobs, including retained finished records. Deciding evidence comes first within the 8 KiB encoded list.", r.Jobs),
 		"truncated":    scriptrt.MakeStarValue("Whether size limits omitted node or job details.", r.NodeTruncated || r.OmittedJobs != 0),
 		"omitted_jobs": scriptrt.MakeStarValue("Number of observed jobs omitted from jobs.", r.OmittedJobs),
 	}
@@ -136,7 +139,10 @@ func summarizeWorkload(scheduler *SchedulerWorkload, scan *LocalWorkload) *NodeW
 	return &NodeWorkload{Status: status, Scheduler: scheduler, Local: &local}
 }
 
-const workloadResultBytes = 512 << 10
+const (
+	workloadResultBytes = 512 << 10
+	workloadJobBytes    = 8 << 10
+)
 
 const (
 	workloadDeciding = iota
@@ -161,15 +167,34 @@ type workloadDetails[T interface{ *WorkloadJob | *WorkloadStep }] struct {
 	}
 }
 
+func sizeWorkloadDetail[T any](value T) workloadDetail[T] {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return workloadDetail[T]{value, workloadResultBytes + 1}
+	}
+	return workloadDetail[T]{value, len(encoded)}
+}
+
 func (d *workloadDetails[T]) add(value T, priority int) {
+	d.addSized(sizeWorkloadDetail(value), priority)
+}
+
+func (d *workloadDetails[T]) arrayLimit() int {
+	var value T
+	if _, jobs := any(value).(*WorkloadJob); jobs {
+		return workloadJobBytes
+	}
+	return workloadResultBytes
+}
+
+func (d *workloadDetails[T]) addSized(entry workloadDetail[T], priority int) {
 	d.count++
 	group := &d.groups[priority]
-	encoded, err := json.Marshal(value)
-	if err != nil || group.bytes+len(encoded) > workloadResultBytes {
+	if 2+group.bytes+entry.size > d.arrayLimit() {
 		return
 	}
-	group.bytes += len(encoded) + 1
-	group.entries = append(group.entries, workloadDetail[T]{value, len(encoded)})
+	group.bytes += entry.size + 1
+	group.entries = append(group.entries, entry)
 }
 
 // Temporal's JSON converter includes escaped strings, array separators and
@@ -182,18 +207,20 @@ func (d *workloadDetails[T]) finish(result any, values *[]T, omitted *int) {
 		return
 	}
 	size := len(envelope) - 1 // exclude the initial zero in the omission count
+	array := 2
 	for _, group := range d.groups {
 		for _, entry := range group.entries {
-			next := size + entry.size
+			extra := entry.size
 			if len(*values) > 0 {
-				next++
+				extra++
 			}
-			if next+len(strconv.Itoa(*omitted-1)) > workloadResultBytes {
+			if array+extra > d.arrayLimit() || size+extra+len(strconv.Itoa(*omitted-1)) > workloadResultBytes {
 				continue
 			}
 			*values = append(*values, entry.value)
 			*omitted--
-			size = next
+			size += extra
+			array += extra
 		}
 	}
 }

@@ -13,7 +13,7 @@ import (
 // Decode a Slurm response one row at a time. jsontext rejects duplicate
 // names, including a second list or an overwritten identity in a node row.
 // Keep parsing after finding the target: a later alias or error matters.
-func readWorkloadList[T any](r io.Reader, field string, observe func(T)) error {
+func readWorkloadList[T any](r io.Reader, field string, observe func(T) error) error {
 	dec := jsontext.NewDecoder(r)
 	invalid := errors.New("incomplete Slurm response")
 	if tok, err := dec.ReadToken(); err != nil || tok.Kind() != '{' {
@@ -36,7 +36,9 @@ func readWorkloadList[T any](r io.Reader, field string, observe func(T)) error {
 				if err := jsonv2.UnmarshalDecode(dec, &row); err != nil {
 					return invalid
 				}
-				observe(row)
+				if err := observe(row); err != nil {
+					return err
+				}
 				count++
 			}
 			if _, err := dec.ReadToken(); err != nil {

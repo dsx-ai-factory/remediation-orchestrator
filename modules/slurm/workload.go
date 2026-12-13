@@ -8,10 +8,10 @@ import (
 	"errors"
 	"io"
 	"net"
-	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"golang.org/x/crypto/ssh"
@@ -19,26 +19,56 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 type workloadProbeArgs struct {
 	sshmod.NodeTarget
-	Hostname string `json:"hostname"`
+	TenantUUID uuid.UUID `json:"tenant_uuid"`
+	Hostname   string    `json:"hostname"`
 }
 
-func (sm *Module) registerWorkloadActivities(w worker.Worker) {
-	timeout := temporalutil.Timeout{StartToClose: 2 * time.Minute, ScheduleToClose: 2 * time.Minute}
+func (sm *Module) registerWorkloadActivities(w worker.Worker, pollingOverride string) {
+	timeout := temporalutil.Timeout{StartToClose: workloadProbeBudget, ScheduleToClose: workloadProbeBudget}
 	once := temporalutil.WithActivityMaximumAttempts(1)
-	sm.inspectSchedulerFn = temporalutil.RegisterActivity(w, "slurm", "inspect_scheduler_workload",
-		workloadActivity(sm, inspectScheduler), timeout, once)
+	sm.refreshWorkloadFn = temporalutil.RegisterActivity(w, "slurm", "refresh_workload", sm.refreshWorkload, timeout, once)
+	sm.workloadCutoffFn = temporalutil.RegisterActivity(w, "slurm", "workload_cutoff", sm.workloadCutoff, temporalutil.DefaultFastTimeout)
+	sm.pollWorkloadFn = temporalutil.RegisterActivity(w, "slurm", "poll_workload", sm.pollWorkload,
+		temporalutil.DefaultFastTimeout, workloadPollingPolicy(pollingOverride))
 	sm.inspectLocalFn = temporalutil.RegisterActivity(w, "slurm", "inspect_local_workload",
-		workloadActivity(sm, inspectLocal), timeout, once)
+		sm.inspectLocalWorkload, timeout, once)
 }
 
-// InspectNodeWorkload reads two independent sources. In particular a controller
-// failure must not prevent collecting evidence from a compute node that still
-// has tasks from a released allocation.
+func workloadPollingPolicy(override string) temporalutil.ActivityOption {
+	if override != "" {
+		return pollingRetryPolicy(override)
+	}
+	return temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+		InitialInterval: 5 * time.Second, BackoffCoefficient: 1.4, MaximumInterval: 30 * time.Second,
+	})
+}
+
+func workloadTenant(ctx workflow.Context) (uuid.UUID, error) {
+	id, err := uuid.Parse(tenantcontext.FromWorkflowContext(ctx))
+	execution, execErr := uuid.Parse(tenantcontext.ExecutionTenantIdentityFromWorkflowContext(ctx).TenantUUID)
+	if err != nil || execErr != nil || id == uuid.Nil || execution != id {
+		return uuid.Nil, errors.New("Slurm workload requires an unambiguous tenant UUID")
+	}
+	return id, nil
+}
+
+func checkWorkloadTenant(ctx context.Context, expected uuid.UUID) error {
+	id, err := uuid.Parse(tenantcontext.FromActivityContext(ctx))
+	execution, execErr := uuid.Parse(tenantcontext.ExecutionTenantIdentityFromContext(ctx).TenantUUID)
+	if err != nil || execErr != nil || id == uuid.Nil || id != expected || execution != id {
+		return temporal.NewNonRetryableApplicationError("Slurm workload tenant mismatch", "WorkloadTenantMismatch", nil)
+	}
+	return ctx.Err()
+}
+
+// InspectNodeWorkload waits for one shared observation before checking the
+// compute node. A released allocation can still have live tasks.
 func (sm *Module) InspectNodeWorkload(ctx workflow.Context, hostname string) (*NodeWorkload, error) {
 	// squeue maps "localhost" to the host running the command.
 	if !validResolveIdentifier.MatchString(hostname) || strings.EqualFold(hostname, "localhost") {
@@ -48,14 +78,19 @@ func (sm *Module) InspectNodeWorkload(ctx workflow.Context, hostname string) (*N
 		return nil, err
 	}
 
-	local, done := workflow.NewFuture(ctx)
-	workflow.Go(ctx, func(ctx workflow.Context) {
-		done.Set(sm.localWorkload(ctx, hostname), nil)
-	})
-	scheduler := sm.schedulerWorkload(ctx, hostname)
-	var scan *LocalWorkload
-	if err := local.Get(ctx, &scan); err != nil {
+	id, err := workloadTenant(ctx)
+	if err != nil {
 		return nil, err
+	}
+	scheduler := sm.schedulerWorkload(ctx, id, hostname)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	scan, err := withWorkloadBudget(ctx, workloadProbeBudget, func(ctx workflow.Context, deadline time.Time) (*LocalWorkload, error) {
+		return sm.localWorkload(ctx, id, hostname, deadline)
+	})
+	if err != nil || scan == nil {
+		scan = &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -63,58 +98,61 @@ func (sm *Module) InspectNodeWorkload(ctx workflow.Context, hostname string) (*N
 	return summarizeWorkload(scheduler, scan), nil
 }
 
-func (sm *Module) schedulerWorkload(ctx workflow.Context, hostname string) *SchedulerWorkload {
-	// GetScontrolNode can fall back to a compute node. These reads must use
-	// the same tagged control host and local Slurm configuration throughout.
-	var filters noderegistry.ListNodesWithFiltersArgs
-	err := workflow.SideEffect(ctx, func(workflow.Context) any {
-		args := sm.scontrolHostFilters()
-		args.PageSize = 1
-		return args
-	}).Get(&filters)
-	if err != nil || len(filters.Tags) != 1 || strings.TrimSpace(filters.Tags[0]) == "" {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: "control_tag_unavailable"}
-	}
-	nodes, err := sm.noderegistry.ListNodesWithFilters(ctx, filters)
-	if err != nil || nodes == nil || len(nodes.Nodes) == 0 || !currentWorkloadHost(nodes.Nodes[0]) ||
-		!slices.Contains(nodes.Nodes[0].Tags, filters.Tags[0]) {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: "control_host_unavailable"}
-	}
-	target, err := sm.ssh.ResolveNodeTarget(ctx, nodes.Nodes[0])
+func (sm *Module) schedulerWorkload(ctx workflow.Context, id uuid.UUID, hostname string) *SchedulerWorkload {
+	settings, err := sm.recordWorkloadSettings(ctx, false)
 	if err != nil {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: "control_address_unavailable"}
+		return &SchedulerWorkload{Status: workloadUnknown, Reason: "workload_settings_unavailable"}
 	}
-	sm.waitForRateLimitPermission(ctx)
-	result, err := sm.inspectSchedulerFn(ctx, workloadProbeArgs{NodeTarget: target, Hostname: hostname}).Get(ctx)
+	if !settings.Enabled {
+		return &SchedulerWorkload{Status: workloadUnknown, Reason: "workload_sync_disabled"}
+	}
+	budget := 2 * min(max(settings.Interval, time.Minute), 15*time.Minute/2)
+	result, err := withWorkloadBudget(ctx, budget, func(ctx workflow.Context, deadline time.Time) (*SchedulerWorkload, error) {
+		cutoff, cutoffErr := sm.workloadCutoffFn(ctx, workloadCutoffArgs{TenantUUID: id},
+			temporalutil.WithActivityScheduleToCloseTimeout(budget)).Get(ctx)
+		if cutoffErr != nil {
+			return nil, cutoffErr
+		}
+		if cutoff == nil || cutoff.Cutoff.IsZero() {
+			return nil, errors.New("missing workload cutoff")
+		}
+		remaining := deadline.Sub(workflow.Now(ctx))
+		if remaining <= 0 || ctx.Err() != nil {
+			return nil, context.DeadlineExceeded
+		}
+		return sm.pollWorkloadFn(ctx, workloadPollArgs{TenantUUID: id, Hostname: hostname, Cutoff: cutoff.Cutoff},
+			temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
+	})
 	if err != nil || result == nil {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "scheduler_probe_failed")}
+		return &SchedulerWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "snapshot_unavailable")}
 	}
 	return result
 }
 
-func (sm *Module) localWorkload(ctx workflow.Context, hostname string) *LocalWorkload {
+func (sm *Module) localWorkload(ctx workflow.Context, id uuid.UUID, hostname string, deadline time.Time) (*LocalWorkload, error) {
 	nodes, err := sm.noderegistry.ListNodesWithFilters(ctx, noderegistry.ListNodesWithFiltersArgs{
 		ExactHostnamesFilter: []string{hostname}, SyncStatus: noderegistry.SyncStatusCurrent,
 		Page: 1, PageSize: 2,
 	})
 	// Count and page can see different snapshots. Neither alone proves uniqueness.
 	if err != nil || nodes == nil || nodes.Total != 1 || len(nodes.Nodes) != 1 ||
-		!currentWorkloadHost(nodes.Nodes[0]) || nodes.Nodes[0].Hostname != hostname {
-		return &LocalWorkload{Status: workloadUnknown, Reason: "target_identity_unverified"}
+		!currentWorkloadHost(nodes.Nodes[0], id) || nodes.Nodes[0].Hostname != hostname {
+		return &LocalWorkload{Status: workloadUnknown, Reason: "target_identity_unverified"}, nil
 	}
 	target, err := sm.ssh.ResolveNodeTarget(ctx, nodes.Nodes[0])
 	if err != nil {
-		return &LocalWorkload{Status: workloadUnknown, Reason: "target_address_unavailable"}
+		return &LocalWorkload{Status: workloadUnknown, Reason: "target_address_unavailable"}, nil
 	}
-	result, err := sm.inspectLocalFn(ctx, workloadProbeArgs{NodeTarget: target, Hostname: hostname}).Get(ctx)
-	if err != nil || result == nil {
-		return &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}
+	remaining := deadline.Sub(workflow.Now(ctx))
+	if remaining <= 0 || ctx.Err() != nil {
+		return nil, context.DeadlineExceeded
 	}
-	return result
+	return sm.inspectLocalFn(ctx, workloadProbeArgs{NodeTarget: target, TenantUUID: id, Hostname: hostname},
+		temporalutil.WithActivityStartToCloseTimeout(remaining), temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
 }
 
-func currentWorkloadHost(n *noderegistry.DatacenterNode) bool {
-	return n != nil && n.Sync.Status == noderegistry.SyncStatusCurrent && strings.TrimSpace(n.DatacenterNodeID) != ""
+func currentWorkloadHost(n *noderegistry.DatacenterNode, id uuid.UUID) bool {
+	return n != nil && n.TenantUUID == id && n.Sync.Status == noderegistry.SyncStatusCurrent && strings.TrimSpace(n.DatacenterNodeID) != ""
 }
 
 const workloadSSHTimeoutType = "SlurmWorkloadSSHConnectionTimeout"
@@ -123,29 +161,35 @@ func workloadFailure(err error, reason string) string {
 	if temporal.IsTimeoutError(err) || errors.Is(err, context.DeadlineExceeded) {
 		return "timeout"
 	}
-	if app, ok := errors.AsType[*temporal.ApplicationError](err); ok && app.Type() == workloadSSHTimeoutType {
-		return "timeout"
+	if app, ok := errors.AsType[*temporal.ApplicationError](err); ok {
+		// The poll can return its last pending failure when the next
+		// retry would exceed ScheduleToClose.
+		switch app.Type() {
+		case workloadSSHTimeoutType, workloadPendingType:
+			return "timeout"
+		}
 	}
 	return reason
 }
 
 type workloadCommand func(ctx context.Context, command string, read func(io.Reader) error) error
 
-func workloadActivity[T any](sm *Module, inspect func(context.Context, string, workloadCommand) *T) func(context.Context, workloadProbeArgs) (*T, error) {
-	return func(ctx context.Context, args workloadProbeArgs) (*T, error) {
-		var result *T
-		err := sm.ssh.ExecuteWithTarget(ctx, args.NodeTarget, func(client *ssh.Client) error {
-			result = inspect(ctx, args.Hostname, streamWorkloadCommand(client))
-			return nil
-		})
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			return nil, workloadConnectionError(err)
-		}
-		return result, nil
+func (sm *Module) inspectLocalWorkload(ctx context.Context, args workloadProbeArgs) (*LocalWorkload, error) {
+	if err := checkWorkloadTenant(ctx, args.TenantUUID); err != nil {
+		return nil, err
 	}
+	var result *LocalWorkload
+	err := sm.ssh.ExecuteWithTarget(ctx, args.NodeTarget, func(client *ssh.Client) error {
+		result = inspectLocal(ctx, args.Hostname, streamWorkloadCommand(client))
+		return nil
+	})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, workloadConnectionError(err)
+	}
+	return result, nil
 }
 
 // Temporal records the cause chain. Preserve SSH timeouts by type

@@ -138,13 +138,17 @@ type Module struct {
 	// For use in legacy integration tests only.
 	skipRealSync bool
 
+	workloadSyncEnabled bool
+
 	disableRateLimiter    bool
 	slurmUpdatesPerSecond float64
 
 	// Activity functions
 	syncClusterDirectFn    temporalutil.ExecuteActivityFunc[syncClusterDirectArgs, struct{}]
 	readNodeStatesDirectFn temporalutil.ExecuteActivityFunc[readNodeStatesDirectArgs, readNodeStatesDirectResult]
-	inspectSchedulerFn     temporalutil.ExecuteActivityFunc[workloadProbeArgs, SchedulerWorkload]
+	refreshWorkloadFn      temporalutil.ExecuteActivityFunc[workloadRefreshArgs, struct{}]
+	workloadCutoffFn       temporalutil.ExecuteActivityFunc[workloadCutoffArgs, workloadCutoffResult]
+	pollWorkloadFn         temporalutil.ExecuteActivityFunc[workloadPollArgs, SchedulerWorkload]
 	inspectLocalFn         temporalutil.ExecuteActivityFunc[workloadProbeArgs, LocalWorkload]
 	// resolveScontrolHostFn seams out ssh.ResolveHostAddress (feature flags + registry) so unit
 	// tests can stub host resolution.
@@ -398,6 +402,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		sa:                                   sa,
 		clusterID:                            slurmCfg.ResolveClusterID(),
 		syncEnabled:                          slurmCfg.SyncEnabled,
+		workloadSyncEnabled:                  slurmCfg.WorkloadSyncEnabled,
 		syncInterval:                         syncInterval,
 		useSudo:                              slurmCfg.UseSudoEnabled(),
 		disableRateLimiter:                   slurmCfg.DisableRateLimiter,
@@ -428,7 +433,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		StartToClose:    2 * time.Minute,
 		ScheduleToClose: 10 * time.Minute,
 	})
-	sm.registerWorkloadActivities(w)
+	sm.registerWorkloadActivities(w, slurmCfg.PollingIntervalOverride)
 	sm.resolveScontrolHostFn = sm.resolveScontrolHost
 
 	sm.getNodeByKeyFn = temporalutil.RegisterActivity(w, "slurm", "get_node_by_key", sa.getNodeByKey, temporalutil.Timeout{
@@ -719,7 +724,7 @@ func (sm *Module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
 		scriptrt.MakeStarType("A slurm node object.", &Node{}),
 		scriptrt.MakeStarType("Workload observations for one Slurm node.", &NodeWorkload{}),
-		scriptrt.MakeStarType("Live job and allocation observations for the target.", &SchedulerWorkload{}),
+		scriptrt.MakeStarType("Job and allocation evidence from one shared Slurm sync.", &SchedulerWorkload{}),
 		scriptrt.MakeStarType("One job listing the target in its allocation or cleanup list.", &WorkloadJob{}),
 		scriptrt.MakeStarType("Observations from the target's Slurm cgroup v2 scope.", &LocalWorkload{}),
 		scriptrt.MakeStarType("A step's user subtree on the target.", &WorkloadStep{}),
@@ -734,15 +739,16 @@ func (sm *Module) StarTypes() []scriptrt.StarType {
 func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"inspect_node_workload": scriptrt.MakeStarFn(
-			"Check live Slurm jobs and allocations and inspect step user processes on one compute node over SSH. "+
-				"Use on demand: the control host reads the queue and the full node list. "+
+			"Wait for a scheduler read started after this inspection's database cutoff, then inspect step user processes on one compute node over SSH. "+
+				"With workload_sync_enabled, wait up to two sync intervals (at least two and at most fifteen minutes). "+
+				"With sync disabled or no qualifying read, scheduler status is UNKNOWN. Inspections never query the controller. "+
 				"BUSY means either check found work. CLEAR requires both checks to complete and find none. Otherwise the result is UNKNOWN. "+
 				"The reads are not atomic. Empty cgroups cannot prove every process was tracked, and new jobs can start after a read. "+
 				"No result authorizes a reset. Example: result = slurm.inspect_node_workload(\"node01\").",
 			[]scriptrt.Param{{Name: "hostname", Doc: "One literal hostname matching both NodeName and NodeHostname. Hostlists and localhost are invalid."}},
 			[]scriptrt.Return{{
 				Name: "result",
-				Doc: "Check .scheduler.reason and .local.reason to interpret .status. " +
+				Doc: "Check .scheduler.read_at, .scheduler.reason and .local.reason to interpret .status. " +
 					"A BUSY result can have incomplete job or step lists even when both .truncated flags are False. " +
 					"These flags report only details omitted to meet result size limits.",
 			}},
@@ -1369,7 +1375,16 @@ func (sm *Module) syncNodesTableFromSlurm(ctx workflow.Context) error {
 		}
 	}
 
-	return sm.pollNodesAndTriggerCallbacks(ctx)
+	// A failed poll can already have dispatched callbacks. Let their
+	// inspections share this read without delaying the callback starts.
+	dispatchErr := sm.pollNodesAndTriggerCallbacks(ctx)
+	if !sm.skipRealSync && ctx.Err() == nil {
+		sm.refreshAfterDispatch(ctx)
+	}
+	if dispatchErr != nil {
+		return dispatchErr
+	}
+	return ctx.Err()
 }
 
 func (sm *Module) recordSeenNodesFromSync(ctx context.Context, args recordSeenNodesFromSyncArgs) (*recordSeenNodesFromSyncResult, error) {

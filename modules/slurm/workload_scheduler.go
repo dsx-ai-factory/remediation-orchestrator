@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"regexp"
 	"slices"
@@ -16,115 +17,165 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 )
 
-func inspectScheduler(ctx context.Context, hostname string, run workloadCommand) *SchedulerWorkload {
-	// Bare --json inherits site parser flags such as +complex, which
-	// encodes empty tres_used as null instead of the expected "".
-	jobs := workloadQueue{hostname: hostname}
-	jobErr := run(ctx, workloadSlurmCommand("squeue --local --all --states=all --json=latest -w "+command.ShellQuote(hostname)),
-		func(r io.Reader) error { return readWorkloadList(r, "jobs", jobs.observe) })
+type workloadLimits struct {
+	jsonBytes, configBytes int64
+	perList, visits        int
+}
 
-	// squeue -w accepts the first match by name OR hostname. A named
-	// scontrol query would hide a second record sharing that hostname.
-	// Compress the full inventory to keep the SSH transfer small.
-	var target *workloadNode
-	ambiguous := false
-	nodeErr := run(ctx, workloadSlurmCommand("scontrol --all --json=latest show node | gzip -c"), func(r io.Reader) error {
-		nodes, err := gzip.NewReader(r)
+var defaultWorkloadLimits = workloadLimits{
+	jsonBytes: 256 << 20, configBytes: 1 << 20, perList: 65_536, visits: 1 << 20,
+}
+
+// Both readers consume through EOF. The extra byte distinguishes an exact
+// fit from a valid-looking prefix followed by excess whitespace or fields.
+func boundedWorkloadRead(r io.Reader, limit int64, read func(io.Reader) error) error {
+	input := &io.LimitedReader{R: r, N: limit + 1}
+	if err := read(input); err != nil {
+		return err
+	}
+	if input.N == 0 {
+		return errors.New("workload response exceeds byte limit")
+	}
+	return nil
+}
+
+func workloadJSON[T any](ctx context.Context, run workloadCommand, cmd, field string, limit int64, observe func(T) error) error {
+	// Bare --json inherits parser flags that can turn an empty tres_used into null.
+	return run(ctx, workloadSlurmCommand("export SLURM_JSON=compact && "+cmd+" | gzip -c"), func(r io.Reader) error {
+		data, err := gzip.NewReader(r)
 		if err != nil {
 			return err
 		}
-		defer nodes.Close()
-		return readWorkloadList(nodes, "nodes", func(node workloadNode) {
-			switch {
-			case node.Name == "" || node.Hostname == "":
-				ambiguous = true
-			case node.Name != hostname && node.Hostname != hostname:
-				return
-			case target != nil || node.Name != hostname || node.Hostname != hostname:
-				ambiguous = true
-			default:
-				target = &node
-			}
+		defer data.Close()
+		return boundedWorkloadRead(data, limit, func(r io.Reader) error {
+			return readWorkloadList(r, field, observe)
 		})
 	})
-	if nodeErr != nil {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: workloadFailure(nodeErr, "node_read_failed")}
+}
+
+func collectScheduler(ctx context.Context, run workloadCommand, members []string, limits workloadLimits) (map[string]*SchedulerWorkload, error) {
+	queue := workloadQueue{hosts: make(map[string]*hostJobs, len(members)), limits: limits}
+	for _, name := range members {
+		queue.hosts[name] = &hostJobs{}
 	}
-	if ambiguous || target == nil {
-		return &SchedulerWorkload{Status: workloadUnknown, Reason: "node_identity_unverified"}
+	jobErr := workloadJSON(ctx, run, "squeue --local --all --states=all --json=latest", "jobs", limits.jsonBytes,
+		func(row workloadJobRow) error { return queue.observe(ctx, row) })
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	result := target.observation()
-	if jobErr != nil {
-		// A streamed job can precede a JSON error or a failed command exit.
-		// Only the independent node read can establish scheduler work here.
-		if result.Status != workloadBusy {
-			result.Status, result.Reason = workloadUnknown, workloadFailure(jobErr, "queue_read_failed")
+
+	results := make(map[string]*SchedulerWorkload, len(members))
+	nodeErr := workloadJSON(ctx, run, "scontrol --all --json=latest show node", "nodes", limits.jsonBytes, func(node workloadNode) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		return result
+		if node.Name == "" || node.Hostname == "" {
+			return errors.New("incomplete Slurm node identity")
+		}
+		// An excluded row can alias an included host, in either order.
+		if node.Name != node.Hostname || results[node.Name] != nil {
+			for _, key := range []string{node.Name, node.Hostname} {
+				delete(queue.hosts, key)
+				delete(results, key)
+			}
+		} else if jobs := queue.hosts[node.Name]; jobs != nil {
+			result := node.observation()
+			jobs.apply(result, jobErr, queue.uncertain)
+			results[node.Name] = result
+		}
+		return nil
+	})
+	if nodeErr != nil {
+		return nil, errors.New("workload node inventory failed")
 	}
-	switch {
-	case result.Status == workloadBusy:
-		// A positive allocation does not require a visible job.
-	case jobs.active:
-		result.Status, result.Reason = workloadBusy, "active_job"
-	case result.Status != workloadClear:
-		// Unavailability can cause Slurm to give up waiting for cleanup.
-	case jobs.completing:
-		// The job's cleanup list can lag this node's epilog, including
-		// across a requeue. Keep both observations without guessing which.
-		result.Status, result.Reason = workloadUnknown, "cleanup_conflict"
-	case jobs.unverified:
-		result.Status, result.Reason = workloadUnknown, "job_unverified"
-	default:
-		// show config also pings the controllers. Pay that cost only to
-		// qualify a potential negative, independent of the compute scan.
+
+	// show config also pings the controllers. Only possible negatives
+	// need visibility and tracking, even if the check succeeds for a peer.
+	var candidates []*SchedulerWorkload
+	for _, result := range results {
+		if result.Status == workloadClear {
+			candidates = append(candidates, result)
+		}
+	}
+	if len(candidates) > 0 {
 		config := make(workloadConfig)
-		err := run(ctx, workloadSlurmCommand("scontrol show config"), config.read)
+		err := run(ctx, workloadSlurmCommand("scontrol show config"), func(r io.Reader) error {
+			return boundedWorkloadRead(r, limits.configBytes, config.read)
+		})
+		reason, tracking := config.jobRestriction(), config.tracking()
 		if err != nil {
-			result.Status, result.Reason = workloadUnknown, workloadFailure(err, "config_read_failed")
-			result.Tracking = result.Reason
-		} else {
-			result.Tracking = config.tracking()
-			if reason := config.jobRestriction(); reason != "" {
+			reason = workloadFailure(err, "config_read_failed")
+			tracking = reason
+		}
+		for _, result := range candidates {
+			result.Tracking = tracking
+			if reason != "" {
 				result.Status, result.Reason = workloadUnknown, reason
 			}
 		}
 	}
-	jobs.details.finish(result, &result.Jobs, &result.OmittedJobs)
-	return result
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
 }
 
 func workloadSlurmCommand(cmd string) string {
 	// Both clients inherit selection filters (including SCONTROL_FUTURE).
 	// Preserve the host's configured Slurm installation and credentials.
 	const clearFilters = `unset -v SLURM_CLUSTERS "${!SQUEUE_@}" "${!SCONTROL_@}" && `
-	// A successful gzip must not mask a failed scontrol.
+	// A successful gzip must not mask a failed Slurm client.
 	return "bash -o pipefail -c " + command.ShellQuote(clearFilters+cmd)
 }
 
 type workloadQueue struct {
-	hostname                       string
-	active, completing, unverified bool
-	details                        workloadDetails[*WorkloadJob]
+	hosts     map[string]*hostJobs
+	limits    workloadLimits
+	visits    int
+	uncertain bool
+}
+
+type hostJobs struct {
+	seen    [workloadPriorities]bool
+	details workloadDetails[*WorkloadJob]
 }
 
 type workloadJobRow struct {
 	ID     uint32   `json:"job_id"`
 	States []string `json:"job_state"`
-	Nodes  string   `json:"nodes"`
+	Nodes  *string  `json:"nodes"`
 }
 
-func (q *workloadQueue) observe(row workloadJobRow) {
-	// The client already filtered by target. A non-matching result is a
-	// contradiction, not evidence that the queue was empty.
-	if row.ID == 0 || !allocatedOnTarget(row.Nodes, q.hostname) {
-		q.unverified = true
+func (j *hostJobs) apply(result *SchedulerWorkload, jobErr error, uncertain bool) {
+	if jobErr != nil {
+		// A streamed job can precede a JSON error or a failed command exit.
+		// Only the independent node read can establish scheduler work here.
+		if result.Status != workloadBusy {
+			result.Status, result.Reason = workloadUnknown, workloadFailure(jobErr, "queue_read_failed")
+		}
+		result.Jobs = []*WorkloadJob{}
 		return
 	}
-	priority := workloadAmbiguous
+	switch {
+	case result.Status == workloadBusy:
+		// A positive allocation does not require a visible job.
+	case j.seen[workloadDeciding]:
+		result.Status, result.Reason = workloadBusy, "active_job"
+	case result.Status != workloadClear:
+		// Unavailability can cause Slurm to give up waiting for cleanup.
+	case j.seen[workloadCleanup]:
+		// The cleanup list can lag this node's epilog, even across a requeue.
+		result.Status, result.Reason = workloadUnknown, "cleanup_conflict"
+	case j.seen[workloadAmbiguous] || uncertain:
+		result.Status, result.Reason = workloadUnknown, "job_unverified"
+	}
+	j.details.finish(result, &result.Jobs, &result.OmittedJobs)
+}
+
+func (r *WorkloadJob) priority() int {
 	base := ""
 	bases := 0
-	for _, state := range row.States {
+	for _, state := range r.States {
 		switch state {
 		case "PENDING", "RUNNING", "SUSPENDED", "COMPLETED", "CANCELLED", "FAILED",
 			"TIMEOUT", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE", "OUT_OF_MEMORY":
@@ -133,51 +184,74 @@ func (q *workloadQueue) observe(row workloadJobRow) {
 		}
 	}
 	switch {
-	case bases != 1:
-		q.unverified = true
-	case slices.Contains(row.States, "COMPLETING"):
-		q.completing = true
-		priority = workloadCleanup
-	case base == "RUNNING" || base == "SUSPENDED" || slices.Contains(row.States, "CONFIGURING"):
-		q.active = true
-		priority = workloadDeciding
-	case base != "PENDING" && len(row.States) == 1:
+	case r.JobID == 0 || bases != 1:
+		return workloadAmbiguous
+	case slices.Contains(r.States, "COMPLETING"):
+		return workloadCleanup
+	case base == "RUNNING" || base == "SUSPENDED" || slices.Contains(r.States, "CONFIGURING"):
+		return workloadDeciding
+	case base != "PENDING" && len(r.States) == 1:
 		// Slurm retains finished jobs with their original allocation. Only
 		// an unflagged finished base is unambiguously historical.
-		priority = workloadInactive
+		return workloadInactive
 	default:
 		// A late SIGSTOP reply can set STOPPED even after cancellation.
-		q.unverified = true
+		return workloadAmbiguous
 	}
-	q.details.add(&WorkloadJob{JobID: row.ID, States: row.States}, priority)
 }
 
 // EnumerateNodeList skips empty elements and trims whitespace. A truncated
 // allocation must not qualify a retained job as verified history.
 var incompleteAllocation = regexp.MustCompile(`(^|,|\[)(,|\]|$)|[^a-zA-Z0-9._,\[\]-]`)
 
-func allocatedOnTarget(hostlist, hostname string) bool {
-	if hostlist == hostname {
-		return true
+func (q *workloadQueue) observe(ctx context.Context, row workloadJobRow) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if !strings.ContainsAny(hostlist, "[,") || incompleteAllocation.MatchString(hostlist) {
-		return false
+	if row.Nodes != nil && *row.Nodes == "" {
+		return nil
 	}
-	nodes, err := slurmutil.EnumerateNodeList(hostlist)
+	if row.Nodes == nil || incompleteAllocation.MatchString(*row.Nodes) {
+		q.uncertain = true
+		return nil
+	}
+	nodes, err := slurmutil.EnumerateNodeList(*row.Nodes)
 	if err != nil {
-		return false
+		q.uncertain = true
+		return nil
 	}
+	// Do not attribute even the prefix until the entire allocation is known.
+	targets := make(map[*hostJobs]struct{})
 	count := 0
 	for name := range nodes {
-		count++
-		if count > 65_536 {
-			return false
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if name == hostname {
-			return true
+		q.visits++
+		if q.visits > q.limits.visits {
+			return errors.New("workload queue exceeds allocation visit limit")
+		}
+		count++
+		if count > q.limits.perList || !validResolveIdentifier.MatchString(name) {
+			q.uncertain = true
+			return nil
+		}
+		if jobs := q.hosts[name]; jobs != nil {
+			targets[jobs] = struct{}{}
 		}
 	}
-	return false
+	if len(targets) == 0 {
+		return nil
+	}
+	job := &WorkloadJob{JobID: row.ID, States: row.States}
+	priority, detail := job.priority(), sizeWorkloadDetail(job)
+	for jobs := range targets {
+		jobs.seen[priority] = true
+		if job.JobID != 0 && len(job.States) != 0 {
+			jobs.details.addSized(detail, priority)
+		}
+	}
+	return nil
 }
 
 type workloadNode struct {

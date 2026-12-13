@@ -9,7 +9,7 @@ title: "slurm.SchedulerWorkload"
 
 import { StarlarkMember } from "../../../../components/StarlarkMember";
 
-Live job and allocation observations for the target.
+Job and allocation evidence from one shared Slurm sync.
 
 ## Members
 
@@ -18,6 +18,7 @@ Live job and allocation observations for the target.
 - [jobs](#jobs)
 - [node_states](#node_states)
 - [omitted_jobs](#omitted_jobs)
+- [read_at](#read_at)
 - [reason](#reason)
 - [status](#status)
 - [tres_used](#tres_used)
@@ -38,7 +39,7 @@ Allocated memory in MB, or None if unavailable.
 ## jobs
 
 <StarlarkMember signature="slurm.SchedulerWorkload.jobs" type="list[slurm.WorkloadJob]">
-Target jobs, including retained finished records. Deciding evidence comes first.
+Target jobs, including retained finished records. Deciding evidence comes first within the 8 KiB encoded list.
 </StarlarkMember>
 
 ## node_states
@@ -51,6 +52,12 @@ Target node state and flags.
 
 <StarlarkMember signature="slurm.SchedulerWorkload.omitted_jobs" type="int">
 Number of observed jobs omitted from jobs.
+</StarlarkMember>
+
+## read_at
+
+<StarlarkMember signature="slurm.SchedulerWorkload.read_at" type="time">
+Database time when the scheduler read began, including partial observations. None if no observation qualified.
 </StarlarkMember>
 
 ## reason

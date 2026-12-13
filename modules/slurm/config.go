@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
@@ -38,6 +39,9 @@ type ModuleConfig struct {
 	MultipleReservationMetric MultipleReservationMetricConfig `toml:"multiple_reservation_metric" json:"multiple_reservation_metric,omitempty"`
 	// ScontrolNodeTag specifies a node tag to filter for nodes that have scontrol available.
 	ScontrolNodeTag string `toml:"scontrol_node_tag" json:"scontrol_node_tag,omitempty"`
+
+	// WorkloadSyncEnabled shares one scheduler read across inspections after callback dispatch.
+	WorkloadSyncEnabled bool `toml:"workload_sync_enabled" json:"workload_sync_enabled,omitempty"`
 
 	// UseSudo runs scontrol through sudo when set.
 	// Optional; defaults to true when omitted.
@@ -249,9 +253,21 @@ func (sc RackNamingConfig) Validate() bool {
 }
 
 func (sc ModuleConfig) Validate() error {
-	_, err := time.ParseDuration(sc.SyncInterval)
+	interval, err := time.ParseDuration(sc.SyncInterval)
 	if err != nil {
 		return fmt.Errorf("failed to parse sync interval: %w", err)
+	}
+	if sc.WorkloadSyncEnabled {
+		switch {
+		case !sc.SyncEnabled:
+			return errors.New("workload_sync_enabled requires sync_enabled")
+		case sc.SkipRealSync:
+			return errors.New("workload_sync_enabled is incompatible with skip_real_sync")
+		case interval <= 0:
+			return errors.New("workload_sync_enabled requires a positive sync_interval")
+		case strings.TrimSpace(sc.ScontrolNodeTag) == "":
+			return errors.New("workload_sync_enabled requires a nonblank scontrol_node_tag")
+		}
 	}
 	if sc.PollingIntervalOverride != "" {
 		if _, err := time.ParseDuration(sc.PollingIntervalOverride); err != nil {
@@ -400,6 +416,13 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							HelpText:    "Regex of node IDs to exclude when populating the Slurm table",
 						},
 					}},
+					{Fields: []modules.FormField{{
+						ID:       "slurm-workload-sync-enabled",
+						JSONPath: "workload_sync_enabled",
+						Label:    "Sync Workload",
+						Type:     "checkbox",
+						HelpText: "Read the local queue and node inventory after callback dispatch on every real sync, even without inspections. Off by default.",
+					}}},
 					{Fields: []modules.FormField{
 						{
 							ID:       "slurm-topology-enabled",

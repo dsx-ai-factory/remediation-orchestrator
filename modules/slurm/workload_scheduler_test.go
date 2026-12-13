@@ -52,32 +52,34 @@ func idleScheduler() *schedulerInput {
 	return &schedulerInput{jobs: emptyJobs, nodes: slurmList("nodes", idleNode), config: standardConfig}
 }
 
-func (s *schedulerInput) responses(t *testing.T) []string {
+func compressedResponse(t *testing.T, text string) string {
 	t.Helper()
-	var nodes strings.Builder
-	w := gzip.NewWriter(&nodes)
-	if _, err := io.WriteString(w, s.nodes); err != nil {
+	var buf strings.Builder
+	w := gzip.NewWriter(&buf)
+	if _, err := io.WriteString(w, text); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return []string{s.jobs, nodes.String(), s.config}
+	return buf.String()
 }
 
-func (s *schedulerInput) inspect(t *testing.T, wantStatus string, wantConfig bool) *SchedulerWorkload {
+func (s *schedulerInput) responses(t *testing.T) []string {
+	t.Helper()
+	return []string{compressedResponse(t, s.jobs), compressedResponse(t, s.nodes), s.config}
+}
+
+func (s *schedulerInput) runner(t *testing.T, responses []string) workloadCommand {
 	t.Helper()
 	s.commands = nil
-	responses := s.responses(t)
-	want := []string{"squeue --local --all --states=all --json=latest -w", "scontrol --all --json=latest show node"}
-	if wantConfig {
-		want = append(want, "scontrol show config")
-	}
-	got := inspectScheduler(t.Context(), workloadTarget, func(_ context.Context, command string, read func(io.Reader) error) error {
+	want := []string{"squeue --local --all --states=all --json=latest", "scontrol --all --json=latest show node", "scontrol show config"}
+	return func(ctx context.Context, command string, read func(io.Reader) error) error {
 		i := len(s.commands)
 		s.commands = append(s.commands, command)
 		if i >= len(want) || !strings.Contains(command, want[i]) || strings.Contains(command, "sudo") {
-			t.Fatalf("unexpected command %q, want %v", command, want)
+			t.Errorf("unexpected command %d: %q", i, command)
+			return errors.New("unexpected command")
 		}
 		if err := read(strings.NewReader(responses[i])); err != nil {
 			return err
@@ -85,10 +87,25 @@ func (s *schedulerInput) inspect(t *testing.T, wantStatus string, wantConfig boo
 		if s.failCommand != "" && strings.Contains(command, s.failCommand) {
 			return errors.New("not for history")
 		}
-		return nil
-	})
-	if len(s.commands) != len(want) || got.Status != wantStatus || (wantStatus == "UNKNOWN" && got.Reason == "") {
-		t.Fatalf("commands = %v, scheduler = %s (%s), want %v and %s", s.commands, got.Status, got.Reason, want, wantStatus)
+		return ctx.Err()
+	}
+}
+
+func (s *schedulerInput) collect(t *testing.T, names ...string) map[string]*SchedulerWorkload {
+	t.Helper()
+	results, err := collectScheduler(t.Context(), s.runner(t, s.responses(t)), names, defaultWorkloadLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return results
+}
+
+func (s *schedulerInput) inspect(t *testing.T, wantStatus string, wantConfig bool) *SchedulerWorkload {
+	t.Helper()
+	got := s.collect(t, workloadTarget)[workloadTarget]
+	if got == nil || len(s.commands) != 2 && len(s.commands) != 3 || (len(s.commands) == 3) != wantConfig ||
+		got.Status != wantStatus || (wantStatus == "UNKNOWN" && got.Reason == "") {
+		t.Fatalf("commands = %v, scheduler = %+v, want %s, config=%v", s.commands, got, wantStatus, wantConfig)
 	}
 	return got
 }
@@ -179,12 +196,12 @@ scontrol() { show_args scontrol "$@"; }
 export -f squeue scontrol show_args
 `
 	for i, want := range []string{
-		"squeue --local --all --states=all --json=latest -w node01",
+		"squeue --local --all --states=all --json=latest",
 		"scontrol --all --json=latest show node",
 		"scontrol show config",
 	} {
 		cmd := prelude + s.commands[i]
-		if i == 1 {
+		if i < 2 {
 			cmd += " | gzip -dc"
 		}
 		output, err := exec.CommandContext(t.Context(), "/bin/bash", "-o", "pipefail", "-c", cmd).CombinedOutput()
@@ -248,8 +265,9 @@ func TestInspectNodeWorkloadNodeReadback(t *testing.T) {
 		strings.Replace(s.nodes, `"name":`, `"name":"other","name":`, 1),
 	} {
 		s.nodes = raw
-		if got := s.inspect(t, "UNKNOWN", false); got.Reason != "node_read_failed" || got.AllocCPUs != nil || len(got.Jobs) != 0 {
-			t.Errorf("invalid node response %q: %+v", raw, got)
+		got, err := collectScheduler(t.Context(), s.runner(t, s.responses(t)), []string{workloadTarget}, defaultWorkloadLimits)
+		if err == nil || got != nil {
+			t.Errorf("accepted invalid node response %q: %+v", raw, got)
 		}
 	}
 	s.nodes = slurmList("nodes", `{"name":"node01","hostname":"node01"}`)
@@ -271,16 +289,10 @@ func TestInspectNodeWorkloadInventoryIntegrity(t *testing.T) {
 		{"bad checksum", string(badCRC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := inspectScheduler(t.Context(), workloadTarget, func(_ context.Context, cmd string, read func(io.Reader) error) error {
-				if strings.Contains(cmd, "squeue ") {
-					return read(strings.NewReader(s.jobs))
-				}
-				if !strings.Contains(cmd, "show node") {
-					t.Fatalf("unexpected command %q", cmd)
-				}
-				return read(strings.NewReader(tc.data))
-			})
-			if got.Status != "UNKNOWN" || got.Reason != "node_read_failed" || len(got.Jobs) != 0 || len(got.NodeStates) != 0 || got.AllocCPUs != nil {
+			responses := s.responses(t)
+			responses[1] = tc.data
+			got, err := collectScheduler(t.Context(), s.runner(t, responses), []string{workloadTarget}, defaultWorkloadLimits)
+			if err == nil || got != nil {
 				t.Fatalf("untrusted inventory: %+v", got)
 			}
 		})
@@ -305,26 +317,22 @@ func TestInspectNodeWorkloadUniqueTarget(t *testing.T) {
 		{idleNode, idleNode},
 		{idleNode, alias},
 		{alias, idleNode},
-		{idleNode, `{}`},
-		{idleNode, `null`},
 	} {
 		s.nodes = slurmList("nodes", rows...)
-		s.jobs = emptyJobs
-		s.inspect(t, "UNKNOWN", false)
-		s.jobs = slurmList("jobs", jobRow(1, "RUNNING"))
-		got := summarizeWorkload(s.inspect(t, "UNKNOWN", false), localResult(t, "v2\n2 1 1\ndone\n"))
-		if got.Scheduler.Reason != "node_identity_unverified" || len(got.Scheduler.Jobs) != 0 || got.Status != "BUSY" {
-			t.Fatalf("unverified target %v: %s, scheduler = %+v", rows, got.Status, got.Scheduler)
+		for _, s.jobs = range []string{emptyJobs, slurmList("jobs", jobRow(1, "RUNNING"))} {
+			if got := s.collect(t, workloadTarget); len(got) != 0 {
+				t.Fatalf("unverified target %v: %+v", rows, got)
+			}
 		}
 	}
 	s.nodes, s.failCommand = slurmList("nodes", idleNode), "show node"
-	if got := s.inspect(t, "UNKNOWN", false); got.Reason != "node_read_failed" || len(got.Jobs) != 0 {
+	if got, err := collectScheduler(t.Context(), s.runner(t, s.responses(t)), []string{workloadTarget}, defaultWorkloadLimits); err == nil || got != nil {
 		t.Errorf("failed node command after a valid response: %+v", got)
 	}
-	for _, hosts := range []string{"node010", "NODE01", "node[02-03]", "", "node[", "node[2-999999999]"} {
+	for _, hosts := range []string{"node010", "NODE01", "node[02-03]", ""} {
 		s := idleScheduler()
 		s.jobs = slurmList("jobs", fmt.Sprintf(`{"job_id":2,"job_state":["RUNNING"],"nodes":%q,"required_nodes":"node01","scheduled_nodes":"node01"}`, hosts))
-		if got := s.inspect(t, "UNKNOWN", false); len(got.Jobs) != 0 {
+		if got := s.inspect(t, "CLEAR", true); len(got.Jobs) != 0 {
 			t.Fatalf("misattributed %q", hosts)
 		}
 	}

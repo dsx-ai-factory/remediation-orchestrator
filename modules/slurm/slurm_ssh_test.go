@@ -193,7 +193,7 @@ func TestInspectNodeWorkloadPinnedTransport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.env.RegisterActivityWithOptions(workloadActivity(&Module{ssh: transport}, inspectLocal),
+			f.env.RegisterActivityWithOptions((&Module{ssh: transport}).inspectLocalWorkload,
 				activity.RegisterOptions{Name: "slurm/inspect_local_workload", DisableAlreadyRegisteredCheck: true})
 			got := f.run(t)
 			if got.Local.Status != tc.wantLocal || got.Status != tc.wantStatus || tc.teleport && got.Local.Reason != "local_probe_failed" {
@@ -221,7 +221,7 @@ export -f squeue scontrol
 		t.Run("scontrol exit "+exit, func(t *testing.T) {
 			t.Setenv("TEST_EXIT", exit)
 			var wire strings.Builder
-			got := inspectScheduler(t.Context(), workloadTarget, func(ctx context.Context, cmd string, read func(io.Reader) error) error {
+			results, collectErr := collectScheduler(t.Context(), func(ctx context.Context, cmd string, read func(io.Reader) error) error {
 				if !strings.Contains(cmd, "show node") {
 					return run(ctx, prelude+cmd, read)
 				}
@@ -231,17 +231,18 @@ export -f squeue scontrol
 					}
 					return nil
 				})
-			})
+			}, []string{workloadTarget}, defaultWorkloadLimits)
 			t.Logf("node inventory: %d bytes, %d bytes over SSH", len(nodes), wire.Len())
 			if wire.Len() == 0 || wire.Len() >= len(nodes) {
 				t.Error("expected compressed node inventory")
 			}
 			if exit == "0" {
-				if got.Status != "BUSY" || len(got.Jobs) != 1 || got.Jobs[0].JobID != 42 {
-					t.Fatalf("lost active job: %+v", got)
+				got := results[workloadTarget]
+				if collectErr != nil || got == nil || got.Status != "BUSY" || len(got.Jobs) != 1 || got.Jobs[0].JobID != 42 {
+					t.Fatalf("lost active job: %+v, %v", got, collectErr)
 				}
-			} else if got.Status != "UNKNOWN" || got.Reason != "node_read_failed" || len(got.Jobs) != 0 || got.AllocCPUs != nil {
-				t.Fatalf("accepted failed scontrol output: %+v", got)
+			} else if collectErr == nil || results != nil {
+				t.Fatalf("accepted failed scontrol output: %+v", results)
 			}
 		})
 	}
