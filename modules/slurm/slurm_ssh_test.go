@@ -206,8 +206,16 @@ func TestInspectNodeWorkloadInventoryGzip(t *testing.T) {
 	t.Setenv("TEST_NODES", nodes)
 	t.Setenv("TEST_JOBS", slurmList("jobs", jobRow(42, "RUNNING")))
 	const prelude = `
-squeue() { printf '%s' "$TEST_JOBS"; }
-scontrol() { printf '%s' "$TEST_NODES"; return "$TEST_EXIT"; }
+squeue() {
+    if [[ $1 == --version ]]; then echo 'slurm 24.05.5'; return; fi
+    [[ $1 == --json ]] && printf '%s' "$TEST_JOBS"
+}
+scontrol() {
+    if [[ $1 == --version ]]; then echo 'slurm 24.05.5'; return; fi
+    [[ $1 == --json ]] || return 1
+    printf '%s' "$TEST_NODES"
+    return "$TEST_EXIT"
+}
 export -f squeue scontrol
 `
 	for _, exit := range []string{"0", "7"} {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,64 @@ func twoNodeScheduler() *schedulerInput {
 	s := idleScheduler()
 	s.nodes = slurmList("nodes", idleNode, idleRow("node02"))
 	return s
+}
+
+func TestWorkloadRefreshJSONFlags(t *testing.T) {
+	s := idleScheduler()
+	s.inspect(t, "CLEAR", true)
+
+	// Trace argv separately from the compressed response so even a failed
+	// read or a version check inside command substitution is counted.
+	const clients = `
+export SQUEUE_USERS=someone SQUEUE_ACCOUNT=test SQUEUE_STATES=PENDING SQUEUE_NEW_FILTER=test SLURM_CLUSTERS=other SCONTROL_FUTURE=1
+slurm() {
+    [[ -z ${SQUEUE_USERS+x}${SQUEUE_ACCOUNT+x}${SQUEUE_STATES+x}${SQUEUE_NEW_FILTER+x}${SLURM_CLUSTERS+x}${SCONTROL_FUTURE+x} ]] || exit 3
+    printf '%s\n' "$@" >&2
+    if [[ $2 == --version ]]; then
+        printf '%s\n' "$CLIENT_VERSION"
+        [[ $FAIL != version ]]
+    else
+        [[ $2 == show || $SLURM_JSON == compact ]] || exit 4
+        printf 'data\n'
+        [[ $FAIL != read ]]
+    fi
+}
+squeue() { CLIENT_VERSION=$QUEUE_VERSION slurm squeue "$@"; }
+scontrol() { CLIENT_VERSION=$CONTROL_VERSION slurm scontrol "$@"; }
+export -f squeue scontrol slurm
+`
+	for _, tc := range []struct {
+		name           string
+		index          int
+		queue, control string
+		fail, want     string
+		wantErr        bool
+	}{
+		{"older queue", 0, "slurm 24.05.5", "slurm 24.11.0", "", "squeue --version squeue --json --local --all --states=all", false},
+		{"newer inventory", 1, "slurm 24.05.5", "slurm 24.11.0", "", "scontrol --version scontrol --json=latest --all show node", false},
+		{"newer queue", 0, "slurm 25.11.8", "slurm 24.05.4-1", "", "squeue --version squeue --json=latest --local --all --states=all", false},
+		{"older inventory", 1, "slurm 25.11.8", "slurm 24.05.4-1", "", "scontrol --version scontrol --json --all show node", false},
+		{"settings", 2, "", "", "", "scontrol show config", false},
+		{"invalid version", 0, "slurm 24.05.bad", "", "", "squeue --version", true},
+		{"unsupported version", 1, "", "slurm 23.11.9", "", "scontrol --version", true},
+		{"failed version", 0, "slurm 24.05.5", "", "version", "squeue --version", true},
+		{"failed read", 0, "slurm 25.11.8", "", "read", "squeue --version squeue --json=latest --local --all --states=all", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := clients + s.commands[tc.index]
+			if tc.index < 2 && !tc.wantErr {
+				script += " | gzip -dc"
+			}
+			cmd := exec.CommandContext(t.Context(), "/bin/bash", "-o", "pipefail", "-c", script)
+			cmd.Env = append(cmd.Environ(), "QUEUE_VERSION="+tc.queue, "CONTROL_VERSION="+tc.control, "FAIL="+tc.fail)
+			var trace strings.Builder
+			cmd.Stderr = &trace
+			out, err := cmd.Output()
+			if (err != nil) != tc.wantErr || trace.String() != strings.ReplaceAll(tc.want, " ", "\n")+"\n" || err == nil && string(out) != "data\n" {
+				t.Fatalf("argv=%q, output=%q, err=%v; want %q, error=%t", trace.String(), out, err, tc.want, tc.wantErr)
+			}
+		})
+	}
 }
 
 func TestWorkloadRefreshSlurm2511(t *testing.T) {

@@ -40,8 +40,24 @@ func boundedWorkloadRead(r io.Reader, limit int64, read func(io.Reader) error) e
 }
 
 func workloadJSON[T any](ctx context.Context, run workloadCommand, cmd, field string, limit int64, observe func(T) error) error {
-	// Bare --json inherits parser flags that can turn an empty tres_used into null.
-	return run(ctx, workloadSlurmCommand("export SLURM_JSON=compact && "+cmd+" | gzip -c"), func(r io.Reader) error {
+	// Slurm 24.05 lacks the latest alias. Since 24.11, bare --json can
+	// inherit parser flags that turn an empty tres_used into null. Check
+	// each client first: squeue can load all jobs before rejecting a parser.
+	script := `set -- ` + cmd + ` || exit 1
+client=$1
+shift
+version=$("$client" --version) || exit 1
+[[ $version =~ ^slurm\ ([0-9]{2}\.[0-9]{2})\.[0-9]+(-[^[:space:]]+)?$ ]] || exit 1
+release=${BASH_REMATCH[1]}
+if [[ $release == 24.05 ]]; then
+    json=--json
+elif [[ $release < 24.11 ]]; then
+    exit 1
+else
+    json=--json=latest
+fi
+SLURM_JSON=compact "$client" "$json" "$@" | gzip -c`
+	return run(ctx, workloadSlurmCommand(script), func(r io.Reader) error {
 		data, err := gzip.NewReader(r)
 		if err != nil {
 			return err
@@ -58,14 +74,14 @@ func collectScheduler(ctx context.Context, run workloadCommand, members []string
 	for _, name := range members {
 		queue.hosts[name] = &hostJobs{}
 	}
-	jobErr := workloadJSON(ctx, run, "squeue --local --all --states=all --json=latest", "jobs", limits.jsonBytes,
+	jobErr := workloadJSON(ctx, run, "squeue --local --all --states=all", "jobs", limits.jsonBytes,
 		func(row workloadJobRow) error { return queue.observe(ctx, row) })
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	results := make(map[string]*SchedulerWorkload, len(members))
-	nodeErr := workloadJSON(ctx, run, "scontrol --all --json=latest show node", "nodes", limits.jsonBytes, func(node workloadNode) error {
+	nodeErr := workloadJSON(ctx, run, "scontrol --all show node", "nodes", limits.jsonBytes, func(node workloadNode) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
