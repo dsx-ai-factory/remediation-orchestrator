@@ -58,9 +58,23 @@ func TestLocalWorkloadFreezer(t *testing.T) {
 	}
 }
 
+func TestLocalWorkloadFreezerMountSource(t *testing.T) {
+	for _, tc := range []struct{ name, source string }{
+		{"blank", ""},
+		{"escaped space", `a\040b`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFreezerFixture(t)
+			f.write(t, "proc/self/mountinfo", strings.Replace(freezerMount, "cgroup cgroup", "cgroup "+tc.source, 1))
+			f.inspect(t, "EMPTY")
+		})
+	}
+}
+
 func TestLocalWorkloadFreezerAmbiguity(t *testing.T) {
 	for _, tc := range []struct{ name, path, data string }{
 		{"hybrid", "proc/self/mountinfo", freezerMount + cgroupMount},
+		{"hybrid with blank source", "proc/self/mountinfo", freezerMount + "39 1 0:42 / /sys/fs/cgroup/unified rw shared:89 master:7 - cgroup2  rw,nsdelegate\n"},
 		{"two mounts", "proc/self/mountinfo", freezerMount + strings.Replace(freezerMount, "/freezer", "/alias", 1)},
 		{"subtree mount", "proc/self/mountinfo", strings.Replace(freezerMount, " / ", " /slurm ", 1)},
 		{"hidden steps", "proc/self/mountinfo", freezerMount + "39 38 0:36 / /sys/fs/cgroup/freezer/slurm rw - tmpfs tmpfs rw\n"},

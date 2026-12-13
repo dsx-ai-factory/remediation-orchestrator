@@ -61,8 +61,15 @@ slurmd_location() {
 	[[ $raw == 0::/* ]] || return 1
 	path=${raw#0::}
 	[[ $path =~ ^(/[a-zA-Z0-9_.:@-]+)+$ && $path != */../* && $path != */./* ]] || return 1
+	# mountinfo has six fixed fields before the optional tags and dash.
+	# Counting from the end misses mounts with an empty source.
 	mount=$(awk '
-        $5 == "/sys/fs/cgroup" { count++; if ($(NF-2) == "cgroup2") print $4 }
+        $5 == "/sys/fs/cgroup" {
+            count++
+            sep = 7
+            while (sep < NF && $sep != "-") sep++
+            if ($(sep+1) == "cgroup2") print $4
+        }
         END { if (count != 1) exit 1 }
     ' /proc/self/mountinfo) || return 1
 	if [[ $mount != / ]]; then
@@ -128,9 +135,14 @@ freezer_scope() {
 	# and additional mounts over the freezer tree are ambiguous.
 	[[ $(stat -f -c %t "$root/systemd") == 27e0eb && $(stat -f -c %t "$scope") == 27e0eb ]] || return 1
 	awk -v mount="/sys/fs/cgroup/freezer" '
-        $(NF-2) == "cgroup2" || index($5, mount "/") == 1 { exit 1 }
+        {
+            sep = 7
+            while (sep < NF && $sep != "-") sep++
+            fs = $(sep+1)
+        }
+        fs == "cgroup2" || index($5, mount "/") == 1 { exit 1 }
         $5 == mount { mounts++ }
-        $(NF-2) == "cgroup" && $NF ~ /(^|,)freezer(,|$)/ {
+        fs == "cgroup" && $NF ~ /(^|,)freezer(,|$)/ {
             if ($4 != "/" || $5 != mount) exit 1
             freezer++
         }

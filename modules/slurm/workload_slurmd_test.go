@@ -126,6 +126,13 @@ export -f command
 	})
 }
 
+func TestLocalWorkloadSlurmdMountSource(t *testing.T) {
+	f := newSlurmdFixture(t)
+	f.write(t, "proc/self/mountinfo", strings.Replace(cgroupMount, "cgroup2 cgroup", "cgroup2 ", 1))
+	f.write(t, nestedScope+"/job_17/step_batch/user/cgroup.events", "populated 1\n")
+	f.inspect(t, "BUSY")
+}
+
 func TestLocalWorkloadSlurmdAmbiguity(t *testing.T) {
 	for _, tc := range []struct{ name, file, contents string }{
 		{"two daemons", "proc/pids", "42\n43\n"},
