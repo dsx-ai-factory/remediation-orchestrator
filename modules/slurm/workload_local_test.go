@@ -41,6 +41,30 @@ func TestInspectNodeWorkloadExternOnly(t *testing.T) {
 	}
 }
 
+func TestInspectNodeWorkloadIncompleteExternScan(t *testing.T) {
+	for _, tc := range []struct {
+		suffix string
+		err    error
+		reason string
+	}{
+		{"incomplete\ndone\n", nil, "incomplete_scan"},
+		{"", nil, "incomplete_scan"},
+		{"done\n", io.ErrUnexpectedEOF, "incomplete_scan"},
+		{"", context.DeadlineExceeded, "timeout"},
+	} {
+		got := inspectLocal(t.Context(), workloadTarget, func(_ context.Context, _ string, read func(io.Reader) error) error {
+			if err := read(strings.NewReader("v2\n41 extern 1\n" + tc.suffix)); err != nil {
+				return err
+			}
+			return tc.err
+		})
+		if got.Status != "UNKNOWN" || got.Reason != tc.reason || got.Empty ||
+			len(got.Steps) != 1 || got.Steps[0].Step != "extern" || !got.Steps[0].Populated {
+			t.Errorf("suffix=%q err=%v: %+v", tc.suffix, tc.err, got)
+		}
+	}
+}
+
 // Exercise the remote script with a synthetic cgroup tree and systemd unit.
 type cgroupFixture struct {
 	root, hostname, magic, unit, extra string

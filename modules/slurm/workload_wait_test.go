@@ -58,8 +58,8 @@ func TestInspectNodeWorkloadSyncDisabled(t *testing.T) {
 		if populated {
 			f.local, want = localResult(t, "v2\n3 0 1\ndone\n"), "BUSY"
 		}
-		if got := f.run(t); got.Status != want || got.Scheduler.Status != "UNKNOWN" || got.Scheduler.ReadAt != nil ||
-			f.schedulerRuns+f.cutoffs != 0 || f.localRuns != 1 || len(f.registry.lookups) != 1 {
+		if got := f.run(t); got.Status != want || got.Scheduler.Status != "UNKNOWN" || got.Scheduler.Reason != "workload_sync_disabled" ||
+			got.Scheduler.ReadAt != nil || f.schedulerRuns+f.cutoffs != 0 || f.localRuns != 1 || len(f.registry.lookups) != 1 {
 			t.Fatalf("disabled: %+v, %+v", got.Scheduler, got.Local)
 		}
 	}
@@ -312,8 +312,9 @@ func TestInspectNodeWorkloadDispatchDisabled(t *testing.T) {
 			f.env.RegisterActivityWithOptions(off.pollWorkload, activity.RegisterOptions{Name: "slurm/poll_workload", DisableAlreadyRegisteredCheck: true})
 		}
 		start := f.env.Now()
-		if got := f.run(t); got.Scheduler.Status != "UNKNOWN" || got.Scheduler.ReadAt != nil || !start.Equal(f.env.Now()) || f.localRuns != 1 {
-			t.Fatalf("disabled at cutoff=%v: %+v", cutoff, got)
+		if got := f.run(t); got.Scheduler.Status != "UNKNOWN" || got.Scheduler.Reason != "workload_sync_disabled" ||
+			got.Scheduler.ReadAt != nil || !start.Equal(f.env.Now()) || f.localRuns != 1 {
+			t.Fatalf("disabled at cutoff=%v: %+v", cutoff, got.Scheduler)
 		}
 	}
 }

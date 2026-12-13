@@ -67,10 +67,10 @@ func TestWorkloadInventoryFailureKeepsInspectionPending(t *testing.T) {
 		case "trailing":
 			responses[1] += "extra"
 		case "warning":
-			responses[1] = compressedResponse(t, `{"nodes":[],"errors":[],"warnings":[{"description":"Zero nodes to dump"}]}`)
+			responses[1] = compressedResponse(t, `{"nodes":[],"errors":[],"warnings":[{"description":"No nodes to dump"}]}`)
 		}
-		if err := d.collectWorkload(d.ctx, d.id, s.runner(t, responses)); err == nil || len(s.commands) != 2 {
-			t.Fatalf("%s: accepted incomplete inventory, commands=%v", kind, s.commands)
+		if err := d.collectWorkload(d.ctx, d.id, s.runner(t, responses)); err == nil || err.Error() != "workload node inventory failed" || len(s.commands) != 2 {
+			t.Fatalf("%s: inventory error=%v, commands=%v", kind, err, s.commands)
 		}
 		d.expect(t, workloadTarget, d.at, time.Time{}, "pending")
 		d.expect(t, workloadTarget, d.at.Add(-time.Second), d.at, "CLEAR")

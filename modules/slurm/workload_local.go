@@ -67,10 +67,10 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	switch {
 	case busy:
 		result.Status, result.Reason = workloadBusy, "populated_step"
-	case extern:
-		result.Reason = "extern_only"
 	case err != nil:
 		result.Reason = workloadFailure(err, result.Reason)
+	case complete && extern:
+		result.Reason = "extern_only"
 	case complete:
 		// Only empty scans need unit evidence. A slow systemctl must not
 		// exhaust the activity deadline after we found live processes.

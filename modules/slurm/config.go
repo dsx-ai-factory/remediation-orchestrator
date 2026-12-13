@@ -421,7 +421,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 						JSONPath: "workload_sync_enabled",
 						Label:    "Sync Workload",
 						Type:     "checkbox",
-						HelpText: "Read the local queue and node inventory after callback dispatch on every real sync, even without inspections. Off by default.",
+						HelpText: "Read the local queue and node inventory after callback dispatch on every real sync, even without inspections. Off by default. Requires Sync Enabled, a positive Sync Interval, a nonblank Scontrol Node Tag and skip_real_sync = false.",
 					}}},
 					{Fields: []modules.FormField{
 						{

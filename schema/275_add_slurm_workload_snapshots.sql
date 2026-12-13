@@ -6,7 +6,10 @@ ALTER TABLE slurm_nodes ADD COLUMN scheduler_workload jsonb;
 -- A completed read can have no eligible nodes. A node's ordinary
 -- updated_at must never advance because of a workload publication.
 CREATE TABLE slurm_workload_snapshots (
-    tenant_uuid uuid PRIMARY KEY,
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    tenant_uuid uuid NOT NULL UNIQUE,
     read_at timestamptz NOT NULL
 );
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 	"github.com/stretchr/testify/mock"
 	"go.temporal.io/sdk/activity"
@@ -160,6 +163,7 @@ func (f *syncFixture) runSync(t *testing.T, wantErr string) {
 
 type schedulerBridge struct {
 	queue, inventory, settings atomic.Int32
+	failInventory              atomic.Bool
 }
 
 func (b *schedulerBridge) HandleCommand(_, cmd string) *simcore.CommandResult {
@@ -169,6 +173,9 @@ func (b *schedulerBridge) HandleCommand(_, cmd string) *simcore.CommandResult {
 		return &simcore.CommandResult{Stdout: emptyJobs}
 	case strings.Contains(cmd, "show node"):
 		b.inventory.Add(1)
+		if b.failInventory.Load() {
+			return &simcore.CommandResult{Stdout: "private command output", ExitCode: 1}
+		}
 		return &simcore.CommandResult{Stdout: slurmList("nodes", idleNode)}
 	case strings.Contains(cmd, "show config"):
 		b.settings.Add(1)
@@ -229,6 +236,53 @@ func TestWorkloadSyncRequiresNoRateLimitGrant(t *testing.T) {
 	}
 }
 
+func TestWorkloadRefreshFailureStage(t *testing.T) {
+	d := newWorkloadDB(t, workloadTarget)
+	host := d.connect(t)
+	// Membership, the clock read and the publication transaction each acquire
+	// one connection. Fail each in turn without exposing the driver error.
+	var acquisitions, failAt int
+	cfg := d.sa.pool.Config()
+	cfg.PrepareConn = func(context.Context, *pgx.Conn) (bool, error) {
+		acquisitions++
+		if acquisitions == failAt {
+			return true, errors.New("private database detail")
+		}
+		return true, nil
+	}
+	pool, err := pgxpool.NewWithConfig(d.ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	d.sa.pool = pool
+	for _, tc := range []struct {
+		acquire int
+		want    string
+	}{
+		{1, "workload membership lookup failed"},
+		{2, "workload cutoff read failed"},
+		{0, "workload node inventory failed"},
+		{3, "workload publication failed"},
+	} {
+		acquisitions, failAt = 0, tc.acquire
+		host.failInventory.Store(tc.acquire == 0)
+		f := newSyncFixture(t)
+		f.refreshFn = func(ctx context.Context, args workloadRefreshArgs) (*struct{}, error) {
+			result, err := d.refreshWorkload(ctx, args)
+			failure := temporal.GetDefaultFailureConverter().ErrorToFailure(err)
+			if failure.GetMessage() != tc.want || failure.GetCause() != nil || len(failure.GetApplicationFailureInfo().GetDetails().GetPayloads()) != 0 {
+				t.Errorf("want only %q in activity failure, got %v", tc.want, failure)
+			}
+			return result, err
+		}
+		f.runSync(t, "")
+		if f.refresh != 1 {
+			t.Fatalf("%s: got %d refresh attempts", tc.want, f.refresh)
+		}
+	}
+}
+
 func TestWorkloadSyncControlHost(t *testing.T) {
 	for _, problem := range []string{"untagged", "stale", "no ID", "no address", "blank tag", "wrong tenant", "valid"} {
 		f := newSyncFixture(t)
@@ -264,6 +318,13 @@ func TestWorkloadSyncControlHost(t *testing.T) {
 		f.runSync(t, "")
 		if f.direct != 1 || f.byID != 1 || (f.refresh == 1) != (problem == "valid") {
 			t.Fatalf("%s: by ID = %d, events=%v", problem, f.byID, f.events)
+		}
+		if problem == "valid" {
+			want := f.sm.scontrolHostFilters()
+			want.PageSize = 1
+			if got := f.registry.lookups; len(got) != 2 || !reflect.DeepEqual(got[1], want) {
+				t.Fatalf("control host lookups = %+v, want refresh filters %+v", got, want)
+			}
 		}
 	}
 }

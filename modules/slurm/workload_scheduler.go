@@ -324,6 +324,9 @@ type workloadConfig map[string]string
 
 func (c workloadConfig) read(r io.Reader) error {
 	scanner := bufio.NewScanner(r)
+	// Slurm prints host lists on one line. Leave room for the EOF check
+	// when that line fills the entire response without a final newline.
+	scanner.Buffer(nil, int(defaultWorkloadLimits.configBytes)+1)
 	for scanner.Scan() {
 		key, value, _ := strings.Cut(scanner.Text(), "=")
 		key = strings.TrimSpace(key)

@@ -19,7 +19,7 @@ import (
 const (
 	workloadTarget = "node01"
 	idleNode       = `{"name":"node01","hostname":"node01","state":["IDLE"],"alloc_cpus":0,"alloc_memory":0,"tres_used":"","reason":"not for history"}`
-	emptyJobs      = `{"jobs":[],"errors":[],"warnings":[{"description":"Zero jobs to dump"}]}`
+	emptyJobs      = `{"jobs":[],"errors":[],"warnings":[{"description":"Zero jobs to dump","source":""}]}`
 	standardConfig = `Configuration data as of today
 PrivateData             = none
 ProctrackType           = proctrack/cgroup

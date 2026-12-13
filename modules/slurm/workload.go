@@ -88,7 +88,7 @@ func (sm *Module) InspectNodeWorkload(ctx workflow.Context, hostname string) (*N
 	}
 	scan, err := withWorkloadBudget(ctx, workloadProbeBudget, func(ctx workflow.Context, deadline time.Time) (*LocalWorkload, error) {
 		return sm.localWorkload(ctx, id, hostname, deadline)
-	})
+	}, func(r *LocalWorkload) bool { return r.Status == workloadBusy })
 	if err != nil || scan == nil {
 		scan = &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}
 	}
@@ -122,7 +122,7 @@ func (sm *Module) schedulerWorkload(ctx workflow.Context, id uuid.UUID, hostname
 		}
 		return sm.pollWorkloadFn(ctx, workloadPollArgs{TenantUUID: id, Hostname: hostname, Cutoff: cutoff.Cutoff},
 			temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
-	})
+	}, func(r *SchedulerWorkload) bool { return r.Status == workloadBusy })
 	if err != nil || result == nil {
 		return &SchedulerWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "snapshot_unavailable")}
 	}
@@ -167,6 +167,8 @@ func workloadFailure(err error, reason string) string {
 		switch app.Type() {
 		case workloadSSHTimeoutType, workloadPendingType:
 			return "timeout"
+		case workloadSyncDisabledType:
+			return "workload_sync_disabled"
 		}
 	}
 	return reason

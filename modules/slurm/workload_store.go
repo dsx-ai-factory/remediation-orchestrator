@@ -32,7 +32,10 @@ type workloadPollArgs struct {
 	Cutoff     time.Time `json:"cutoff"`
 }
 
-const workloadPendingType = "SlurmWorkloadPending"
+const (
+	workloadPendingType      = "SlurmWorkloadPending"
+	workloadSyncDisabledType = "WorkloadSyncDisabled"
+)
 
 var errWorkloadPending = temporal.NewApplicationErrorWithOptions(
 	"waiting for a later Slurm workload read", workloadPendingType,
@@ -43,7 +46,7 @@ func (sm *Module) checkWorkloadSync(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	if !sm.workloadSyncEnabled {
-		return temporal.NewNonRetryableApplicationError("Slurm workload sync disabled", "WorkloadSyncDisabled", nil)
+		return temporal.NewNonRetryableApplicationError("Slurm workload sync disabled", workloadSyncDisabledType, nil)
 	}
 	return ctx.Err()
 }
@@ -65,29 +68,34 @@ func (sm *Module) workloadCutoff(ctx context.Context, args workloadCutoffArgs) (
 	return &workloadCutoffResult{Cutoff: at.UTC()}, nil
 }
 
+// Temporal records the entire error chain. Identify the failed operation
+// without wrapping database errors or command output.
 func (sm *Module) collectWorkload(ctx context.Context, id uuid.UUID, run workloadCommand) error {
 	if err := sm.checkWorkloadSync(ctx, id); err != nil {
 		return err
 	}
+	var members []string
 	rows, err := sm.sa.pool.Query(ctx, `
 		SELECT node_id FROM slurm_nodes WHERE tenant_uuid = @tenant
 		GROUP BY node_id HAVING count(*) = 1`, pgx.NamedArgs{"tenant": id})
-	if err != nil {
-		return err
+	if err == nil {
+		members, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	}
-	members, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return err
+		return errors.New("workload membership lookup failed")
 	}
 	start, err := sm.workloadCutoff(ctx, workloadCutoffArgs{TenantUUID: id})
 	if err != nil {
-		return err
+		return errors.New("workload cutoff read failed")
 	}
 	results, err := collectScheduler(ctx, run, members, defaultWorkloadLimits)
 	if err != nil {
 		return err
 	}
-	return sm.publishWorkload(ctx, id, start.Cutoff, results)
+	if err := sm.publishWorkload(ctx, id, start.Cutoff, results); err != nil {
+		return errors.New("workload publication failed")
+	}
+	return nil
 }
 
 func (sm *Module) publishWorkload(ctx context.Context, id uuid.UUID, at time.Time, results map[string]*SchedulerWorkload) error {
@@ -102,7 +110,7 @@ func (sm *Module) publishWorkload(ctx context.Context, id uuid.UUID, at time.Tim
 		// Serialize publishers by tenant, including successful empty reads.
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO slurm_workload_snapshots (tenant_uuid, read_at) VALUES (@tenant, @at)
-			ON CONFLICT (tenant_uuid) DO UPDATE SET read_at = EXCLUDED.read_at
+			ON CONFLICT (tenant_uuid) DO UPDATE SET read_at = EXCLUDED.read_at, updated_at = now()
 			WHERE slurm_workload_snapshots.read_at < EXCLUDED.read_at`,
 			pgx.NamedArgs{"tenant": id, "at": at})
 		if err != nil || tag.RowsAffected() == 0 {

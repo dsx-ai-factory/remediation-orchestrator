@@ -80,14 +80,23 @@ func (d workloadDB) expect(t *testing.T, host string, cutoff, at time.Time, stat
 	return got
 }
 
-func (d workloadDB) marker(t *testing.T) time.Time {
+func workloadRow[T any](t *testing.T, d workloadDB, scan pgx.RowToFunc[T], query string, args ...any) T {
 	t.Helper()
-	var at time.Time
-	if err := d.sa.pool.QueryRow(d.ctx, `SELECT read_at FROM slurm_workload_snapshots WHERE tenant_uuid = @id`,
-		pgx.NamedArgs{"id": d.id}).Scan(&at); err != nil {
+	rows, err := d.sa.pool.Query(d.ctx, query, args...)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return at
+	value, err := pgx.CollectExactlyOneRow(rows, scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func (d workloadDB) marker(t *testing.T) time.Time {
+	t.Helper()
+	return workloadRow(t, d, pgx.RowTo[time.Time], `SELECT read_at FROM slurm_workload_snapshots WHERE tenant_uuid = @id`,
+		pgx.NamedArgs{"id": d.id})
 }
 
 func busyScheduler(t *testing.T) *SchedulerWorkload {
@@ -123,16 +132,35 @@ func TestWorkloadSnapshotCompletion(t *testing.T) {
 	d.publish(t, d.at, rows)
 	next := d.at.Add(time.Second)
 	d.publish(t, next, nil)
+	type metadata struct {
+		ID                   uuid.UUID
+		CreatedAt, UpdatedAt time.Time
+	}
+	// Backdate the audit fields so advancing updated_at never depends on clock resolution.
+	if _, err := d.sa.pool.Exec(d.ctx, `UPDATE slurm_workload_snapshots
+		SET created_at = now() - interval '2 days', updated_at = now() - interval '1 day'
+		WHERE tenant_uuid = @id`, pgx.NamedArgs{"id": d.id}); err != nil {
+		t.Fatal(err)
+	}
+	audit := func() metadata {
+		t.Helper()
+		return workloadRow(t, d, pgx.RowToStructByPos[metadata],
+			`SELECT id, created_at, updated_at FROM slurm_workload_snapshots WHERE tenant_uuid = @id`, pgx.NamedArgs{"id": d.id})
+	}
+	before := audit()
 	for _, at := range []time.Time{next, d.at} {
 		d.publish(t, at, rows)
 		d.expect(t, workloadTarget, d.at, time.Time{}, "UNKNOWN")
-		if !d.marker(t).Equal(next) {
-			t.Fatal("marker moved backwards")
+		if !d.marker(t).Equal(next) || audit() != before {
+			t.Fatal("older or equal read changed the marker")
 		}
 	}
 	later := next.Add(time.Second)
 	d.publish(t, later, rows)
 	d.expect(t, workloadTarget, next, later, "CLEAR")
+	if after := audit(); after.ID != before.ID || !after.CreatedAt.Equal(before.CreatedAt) || !after.UpdatedAt.After(before.UpdatedAt) {
+		t.Fatalf("marker audit fields: before=%+v after=%+v", before, after)
+	}
 }
 
 func TestWorkloadSnapshotTenantReplacement(t *testing.T) {
@@ -198,11 +226,11 @@ func TestWorkloadRefreshCommittedMembership(t *testing.T) {
 	d.publish(t, next, rows)
 	d.expect(t, duplicate, cutoff, time.Time{}, "UNKNOWN")
 	d.expect(t, workloadTarget, cutoff, next, "BUSY")
-	var n int
-	if err := d.sa.pool.QueryRow(d.ctx, `SELECT count(*) FROM slurm_nodes
+	n := workloadRow(t, d, pgx.RowTo[int], `SELECT count(*) FROM slurm_nodes
 		WHERE node_id = 'other-node' AND (scheduler_workload->>'read_at')::timestamptz = @at`,
-		pgx.NamedArgs{"at": next}).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("wrote a duplicate: %d, %v", n, err)
+		pgx.NamedArgs{"at": next})
+	if n != 0 {
+		t.Fatalf("updated %d duplicate rows", n)
 	}
 	s := twoNodeScheduler()
 	s.nodes = slurmList("nodes", idleNode, idleRow(duplicate))
@@ -239,9 +267,8 @@ func TestWorkloadReadAfterStaleMark(t *testing.T) {
 	later := d.at.Add(time.Minute)
 	d.publish(t, later, rows)
 	d.expect(t, workloadTarget, cutoff, later, "CLEAR")
-	var stale bool
-	if err := d.sa.pool.QueryRow(d.ctx, `SELECT stale FROM slurm_nodes`).Scan(&stale); err != nil || !stale {
-		t.Fatalf("workload write cleared stale: %v, %v", stale, err)
+	if !workloadRow(t, d, pgx.RowTo[bool], `SELECT stale FROM slurm_nodes`) {
+		t.Fatal("workload write cleared stale")
 	}
 }
 
@@ -279,11 +306,7 @@ func TestWorkloadRefreshDoesNotEndNodeWait(t *testing.T) {
 	}
 	readOrdinary := func() string {
 		t.Helper()
-		var data string
-		if err := d.sa.pool.QueryRow(d.ctx, `SELECT (to_jsonb(n) - 'scheduler_workload')::text FROM slurm_nodes n`).Scan(&data); err != nil {
-			t.Fatal(err)
-		}
-		return data
+		return workloadRow(t, d, pgx.RowTo[string], `SELECT (to_jsonb(n) - 'scheduler_workload')::text FROM slurm_nodes n`)
 	}
 	original := readOrdinary()
 	wait := checkIfLastUpdateAfterArgs{MinimumTime: before.minimumTime()}
@@ -321,9 +344,9 @@ func TestWorkloadSnapshotProjection(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("round-trip: %+v want %+v", got, want)
 		}
-		var raw string
-		if err := d.sa.pool.QueryRow(d.ctx, `SELECT scheduler_workload::text FROM slurm_nodes`).Scan(&raw); err != nil || strings.Contains(raw, "not for history") {
-			t.Fatalf("projection: %s %v", raw, err)
+		raw := workloadRow(t, d, pgx.RowTo[string], `SELECT scheduler_workload::text FROM slurm_nodes`)
+		if strings.Contains(raw, "not for history") {
+			t.Fatalf("projection: %s", raw)
 		}
 	}
 	last := d.marker(t)

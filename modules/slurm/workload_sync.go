@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
@@ -47,7 +46,9 @@ func (sm *Module) recordWorkloadSettings(ctx workflow.Context, refresh bool) (wo
 
 // Registry and transport lookups schedule their own activities. A timeout
 // on the final activity alone would leave that setup outside the budget.
-func withWorkloadBudget[T any](parent workflow.Context, budget time.Duration, run func(workflow.Context, time.Time) (*T, error)) (*T, error) {
+func withWorkloadBudget[T any](parent workflow.Context, budget time.Duration,
+	run func(workflow.Context, time.Time) (*T, error), keepOnExpiry func(*T) bool,
+) (*T, error) {
 	ctx, cancel := workflow.WithCancel(parent)
 	defer cancel()
 	deadline := workflow.Now(ctx).Add(budget)
@@ -62,6 +63,11 @@ func withWorkloadBudget[T any](parent workflow.Context, budget time.Duration, ru
 		return nil, parent.Err()
 	}
 	if ctx.Err() != nil || !workflow.Now(ctx).Before(deadline) {
+		// Workflow time advances when the task resumes. A completed activity
+		// can already have proved BUSY or acknowledged a successful refresh.
+		if err == nil && result != nil && keepOnExpiry(result) {
+			return result, nil
+		}
 		return nil, context.DeadlineExceeded
 	}
 	return result, err
@@ -88,10 +94,10 @@ func (sm *Module) refreshAfterDispatch(ctx workflow.Context) {
 	_, refreshErr := withWorkloadBudget(ctx, min(settings.Interval, workloadProbeBudget), func(ctx workflow.Context, deadline time.Time) (*struct{}, error) {
 		// Ordinary sync may fall back to a compute host. The full queue
 		// and configuration must come from one verified control host.
-		nodes, err := sm.noderegistry.ListNodesWithFilters(ctx, noderegistry.ListNodesWithFiltersArgs{
-			SyncStatus: noderegistry.SyncStatusCurrent, Tags: []string{settings.ControlTag},
-			Page: 1, PageSize: 1, Randomize: true,
-		})
+		filters := sm.scontrolHostFilters()
+		filters.PageSize = 1
+		filters.Tags = []string{settings.ControlTag}
+		nodes, err := sm.noderegistry.ListNodesWithFilters(ctx, filters)
 		if err != nil || nodes == nil || len(nodes.Nodes) != 1 || !currentWorkloadHost(nodes.Nodes[0], id) ||
 			!slices.Contains(nodes.Nodes[0].Tags, settings.ControlTag) {
 			return nil, errors.New("no verified workload control host")
@@ -106,7 +112,7 @@ func (sm *Module) refreshAfterDispatch(ctx workflow.Context) {
 		}
 		return sm.refreshWorkloadFn(ctx, workloadRefreshArgs{NodeTarget: target, TenantUUID: id, ControlTag: settings.ControlTag},
 			temporalutil.WithActivityStartToCloseTimeout(remaining), temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
-	})
+	}, func(*struct{}) bool { return true })
 	if refreshErr != nil && ctx.Err() == nil {
 		logger.Warn("Slurm workload refresh failed", "err", refreshErr)
 	}
@@ -128,7 +134,7 @@ func (sm *Module) refreshWorkload(ctx context.Context, args workloadRefreshArgs)
 		return nil, ctx.Err()
 	}
 	if refreshErr != nil {
-		return nil, errors.New("failed to collect or publish Slurm workload")
+		return nil, refreshErr
 	}
 	if err != nil {
 		return nil, workloadConnectionError(err)

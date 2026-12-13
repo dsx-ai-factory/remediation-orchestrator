@@ -201,8 +201,13 @@ func TestWorkloadSyncConfig(t *testing.T) {
 			}
 		}
 	}
-	if len(fields) != 1 || fields[0].Type != "checkbox" || fields[0].Required || fields[0].HelpText == "" {
+	if len(fields) != 1 || fields[0].Type != "checkbox" || fields[0].Required {
 		t.Fatalf("expected one optional workload checkbox, got %+v", fields)
+	}
+	for _, prerequisite := range []string{"Sync Enabled", "positive Sync Interval", "nonblank Scontrol Node Tag", "skip_real_sync = false"} {
+		if !strings.Contains(fields[0].HelpText, prerequisite) {
+			t.Errorf("workload help omits %q: %s", prerequisite, fields[0].HelpText)
+		}
 	}
 	cfg := validSlurmTestConfig()
 	if cfg.WorkloadSyncEnabled || cfg.Validate() != nil {

@@ -26,6 +26,49 @@ func twoNodeScheduler() *schedulerInput {
 	return s
 }
 
+func TestWorkloadRefreshSlurm2511(t *testing.T) {
+	// Keep the client field shapes independent of the Go fixtures. These are
+	// excerpts from Slurm 25.11.0 (select/cons_tres, CR_CPU) with a two-node
+	// salloc and a held sbatch requesting node03. Only unrelated fields were removed.
+	s := &schedulerInput{
+		jobs: `{"jobs":[
+			{"job_id":1,"job_state":["RUNNING"],"nodes":"node[01-02]","required_nodes":"node[01-02]","scheduled_nodes":""},
+			{"job_id":2,"job_state":["PENDING"],"nodes":"","required_nodes":"node03","scheduled_nodes":""}
+		],"meta":{"plugin":{"data_parser":"data_parser/v0.0.44"},"slurm":{"release":"25.11.0"}},"errors":[],"warnings":[]}`,
+		nodes: `{"nodes":[
+			{"name":"node01","hostname":"node01","state":["MIXED"],"alloc_memory":0,"alloc_cpus":1,"alloc_idle_cpus":1,"tres_used":"cpu=1"},
+			{"name":"node02","hostname":"node02","state":["MIXED"],"alloc_memory":0,"alloc_cpus":1,"alloc_idle_cpus":1,"tres_used":"cpu=1"},
+			{"name":"node03","hostname":"node03","state":["IDLE"],"alloc_memory":0,"alloc_cpus":0,"alloc_idle_cpus":2,"tres_used":""}
+		],"meta":{"plugin":{"data_parser":"data_parser/v0.0.44"},"slurm":{"release":"25.11.0"}},"errors":[],"warnings":[]}`,
+		config: `PrivateData             = none
+ProctrackType           = proctrack/cgroup
+SLURM_VERSION           = 25.11.0
+CgroupMountpoint        = /sys/fs/cgroup
+CgroupPlugin            = cgroup/v2
+CgroupSlice             = (null)
+IgnoreSystemd           = no
+IgnoreSystemdOnFailure  = no
+`,
+	}
+	got := s.collect(t, "node01", "node02", "node03")
+	for _, name := range []string{"node01", "node02"} {
+		if r := got[name]; r == nil || r.Status != "BUSY" || len(r.Jobs) != 1 || r.Jobs[0].JobID != 1 {
+			t.Fatalf("%s allocation: %+v", name, r)
+		}
+	}
+	if r := got["node03"]; r == nil || r.Status != "CLEAR" || len(r.Jobs) != 0 || r.Tracking != workloadNeedsSystemdScope {
+		t.Fatalf("requested but unassigned host: %+v", r)
+	}
+	f := newInspection(t)
+	f.scheduler = got["node01"]
+	f.runStarlark(t, `
+def main():
+    s = slurm.inspect_node_workload("node01").scheduler
+    if s.jobs[0].states != ["RUNNING"] or s.node_states != ["MIXED"] or s.alloc_cpus != 1 or s.tres_used != "cpu=1":
+        fail("missing Slurm allocation evidence")
+`)
+}
+
 func TestWorkloadRefreshUnfilteredLocalQueue(t *testing.T) {
 	s := twoNodeScheduler()
 	s.nodes = slurmList("nodes", idleNode, idleRow("node02"), idleRow("excluded"))
@@ -149,6 +192,27 @@ func TestWorkloadRefreshSharedSettings(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestWorkloadRefreshLongConfigLine(t *testing.T) {
+	limit := defaultWorkloadLimits.configBytes
+	s := idleScheduler()
+	s.config = "SuspendExcNodes = " + strings.Repeat("node01,", 10_000) + "node02\n" + standardConfig
+	if got := s.inspect(t, "CLEAR", true); got.Tracking != workloadNeedsSystemdScope {
+		t.Fatalf("missed settings after a long line: %+v", got)
+	}
+
+	// A single line at the response limit needs room to detect EOF.
+	const key = "PrivateData = none"
+	line := key + strings.Repeat(" ", int(limit)-len(key))
+	cfg := make(workloadConfig)
+	if err := boundedWorkloadRead(strings.NewReader(line), limit, cfg.read); err != nil || cfg["PrivateData"] != "none" {
+		t.Fatalf("exact fit: %v, %v", cfg, err)
+	}
+	s.config += strings.Repeat(" ", int(limit)-len(s.config)+1)
+	if got := s.inspect(t, "UNKNOWN", true); got.Reason != "config_read_failed" {
+		t.Fatalf("accepted oversized settings: %+v", got)
 	}
 }
 

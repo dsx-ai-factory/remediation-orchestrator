@@ -62,6 +62,7 @@ func (r *inspectionRegistry) ListNodesWithFilters(ctx workflow.Context, args nod
 type inspectionFixture struct {
 	sm                                *Module
 	registry                          *inspectionRegistry
+	registryModule                    *noderegistry.Module
 	env                               *testsuite.TestWorkflowEnvironment
 	scheduler                         *SchedulerWorkload
 	local                             *LocalWorkload
@@ -114,7 +115,8 @@ func newInspectionWithTransport(t *testing.T, useTeleport bool) *inspectionFixtu
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator()})
 	f := &inspectionFixture{
-		sm: m, registry: r, env: env, hostname: workloadTarget, id: tenant.DefaultTenantUUID, cutoff: time.Unix(1700000000, 0).UTC(),
+		sm: m, registry: r, registryModule: nr, env: env, hostname: workloadTarget,
+		id: tenant.DefaultTenantUUID, cutoff: time.Unix(1700000000, 0).UTC(),
 		wantControl: ssh.NodeTarget{Host: "management", UseTeleport: useTeleport},
 		wantCompute: ssh.NodeTarget{Host: workloadTarget, UseTeleport: useTeleport},
 		scheduler:   idleScheduler().inspect(t, "CLEAR", true),
