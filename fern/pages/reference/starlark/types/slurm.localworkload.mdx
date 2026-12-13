@@ -9,7 +9,7 @@ title: "slurm.LocalWorkload"
 
 import { StarlarkMember } from "../../../../components/StarlarkMember";
 
-Observations from the target's Slurm cgroup v2 scope.
+Observations from the target's Slurm cgroups.
 
 ## Members
 
@@ -23,7 +23,7 @@ Observations from the target's Slurm cgroup v2 scope.
 ## empty
 
 <StarlarkMember signature="slurm.LocalWorkload.empty" type="bool">
-A complete scan found no populated user subtrees. The local status remains UNKNOWN if the active scope or process tracking is unverified.
+A complete scan found no step tasks. The local status remains UNKNOWN if the cgroup hierarchy or process tracking is unverified.
 </StarlarkMember>
 
 ## omitted_steps
@@ -47,7 +47,7 @@ Compute-node finding: BUSY, CLEAR or UNKNOWN.
 ## steps
 
 <StarlarkMember signature="slurm.LocalWorkload.steps" type="list[slurm.WorkloadStep]">
-Observed steps, with populated user subtrees first.
+Observed steps, with populated steps first.
 </StarlarkMember>
 
 ## truncated

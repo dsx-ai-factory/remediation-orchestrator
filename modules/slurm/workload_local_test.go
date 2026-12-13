@@ -118,7 +118,12 @@ hostname() { echo "$FAKE_HOST"; }
 pgrep() { [[ "$*" == "-x slurmd" ]] && cat proc/pids; }
 stat() {
     case "$1 $2" in
-        "-f -c") echo "$FAKE_MAGIC" ;;
+        "-f -c")
+            case "$4" in
+                */freezer/slurm|*/systemd) cat "$4/magic" ;;
+                *) echo "$FAKE_MAGIC" ;;
+            esac ;;
+        "-Lc %i") shift 2; cat "$@" ;;
         "-c %d:%i") cat "$3/identity" ;;
         *) return 1 ;;
     esac
@@ -146,7 +151,7 @@ export -f hostname pgrep stat systemctl
 		return err
 	})
 	want := 1
-	if result.Empty && !result.ActiveSlurmdScope {
+	if result.Empty && f.magic == "63677270" && !result.ActiveSlurmdScope {
 		want++
 	}
 	if calls != want {

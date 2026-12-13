@@ -13,10 +13,14 @@ if [[ "$host" != "$1" ]]; then
 fi
 root=/sys/fs/cgroup
 magic=$(stat -f -c %t "$root")
-if [[ "$magic" != 63677270 ]]; then
+case "$magic" in
+63677270) hierarchy=v2 ;;
+1021994) hierarchy=v1 ;; # tmpfs; verify the freezer mount before using it.
+*)
 	echo unsupported_cgroup
 	exit 1
-fi
+	;;
+esac
 
 unverified() {
 	echo scope_unverified
@@ -92,11 +96,129 @@ resolve_scope() {
 	[[ "$matches" == "$scope" && -d "$scope" && ! -L "$scope" ]]
 }
 
+freezer_scope() {
+	local freezer=$root/freezer namespaces matches
+	scope=$freezer/slurm
+	# A private PID namespace can hide tasks from cgroup.procs, and a
+	# cgroup namespace can present a subtree as the root. Require Linux's
+	# PID_NS_INIT_INO and CGROUP_NS_INIT_INO (linux/nsfs.h).
+	namespaces=$(stat -Lc %i /proc/self/ns/pid /proc/self/ns/cgroup) || return 1
+	[[ $namespaces == $'4026531836\n4026531835' ]] || return 1
+	# Slurm autodetect checks the systemd mount on tmpfs. Hybrid setups
+	# and additional mounts over the freezer tree are ambiguous.
+	[[ $(stat -f -c %t "$root/systemd") == 27e0eb && $(stat -f -c %t "$scope") == 27e0eb ]] || return 1
+	awk -v mount="/sys/fs/cgroup/freezer" '
+        $(NF-2) == "cgroup2" || index($5, mount "/") == 1 { exit 1 }
+        $5 == mount { mounts++ }
+        $(NF-2) == "cgroup" && $NF ~ /(^|,)freezer(,|$)/ {
+            if ($4 != "/" || $5 != mount) exit 1
+            freezer++
+        }
+        END { if (mounts != 1 || freezer != 1) exit 1 }
+    ' /proc/self/mountinfo || return 1
+	matches=$(find "$freezer" -mindepth 1 -maxdepth 1 -name 'slurm*' -print) || return 1
+	[[ $matches == "$scope" && ! -L $scope && -f $scope/freezer.state && ! -L $scope/freezer.state ]] || return 1
+	identity=$(stat -c '%d:%i' "$scope") || return 1
+	[[ $identity =~ ^[0-9]+:[0-9]+$ ]]
+}
+
+# Slurm keeps the step manager in the job cgroup so freezing a step
+# suspends only its tasks. Other processes outside a step are ambiguous.
+freezer_procs() {
+	local file=$1/cgroup.procs
+	[[ -f $file && ! -L $file ]] || return 1
+	awk -v level="$2" '
+        $0 !~ /^[1-9][0-9]*$/ { exit 1 }
+        level == "step" { next }
+        level != "job" { exit 1 }
+        {
+            file = "/proc/" $0 "/comm"
+            if ((getline name < file) != 1 || name != "slurmstepd") exit 1
+            close(file)
+        }
+        END { if (level == "step") print (NR > 0 ? 1 : 0) }
+    ' "$file"
+}
+
 # An unreadable directory and an empty directory can produce the same
 # shell glob. Propagate find failures through pipefail instead.
 directories() {
 	find "$1" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print0
 }
+
+step_population() {
+	local step=$1 populated children events
+	if [[ $hierarchy == v1 ]]; then
+		populated=$(freezer_procs "$step" step) || return 1
+		# Unlike v2 populated, cgroup.procs excludes descendants. Only
+		# a leaf can prove absence, but a direct task still proves work.
+		if [[ $populated == 0 ]]; then
+			children=$(find "$step" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) -print) || return 1
+			[[ -z $children ]] || return 1
+		fi
+		echo "$populated"
+		return
+	fi
+
+	# The step manager lives in a sibling subtree. Only user
+	# population includes the task descendants we are inspecting.
+	events=$step/user/cgroup.events
+	[[ ! -L $step/user && -f $events && ! -L $events ]] || return 1
+	awk '
+        $1 == "populated" {
+            if (NF != 2 || $2 !~ /^[01]$/) bad = 1
+            value = $2
+            seen++
+        }
+        END { if (bad || seen != 1) exit 1; print value }
+    ' "$events"
+}
+
+scan_job() {
+	local job=$1 step seen populated
+	if [[ -L "$job" || ! ${job##*/} =~ ^job_[0-9]+$ ]]; then
+		echo incomplete
+		return
+	fi
+	if [[ $hierarchy == v1 ]]; then
+		freezer_procs "$job" job || echo incomplete
+	fi
+	directories "$job" | {
+		seen=false
+		while IFS= read -r -d '' step; do
+			seen=true
+			if [[ ! -L $step && ${step##*/} =~ ^step_[a-zA-Z0-9+]+$ ]] && populated=$(step_population "$step"); then
+				printf '%s %s %s\n' "${job##*/job_}" "${step##*/step_}" "$populated"
+			else
+				echo incomplete
+			fi
+		done
+		# A job can disappear during teardown. A failed or empty listing
+		# rules out CLEAR, but a later job can still prove BUSY.
+		[[ "$seen" == true ]]
+	} || echo incomplete
+}
+
+if [[ $hierarchy == v1 ]]; then
+	freezer_scope || unverified
+	before=$identity
+	echo v1
+	freezer_procs "$scope" root || echo incomplete
+	directories "$scope" | while IFS= read -r -d '' user; do
+		if [[ -L "$user" || ! ${user##*/} =~ ^uid_[0-9]+$ ]]; then
+			echo incomplete
+			continue
+		fi
+		freezer_procs "$user" user || echo incomplete
+		directories "$user" | while IFS= read -r -d '' job; do
+			scan_job "$job"
+		done || echo incomplete
+	done
+	freezer_scope || unverified
+	[[ $identity == "$before" ]] || unverified
+	echo done
+	exit 0
+fi
 
 resolve_scope || unverified
 before=$identity
@@ -107,38 +229,7 @@ directories "$scope" | while IFS= read -r -d '' job; do
 		[[ ! -L "$job" && -d "$job" ]] || echo incomplete
 		continue
 	fi
-	if [[ -L "$job" || ! ${job##*/} =~ ^job_[0-9]+$ ]]; then
-		echo incomplete
-		continue
-	fi
-	directories "$job" | {
-		seen=false
-		while IFS= read -r -d '' step; do
-			seen=true
-			events=$step/user/cgroup.events
-			if [[ -L "$step" || ! ${step##*/} =~ ^step_[a-zA-Z0-9+]+$ || -L "$step/user" || ! -f "$events" || -L "$events" ]]; then
-				echo incomplete
-				continue
-			fi
-			# The step manager lives in a sibling subtree. Only user
-			# population includes the task descendants we are inspecting.
-			if populated=$(awk '
-                $1 == "populated" {
-                    if (NF != 2 || $2 !~ /^[01]$/) bad = 1
-                    value = $2
-                    seen++
-                }
-                END { if (bad || seen != 1) exit 1; print value }
-            ' "$events"); then
-				printf '%s %s %s\n' "${job##*/job_}" "${step##*/step_}" "$populated"
-			else
-				echo incomplete
-			fi
-		done
-		# A job can disappear during teardown. A failed or empty listing
-		# rules out CLEAR, but a later job can still prove BUSY.
-		[[ "$seen" == true ]]
-	} || echo incomplete
+	scan_job "$job"
 done
 if [[ -n $before ]]; then
 	# A restart, migration or scope replacement invalidates an empty scan.

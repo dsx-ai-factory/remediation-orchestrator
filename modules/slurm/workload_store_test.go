@@ -341,7 +341,7 @@ func TestWorkloadSnapshotProjection(t *testing.T) {
 	for i, want := range []*SchedulerWorkload{
 		busy, s.inspect(t, "UNKNOWN", false),
 		queue.inspect(t, "UNKNOWN", false), config.inspect(t, "UNKNOWN", true),
-		slurmdScheduler().inspect(t, "CLEAR", true), clear,
+		slurmdScheduler().inspect(t, "CLEAR", true), freezerScheduler().inspect(t, "CLEAR", true), clear,
 	} {
 		at := d.at.Add(time.Duration(i+1) * time.Second)
 		d.publish(t, at, map[string]*SchedulerWorkload{workloadTarget: want})
@@ -378,6 +378,7 @@ func TestWorkloadSnapshotProjection(t *testing.T) {
 		`{"status":"unrecognized"}`, `{"reason":"active_job"}`, `{"read_at":"2000-01-01T00:00:00Z"}`,
 		`{"status":"UNKNOWN","reason":"timeout","tracking":""}`,
 		`{"status":"UNKNOWN","reason":"timeout","tracking":"timeout"}`,
+		`{"status":"UNKNOWN","reason":"config_read_failed","tracking":"config_read_failed","allows_freezer":true}`,
 		`{"tracking":"unrecognized"}`, `{"alloc_cpus":null}`, `{"alloc_memory":12}`, `{"node_states":["DOWN"]}`,
 		`{"jobs":[{"job_id":0}]}`, `{"jobs":[{"job_id":1,"states":["RUNNING"]}]}`, `{"omitted_jobs":-1}`,
 		`{"node_truncated":true}`, `{"raw":"extra"}`, `{"jobs":null}`, `{"tracking":null}`,

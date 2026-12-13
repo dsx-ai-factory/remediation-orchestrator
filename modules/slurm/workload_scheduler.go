@@ -118,13 +118,14 @@ func collectScheduler(ctx context.Context, run workloadCommand, members []string
 		err := run(ctx, workloadSlurmCommand("scontrol show config"), func(r io.Reader) error {
 			return boundedWorkloadRead(r, limits.configBytes, config.read)
 		})
-		reason, tracking := config.jobRestriction(), config.tracking()
+		reason := config.jobRestriction()
+		tracking, freezer := config.tracking()
 		if err != nil {
 			reason = "config_read_failed"
-			tracking = reason
+			tracking, freezer = reason, false
 		}
 		for _, result := range candidates {
-			result.Tracking = tracking
+			result.Tracking, result.AllowsFreezer = tracking, freezer
 			if reason != "" {
 				result.Status, result.Reason = workloadUnknown, reason
 			}
@@ -379,12 +380,30 @@ func (c workloadConfig) jobRestriction() string {
 	return ""
 }
 
-func (c workloadConfig) tracking() string {
-	if c["ProctrackType"] != "proctrack/cgroup" || (c["CgroupPlugin"] != "cgroup/v2" && c["CgroupPlugin"] != "autodetect") {
-		return "tracking_unverified"
+// Autodetect selects the plugin on each worker. A missing v2 slice says
+// nothing about whether the controller permits the v1 freezer hierarchy.
+func (c workloadConfig) tracking() (v2Scope string, allowsFreezer bool) {
+	if c["ProctrackType"] != "proctrack/cgroup" {
+		return "tracking_unverified", false
 	}
+	if c["CgroupMountpoint"] != "/sys/fs/cgroup" {
+		return "scope_unverified", false
+	}
+	switch c["CgroupPlugin"] {
+	case "autodetect":
+		return c.v2Scope(), true
+	case "cgroup/v1":
+		return "tracking_unverified", true
+	case "cgroup/v2":
+		return c.v2Scope(), false
+	default:
+		return "tracking_unverified", false
+	}
+}
+
+func (c workloadConfig) v2Scope() string {
 	slice := c["CgroupSlice"]
-	if c["CgroupMountpoint"] != "/sys/fs/cgroup" || (slice != "system.slice" && slice != "(null)") {
+	if slice != "system.slice" && slice != "(null)" {
 		return "scope_unverified"
 	}
 	// Only an explicit IgnoreSystemd=yes identifies a Slurm-managed scope.

@@ -48,7 +48,8 @@ type SchedulerWorkload struct {
 	NodeTruncated bool           `json:"node_truncated,omitempty"`
 	Jobs          []*WorkloadJob `json:"jobs"`
 	OmittedJobs   int            `json:"omitted_jobs"`
-	Tracking      string         `json:"tracking"`
+	Tracking      string         `json:"tracking"` // Required v2 scope or the reason it cannot be verified.
+	AllowsFreezer bool           `json:"allows_freezer,omitempty"`
 }
 
 func (r *SchedulerWorkload) Attrs() scriptrt.StarDict {
@@ -88,14 +89,15 @@ type LocalWorkload struct {
 	OmittedSteps       int             `json:"omitted_steps"`
 	ActiveSystemdScope bool            `json:"active_systemd_scope,omitempty"`
 	ActiveSlurmdScope  bool            `json:"active_slurmd_scope,omitempty"`
+	VerifiedFreezer    bool            `json:"verified_freezer,omitempty"`
 }
 
 func (r *LocalWorkload) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"status":        scriptrt.MakeStarValue("Compute-node finding: BUSY, CLEAR or UNKNOWN.", r.Status),
 		"reason":        scriptrt.MakeStarValue("Reason for the finding. extern_only cannot distinguish a helper from an adopted session.", r.Reason),
-		"empty":         scriptrt.MakeStarValue("A complete scan found no populated user subtrees. The local status remains UNKNOWN if the active scope or process tracking is unverified.", r.Empty),
-		"steps":         scriptrt.MakeStarValue("Observed steps, with populated user subtrees first.", r.Steps),
+		"empty":         scriptrt.MakeStarValue("A complete scan found no step tasks. The local status remains UNKNOWN if the cgroup hierarchy or process tracking is unverified.", r.Empty),
+		"steps":         scriptrt.MakeStarValue("Observed steps, with populated steps first.", r.Steps),
 		"truncated":     scriptrt.MakeStarValue("Whether the result size limit omitted step details.", r.OmittedSteps != 0),
 		"omitted_steps": scriptrt.MakeStarValue("Number of observed steps omitted from steps.", r.OmittedSteps),
 	}
@@ -112,17 +114,18 @@ func (r *WorkloadStep) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"job_id":    scriptrt.MakeStarValue("Slurm job ID.", r.JobID),
 		"step":      scriptrt.MakeStarValue("Step label, including the heterogeneous component suffix when present.", r.Step),
-		"populated": scriptrt.MakeStarValue("Whether the step user subtree contained live processes.", r.Populated),
+		"populated": scriptrt.MakeStarValue("Whether the v1 freezer step or v2 user subtree contained live processes.", r.Populated),
 	}
 }
 
 func summarizeWorkload(scheduler *SchedulerWorkload, scan *LocalWorkload) *NodeWorkload {
 	local := *scan
-	// The controller reports its own configuration. An empty directory can
-	// persist after the compute node switches to a different slice.
+	// An empty hierarchy counts only if the controller's configuration
+	// permits the layout verified on this particular worker.
 	if local.Empty {
 		switch {
-		case scheduler.Tracking == workloadNeedsSystemdScope && local.ActiveSystemdScope,
+		case scheduler.AllowsFreezer && local.VerifiedFreezer,
+			scheduler.Tracking == workloadNeedsSystemdScope && local.ActiveSystemdScope,
 			scheduler.Tracking == workloadNeedsSlurmdScope && local.ActiveSlurmdScope:
 			local.Status, local.Reason = workloadClear, ""
 		case scheduler.Tracking == workloadNeedsSystemdScope || scheduler.Tracking == workloadNeedsSlurmdScope:

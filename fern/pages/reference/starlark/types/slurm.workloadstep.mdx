@@ -9,7 +9,7 @@ title: "slurm.WorkloadStep"
 
 import { StarlarkMember } from "../../../../components/StarlarkMember";
 
-A step's user subtree on the target.
+Process membership in a Slurm step on the target.
 
 ## Members
 
@@ -26,7 +26,7 @@ Slurm job ID.
 ## populated
 
 <StarlarkMember signature="slurm.WorkloadStep.populated" type="bool">
-Whether the step user subtree contained live processes.
+Whether the v1 freezer step or v2 user subtree contained live processes.
 </StarlarkMember>
 
 ## step

@@ -224,6 +224,7 @@ func schedulerProjection(s *SchedulerWorkload) ([]byte, error) {
 	invalid := errors.New("invalid scheduler workload projection")
 	if s.ReadAt == nil || s.ReadAt.IsZero() || s.Jobs == nil || s.OmittedJobs < 0 ||
 		s.OmittedJobs > defaultWorkloadLimits.visits-len(s.Jobs) ||
+		s.AllowsFreezer && !validWorkloadTracking(s.Tracking) ||
 		len(s.NodeStates) > 64 || slices.ContainsFunc(s.NodeStates, func(v string) bool { return len(v) > 64 }) ||
 		s.TRESUsed != nil && len(*s.TRESUsed) > 16_384 {
 		return nil, invalid
