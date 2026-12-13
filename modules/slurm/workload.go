@@ -90,9 +90,14 @@ func (sm *Module) InspectLocalWorkload(parent workflow.Context, hostname string)
 		err = context.DeadlineExceeded
 	}
 	if err != nil || result == nil {
-		return &LocalWorkload{Status: workloadUnknown, Reason: workloadFailure(err, "local_probe_failed")}, nil
+		return unknownLocalWorkload(workloadFailure(err, "local_probe_failed")), nil
 	}
 	return result, nil
+}
+
+// Early failures skip stepDetails.finish, but JSON callers still expect an array.
+func unknownLocalWorkload(reason string) *LocalWorkload {
+	return &LocalWorkload{Status: workloadUnknown, Reason: reason, Steps: []*WorkloadStep{}}
 }
 
 func (sm *Module) localWorkload(ctx workflow.Context, id uuid.UUID, hostname string, deadline time.Time) (*LocalWorkload, error) {
@@ -103,11 +108,11 @@ func (sm *Module) localWorkload(ctx workflow.Context, id uuid.UUID, hostname str
 	// Count and page can see different snapshots. Neither alone proves uniqueness.
 	if err != nil || nodes == nil || nodes.Total != 1 || len(nodes.Nodes) != 1 ||
 		!currentWorkloadHost(nodes.Nodes[0], id) || nodes.Nodes[0].Hostname != hostname {
-		return &LocalWorkload{Status: workloadUnknown, Reason: "target_identity_unverified"}, nil
+		return unknownLocalWorkload("target_identity_unverified"), nil
 	}
 	host, err := sm.resolveWorkloadHost(ctx, nodes.Nodes[0])
 	if err != nil {
-		return &LocalWorkload{Status: workloadUnknown, Reason: "target_address_unavailable"}, nil
+		return unknownLocalWorkload("target_address_unavailable"), nil
 	}
 	remaining := deadline.Sub(workflow.Now(ctx))
 	if remaining <= 0 || ctx.Err() != nil {

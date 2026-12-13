@@ -35,7 +35,7 @@ func TestLocalWorkloadReplay(t *testing.T) {
 			f.sm.noderegistry = f.registryModule
 			h := newWorkloadHistory(t)
 			timer := h.timer()
-			lookup := h.schedule("noderegistry/list_nodes")
+			lookup := h.schedule("noderegistry/list_nodes", time.Minute, 30*time.Minute)
 			if tc.name == "lookup timeout" {
 				h.expireDuringLookup(timer, lookup)
 			} else {
@@ -43,7 +43,7 @@ func TestLocalWorkloadReplay(t *testing.T) {
 				h.version("ssh_resolve_host_address_use_teleport")
 				h.version("ssh_use_teleport_config")
 				h.marker("SideEffect", map[string]*commonpb.Payloads{"side-effect-id": h.payload(1), "data": h.payload(false)})
-				probe := h.schedule(localActivity)
+				probe := h.schedule(localActivity, 2*time.Minute, 2*time.Minute)
 				if tc.name == "delayed busy" {
 					f.local = localResult(t, "v2\n7 batch 1\n"+systemdDone)
 				}
@@ -189,12 +189,14 @@ func (h *workloadHistory) expireDuringLookup(timer, lookup int64) {
 	})
 }
 
-func (h *workloadHistory) schedule(name string) int64 {
+func (h *workloadHistory) schedule(name string, startToClose, scheduleToClose time.Duration) int64 {
 	return h.add(&historypb.HistoryEvent{
 		EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
 		Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
 			ActivityId: fmt.Sprint(len(h.h.Events) + 1), ActivityType: &commonpb.ActivityType{Name: name}, WorkflowTaskCompletedEventId: h.completed,
-			TaskQueue: &taskqueuepb.TaskQueue{Name: "test"}, StartToCloseTimeout: durationpb.New(2 * time.Minute),
+			TaskQueue:              &taskqueuepb.TaskQueue{Name: "test"},
+			StartToCloseTimeout:    durationpb.New(startToClose),
+			ScheduleToCloseTimeout: durationpb.New(scheduleToClose),
 		}},
 	})
 }

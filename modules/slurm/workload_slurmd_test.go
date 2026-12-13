@@ -161,6 +161,43 @@ func TestLocalWorkloadSlurmdAmbiguity(t *testing.T) {
 	})
 }
 
+func TestLocalWorkloadNestedLiteralNull(t *testing.T) {
+	const events = nestedScope + "/job_17/step_batch/user/cgroup.events"
+	const nestedNull = "workers.slice/instance.scope/(null)"
+	for _, path := range []string{"(null)", nestedNull} {
+		t.Run(path, func(t *testing.T) {
+			f := newSlurmdFixture(t)
+			f.write(t, path+"/slurmstepd.scope/job_72/step_0/user/cgroup.events", "populated 1\n")
+			f.write(t, events, "populated 1\n")
+			got := f.inspect(t, "BUSY")
+			if got.Reason != "populated_step" || len(got.Steps) != 1 || *got.Steps[0] != (WorkloadStep{JobID: 17, Step: "batch", Populated: true}) {
+				t.Fatalf("expected only the daemon's step: %+v", got)
+			}
+		})
+	}
+	for _, tc := range []struct{ name, from, to string }{
+		{"appears", "other", "(null)"},
+		{"disappears", nestedNull, "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSlurmdFixture(t)
+			f.write(t, events, "populated 0\n")
+			if err := os.Symlink("missing", filepath.Join(f.root, tc.from)); err != nil {
+				t.Fatal(err)
+			}
+			f.extra = `find() {
+    command find "$@" || return 1
+    if [[ $1 == */slurmstepd.scope ]]; then mv '` + tc.from + `' '` + tc.to + `'; fi
+}
+export -f find
+`
+			if got := f.inspect(t, "UNKNOWN"); got.Reason != "scope_unverified" || len(got.Steps) != 1 {
+				t.Fatalf("lost conflict or step during scan: %+v", got)
+			}
+		})
+	}
+}
+
 func TestLocalWorkloadSlurmdChangeDuringScan(t *testing.T) {
 	for _, tc := range []struct{ name, file, replacement, populated, want string }{
 		{"reused pid", "proc/42/stat", daemonStat("971"), "0", "UNKNOWN"},

@@ -352,6 +352,42 @@ export -f find
 	}
 }
 
+func TestLocalWorkloadStandardScopeRecheck(t *testing.T) {
+	const addSibling = "mv late system.slice/node01_slurmstepd.scope"
+	for _, tc := range []struct{ name, change, populated, status, reason string }{
+		{"late sibling", addSibling, "0", "UNKNOWN", "scope_unverified"},
+		{"partial slice listing", "touch fail_recheck", "0", "UNKNOWN", "scope_unverified"},
+		{"live step with sibling", addSibling, "1", "BUSY", "populated_step"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCgroupFixture(t)
+			f.write(t, "late/job_72/step_batch/user/cgroup.events", "populated 1\n")
+			f.write(t, stepScope+"/job_17/step_batch/user/cgroup.events", "populated "+tc.populated+"\n")
+			// The original scope keeps its identity. Even a failed find can
+			// print the expected name before reporting the error.
+			f.extra = `echo probe >>calls
+find() {
+    command find "$@" || return 1
+    case "$1" in
+        */*slurmstepd.scope)
+            echo scan >>calls
+            ` + tc.change + ` ;;
+        */system.slice) [[ ! -e fail_recheck ]] ;;
+    esac
+}
+export -f find
+`
+			got := f.inspect(t, tc.status)
+			if got.Reason != tc.reason || len(got.Steps) != 1 || got.Steps[0].JobID != 17 {
+				t.Fatalf("unexpected scope evidence: %+v", got)
+			}
+			if calls, err := os.ReadFile(filepath.Join(f.root, "calls")); err != nil || string(calls) != "probe\nscan\n" {
+				t.Fatalf("expected one command and one job scan, got %q: %v", calls, err)
+			}
+		})
+	}
+}
+
 func TestLocalWorkloadSystemdScopeReplacement(t *testing.T) {
 	f := newCgroupFixture(t)
 	f.write(t, "replacement/identity", "25:124\n")

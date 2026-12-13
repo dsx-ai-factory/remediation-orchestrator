@@ -86,7 +86,11 @@ slurmd_scope() {
 	[[ $daemon_path == */system.slice/slurmstepd.scope/slurmd ]] || return 1
 	scope=$root${daemon_path%/slurmd}
 	base=${scope%/system.slice/slurmstepd.scope}
-	[[ ! -e "$base/(null)" && ! -L "$base/(null)" && ! -e "$root/(null)" && ! -L "$root/(null)" ]] || return 1
+	# A conflict at either check rules out EMPTY, but the selected scope
+	# can still prove BUSY even if the conflict predates the scan.
+	if [[ -e "$base/(null)" || -L "$base/(null)" || -e "$root/(null)" || -L "$root/(null)" ]]; then
+		null_conflict=true
+	fi
 	inode=$(stat -c '%d:%i' "$scope") || return 1
 	[[ $inode =~ ^[0-9]+:[0-9]+$ ]] || return 1
 	identity="$daemon_identity:$inode"
@@ -98,14 +102,14 @@ scope_candidates() {
 }
 
 resolve_scope() {
-	local slice=$root/system.slice matches=
+	local slice=$root/system.slice matches= previous=${1-}
 	identity=
 	if [[ -e $slice || -L $slice ]]; then
 		matches=$(scope_candidates "$slice") || return 1
 	fi
-	if [[ -n $matches ]]; then
-		scope=$slice/slurmstepd.scope
-	else
+	scope=$slice/slurmstepd.scope
+	# Do not switch to a nested tree if the standard scope disappeared.
+	if [[ -z $matches && $previous != "$scope" ]]; then
 		slurmd_scope || return 1
 		matches=$(scope_candidates "${scope%/*}") || return 1
 	fi
@@ -236,6 +240,7 @@ if [[ $hierarchy == v1 ]]; then
 	exit 0
 fi
 
+null_conflict=false
 resolve_scope || unverified
 before=$identity
 if [[ -z $before ]]; then
@@ -252,10 +257,10 @@ directories "$scope" | while IFS= read -r -d '' job; do
 	fi
 	scan_job "$job"
 done
+# A competing scope can appear without changing the original inode.
+resolve_scope "$scope" || unverified
+[[ $identity == "$before" && $null_conflict == false ]] || unverified
 if [[ -n $before ]]; then
-	# A restart, migration or scope replacement invalidates an empty scan.
-	resolve_scope || unverified
-	[[ "$identity" == "$before" ]] || unverified
 	echo slurmd_verified
 else
 	# An active standard unit can be stale while slurmd uses a different

@@ -24,6 +24,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
+const waitForDisconnect = "wait-for-disconnect"
+
 func newSlurmSSHClient(t *testing.T) *ssh.Client {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
@@ -71,6 +73,11 @@ func newSlurmSSHClient(t *testing.T) *ssh.Client {
 					return
 				}
 				request.Reply(true, nil)
+				if payload.Command == waitForDisconnect {
+					// Only closing the connection can unblock this command's stdout.
+					server.Wait()
+					return
+				}
 				cmd := exec.Command("bash", "-c", payload.Command)
 				cmd.Stdout = channel
 				cmd.Stderr = channel.Stderr()
@@ -123,7 +130,8 @@ func TestRunSSHCommandGzip(t *testing.T) {
 }
 
 func TestLocalWorkloadSSH(t *testing.T) {
-	run := streamWorkloadCommand(newSlurmSSHClient(t))
+	client := newSlurmSSHClient(t)
+	run := streamWorkloadCommand(client)
 	var n int64
 	read := func(r io.Reader) error {
 		var err error
@@ -138,12 +146,23 @@ func TestLocalWorkloadSSH(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := run(ctx, "printf 'data'", func(r io.Reader) error {
-		cancel()
-		return read(r)
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancellation: %v", err)
+	done := make(chan error, 1)
+	go func() {
+		err := run(ctx, waitForDisconnect, func(r io.Reader) error {
+			// The server has acknowledged Start and won't send EOF on its own.
+			cancel()
+			return read(r)
+		})
+		client.Wait()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancellation: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation failed to close SSH and release the blocked read")
 	}
 }
 

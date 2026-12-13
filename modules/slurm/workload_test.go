@@ -283,7 +283,7 @@ func TestLocalWorkloadConnectionFailure(t *testing.T) {
 		}
 		f := newInspection(t)
 		f.localErr = err
-		if got := f.run(t); got.Status != "UNKNOWN" || got.Reason != tc.want || f.localRuns != 1 {
+		if got := f.run(t); got.Status != "UNKNOWN" || got.Reason != tc.want || got.Steps == nil || f.localRuns != 1 {
 			t.Errorf("local connection (%v): %+v, attempts = %d", tc.cause, got, f.localRuns)
 		}
 	}
@@ -427,7 +427,13 @@ def main():
     r = slurm.inspect_local_workload("node01")
     if r.status != "UNKNOWN" or r.reason != "target_identity_unverified" or r.truncated or r.steps != []:
         fail("unexpected failed lookup")
+    return r
 `)
+	// Starlark projects even a nil slice as a list. Check the whole JSON result too.
+	var failed map[string]json.RawMessage
+	if err := f.env.GetWorkflowResult(&failed); err != nil || string(failed["steps"]) != "[]" || string(failed["omitted_steps"]) != "0" {
+		t.Fatalf("serialized failed lookup: %s, %v", failed, err)
+	}
 }
 
 func (f *inspectionFixture) runStarlark(t *testing.T, contents string) {
