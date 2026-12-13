@@ -367,13 +367,21 @@ func (c workloadConfig) tracking() string {
 	if c["ProctrackType"] != "proctrack/cgroup" || (c["CgroupPlugin"] != "cgroup/v2" && c["CgroupPlugin"] != "autodetect") {
 		return "tracking_unverified"
 	}
-	if c["CgroupMountpoint"] != "/sys/fs/cgroup" {
+	slice := c["CgroupSlice"]
+	if c["CgroupMountpoint"] != "/sys/fs/cgroup" || (slice != "system.slice" && slice != "(null)") {
 		return "scope_unverified"
 	}
-	// An unset slice and a literal "(null)" look identical. Only accept
-	// that value when Slurm cannot create the scope without systemd.
-	if c["CgroupSlice"] == "system.slice" ||
-		(c["CgroupSlice"] == "(null)" && c["IgnoreSystemd"] == "no" && c["IgnoreSystemdOnFailure"] == "no") {
+	// Only an explicit IgnoreSystemd=yes identifies a Slurm-managed scope.
+	// IgnoreSystemdOnFailure alone cannot tell us which path the node took.
+	ignore, specified := c["IgnoreSystemd"]
+	if ignore == "yes" {
+		return workloadNeedsSlurmdScope
+	}
+	if specified && ignore != "no" {
+		return "scope_unverified"
+	}
+	// An unset slice and a literal "(null)" look identical to the controller.
+	if slice == "system.slice" || (ignore == "no" && c["IgnoreSystemdOnFailure"] == "no") {
 		return workloadNeedsSystemdScope
 	}
 	return "scope_unverified"

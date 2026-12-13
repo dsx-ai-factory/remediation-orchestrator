@@ -106,6 +106,7 @@ go_test(
         "workload_queue_test.go",
         "workload_replay_test.go",
         "workload_scheduler_test.go",
+        "workload_slurmd_test.go",
         "workload_store_test.go",
         "workload_sync_test.go",
         "workload_test.go",

@@ -78,11 +78,16 @@ const (
 
 func newCgroupFixture(t *testing.T) *cgroupFixture {
 	t.Helper()
+	return newScopeFixture(t, stepScope, activeStepUnit)
+}
+
+func newScopeFixture(t *testing.T, scope, unit string) *cgroupFixture {
+	t.Helper()
 	// A space and an apostrophe catch paths spliced into either shell command.
 	root := filepath.Join(t.TempDir(), "node's cgroups")
-	f := &cgroupFixture{root: root, hostname: workloadTarget, magic: "63677270", unit: activeStepUnit}
-	f.write(t, stepScope+"/system/cgroup.events", "populated 1\n")
-	f.write(t, stepScope+"/cgroup.events", "populated 1\n")
+	f := &cgroupFixture{root: root, hostname: workloadTarget, magic: "63677270", unit: unit}
+	f.write(t, scope+"/system/cgroup.events", "populated 1\n")
+	f.write(t, scope+"/cgroup.events", "populated 1\n")
 	return f
 }
 
@@ -110,16 +115,28 @@ func (f *cgroupFixture) scan(t *testing.T) *LocalWorkload {
 		}
 		const shell = `
 hostname() { echo "$FAKE_HOST"; }
-stat() { echo "$FAKE_MAGIC"; }
+pgrep() { [[ "$*" == "-x slurmd" ]] && cat proc/pids; }
+stat() {
+    case "$1 $2" in
+        "-f -c") echo "$FAKE_MAGIC" ;;
+        "-c %d:%i") cat "$3/identity" ;;
+        *) return 1 ;;
+    esac
+}
 systemctl() {
     printf x >>systemctl.calls
     [[ "$*" == "--no-pager show slurmstepd.scope -p ActiveState -p Slice -p ControlGroup" ]] || return 1
     printf '%s' "$FAKE_UNIT"
     return "${FAKE_UNIT_STATUS:-0}"
 }
-export -f hostname stat systemctl
+export -f hostname pgrep stat systemctl
 `
-		cmd := exec.CommandContext(ctx, "/bin/bash", "-c", shell+f.extra+strings.ReplaceAll(command, "/sys/fs/cgroup", "."))
+		fixture := strings.NewReplacer(
+			"root=/sys/fs/cgroup", "root=$(pwd -P)",
+			"/sys/fs/cgroup/(null)", "./(null)",
+			"/proc/", "./proc/",
+		).Replace(command)
+		cmd := exec.CommandContext(ctx, "/bin/bash", "-c", shell+f.extra+fixture)
 		cmd.Dir = f.root
 		cmd.Env = append(os.Environ(), "FAKE_HOST="+f.hostname, "FAKE_MAGIC="+f.magic, "FAKE_UNIT="+f.unit)
 		out, err := cmd.Output()
@@ -129,7 +146,7 @@ export -f hostname stat systemctl
 		return err
 	})
 	want := 1
-	if result.Empty {
+	if result.Empty && !result.ActiveSlurmdScope {
 		want++
 	}
 	if calls != want {

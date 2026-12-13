@@ -22,7 +22,7 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	cmd := "bash -c " + command.ShellQuote(workloadLocalScript) + " -- " + command.ShellQuote(hostname)
 	result := &LocalWorkload{Status: workloadUnknown, Reason: "local_read_failed"}
 	var steps workloadDetails[*WorkloadStep]
-	var busy, extern, complete bool
+	var busy, extern, complete, slurmdVerified bool
 	err := run(ctx, cmd, func(r io.Reader) error {
 		s := bufio.NewScanner(r)
 		if !s.Scan() {
@@ -40,7 +40,12 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 		incomplete := false
 		for s.Scan() {
 			line := s.Text()
-			if line == "done" {
+			if line == "scope_unverified" {
+				result.Reason = line
+				return errors.New("scope changed during scan")
+			}
+			if line == "done" || line == "slurmd_verified" {
+				slurmdVerified = line == "slurmd_verified"
 				complete = !incomplete && !s.Scan()
 				break
 			}
@@ -72,10 +77,13 @@ func inspectLocal(ctx context.Context, hostname string, run workloadCommand) *Lo
 	case complete && extern:
 		result.Reason = "extern_only"
 	case complete:
-		// Only empty scans need unit evidence. A slow systemctl must not
-		// exhaust the activity deadline after we found live processes.
 		result.Empty, result.Reason = true, "tracking_unverified"
-		result.ActiveSystemdScope = hasActiveSystemdScope(ctx, run)
+		result.ActiveSlurmdScope = slurmdVerified
+		// A slow systemctl must not exhaust the deadline after finding
+		// live processes or verifying a scope managed by slurmd.
+		if !slurmdVerified {
+			result.ActiveSystemdScope = hasActiveSystemdScope(ctx, run)
+		}
 	}
 	steps.finish(result, &result.Steps, &result.OmittedSteps)
 	return result

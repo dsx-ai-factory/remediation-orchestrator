@@ -340,7 +340,8 @@ func TestWorkloadSnapshotProjection(t *testing.T) {
 	clear := idleScheduler().inspect(t, "CLEAR", true)
 	for i, want := range []*SchedulerWorkload{
 		busy, s.inspect(t, "UNKNOWN", false),
-		queue.inspect(t, "UNKNOWN", false), config.inspect(t, "UNKNOWN", true), clear,
+		queue.inspect(t, "UNKNOWN", false), config.inspect(t, "UNKNOWN", true),
+		slurmdScheduler().inspect(t, "CLEAR", true), clear,
 	} {
 		at := d.at.Add(time.Duration(i+1) * time.Second)
 		d.publish(t, at, map[string]*SchedulerWorkload{workloadTarget: want})

@@ -294,5 +294,6 @@ func schedulerProjection(s *SchedulerWorkload) ([]byte, error) {
 }
 
 func validWorkloadTracking(value string) bool {
-	return value == workloadNeedsSystemdScope || value == "tracking_unverified" || value == "scope_unverified"
+	return value == workloadNeedsSystemdScope || value == workloadNeedsSlurmdScope ||
+		value == "tracking_unverified" || value == "scope_unverified"
 }

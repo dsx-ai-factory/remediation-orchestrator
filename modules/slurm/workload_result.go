@@ -17,6 +17,7 @@ const (
 	workloadUnknown = "UNKNOWN"
 
 	workloadNeedsSystemdScope = "needs_systemd_scope"
+	workloadNeedsSlurmdScope  = "needs_slurmd_scope"
 )
 
 // NodeWorkload is a snapshot, not a lock against new allocations.
@@ -86,6 +87,7 @@ type LocalWorkload struct {
 	Steps              []*WorkloadStep `json:"steps"`
 	OmittedSteps       int             `json:"omitted_steps"`
 	ActiveSystemdScope bool            `json:"active_systemd_scope,omitempty"`
+	ActiveSlurmdScope  bool            `json:"active_slurmd_scope,omitempty"`
 }
 
 func (r *LocalWorkload) Attrs() scriptrt.StarDict {
@@ -120,9 +122,10 @@ func summarizeWorkload(scheduler *SchedulerWorkload, scan *LocalWorkload) *NodeW
 	// persist after the compute node switches to a different slice.
 	if local.Empty {
 		switch {
-		case scheduler.Tracking == workloadNeedsSystemdScope && local.ActiveSystemdScope:
+		case scheduler.Tracking == workloadNeedsSystemdScope && local.ActiveSystemdScope,
+			scheduler.Tracking == workloadNeedsSlurmdScope && local.ActiveSlurmdScope:
 			local.Status, local.Reason = workloadClear, ""
-		case scheduler.Tracking == workloadNeedsSystemdScope:
+		case scheduler.Tracking == workloadNeedsSystemdScope || scheduler.Tracking == workloadNeedsSlurmdScope:
 			local.Status, local.Reason = workloadUnknown, "scope_unverified"
 		case scheduler.Tracking == "":
 			local.Status, local.Reason = workloadUnknown, "config_not_checked"
