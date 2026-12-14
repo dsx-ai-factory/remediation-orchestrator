@@ -86,12 +86,9 @@ func (c *Controller) pollWorkflowName() string {
 	return c.orchestrationType + "/poll_fact_triggers"
 }
 
-// ScheduleSpecs returns declarations for the loader; construction never creates
-// schedules or starts executions.
+// ScheduleSpecs declares the poll schedule for the loader to install. It does not
+// need a runtime, so metadata-only builds used by tenant schedule sync declare it too.
 func (c *Controller) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
-	if c.runtime == nil {
-		return nil
-	}
 	return []client.ScheduleOptions{{
 		ID:   c.pollWorkflowName(),
 		Spec: client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: c.config.PollInterval}}},

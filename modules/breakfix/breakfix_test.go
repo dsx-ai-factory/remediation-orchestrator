@@ -267,8 +267,11 @@ func TestMetadataConstructor(t *testing.T) {
 			t.Fatal(err)
 		}
 		m, ok := mod.(*Module)
-		if !ok || len(m.ScheduleSpecs("metadata")) != 0 {
-			t.Fatal("metadata construction installed execution schedules")
+		if !ok {
+			t.Fatalf("constructed %T", mod)
+		}
+		if specs := m.ScheduleSpecs("metadata"); len(specs) != 1 || specs[0].ID != "breakfix/poll_fact_triggers" {
+			t.Fatalf("metadata construction must declare the poll schedule for tenant schedule sync: %v", specs)
 		}
 		if len(w.Activities) != 2 || len(w.Workflows) != 1 {
 			t.Fatalf("metadata dispatch handlers: activities=%v workflows=%v", w.Activities, w.Workflows)
@@ -331,14 +334,21 @@ func TestOnFactWorkflowParameters(t *testing.T) {
 		name, params, docs, want string
 	}{
 		{name: "repair", params: "repair", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation."},
-		{name: "renamed parameter", params: "node", docs: "Args:\n        node: breakfix.RepairContext, Triggering observation.", want: `must accept a parameter named "repair"`},
-		{name: "missing parameter", want: `must accept a parameter named "repair"`},
+		{name: "renamed parameter", params: "node", docs: "Args:\n        node: breakfix.RepairContext, Triggering observation.", want: `must declare "repair" as its first positional parameter`},
+		{name: "missing parameter", want: `must declare "repair" as its first positional parameter`},
 		{name: "additional required parameter", params: "repair, region", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n        region: string, Region.", want: `requires parameter "region"`},
 		{name: "required keyword parameter", params: "repair, *, region", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Region.", want: `requires parameter "region"`},
 		{name: "incompatible type", params: "repair", docs: "Args:\n        repair: int, Invalid context type.", want: "cannot accept the repair context"},
 		{name: "optional parameter", params: `repair, region="local"`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Optional region."},
-		{name: "keyword repair", params: "*, repair", docs: "Kwargs:\n        repair: breakfix.RepairContext, Triggering observation."},
-		{name: "variadic repair is not a named parameter", params: "*repair", want: `must accept a parameter named "repair"`},
+		{name: "optional keyword-only parameter", params: `repair, *, region="local"`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Optional region."},
+		{name: "keyword repair", params: "*, repair", docs: "Kwargs:\n        repair: breakfix.RepairContext, Triggering observation.", want: `must declare "repair" as its first positional parameter`},
+		{name: "keyword repair documented under Args", params: "*, repair", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.", want: `must declare "repair" as its first positional parameter`},
+		{name: "optional parameter before repair", params: `region="local", repair=None`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Optional region.", want: `must declare "repair" as its first positional parameter`},
+		{name: "duplicate repair documentation", params: `repair, region="local"`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n        repair: breakfix.RepairContext, Duplicate argument.\n    Kwargs:\n        region: string, Optional region.", want: "document repair exactly once under Args as breakfix.RepairContext"},
+		{name: "repair documented as both positional and keyword", params: "repair", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        repair: breakfix.RepairContext, Duplicate argument.", want: "document repair exactly once under Args as breakfix.RepairContext"},
+		{name: "untyped repair", params: "repair", docs: "Args:\n        repair: any, Triggering observation.", want: "document repair exactly once under Args as breakfix.RepairContext"},
+		{name: "repair documented as keyword", params: "repair", docs: "Kwargs:\n        repair: breakfix.RepairContext, Triggering observation.", want: "document repair exactly once under Args as breakfix.RepairContext"},
+		{name: "variadic repair is not a named parameter", params: "*repair", want: `must declare "repair" as its first positional parameter`},
 	} {
 		for _, direct := range []bool{false, true} {
 			for _, validation := range []bool{false, true} {
@@ -396,5 +406,91 @@ wf = register_workflow(repair_asset)
 				})
 			}
 		}
+	}
+}
+
+// TestRepairShapeAfterSerialization runs workflows with the launch arguments
+// Break-Fix builds, after the JSON round trip Temporal applies to them.
+func TestRepairShapeAfterSerialization(t *testing.T) {
+	m, err := NewModule(&ModuleConfig{}, workertest.NewRecordingWorker(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		scriptrt.WithBuiltin(workflows.NewModule(nil)), scriptrt.WithModule("breakfix", m),
+	))
+	const repairDoc = "Args:\n        repair: breakfix.RepairContext, Triggering observation."
+	const regionDoc = "\n    Kwargs:\n        region: string, Optional region."
+	for _, tc := range []struct {
+		name, params, docs, check string
+		registers                 bool
+	}{
+		{name: "repair only", params: "repair", docs: repairDoc, check: "repair.system_key == 'health-001'", registers: true},
+		{name: "optional positional after repair", params: `repair, region="local"`, docs: repairDoc + regionDoc, check: "repair.system_key == 'health-001' and region == 'local'", registers: true},
+		{name: "optional keyword-only after repair", params: `repair, *, region="local"`, docs: repairDoc + regionDoc, check: "repair.system_key == 'health-001' and region == 'local'", registers: true},
+		{name: "duplicate documented argument", params: `repair, region="local"`, docs: repairDoc + "\n        repair: breakfix.RepairContext, Duplicate argument." + regionDoc, check: "repair.system_key == 'health-001' and region.system_key == 'health-001'"},
+		// The rejected shape misbinds: the repair context reaches region.
+		{name: "optional parameter before repair", params: `region="local", repair=None`, docs: repairDoc + regionDoc, check: "repair == None and region != 'local'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := &scriptrt.Script{Name: "shape.star", Contents: fmt.Sprintf(`
+def repair_asset(%s):
+    """Process an observation.
+
+    %s
+    """
+    if not (%s):
+        fail("unexpected workflow arguments")
+`, tc.params, tc.docs, tc.check)}
+			session, err := rt.LoadScript(script)
+			if err != nil {
+				t.Fatal(err)
+			}
+			value, err := session.GetGlobal("repair_asset")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn := value.(*starlark.Function)
+			regErr := m.ValidateRegistration(session, &scriptrt.Workflow{MainFn: fn})
+			if tc.registers != (regErr == nil) {
+				t.Fatalf("registration error = %v, want accepted=%t", regErr, tc.registers)
+			}
+			prepared, err := m.PrepareFactLaunch(t.Context(), nil, orchestration.Trigger{}, &knowledge.Fact{
+				System: "inventory", SystemKey: "health-001", ValidFrom: time.Now().UTC(),
+				Properties: []knowledge.Property{{Type: "state", Value: "DRAIN"}},
+			}, "repair-workflow")
+			if err != nil {
+				t.Fatal(err)
+			}
+			functionArgs, err := scriptrt.NewArgsFromMap(rt, fn, prepared.Args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(&core.ScriptWorkflowArgs{FunctionArgs: functionArgs})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var restored core.ScriptWorkflowArgs
+			if err := json.Unmarshal(encoded, &restored); err != nil {
+				t.Fatal(err)
+			}
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.ExecuteWorkflow(func(wctx workflow.Context, input *core.ScriptWorkflowArgs) error {
+				s, err := rt.LoadScript(script, scriptrt.WithWorkflowContext(wctx))
+				if err != nil {
+					return err
+				}
+				fn, err := s.GetGlobal("repair_asset")
+				if err != nil {
+					return err
+				}
+				_, err = s.Execute(fn, input.FunctionArgs, scriptrt.WithTemporalThreadModifier(wctx))
+				return err
+			}, &restored)
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -111,8 +111,10 @@ The embedded fields retain their TOML names (`poll_interval`, `activity_timeout`
 and `ingestion_timeout`) directly under the concrete module's table. A module
 that defines its own `Validate()` must call `ControllerConfig.Validate()` before
 checking its additional settings. Runtime dependencies are passed separately to
-`NewController`; a nil runtime enables registration-only construction without a
-polling schedule.
+`NewController`; a nil runtime enables metadata-only construction without
+execution infrastructure. `ScheduleSpecs()` still declares the polling schedule
+so tenant schedule sync can install it. Declaring a schedule does not start a
+workflow.
 
 Durations must not be negative; zero selects the default. Registration-only
 construction still requires a worker and registers the same handlers, so a

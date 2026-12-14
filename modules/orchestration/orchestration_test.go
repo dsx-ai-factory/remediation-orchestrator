@@ -258,7 +258,7 @@ func TestNewControllerRegistersHandlersWithoutRuntime(t *testing.T) {
 	if w.Activities["breakfix/reconcile_fact_triggers"] == nil || w.Activities["breakfix/transition_ingestion"] == nil {
 		t.Fatalf("registered activities = %v", w.Activities)
 	}
-	if specs := c.ScheduleSpecs(w.TaskQueue()); len(specs) != 0 {
-		t.Fatalf("registration-only construction declared execution schedules: %v", specs)
+	if specs := c.ScheduleSpecs(w.TaskQueue()); len(specs) != 1 || specs[0].ID != "breakfix/poll_fact_triggers" {
+		t.Fatalf("registration-only construction must declare the poll schedule: %v", specs)
 	}
 }

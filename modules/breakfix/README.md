@@ -65,11 +65,26 @@ breakfix.on_fact(
 )
 ```
 
-`breakfix.on_fact()` validates the workflow inputs during script loading. The
-workflow must declare a `repair` parameter whose documented type accepts
-`breakfix.RepairContext`. Additional parameters must have defaults and be
-documented as optional in `Kwargs`. Incompatible registrations fail before any
-orchestration run is created.
+`breakfix.on_fact()` validates the workflow inputs during script loading.
+Break-Fix passes `repair` as the only positional argument, so the workflow must
+declare `repair` as its first positional parameter and document it exactly once
+under `Args` as `breakfix.RepairContext`. Additional parameters must have defaults and
+be documented under `Kwargs`; they keep their defaults when Break-Fix launches
+the workflow. Incompatible registrations fail before any orchestration run is
+created.
+
+| Signature | Result |
+| --- | --- |
+| `def f(repair)` | Accepted |
+| `def f(repair, region="local")` | Accepted |
+| `def f(repair, *, region="local")` | Accepted |
+| `def f(region="local", repair=None)` | Rejected: the repair context would bind to `region` |
+| `def f(*, repair)` | Rejected: `repair` is keyword-only |
+| `def f(repair, region)` | Rejected: Break-Fix cannot supply `region` |
+
+`repair` documented as `any`, under `Kwargs`, or more than once is also rejected.
+With `any`, the workflow would receive a plain dict after serialization instead
+of a `breakfix.RepairContext`.
 
 The controller launches the workflow for current Slurm facts containing `DRAIN`
 in their `state` properties. The workflow

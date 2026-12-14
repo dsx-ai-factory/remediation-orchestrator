@@ -22,6 +22,8 @@ import (
 // ModuleName is the namespace for repair admission bindings and workflows.
 const ModuleName = "breakfix"
 
+const repairContextType = ModuleName + ".RepairContext"
+
 // ModuleConfig sets the polling and admission time limits. Zero uses the shared
 // controller defaults; enabling the module requires an explicit configuration table.
 type ModuleConfig struct {
@@ -85,7 +87,9 @@ func (m *Module) ToStarDict(s *scriptrt.Session, logger *slog.Logger) scriptrt.S
 }
 
 // ValidateRegistration catches incompatible inputs before a fact can claim a run.
-// Break-Fix supplies only repair; additional parameters must have defaults.
+// Break-Fix supplies only repair, as the first positional argument, so repair must
+// be the first positional parameter, documented exactly once under Args as
+// breakfix.RepairContext. Additional parameters must have defaults.
 func (*Module) ValidateRegistration(s *scriptrt.Session, wf *scriptrt.Workflow) error {
 	fn := wf.MainFn
 	count := fn.NumParams()
@@ -95,24 +99,30 @@ func (*Module) ValidateRegistration(s *scriptrt.Session, wf *scriptrt.Workflow) 
 	if fn.HasKwargs() {
 		count--
 	}
-	hasRepair := false
-	required := ""
-	for i := 0; i < count; i++ {
-		name, _ := fn.Param(i)
-		if name == "repair" {
-			hasRepair = true
-		} else if required == "" && fn.ParamDefault(i) == nil {
-			required = name
+	// The executor skips omitted optional positional arguments, so any parameter
+	// before repair would receive the repair context instead.
+	first := ""
+	if count-fn.NumKwonlyParams() > 0 {
+		first, _ = fn.Param(0)
+	}
+	if first != "repair" {
+		return fmt.Errorf("workflow %q must declare %q as its first positional parameter", fn.Name(), "repair")
+	}
+	for i := 1; i < count; i++ {
+		if name, _ := fn.Param(i); fn.ParamDefault(i) == nil {
+			return fmt.Errorf("workflow %q requires parameter %q, but Break-Fix supplies only repair", fn.Name(), name)
 		}
 	}
-	if !hasRepair {
-		return fmt.Errorf("workflow %q must accept a parameter named %q", fn.Name(), "repair")
+	argTypes, err := scriptrt.NewArgTypes(s.Runtime(), fn)
+	if err != nil {
+		return fmt.Errorf("workflow %q cannot accept the repair context: %w", fn.Name(), err)
 	}
-	if required != "" {
-		return fmt.Errorf("workflow %q requires parameter %q, but Break-Fix supplies only repair", fn.Name(), required)
+	repairType := argTypes.Args["repair"]
+	if len(argTypes.PositionalArgsOrder) != 1 || argTypes.PositionalArgsOrder[0] != "repair" || !repairType.Positional || repairType.Type != repairContextType {
+		return fmt.Errorf("workflow %q cannot accept the repair context: document repair exactly once under Args as %s", fn.Name(), repairContextType)
 	}
-	// Use the executor's argument validation for the documented input types too.
-	if _, err := scriptrt.NewArgsFromMap(s.Runtime(), fn, map[string]any{"repair": &RepairContext{}}); err != nil {
+	// Use the executor's argument validation for the remaining documented inputs.
+	if _, err := argTypes.NewArgsFromMap(s.Runtime(), map[string]any{"repair": &RepairContext{}}); err != nil {
 		return fmt.Errorf("workflow %q cannot accept the repair context: %w", fn.Name(), err)
 	}
 	return nil
