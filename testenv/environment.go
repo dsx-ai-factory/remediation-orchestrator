@@ -238,7 +238,9 @@ type Config struct {
 }
 
 // New starts the existing Remediation Orchestrator test harness without Go testing or Bazel asset lookup.
-func New(parent context.Context, logger *slog.Logger, cfg Config, opts ...Option) (_ *Environment, resultErr error) {
+// If initialization and cleanup fail without shared Services, a non-nil result
+// is a cleanup-only handle. Retry Close on it; do not use it as an application.
+func New(parent context.Context, logger *slog.Logger, cfg Config, opts ...Option) (result *Environment, resultErr error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
@@ -257,8 +259,12 @@ func New(parent context.Context, logger *slog.Logger, cfg Config, opts ...Option
 		// Fatal/Skip use Goexit, and panics do not set the returned error.
 		if !initialized {
 			closeErr := env.Close()
-			if closeErr != nil && env.releaseServices != nil {
-				env.Config.Services.retainApplicationCleanup(env.Close)
+			if closeErr != nil {
+				if env.releaseServices != nil {
+					env.Config.Services.retainApplicationCleanup(env.Close)
+				} else {
+					result = env
+				}
 			}
 			if resultErr == nil && closeErr != nil {
 				logger.Error("cleanup after aborted initialization", "error", closeErr)

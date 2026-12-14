@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/neilotoole/slogt"
@@ -30,71 +31,82 @@ func (c *closingClient) Disconnect(uint) {
 }
 
 func TestCloseDrainsCallbacksAndRejectsLateDelivery(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
-	var signals atomic.Int32
-	var returned atomic.Bool
-	tc := &mockTemporalClient{SignalWorkflowFunc: func(context.Context, string, string, string, interface{}) error {
-		if signals.Add(1) == 1 {
-			close(entered)
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer func() {
 			select {
 			case <-release:
-			case <-t.Context().Done():
-				return t.Context().Err()
+			default:
+				close(release)
 			}
-			returned.Store(true)
+		}()
+		var signals atomic.Int32
+		var returned atomic.Bool
+		tc := &mockTemporalClient{SignalWorkflowFunc: func(context.Context, string, string, string, interface{}) error {
+			if signals.Add(1) == 1 {
+				close(entered)
+				select {
+				case <-release:
+				case <-t.Context().Done():
+					return t.Context().Err()
+				}
+				returned.Store(true)
+			}
+			return nil
+		}}
+		c := &closingClient{mockMQTTClient: newMockMQTTClient(), disconnected: make(chan struct{})}
+		r := newRuntime(&ModuleConfig{BrokerURL: "tcp://test:1883"}, &mockSignalstoreClient{}, slogt.New(t))
+		var onConnect pahomqtt.OnConnectHandler
+		var handler pahomqtt.MessageHandler
+		r.connectFunc = func(_ *ModuleConfig, connected pahomqtt.OnConnectHandler, message pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+			onConnect, handler = connected, message
+			return c, nil
 		}
-		return nil
-	}}
-	c := &closingClient{mockMQTTClient: newMockMQTTClient(), disconnected: make(chan struct{})}
-	r := newRuntime(&ModuleConfig{BrokerURL: "tcp://test:1883"}, &mockSignalstoreClient{}, slogt.New(t))
-	var onConnect pahomqtt.OnConnectHandler
-	var handler pahomqtt.MessageHandler
-	r.connectFunc = func(_ *ModuleConfig, connected pahomqtt.OnConnectHandler, message pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
-		onConnect, handler = connected, message
-		return c, nil
-	}
-	ctx := temporalutil.WithClient(t.Context(), tc)
-	if err := r.register(ctx, "/test/close", "workflow", "run", "signal"); err != nil {
-		t.Fatal(err)
-	}
-	callbackDone := make(chan struct{})
-	go func() {
-		defer close(callbackDone)
-		handler(c, &mockMessage{topic: "/test/close", payload: []byte("first")})
-	}()
-	<-entered
-	m := &Module{runtime: r}
-	closed := make(chan error, 1)
-	go func() {
-		err := m.Close()
-		if !returned.Load() {
-			err = fmt.Errorf("Close returned before the in-flight signal: %v", err)
+		ctx := temporalutil.WithClient(t.Context(), tc)
+		if err := r.register(ctx, "/test/close", "workflow", "run", "signal"); err != nil {
+			t.Fatal(err)
 		}
-		closed <- err
-	}()
-	<-c.disconnected
-	late := &mockMessage{topic: "/test/close", payload: []byte("late")}
-	handler(c, late)
-	before := c.subscribeCalls
-	onConnect(c)
-	if signals.Load() != 1 || late.acked.Load() || c.subscribeCalls != before {
-		t.Error("closed runtime accepted a late delivery or reconnect callback")
-	}
-	close(release)
-	if err := <-closed; err != nil {
-		t.Fatal(err)
-	}
-	<-callbackDone
-	if err := m.Close(); err != nil || c.disconnects != 1 {
-		t.Fatalf("repeated Close: error=%v disconnects=%d", err, c.disconnects)
-	}
+		firstMessage := &mockMessage{topic: "/test/close", payload: []byte("first")}
+		callbackDone := make(chan struct{})
+		go func() {
+			defer close(callbackDone)
+			handler(c, firstMessage)
+		}()
+		<-entered
+		m := &Module{runtime: r}
+		closed := make(chan error, 1)
+		go func() {
+			err := m.Close()
+			if !returned.Load() {
+				err = fmt.Errorf("Close returned before the in-flight signal: %v", err)
+			}
+			closed <- err
+		}()
+		synctest.Wait()
+		select {
+		case <-c.disconnected:
+			t.Fatal("disconnected before the in-flight message was acknowledged")
+		default:
+		}
+		late := &mockMessage{topic: "/test/close", payload: []byte("late")}
+		handler(c, late)
+		before := c.subscribeCalls
+		onConnect(c)
+		if signals.Load() != 1 || late.acked.Load() || c.subscribeCalls != before {
+			t.Error("closed runtime accepted a late delivery or reconnect callback")
+		}
+		close(release)
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		<-callbackDone
+		if !firstMessage.acked.Load() {
+			t.Fatal("in-flight message was not acknowledged before shutdown")
+		}
+		if err := m.Close(); err != nil || c.disconnects != 1 {
+			t.Fatalf("repeated Close: error=%v disconnects=%d", err, c.disconnects)
+		}
+	})
 }
 
 func TestCloseRetainsDurableSubscriptions(t *testing.T) {

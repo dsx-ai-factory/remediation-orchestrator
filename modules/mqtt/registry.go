@@ -350,14 +350,15 @@ func (r *topicRegistry) close() {
 	r.callbackMu.Lock()
 	r.closing = true
 	r.callbackMu.Unlock()
+	// Keep the broker connection alive until admitted handlers have acknowledged
+	// their messages. Otherwise a completed signal can be redelivered on restart.
+	r.callbacks.Wait()
 	r.mu.RLock()
 	connection := r.client
 	r.mu.RUnlock()
 	if connection != nil {
 		connection.Disconnect(250)
 	}
-	// Paho's bounded Disconnect can return while callbacks still use application clients.
-	r.callbacks.Wait()
 }
 
 func (r *topicRegistry) messageHandler(_ pahomqtt.Client, msg pahomqtt.Message) {

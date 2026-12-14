@@ -176,6 +176,7 @@ func TestConnectionErrorCategories(t *testing.T) {
 	}{
 		{"nil", nil, ""},
 		{"authentication", errors.New("ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password]"), errorCategoryAuthFailure},
+		{"hostname-is-not-a-timeout", fmt.Errorf("failed to establish SSH connection to target host timeout-canary: %w", errors.New("ssh: unable to authenticate")), errorCategoryAuthFailure},
 		{"host-key", fmt.Errorf("ssh: handshake failed: %w", &knownhosts.KeyError{}), errorCategoryHostKeyRejected},
 		{"eof", fmt.Errorf("ssh: handshake failed: %w", io.EOF), errorCategoryHandshakeFailure},
 		{"canceled-before-timeout", fmt.Errorf("timeout while dialing target: %w", context.Canceled), errorCategoryCanceled},

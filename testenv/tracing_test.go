@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/slogt"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/contrib/opentelemetry"
 	"go.temporal.io/sdk/workflow"
@@ -125,7 +126,7 @@ func TestTracingAcrossApplicationClients(t *testing.T) {
 	}
 }
 
-func TestScriptFunctionTracingExcludesPayloadsAndReplay(t *testing.T) {
+func TestScriptFunctionTracingExcludesPayloads(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	exporter := tracetest.NewInMemoryExporter()
@@ -173,13 +174,11 @@ register_workflow(outer)
 	if err := provider.ForceFlush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	count := 0
 	names := map[string]bool{}
 	for _, span := range exporter.GetSpans() {
 		if !strings.HasPrefix(span.Name, "Starlark:") {
 			continue
 		}
-		count++
 		names[span.Name] = true
 		encoded, err := json.Marshal(span)
 		if err != nil {
@@ -194,18 +193,6 @@ register_workflow(outer)
 	}
 	if !names["Starlark:outer"] || !names["Starlark:inner"] {
 		t.Fatalf("missing real nested functions: %v", names)
-	}
-	if err := env.ReplayExecuteFunctionWorkflow(run); err != nil {
-		t.Fatal(err)
-	}
-	after := 0
-	for _, span := range exporter.GetSpans() {
-		if strings.HasPrefix(span.Name, "Starlark:") {
-			after++
-		}
-	}
-	if after != count {
-		t.Fatalf("replay exported %d additional function spans", after-count)
 	}
 }
 
@@ -295,5 +282,159 @@ register_workflow(outer)
 	}
 	if spans["Starlark:inner"].Parent.SpanID() != spans["Starlark:outer"].SpanContext.SpanID() {
 		t.Fatal("rejected call corrupted the parent span")
+	}
+}
+
+func TestScriptFunctionTracingSuppressesReplayAfterWorkerRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	pg, pgErr := dbtest.PostgresConfig(true)
+	if pgErr != nil {
+		t.Fatal(pgErr)
+	}
+	services, servicesErr := NewServices(ctx, slogt.New(t), ServicesConfig{TestName: t.Name(), PostgreSQL: pg})
+	if services != nil {
+		t.Cleanup(func() {
+			if err := services.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if servicesErr != nil {
+		t.Fatal(servicesErr)
+	}
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	tracing, tracingErr := opentelemetry.NewTracingInterceptor(opentelemetry.TracerOptions{Tracer: provider.Tracer("restart-tracing"), SpanStarter: telemetry.TemporalSpanStarter})
+	if tracingErr != nil {
+		t.Fatal(tracingErr)
+	}
+	gate := scriptrt.ModuleFunc("Pause a script at the restart boundary.", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
+		return scriptrt.StarDict{"wait": scriptrt.MakeStarFn("wait", nil, nil, func(wctx workflow.Context) error {
+			if err := workflow.SetQueryHandler(wctx, "tracing-waiting", func() (bool, error) { return true, nil }); err != nil {
+				return err
+			}
+			var release string
+			workflow.GetSignalChannel(wctx, "continue").Receive(wctx, &release)
+			return nil
+		})}
+	})
+	script := `def before(value):
+    return len(value)
+
+def after(value):
+    return len(value)
+
+def outer(value):
+    """Resume the same recorded script after replacing its traced worker.
+
+    Args:
+        value: string, Synthetic input.
+    Returns:
+        int: Input length.
+    """
+    before(value)
+    gate.wait()
+    return after(value)
+
+register_workflow(outer)
+`
+	start := func(identity string) *Environment {
+		env, startErr := New(ctx, slogt.New(t), Config{
+			TestName: t.Name(), Services: services, WorkerIdentity: identity,
+			TracingInterceptor: tracing, TraceScriptFunctions: true,
+			Scripts:           map[string]string{"restart_trace.star": script},
+			AdditionalModules: []scriptrt.ModuleOptions{scriptrt.WithModule("gate", gate)},
+		})
+		if env != nil {
+			t.Cleanup(func() {
+				if closeErr := env.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			})
+		}
+		if startErr != nil {
+			t.Fatal(startErr)
+		}
+		return env
+	}
+	first := start("trace-before-restart")
+	run, runErr := first.StartWorkflow("restart_trace.star", "outer", map[string]any{"value": "payload"}, nil)
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	tc := services.TemporalService.GetClient()
+	history := tc.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), true, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for {
+		event, historyErr := history.Next()
+		if historyErr != nil {
+			t.Fatal(historyErr)
+		}
+		if event.GetWorkflowTaskCompletedEventAttributes() == nil {
+			continue
+		}
+		waiting, err := tc.QueryWorkflow(ctx, run.GetID(), run.GetRunID(), "tracing-waiting")
+		if err != nil {
+			continue
+		}
+		var ready bool
+		if err := waiting.Get(&ready); err != nil {
+			t.Fatal(err)
+		}
+		if ready {
+			break
+		}
+	}
+	count := func(name string) int {
+		t.Helper()
+		if err := provider.ForceFlush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, span := range exporter.GetSpans() {
+			if span.Name == name {
+				n++
+			}
+		}
+		return n
+	}
+	if got := count("Starlark:before"); got != 1 {
+		t.Fatalf("before restart spans=%d, want 1", got)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start("trace-after-restart")
+	// A query forces the replacement worker to reconstruct the waiting script.
+	waiting, err := tc.QueryWorkflow(ctx, run.GetID(), run.GetRunID(), "tracing-waiting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ready bool
+	if err := waiting.Get(&ready); err != nil || !ready {
+		t.Fatalf("replacement did not replay waiting script: ready=%v error=%v", ready, err)
+	}
+	if got := count("Starlark:before"); got != 1 {
+		t.Fatalf("replay exported earlier call again: spans=%d", got)
+	}
+	if got := count("Starlark:after"); got != 0 {
+		t.Fatalf("live call ran before signal: spans=%d", got)
+	}
+	if err := tc.SignalWorkflow(ctx, run.GetID(), run.GetRunID(), "continue", "resume"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.GetWorkflow(ctx, run.GetID(), run.GetRunID()).Get(ctx, nil); err != nil {
+		t.Fatalf("resumed workflow failed: %v", err)
+	}
+	if got := count("Starlark:before"); got != 1 {
+		t.Fatalf("earlier calls were duplicated: spans=%d", got)
+	}
+	if got := count("Starlark:after"); got != 1 {
+		t.Fatalf("next live call spans=%d, want 1", got)
 	}
 }

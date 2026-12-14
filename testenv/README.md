@@ -18,8 +18,13 @@ initialization releases its borrow only if cleanup succeeds. If cleanup fails,
 `New` returns the error and transfers the retryable application cleanup to Services.
 `Services.Close` retries that cleanup before checking leases or closing persistent
 dependencies; another failure keeps both the cleanup and lease for the next retry.
-Existing configurations without Services retain the original isolated-environment
-lifecycle.
+Without Services, failed initialization returns a non-nil, cleanup-only
+Environment together with the error if a registered cleanup fails. Retry Close
+on that handle until it succeeds; it is not a usable application. Successful
+constructor cleanup still returns a nil Environment. Register cleanup for any
+non-nil constructor result before checking its error. Panic and Goexit paths
+attempt cleanup but cannot return a handle; preserve caller-owned cleanup for
+resources supplied by setup hooks on those paths.
 
 If `NewServices` itself fails, it attempts the cleanup callbacks already registered
 with Services. Its result is nil when those callbacks succeed. If a registered
