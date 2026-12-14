@@ -12,7 +12,6 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
@@ -29,13 +28,13 @@ type callbackExecution struct {
 }
 
 // startScreenTest is the Starlark binding for launching an accepted callback's test.
-// It starts the tracking workflow as a child and returns once that child has started.
-func (m *Module) startScreenTest(ctx workflow.Context, scriptName, workflowName string, fact map[string]any, launchArgs map[string]any, customWorkflowIDPrefix string) (string, error) {
+// It returns the tracking child's execution IDs and waits for completion unless runAsync is true.
+func (m *Module) startScreenTest(ctx workflow.Context, scriptName, workflowName string, fact map[string]any, launchArgs map[string]any, customWorkflowIDPrefix string, runAsync bool) (string, string, error) {
 	if len(fact) == 0 {
-		return "", fmt.Errorf("context must contain a provider observation")
+		return "", "", fmt.Errorf("context must contain a provider observation")
 	}
 	if strings.TrimSpace(scriptName) == "" || strings.TrimSpace(workflowName) == "" {
-		return "", fmt.Errorf("script_name and workflow_name are required")
+		return "", "", fmt.Errorf("script_name and workflow_name are required")
 	}
 	execution := workflow.GetInfo(ctx).WorkflowExecution
 	callback := callbackExecution{WorkflowID: execution.ID, RunID: execution.RunID}
@@ -45,7 +44,7 @@ func (m *Module) startScreenTest(ctx workflow.Context, scriptName, workflowName 
 	}
 	var id string
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&id); err != nil {
-		return "", err
+		return "", "", err
 	}
 	prefix := customWorkflowIDPrefix
 	if prefix == "" {
@@ -54,22 +53,25 @@ func (m *Module) startScreenTest(ctx workflow.Context, scriptName, workflowName 
 	suffix := strings.ReplaceAll(id, "-", "")
 	scoped, err := m.tenantWorkflowExecutor.ResolveIDInWorkflow(ctx, workflowexec.LogicalID(suffix))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	namespace := strings.TrimSuffix(scoped, suffix)
 	// Preserve the tenant scope and leave room for the test child's "-test" suffix.
 	budget := MaxWorkflowIDLength - len(namespace) - len("-test")
 	if budget < len(suffix) {
-		return "", fmt.Errorf("tenant namespace leaves insufficient room for a screen test workflow ID")
+		return "", "", fmt.Errorf("tenant namespace leaves insufficient room for a screen test workflow ID")
 	}
 	workflowID := namespace + runeBoundaryPrefix("screentestfact-"+prefix+"-"+workflowName+"-", budget-len(suffix)) + suffix
 
-	// Match Screentest's async child context so callback cleanup cannot cancel the test.
-	childParentCtx, _ := workflow.NewDisconnectedContext(ctx)
+	childParentCtx := ctx
+	if runAsync {
+		// Async tests continue after the callback's execution context is cleaned up.
+		childParentCtx, _ = workflow.NewDisconnectedContext(ctx)
+	}
 	childResultFut, err := m.tenantWorkflowExecutor.ExecuteChild(childParentCtx, workflowexec.TenantChildRequest{
 		ID: workflowexec.LogicalID(workflowID),
 		Options: workflow.ChildWorkflowOptions{
-			TaskQueue: core.ScriptWorkflowName,
+			TaskQueue: m.worker.TaskQueue(),
 			Memo: map[string]any{
 				memoKeyScriptName:     scriptName,
 				memoKeyEntrypointName: workflowName,
@@ -78,13 +80,18 @@ func (m *Module) startScreenTest(ctx workflow.Context, scriptName, workflowName 
 		},
 	}, RunWorkflowName, runScreenTestArgs{ID: id, Context: callback, Options: options})
 	if err != nil {
-		return "", fmt.Errorf("failed to prepare screen test child workflow: %w", err)
+		return "", "", fmt.Errorf("failed to prepare screen test child workflow: %w", err)
 	}
 	var childWE workflow.Execution
 	if err := childResultFut.GetChildWorkflowExecution().Get(childParentCtx, &childWE); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return childWE.ID, nil
+	if !runAsync {
+		if err := childResultFut.Get(ctx, nil); err != nil {
+			return childWE.ID, childWE.RunID, err
+		}
+	}
+	return childWE.ID, childWE.RunID, nil
 }
 
 func invalidFact(message string, err error) error {

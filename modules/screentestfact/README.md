@@ -12,7 +12,7 @@ The module requires PostgreSQL and Temporal. Enable it in the tenant configurati
 
 Register a fact selector from a loaded provider. The callback decides whether the observation needs testing and supplies the test settings directly to `start_screen_test`.
 
-The required launch arguments are `script_name`, `workflow_name`, and `context`. `launch_args` defaults to `{}` and is passed to the test workflow unchanged. `custom_workflow_id_prefix` defaults to `""`. The latest script revision is selected when the test starts and reused on retries. The run records the calling user or workflow identity.
+The required launch arguments are `script_name`, `workflow_name`, and `context`. `launch_args` defaults to `{}` and is passed to the test workflow unchanged. `custom_workflow_id_prefix` defaults to `""`. `run_async` defaults to `False`, which waits for test completion. The latest script revision is selected when the test starts and reused on retries. The run records the calling user or workflow identity.
 
 This example uses an illustrative provider named `inventory` exposing `inventory.facts.health`, with a `health` property containing values such as `FAILED`. Replace these with your provider's selector and properties. It assumes `diagnostics.star` contains a registered `check_provider_record(source, system_key)` workflow that performs the test.
 
@@ -24,14 +24,14 @@ def consider_test(fact):
         fact: dict[string:any], The triggering observation.
 
     Returns:
-        any: Workflow ID if started, or None if skipped.
+        any: Workflow ID if completed, or None if skipped.
     """
     if "FAILED" not in fact["properties"].get("health", []):
         screentestfact.skip(context=fact, reason="Observation does not need testing")
         return
 
     screentestfact.accept(context=fact, reason="Investigate failed health")
-    return screentestfact.start_screen_test(
+    workflow_id, run_id = screentestfact.start_screen_test(
         script_name="diagnostics.star",
         workflow_name="check_provider_record",
         context=fact,
@@ -40,6 +40,7 @@ def consider_test(fact):
             "system_key": fact["system_key"],
         },
     )
+    return workflow_id
 
 handler = register_workflow(consider_test)
 screentestfact.on_fact(
@@ -94,7 +95,10 @@ def launch_requested_test(fact):
         screentestfact.skip(context=fact, reason="Saved request was not found")
         return
     screentestfact.accept(context=fact, reason="Saved smoke test request found")
-    return screentestfact.start_screen_test(context=fact, **request["settings"])
+    workflow_id, run_id = screentestfact.start_screen_test(
+        context=fact, run_async=True, **request["settings"]
+    )
+    return workflow_id
 
 register_workflow(run_test)
 register_workflow(request_smoke_test)
@@ -112,7 +116,9 @@ The callback receives `fact`, a dictionary with `source`, `name`, `system_key`, 
 
 Call `accept` with a reason before starting a test. To skip testing, call `skip` with a reason and return from the callback. Each callback must make its decision before the ingestion deadline; see [orchestration](../orchestration/README.md) for admission behavior.
 
-`start_screen_test` returns the tracking workflow's ID once it starts. The test continues after the callback finishes. The returned ID confirms startup; later database or test failures are reported by the tracking workflow. A fact must be accepted before that workflow can create a run and execute the test.
+`start_screen_test` returns `(workflow_id, run_id)` for the tracking workflow. By default it waits for the test to finish and propagates execution errors to the callback.
+
+Pass `run_async=True` to return as soon as the tracking workflow starts. The test continues after the callback finishes; later database or test failures are reported by the tracking workflow. A fact must be accepted before that workflow can create a run and execute the test.
 
 ## Check a run
 

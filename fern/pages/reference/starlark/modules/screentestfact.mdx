@@ -127,8 +127,8 @@ Skip screen testing for the fact in the current callback. Records the reason and
 
 ## start_screen_test
 
-<StarlarkMember signature="screentestfact.start_screen_test(script_name, workflow_name, context, launch_args?, custom_workflow_id_prefix?)">
-Start a tracking child workflow and return once it has started. The child verifies acceptance, creates the run, and records the latest script revision before executing the test. Each call creates a separate run. The child continues after this callback finishes; retries preserve its run and script revision.
+<StarlarkMember signature="screentestfact.start_screen_test(script_name, workflow_name, context, launch_args?, custom_workflow_id_prefix?, run_async?)">
+Start a tracked screen test and return its workflow and run IDs. Wait for completion by default; run\_async=True returns once the tracking child starts and lets it continue after this callback finishes. The fact must be accepted before the test runs. Each call creates a separate run.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="script_name" type="string">Name of the script containing the test workflow.</StarlarkParam>
@@ -136,10 +136,12 @@ Start a tracking child workflow and return once it has started. The child verifi
 <StarlarkParam name="context" type="dict[string:any]">The fact dictionary supplied to this on\_fact callback.</StarlarkParam>
 <StarlarkParam name="launch_args" type="dict[string:any]" optional>Keyword arguments passed unchanged to the test workflow.</StarlarkParam>
 <StarlarkParam name="custom_workflow_id_prefix" type="string" optional>Optional workflow ID prefix.</StarlarkParam>
+<StarlarkParam name="run_async" type="bool" optional>Whether to launch the screen test run asynchronously.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="workflow_id" type="string">ID of the wrapper workflow that runs and tracks the test.</StarlarkParam>
+<StarlarkParam name="workflow_id" type="string">ID of the tracking workflow.</StarlarkParam>
+<StarlarkParam name="run_id" type="string">Temporal execution ID of the tracking workflow.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

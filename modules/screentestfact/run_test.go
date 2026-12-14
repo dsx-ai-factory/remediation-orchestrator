@@ -24,6 +24,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 func TestRunScreenTest(t *testing.T) {
@@ -77,6 +78,7 @@ func TestRunScreenTest(t *testing.T) {
 			const loadActivity = "load_screen_test_run"
 			const updateActivity = "update_screen_test_run"
 			m := &Module{
+				worker: workertest.NewRecordingWorker(),
 				createScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[createScreenTestRunArgs, struct{}](
 					ModuleName, createActivity, nil, temporalutil.DefaultFastTimeout),
 				loadScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestLaunchOptions](
@@ -198,7 +200,7 @@ func TestRunScreenTest(t *testing.T) {
 				t.Fatalf("child starts = %d, want one", len(starts))
 			}
 			start := starts[0]
-			if start.WorkflowID != childID || start.TaskQueue != core.ScriptWorkflowName || start.ScriptName != options.ScriptName ||
+			if start.WorkflowID != childID || start.TaskQueue != m.worker.TaskQueue() || start.ScriptName != options.ScriptName ||
 				start.ScriptID == nil || *start.ScriptID != scriptID || start.WorkflowName != options.WorkflowName || !reflect.DeepEqual(start.Args, options.LaunchArgs) {
 				t.Fatalf("child start = %+v, want saved script and arguments with workflow ID %s", start, childID)
 			}

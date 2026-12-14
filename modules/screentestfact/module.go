@@ -46,6 +46,7 @@ func init() {
 // Module owns saved requests and the controller that launches their callbacks.
 type Module struct {
 	*orchestration.Controller
+	worker                        worker.Worker
 	pool                          *pgxpool.Pool
 	store                         store.Store
 	kg                            knowledge.Graph
@@ -66,7 +67,8 @@ type Module struct {
 func NewModule(infra modules.Infra, w worker.Worker) (*Module, error) {
 	workflowOps := infra.Maestro(w)
 	m := &Module{
-		pool: infra.Pool, store: infra.Store, kg: knowledge.New(infra.Pool), logger: infra.Logger,
+		worker: w,
+		pool:   infra.Pool, store: infra.Store, kg: knowledge.New(infra.Pool), logger: infra.Logger,
 		tenantWorkflowExecutor: workflowexec.MustTenantExecutor(infra.TenantWorkflowExecutor),
 		executeChildWorkflow:   workflowOps.ExecuteChildWorkflow,
 		queryWorkflowResult:    workflowOps.QueryWorkflowResult,
@@ -145,15 +147,19 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		m.skipFact,
 	)
 	dict["start_screen_test"] = scriptrt.MakeStarFn(
-		"Start a tracking child workflow and return once it has started. The child verifies acceptance, creates the run, and records the latest script revision before executing the test. Each call creates a separate run. The child continues after this callback finishes; retries preserve its run and script revision.",
+		"Start a tracked screen test and return its workflow and run IDs. Wait for completion by default; run_async=True returns once the tracking child starts and lets it continue after this callback finishes. The fact must be accepted before the test runs. Each call creates a separate run.",
 		[]scriptrt.Param{
 			{Name: "script_name", Doc: "Name of the script containing the test workflow."},
 			{Name: "workflow_name", Doc: "Name of the test workflow."},
 			{Name: "context", Doc: "The fact dictionary supplied to this on_fact callback."},
 			{Name: "launch_args", Doc: "Keyword arguments passed unchanged to the test workflow.", Optional: true, Default: map[string]any{}},
 			{Name: "custom_workflow_id_prefix", Doc: "Optional workflow ID prefix.", Optional: true, Default: ""},
+			{Name: "run_async", Doc: "Whether to launch the screen test run asynchronously.", Optional: true, Default: false},
 		},
-		[]scriptrt.Return{{Name: "workflow_id", Doc: "ID of the wrapper workflow that runs and tracks the test."}},
+		[]scriptrt.Return{
+			{Name: "workflow_id", Doc: "ID of the tracking workflow."},
+			{Name: "run_id", Doc: "Temporal execution ID of the tracking workflow."},
+		},
 		m.startScreenTest,
 	)
 	return dict

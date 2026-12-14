@@ -75,7 +75,7 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 	}
 	state.ScriptID = options.ScriptID
 	child, err := m.executeChildWorkflow(ctx, core.WorkflowExecutionRequest{
-		TaskQueue:    core.ScriptWorkflowName,
+		TaskQueue:    m.worker.TaskQueue(),
 		ScriptName:   options.ScriptName,
 		ScriptID:     options.ScriptID,
 		WorkflowName: options.WorkflowName,

@@ -18,6 +18,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -65,6 +66,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 		defaultLaunchArgs     bool
 		retryCreate           bool
 		differentTest         bool
+		runAsync              bool
 	}{
 		{
 			name: "one callback can start two tests with identical settings", decision: orchestration.Accepted, wantStarts: 2,
@@ -85,6 +87,16 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			name: "default launch arguments and positional shared fields", decision: orchestration.Accepted, wantStarts: 1, defaultLaunchArgs: true,
 			body: `    accept(context=fact, reason="selected")
     return start_screen_test("validation.star", "validate", fact)`,
+		},
+		{
+			name: "explicit synchronous launch waits for completion", decision: orchestration.Accepted, wantStarts: 1,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, run_async=False, **settings)`,
+		},
+		{
+			name: "asynchronous launch returns before completion and survives callback cleanup", decision: orchestration.Accepted, wantStarts: 1, runAsync: true,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, **settings)`,
 		},
 		{
 			name: "user attribution comes from execution identity", decision: orchestration.Accepted, wantStarts: 1,
@@ -155,16 +167,22 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
     return start_screen_test(context=fact, **request["settings"])`,
 		},
 		{
-			name: "child requires explicit acceptance before creating a run", decision: orchestration.Ingesting, wantStarts: 1,
+			name: "child requires explicit acceptance before creating a run", decision: orchestration.Ingesting, wantStarts: 1, runAsync: true,
 			body:           `    return start_screen_test(context=fact, **settings)`,
 			wantChildError: "accept this fact before starting a screen test",
 		},
 		{
-			name: "skip is repeatable and prevents creating a run", decision: orchestration.Skipped, wantStarts: 1,
+			name: "skip is repeatable and prevents creating a run", decision: orchestration.Skipped, wantStarts: 1, runAsync: true,
 			body: `    skip(context=fact, reason="selected")
     skip(context=fact, reason="selected")
     return start_screen_test(context=fact, **settings)`,
 			wantChildError: "accept this fact before starting a screen test",
+		},
+		{
+			name: "synchronous launch returns the child failure", decision: orchestration.Ingesting, wantStarts: 1,
+			body:           `    return start_screen_test(context=fact, **settings)`,
+			wantChildError: "accept this fact before starting a screen test",
+			wantError:      "accept this fact before starting a screen test",
 		},
 		{
 			name: "conflicting decisions are rejected", decision: orchestration.Accepted,
@@ -251,6 +269,9 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			launchSettings := map[string]any{
 				"script_name": options.ScriptName, "workflow_name": options.WorkflowName, "launch_args": options.LaunchArgs,
 			}
+			if tc.runAsync {
+				launchSettings["run_async"] = true
+			}
 			if tc.prefix != "" {
 				launchSettings["custom_workflow_id_prefix"] = tc.prefix
 			}
@@ -270,6 +291,9 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			var childErrors []error
 			var createAttempts []struct{ ID, WorkflowID, RunID, ActivityID string }
 			env.SetOnChildWorkflowStartedListener(func(info *workflow.Info, _ workflow.Context, values converter.EncodedValues) {
+				if info.TaskQueueName != w.TaskQueue() {
+					t.Fatalf("tracking child queue = %q, want worker queue %q", info.TaskQueueName, w.TaskQueue())
+				}
 				var args runScreenTestArgs
 				if decodeErr := values.Get(&args); decodeErr != nil {
 					t.Fatal(decodeErr)
@@ -305,6 +329,9 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if parent == nil || parent.ID != args.Context.WorkflowID || parent.RunID != args.Context.RunID {
 					return fmt.Errorf("tracking workflow must be a child of its fact callback")
 				}
+				if sleepErr := workflow.Sleep(childCtx, time.Second); sleepErr != nil {
+					return sleepErr
+				}
 				_, createErr := m.createScreenTestRunActivityFn(childCtx, createScreenTestRunArgs{
 					ID: args.ID, Context: args.Context, WorkflowID: info.WorkflowExecution.ID,
 					RunID: info.WorkflowExecution.RunID, Options: args.Options,
@@ -331,11 +358,24 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if callErr != nil {
 					return "", callErr
 				}
-				workflowID, ok := starlark.AsString(value)
-				if !ok {
-					return "", fmt.Errorf("callback returned %v, want a workflow ID", value)
+				ids, ok := value.(starlark.Tuple)
+				if !ok || len(ids) != 2 {
+					return "", fmt.Errorf("callback returned %v, want workflow and run IDs", value)
 				}
-				// Only the harness waits for persistence; start_screen_test returns on start.
+				workflowID, workflowOK := starlark.AsString(ids[0])
+				runID, runOK := starlark.AsString(ids[1])
+				last := launches[len(launches)-1]
+				if !workflowOK || !runOK || workflowID != last.WorkflowID || runID != last.RunID {
+					return "", fmt.Errorf("callback returned %v, want execution %s/%s", value, last.WorkflowID, last.RunID)
+				}
+				wantCompleted := tc.wantStarts
+				if tc.runAsync {
+					wantCompleted = 0
+				}
+				if len(childErrors) != wantCompleted {
+					return "", fmt.Errorf("launch returned after %d child completions, want %d", len(childErrors), wantCompleted)
+				}
+				// The harness waits for asynchronous children before checking persistence.
 				if waitErr := workflow.Await(ctx, func() bool { return len(childErrors) == tc.wantStarts }); waitErr != nil {
 					return "", waitErr
 				}
@@ -455,5 +495,50 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStartScreenTestSynchronousCancellation(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	m := &Module{
+		worker:                 workertest.NewRecordingWorker(),
+		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
+	}
+	var childExecution workflow.Execution
+	var childErr error
+	var childFinished bool
+	env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ runScreenTestArgs) error {
+		childExecution = workflow.GetInfo(ctx).WorkflowExecution
+		childErr = workflow.Sleep(ctx, time.Hour)
+		childFinished = true
+		return childErr
+	}, workflow.RegisterOptions{Name: RunWorkflowName})
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		callbackCtx, cancel := workflow.WithCancel(ctx)
+		defer cancel()
+		workflow.Go(ctx, func(cancelCtx workflow.Context) {
+			if waitErr := workflow.Await(cancelCtx, func() bool { return childExecution.ID != "" }); waitErr != nil {
+				return
+			}
+			// Let startScreenTest reach its completion wait before cancelling the callback.
+			if sleepErr := workflow.Sleep(cancelCtx, time.Millisecond); sleepErr == nil {
+				cancel()
+			}
+		})
+		workflowID, runID, launchErr := m.startScreenTest(callbackCtx, "validation.star", "validate",
+			map[string]any{"source": "inventory"}, nil, "", false)
+		if workflowID != childExecution.ID || runID != childExecution.RunID {
+			return fmt.Errorf("canceled launch returned %s/%s, want %s/%s", workflowID, runID, childExecution.ID, childExecution.RunID)
+		}
+		// Keep the parent alive until it can observe the child's cancellation.
+		finished, waitErr := workflow.AwaitWithTimeout(ctx, time.Second, func() bool { return childFinished })
+		if waitErr != nil || !finished {
+			return fmt.Errorf("tracking child did not finish after callback cancellation: %v", waitErr)
+		}
+		return launchErr
+	})
+	if launchErr := env.GetWorkflowError(); !temporal.IsCanceledError(launchErr) || !temporal.IsCanceledError(childErr) {
+		t.Fatalf("callback error = %v, tracking child error = %v, want cancellation for both", launchErr, childErr)
 	}
 }
