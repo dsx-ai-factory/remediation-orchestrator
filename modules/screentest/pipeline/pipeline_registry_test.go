@@ -459,6 +459,7 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 	t.Parallel()
 	suites := map[string]any{
 		"snst": map[string]any{"workflow_name": "snst"},
+		"mnst": map[string]any{"workflow_name": "mnst"},
 		" Burn ": map[string]any{"workflow_name": "screen_test_dispatch", "invocations": []any{
 			map[string]any{"test_entry_point": map[string]any{"reference": "diag:burn", "test_type": "smoke"}},
 		}},
@@ -478,7 +479,7 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 
 	got, err := decode(t,
 		map[string]any{"name": "snst", "suite": "SNST"},
-		map[string]any{"name": "MNST", "grouping": map[string]any{"unit": "rack"}, "suite": " snst "},
+		map[string]any{"name": "MNST", "grouping": map[string]any{"unit": "rack"}, "suite": " Mnst "},
 		map[string]any{"name": "WLST", "suite": "burn"},
 	)
 	if err != nil {
@@ -486,7 +487,7 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 	}
 	want := []SpecPhase{
 		{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_snst"},
-		{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_snst"},
+		{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_mnst"},
 		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_dispatch", Dispatch: true},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -499,7 +500,7 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 	}{
 		"no suite":                 {map[string]any{"name": "SNST"}, "phase SNST names no suite"},
 		"empty suite":              {map[string]any{"name": "SNST", "suite": " "}, "phase SNST names no suite"},
-		"undeclared suite":         {map[string]any{"name": "SNST", "suite": "mnst"}, `phase SNST names suite "mnst", which the spec does not declare`},
+		"undeclared suite":         {map[string]any{"name": "SNST", "suite": "missing"}, `phase SNST names suite "missing", which the spec does not declare`},
 		"empty phase name":         {map[string]any{"name": " ", "suite": "snst"}, `phase name "" must use only letters`},
 		"phase named NONE":         {map[string]any{"name": "none", "suite": "snst"}, `phase name "NONE"`},
 		"phase name with a hyphen": {map[string]any{"name": "fast-in-rack", "suite": "snst"}, `phase name "FAST-IN-RACK" must use only letters`},
