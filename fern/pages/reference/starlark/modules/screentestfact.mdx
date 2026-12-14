@@ -128,7 +128,7 @@ Skip screen testing for the fact in the current callback. Records the reason and
 ## start_screen_test
 
 <StarlarkMember signature="screentestfact.start_screen_test(script_name, workflow_name, context, launch_args?, custom_workflow_id_prefix?)">
-Start one tracked test after this callback explicitly accepts the fact. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision. Repeated starts for the same callback reuse the run and must supply the same launch settings.
+Start a tracked test after this callback explicitly accepts the fact. Each call creates a separate run, and Temporal retries of that launch reuse its run and workflow ID. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="script_name" type="string">Name of the script containing the test workflow.</StarlarkParam>

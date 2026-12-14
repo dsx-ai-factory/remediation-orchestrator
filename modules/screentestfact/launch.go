@@ -70,7 +70,7 @@ func (m *Module) startScreenTestActivity(ctx context.Context, args startScreenTe
 	if caller := identity.FromContext(ctx); caller.Valid() {
 		args.Options.RequestedBy = caller.ActorID
 	}
-	run, err := m.createScreenTestRun(ctx, args.Context, args.Options)
+	run, err := m.createScreenTestRun(ctx, args.Context, activity.GetInfo(ctx).ActivityID, args.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +90,8 @@ func (m *Module) startScreenTestActivity(ctx context.Context, args startScreenTe
 }
 
 // createScreenTestRun snapshots the chosen settings only after explicit acceptance.
-// The callback determines the stable launch identity.
-func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecution, options screenTestLaunchOptions) (*screenTestRunLaunch, error) {
+// The activity ID distinguishes launches and stays the same across retries.
+func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecution, activityID string, options screenTestLaunchOptions) (*screenTestRunLaunch, error) {
 	if strings.TrimSpace(options.ScriptName) == "" || strings.TrimSpace(options.WorkflowName) == "" {
 		return nil, invalidRun("script_name and workflow_name are required", nil)
 	}
@@ -110,11 +110,12 @@ func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecu
 		if *observed.TemporalRunID != callback.RunID {
 			return invalidFact("screen test belongs to another callback execution", nil)
 		}
+		id := uuid.NewSHA1(observed.ID, []byte(callback.RunID+"/"+activityID))
 		prefix := options.CustomWorkflowIDPrefix
 		if prefix == "" {
 			prefix = options.ScriptName
 		}
-		suffix := strings.ReplaceAll(observed.ID.String(), "-", "")
+		suffix := strings.ReplaceAll(id.String(), "-", "")
 		scoped, err := m.tenantWorkflowExecutor.ResolveID(ctx, workflowexec.LogicalID(suffix))
 		if err != nil {
 			return err
@@ -129,13 +130,14 @@ func (m *Module) createScreenTestRun(ctx context.Context, callback callbackExecu
 		err = tx.QueryRow(ctx, `INSERT INTO screentestfact_runs
 			(tenant_uuid, id, callback_workflow_id, workflow_id, options)
 			VALUES ($1, $2, $3, $4, $5)
-			ON CONFLICT (tenant_uuid, callback_workflow_id) DO UPDATE
-			SET callback_workflow_id = EXCLUDED.callback_workflow_id
-			WHERE screentestfact_runs.options = EXCLUDED.options
-			RETURNING id, workflow_id`, observed.TenantUUID, uuid.New(),
+			ON CONFLICT (tenant_uuid, id) DO UPDATE
+			SET id = EXCLUDED.id
+			WHERE screentestfact_runs.callback_workflow_id = EXCLUDED.callback_workflow_id
+			  AND screentestfact_runs.options = EXCLUDED.options
+			RETURNING id, workflow_id`, observed.TenantUUID, id,
 			callback.WorkflowID, workflowID, options).Scan(&launch.ID, &launch.WorkflowID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return invalidRun("this callback already started a test with different launch settings", err)
+			return invalidRun("this launch already exists with different settings or callback", err)
 		}
 		return err
 	})

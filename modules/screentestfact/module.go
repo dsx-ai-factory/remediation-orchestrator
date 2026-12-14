@@ -145,7 +145,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		m.skipFact,
 	)
 	dict["start_screen_test"] = scriptrt.MakeStarFn(
-		"Start one tracked test after this callback explicitly accepts the fact. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision. Repeated starts for the same callback reuse the run and must supply the same launch settings.",
+		"Start a tracked test after this callback explicitly accepts the fact. Each call creates a separate run, and Temporal retries of that launch reuse its run and workflow ID. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision.",
 		[]scriptrt.Param{
 			{Name: "script_name", Doc: "Name of the script containing the test workflow."},
 			{Name: "workflow_name", Doc: "Name of the test workflow."},

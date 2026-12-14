@@ -19,9 +19,11 @@ CREATE TABLE screentestfact_runs (
     outcome JSONB,
     error TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (tenant_uuid, id),
-    UNIQUE (tenant_uuid, workflow_id),
-    UNIQUE (tenant_uuid, callback_workflow_id)
+    UNIQUE (tenant_uuid, workflow_id)
 );
+
+CREATE INDEX screentestfact_runs_by_callback
+    ON screentestfact_runs (tenant_uuid, callback_workflow_id);
 
 ---- create above / drop below ----
 

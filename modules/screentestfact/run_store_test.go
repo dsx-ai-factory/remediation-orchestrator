@@ -34,7 +34,10 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 		store:                  mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{first}}),
 		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti),
 	}
-	const runID = "wrapper-run"
+	const (
+		runID      = "wrapper-run"
+		activityID = "launch-1"
+	)
 	nodes := make([]any, 1024)
 	for i := range nodes {
 		nodes[i] = fmt.Sprintf("node-%04d", i)
@@ -48,7 +51,7 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	store := orchestration.NewRunStore(pool)
 	insertRunStoreCallback(t, ctx, store, callback)
 	setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
-	launch, err := m.createScreenTestRun(ctx, callback, snapshot)
+	launch, err := m.createScreenTestRun(ctx, callback, activityID, snapshot)
 	if err != nil || launch.ID == uuid.Nil {
 		t.Fatalf("create run = %+v, %v, want a distinct run UUID", launch, err)
 	}
@@ -163,26 +166,21 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	}
 	_, loadErr := m.loadScreenTestRunActivity(ctx, loadArgs)
 	requireInvalidScreenTestRun(t, loadErr)
-	retry, err := m.createScreenTestRun(ctx, callback, snapshot)
+	retry, err := m.createScreenTestRun(ctx, callback, activityID, snapshot)
 	if err != nil || *retry != *launch {
 		t.Fatalf("retry completed run = %+v, %v, want %+v", retry, err, launch)
 	}
 	changed := snapshot
 	changed.WorkflowName = "validate_again"
-	_, settingsErr := m.createScreenTestRun(ctx, callback, changed)
+	_, settingsErr := m.createScreenTestRun(ctx, callback, activityID, changed)
 	requireInvalidScreenTestRun(t, settingsErr)
 	if saved, savedCompletion := readState(id, callback.WorkflowID); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
 		t.Fatalf("late updates changed completed state to %+v, completed_at = %v", saved, savedCompletion)
 	}
 
-	secondCallback := callback
-	secondCallback.WorkflowID = "second-callback-workflow"
-	secondCallback.RunID = "second-callback-run"
-	insertRunStoreCallback(t, ctx, store, secondCallback)
-	setRunStoreCallbackDecision(t, ctx, store, secondCallback, orchestration.Accepted)
-	secondLaunch, err := m.createScreenTestRun(ctx, secondCallback, snapshot)
+	secondLaunch, err := m.createScreenTestRun(ctx, callback, "launch-2", snapshot)
 	if err != nil || secondLaunch.ID == uuid.Nil || secondLaunch.ID == id || secondLaunch.WorkflowID == workflowID {
-		t.Fatalf("create second run = %+v, %v, want distinct run and workflow IDs", secondLaunch, err)
+		t.Fatalf("create second run from the same callback = %+v, %v, want distinct run and workflow IDs", secondLaunch, err)
 	}
 	secondID := secondLaunch.ID
 	secondState := RunState{
@@ -200,7 +198,7 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	if _, err := m.updateScreenTestRunActivity(ctx, secondState); err != nil {
 		t.Fatal(err)
 	}
-	if saved, secondCompletion := readState(secondID, secondCallback.WorkflowID); !reflect.DeepEqual(saved, secondState) || secondCompletion == nil {
+	if saved, secondCompletion := readState(secondID, callback.WorkflowID); !reflect.DeepEqual(saved, secondState) || secondCompletion == nil {
 		t.Fatalf("second run = %+v, completed_at = %v, want %+v and a completion time", saved, secondCompletion, secondState)
 	}
 	if saved, savedCompletion := readState(id, callback.WorkflowID); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
@@ -222,14 +220,14 @@ func TestRunFromExternalFactPreservesStringOutcome(t *testing.T) {
 	callback := callbackExecution{WorkflowID: "slurm-callback", RunID: "slurm-callback-run"}
 	store := orchestration.NewRunStore(pool)
 	insertRunStoreCallback(t, ctx, store, callback)
-	_, unacceptedErr := m.createScreenTestRun(ctx, callback, options)
+	_, unacceptedErr := m.createScreenTestRun(ctx, callback, "launch", options)
 	requireNonRetryableRunStoreError(t, unacceptedErr, "InvalidScreenTestFact")
 	skipped := callback
 	skipped.WorkflowID = "skipped-slurm-callback"
 	skipped.RunID = "skipped-slurm-callback-run"
 	insertRunStoreCallback(t, ctx, store, skipped)
 	setRunStoreCallbackDecision(t, ctx, store, skipped, orchestration.Skipped)
-	_, skippedErr := m.createScreenTestRun(ctx, skipped, options)
+	_, skippedErr := m.createScreenTestRun(ctx, skipped, "launch", options)
 	requireNonRetryableRunStoreError(t, skippedErr, "InvalidScreenTestFact")
 	var count int
 	if scanErr := pool.QueryRow(ctx, `SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = $1`, tenantUUID).Scan(&count); scanErr != nil || count != 0 {
@@ -238,9 +236,9 @@ func TestRunFromExternalFactPreservesStringOutcome(t *testing.T) {
 	setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
 	wrongExecution := callback
 	wrongExecution.RunID = "another-callback-run"
-	_, executionErr := m.createScreenTestRun(ctx, wrongExecution, options)
+	_, executionErr := m.createScreenTestRun(ctx, wrongExecution, "launch", options)
 	requireNonRetryableRunStoreError(t, executionErr, "InvalidScreenTestFact")
-	launch, err := m.createScreenTestRun(ctx, callback, options)
+	launch, err := m.createScreenTestRun(ctx, callback, "launch", options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +288,7 @@ func TestLoadScreenTestRunRejectsMismatchedPinnedScript(t *testing.T) {
 			store := orchestration.NewRunStore(pool)
 			insertRunStoreCallback(t, ctx, store, callback)
 			setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
-			launch, createErr := m.createScreenTestRun(ctx, callback, options)
+			launch, createErr := m.createScreenTestRun(ctx, callback, "launch", options)
 			if createErr != nil {
 				t.Fatal(createErr)
 			}

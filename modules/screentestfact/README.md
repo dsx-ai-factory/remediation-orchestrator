@@ -118,7 +118,7 @@ Use `accept` with a reason before calling `start_screen_test`, which returns the
 
 ## Check a run
 
-`start_screen_test` creates a row in `screentestfact_runs` with its own UUID (`id`), creation time, and a snapshot of the launch settings. Repeated start calls for the same callback and fact version reuse its run and wrapper workflow ID and require the same launch settings.
+Each `start_screen_test` call creates a row in `screentestfact_runs` with its own UUID (`id`), creation time, and a snapshot of the launch settings. One accepted callback can start multiple tests, including tests with identical settings. Temporal retries of an individual launch reuse that launch's run and wrapper workflow ID.
 
 The run stores the resolved script ID, `workflow_id` and `run_id` for the wrapper, and `test_workflow_id` and `test_run_id` for the test. The `callback_workflow_id` links to the triggering fact through `orchestration_runs`.
 

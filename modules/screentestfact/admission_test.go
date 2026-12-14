@@ -4,6 +4,7 @@
 package screentestfact
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
@@ -62,16 +63,23 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 		wrongTenant           bool
 		wrongExecution        bool
 		defaultLaunchArgs     bool
+		retryStart            bool
+		differentTest         bool
 	}{
 		{
-			name: "accept and restart the same provider observation", decision: orchestration.Accepted, wantStarts: 2,
+			name: "one callback can start two tests with identical settings", decision: orchestration.Accepted, wantStarts: 2,
 			body: `    accept(context=fact, reason="selected")
     accept(context=fact, reason="selected")
     first = start_screen_test(context=fact, **settings)
     second = start_screen_test(context=fact, **settings)
-    if first != second:
-        fail("launch retry changed workflow ID")
+    if first == second:
+        fail("separate launches reused a workflow ID")
     return second`,
+		},
+		{
+			name: "launch activity retry reuses the same test", decision: orchestration.Accepted, wantStarts: 2, retryStart: true,
+			body: `    accept(context=fact, reason="selected")
+    return start_screen_test(context=fact, **settings)`,
 		},
 		{
 			name: "default launch arguments and positional shared fields", decision: orchestration.Accepted, wantStarts: 1, defaultLaunchArgs: true,
@@ -98,12 +106,15 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
     return start_screen_test(context=fact, **settings)`,
 		},
 		{
-			name: "different launch arguments cannot replace the callback run", decision: orchestration.Accepted, wantStarts: 1,
+			name: "one callback can start different tests", decision: orchestration.Accepted, wantStarts: 2, differentTest: true,
 			body: `    accept(context=fact, reason="selected")
-    start_screen_test(context=fact, **settings)
+    first = start_screen_test(context=fact, **settings)
+    settings["workflow_name"] = "validate_again"
     settings["launch_args"]["mode"] = "changed"
-    return start_screen_test(context=fact, **settings)`,
-			wantError: "different launch settings",
+    second = start_screen_test(context=fact, **settings)
+    if first == second:
+        fail("different tests reused a workflow ID")
+    return second`,
 		},
 		{
 			name: "script revision cannot be supplied by a script", decision: orchestration.Accepted,
@@ -131,7 +142,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			wantError: "unknown kwarg",
 		},
 		{
-			name: "long workflow ID keeps tenant scope and callback identity", decision: orchestration.Accepted, wantStarts: 1,
+			name: "long workflow ID keeps tenant scope and launch identity", decision: orchestration.Accepted, wantStarts: 1,
 			tenantID: strings.Repeat("a", 160), prefix: strings.Repeat("測試", 100),
 			body: `    accept(context=fact, reason="selected")
     return start_screen_test(context=fact, **settings)`,
@@ -249,10 +260,15 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			}
 			mockClient := mocks.NewClient(t)
 			var launches []screenTestRunLaunch
+			var launchActivityIDs []string
 			for i := range tc.wantStarts {
 				var startErr error
-				if i > 0 {
-					startErr = serviceerror.NewWorkflowExecutionAlreadyStarted("already started", "", "wrapper-run")
+				if tc.retryStart {
+					if i == 0 {
+						startErr = serviceerror.NewUnavailable("workflow start response lost")
+					} else {
+						startErr = serviceerror.NewWorkflowExecutionAlreadyStarted("already started", "", "wrapper-run")
+					}
 				}
 				mockClient.On("ExecuteWorkflow", mock.Anything, mock.MatchedBy(func(options client.StartWorkflowOptions) bool {
 					return options.TaskQueue == core.ScriptWorkflowName &&
@@ -262,6 +278,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 					Run(func(args mock.Arguments) {
 						id, _ := uuid.Parse(args.Get(3).(runScreenTestArgs).ID)
 						launches = append(launches, screenTestRunLaunch{ID: id, WorkflowID: args.Get(1).(client.StartWorkflowOptions).ID})
+						launchActivityIDs = append(launchActivityIDs, activity.GetInfo(args.Get(0).(context.Context)).ActivityID)
 					}).Return(nil, startErr).Once()
 			}
 			var suite testsuite.WorkflowTestSuite
@@ -326,33 +343,21 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				}
 				return
 			}
-			var run screenTestRunLaunch
-			var snapshot screenTestLaunchOptions
-			if err := pool.QueryRow(ctx, `SELECT id, workflow_id, options FROM screentestfact_runs
-				WHERE tenant_uuid = $1 AND callback_workflow_id = $2`, tenantUUID, callbackID).
-				Scan(&run.ID, &run.WorkflowID, &snapshot); err != nil {
-				t.Fatal(err)
+			wantRuns := tc.wantStarts
+			if tc.retryStart {
+				wantRuns = 1
+				if launches[0] != launches[1] || launchActivityIDs[0] != launchActivityIDs[1] {
+					t.Fatalf("retry changed launch: runs = %+v, activity IDs = %v", launches, launchActivityIDs)
+				}
 			}
-			if runCount != 1 {
-				t.Fatalf("stored runs = %d, want one", runCount)
+			if runCount != wantRuns {
+				t.Fatalf("stored runs = %d, want %d", runCount, wantRuns)
 			}
 			if tc.wantError == "" {
 				var result string
-				if resultErr := env.GetWorkflowResult(&result); resultErr != nil || run.WorkflowID != result {
-					t.Fatalf("workflow result = %q, %v, want run ID %q", result, resultErr, run.WorkflowID)
-				}
-			}
-			for _, launched := range launches {
-				if launched != run {
-					t.Fatalf("Temporal start = %+v, want saved run %+v", launched, run)
-				}
-				if tc.prefix != "" {
-					namespace := tenantID + ":" + tenantUUID.String() + ":"
-					suffix := strings.ReplaceAll(callback.ID.String(), "-", "")
-					if id := launched.WorkflowID; !strings.HasPrefix(id, namespace) || !strings.HasSuffix(id, suffix) ||
-						len(id+"-test") > MaxWorkflowIDLength || !utf8.ValidString(id) {
-						t.Fatalf("Temporal workflow ID %q must preserve namespace %q and suffix %q, leave room for -test and be valid UTF-8", id, namespace, suffix)
-					}
+				lastWorkflowID := launches[len(launches)-1].WorkflowID
+				if resultErr := env.GetWorkflowResult(&result); resultErr != nil || lastWorkflowID != result {
+					t.Fatalf("workflow result = %q, %v, want workflow ID %q", result, resultErr, lastWorkflowID)
 				}
 			}
 			want := options
@@ -370,8 +375,37 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				want.CustomWorkflowIDPrefix = prefix
 				want.LaunchArgs = map[string]any{"mode": "selected"}
 			}
-			if !reflect.DeepEqual(snapshot, want) {
-				t.Fatalf("run snapshot = %+v, want %+v", snapshot, want)
+			for i, launched := range launches {
+				var run screenTestRunLaunch
+				var snapshot screenTestLaunchOptions
+				if err := pool.QueryRow(ctx, `SELECT id, workflow_id, options FROM screentestfact_runs
+					WHERE tenant_uuid = $1 AND id = $2 AND callback_workflow_id = $3`, tenantUUID, launched.ID, callbackID).
+					Scan(&run.ID, &run.WorkflowID, &snapshot); err != nil {
+					t.Fatal(err)
+				}
+				if launched != run {
+					t.Fatalf("Temporal start = %+v, want saved run %+v", launched, run)
+				}
+				if !tc.retryStart && i > 0 && (launched.ID == launches[0].ID ||
+					launched.WorkflowID == launches[0].WorkflowID || launchActivityIDs[i] == launchActivityIDs[0]) {
+					t.Fatalf("separate calls reused a launch: runs = %+v, activity IDs = %v", launches, launchActivityIDs)
+				}
+				if tc.prefix != "" {
+					namespace := tenantID + ":" + tenantUUID.String() + ":"
+					suffix := strings.ReplaceAll(launched.ID.String(), "-", "")
+					if id := launched.WorkflowID; !strings.HasPrefix(id, namespace) || !strings.HasSuffix(id, suffix) ||
+						len(id+"-test") > MaxWorkflowIDLength || !utf8.ValidString(id) {
+						t.Fatalf("Temporal workflow ID %q must preserve namespace %q and suffix %q, leave room for -test and be valid UTF-8", id, namespace, suffix)
+					}
+				}
+				expectedOptions := want
+				if tc.differentTest && i > 0 {
+					expectedOptions.WorkflowName = "validate_again"
+					expectedOptions.LaunchArgs = map[string]any{"mode": "changed"}
+				}
+				if !reflect.DeepEqual(snapshot, expectedOptions) {
+					t.Fatalf("run snapshot = %+v, want %+v", snapshot, expectedOptions)
+				}
 			}
 		})
 	}
