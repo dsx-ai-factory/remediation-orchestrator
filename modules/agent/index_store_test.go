@@ -1146,3 +1146,51 @@ func TestAgentIndexStoreRejectsUnindexedDebugMetadataKey(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentIndexStoreTenantScopedReflections(t *testing.T) {
+	store := NewAgentIndexStore(dbtest.NewMaestroTestDB(t))
+	ctxA := tenantcontext.WithTenantUUIDInContext(t.Context(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	ctxB := tenantcontext.WithTenantUUIDInContext(t.Context(), "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+	const workflowID, runID, kind = "reflect-workflow", "reflect-run", "summary"
+	insert := func(ctx context.Context) {
+		t.Helper()
+		if err := store.InsertRun(ctx, AgentRunRow{WorkflowID: workflowID, RunID: runID, AgentLabel: "reflect", InitialPrompt: "test", Choices: []byte("{}"), Tools: []byte("[]"), Status: "RUNNING", StartedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(ctx context.Context, payload string) {
+		t.Helper()
+		if err := store.UpsertRunReflection(ctx, workflowID, runID, kind, json.RawMessage(payload)); err != nil {
+			t.Fatalf("UpsertRunReflection(%s): %v", payload, err)
+		}
+	}
+	expect := func(ctx context.Context, name, want string) {
+		t.Helper()
+		got, err := store.GetRunReflections(ctx, workflowID, runID)
+		if err != nil {
+			t.Fatalf("%s GetRunReflections: %v", name, err)
+		}
+		if (want == "" && len(got) != 0) || (want != "" && (len(got) != 1 || string(got[kind]) != want)) {
+			t.Fatalf("%s reflections = %q, want %s %s", name, got, kind, want)
+		}
+	}
+
+	insert(ctxA)
+	write(ctxA, `"a1"`)
+	expect(ctxB, "tenant B before parent", "")
+	if err := store.UpsertRunReflection(ctxB, workflowID, runID, kind, json.RawMessage(`"b0"`)); err == nil {
+		t.Fatal("tenant B UpsertRunReflection without its own parent succeeded")
+	}
+	expect(ctxA, "tenant A after rejected B write", `"a1"`)
+
+	insert(ctxB)
+	write(ctxB, `"b1"`)
+	expect(ctxA, "tenant A after B write", `"a1"`)
+	expect(ctxB, "tenant B after B write", `"b1"`)
+	write(ctxA, `"a2"`)
+	expect(ctxA, "tenant A after A retry", `"a2"`)
+	expect(ctxB, "tenant B after A retry", `"b1"`)
+	write(ctxB, `"b2"`)
+	expect(ctxA, "tenant A after B retry", `"a2"`)
+	expect(ctxB, "tenant B after B retry", `"b2"`)
+}
