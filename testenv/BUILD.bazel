@@ -80,6 +80,8 @@ go_library(
 
 go_test(
     name = "testenv_test",
+    # Serial lifecycle checks repeatedly initialize databases and applications.
+    timeout = "long",
     srcs = [
         "environment_test.go",
         "metrics_test.go",
