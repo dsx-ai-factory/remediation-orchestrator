@@ -8,7 +8,7 @@ CREATE TABLE screentestfact_runs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     callback_workflow_id TEXT NOT NULL,
     workflow_id TEXT NOT NULL,
-    run_id TEXT,
+    run_id TEXT NOT NULL,
     script_id UUID,
     test_workflow_id TEXT,
     test_run_id TEXT,

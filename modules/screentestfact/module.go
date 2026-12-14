@@ -57,7 +57,7 @@ type Module struct {
 	queryWorkflowResult           func(workflow.Context, string, string, string, string, bool) (any, error)
 	requestScreenTestActivityFn   temporalutil.ExecuteActivityFunc[requestScreenTestArgs, requestScreenTestResult]
 	getRequestActivityFn          temporalutil.ExecuteActivityFunc[getRequestArgs, getRequestResult]
-	startScreenTestActivityFn     temporalutil.ExecuteActivityFunc[startScreenTestArgs, startScreenTestResult]
+	createScreenTestRunActivityFn temporalutil.ExecuteActivityFunc[createScreenTestRunArgs, struct{}]
 	loadScreenTestRunActivityFn   temporalutil.ExecuteActivityFunc[loadScreenTestRunArgs, screenTestLaunchOptions]
 	updateScreenTestRunActivityFn temporalutil.ExecuteActivityFunc[RunState, struct{}]
 }
@@ -98,7 +98,7 @@ func NewModule(infra modules.Infra, w worker.Worker) (*Module, error) {
 		temporalutil.DefaultFastTimeout, temporalutil.WithActivityMaximumAttempts(1))
 	m.getRequestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "get_request", m.getRequestActivity,
 		temporalutil.DefaultFastTimeout)
-	m.startScreenTestActivityFn = temporalutil.RegisterActivity(w, ModuleName, "start_screen_test", m.startScreenTestActivity,
+	m.createScreenTestRunActivityFn = temporalutil.RegisterActivity(w, ModuleName, "create_screen_test_run", m.createScreenTestRunActivity,
 		temporalutil.DefaultFastTimeout)
 	m.loadScreenTestRunActivityFn = temporalutil.RegisterActivity(w, ModuleName, "load_screen_test_run", m.loadScreenTestRunActivity,
 		temporalutil.DefaultFastTimeout)
@@ -145,7 +145,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		m.skipFact,
 	)
 	dict["start_screen_test"] = scriptrt.MakeStarFn(
-		"Start a tracked test after this callback explicitly accepts the fact. Each call creates a separate run, and Temporal retries of that launch reuse its run and workflow ID. The run snapshots the launch settings and records the latest script revision when the test starts. Retries keep that revision.",
+		"Start a tracking child workflow and return once it has started. The child verifies acceptance, creates the run, and records the latest script revision before executing the test. Each call creates a separate run. The child continues after this callback finishes; retries preserve its run and script revision.",
 		[]scriptrt.Param{
 			{Name: "script_name", Doc: "Name of the script containing the test workflow."},
 			{Name: "workflow_name", Doc: "Name of the test workflow."},

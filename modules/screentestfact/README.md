@@ -1,10 +1,8 @@
 # Fact-driven screen tests
 
-`screentestfact` starts and tracks tests from fact callbacks. It requires PostgreSQL, Temporal, and a registered Starlark workflow that performs the test.
+`screentestfact` launches and tracks screen tests in response to knowledge graph facts. A callback decides whether an observation needs testing and supplies the launch settings. A registered Starlark workflow performs the test and returns its result.
 
-Saved requests are optional. A callback can choose test settings directly from a provider observation, accept it, and start a test.
-
-Enable the module in the tenant configuration. Request publication and polling are available whenever the module is loaded.
+The module requires PostgreSQL and Temporal. Enable it in the tenant configuration:
 
 ```toml
 [modules.screentestfact]
@@ -14,7 +12,7 @@ Enable the module in the tenant configuration. Request publication and polling a
 
 Register a fact selector from a loaded provider. The callback decides whether the observation needs testing and supplies the test settings directly to `start_screen_test`.
 
-The required launch arguments are `script_name`, `workflow_name`, and `context`. `launch_args` defaults to `{}` and is passed to the test workflow unchanged. `custom_workflow_id_prefix` defaults to `""`. The latest script revision is selected when the test starts and recorded internally; retries keep that revision. Caller attribution is derived from the propagated user or workflow identity.
+The required launch arguments are `script_name`, `workflow_name`, and `context`. `launch_args` defaults to `{}` and is passed to the test workflow unchanged. `custom_workflow_id_prefix` defaults to `""`. The latest script revision is selected when the test starts and reused on retries. The run records the calling user or workflow identity.
 
 This example uses an illustrative provider named `inventory` exposing `inventory.facts.health`, with a `health` property containing values such as `FAILED`. Replace these with your provider's selector and properties. It assumes `diagnostics.star` contains a registered `check_provider_record(source, system_key)` workflow that performs the test.
 
@@ -49,13 +47,13 @@ screentestfact.on_fact(
 )
 ```
 
-This path creates a test run without saving or looking up a request. The test workflow resolves the provider's `source` and `system_key` to the resources it needs to test. Register additional fact selectors with `on_fact` to consider other observations.
+Register additional fact selectors with `on_fact` to consider other observations.
 
 ## Optional: save and publish a request
 
 Use a saved request when you want to record test settings before the callback runs. `request_screen_test` saves those settings and publishes a `requested` fact; the callback can retrieve them with `get_request` before deciding whether to start the test.
 
-Upload this script as `smoke.star` and run `request_smoke_test`. It saves the test settings and publishes a request fact.
+The following `smoke.star` script includes a sample workflow and a callback for saved requests. Run `request_smoke_test` to submit a request.
 
 ```python
 def run_test(nodes):
@@ -104,27 +102,25 @@ launch = register_workflow(launch_requested_test)
 screentestfact.on_fact("launch", launch, "screentestfact", screentestfact.facts.requested)
 ```
 
-`request_smoke_test` returns the request UUID. On the next poll, `launch_requested_test` looks up the request, accepts it, and starts the wrapper workflow. The wrapper calls `run_test` with the saved keyword arguments and records its outcome. The example logs `Smoke test for node-001` and stores `{"passed": true, "nodes": ["node-001"]}`.
+`request_screen_test(options, custom_workflow_id_prefix="")` returns the saved request UUID. On a later poll, the registered callback receives the request fact. A publication failure returns an error and leaves the request saved.
 
-`request_screen_test(options, custom_workflow_id_prefix="")` saves the options in `screentestfact_requests` and publishes a request fact. A publication failure returns an error and leaves the saved request without a test run.
-
-`get_request(request_id)` returns `None` when the request is missing from the current tenant. Otherwise it returns `request_id`, `created_at`, `fact_published_at`, and a flat `settings` dictionary. The settings use the same names as `start_screen_test`: `script_name`, `workflow_name`, `launch_args`, and `custom_workflow_id_prefix`. Expand them with `**request["settings"]` to launch the test. Request IDs belong to these convenience helpers; the launcher takes its test arguments directly.
+`get_request(request_id)` returns `None` when the request is missing from the current tenant. Otherwise it returns `request_id`, `created_at`, `fact_published_at`, and a `settings` dictionary. Pass `**request["settings"]` to `start_screen_test` alongside `context`, as shown above.
 
 ## Decide whether to run a test
 
-The callback receives `fact`, a dictionary with `source`, `name`, `system_key`, `observed_at`, and `properties`. Each property maps to a list of values. Pass this dictionary as `context` to `accept`, `skip`, and `start_screen_test`. Decisions and launches identify the current callback through its Temporal workflow execution. Editing the dictionary does not change which callback receives the decision.
+The callback receives `fact`, a dictionary with `source`, `name`, `system_key`, `observed_at`, and `properties`. Each property maps to a list of values. Pass this dictionary as `context` to `accept`, `skip`, and `start_screen_test`.
 
-Use `accept` with a reason before calling `start_screen_test`, which returns the wrapper workflow ID. Use `skip` with a reason to end the callback without a test run. Both decisions use the shared controller's `SetIngestionDecision` helper. If the callback ends before making a decision, orchestration records an ingestion failure. If the decision deadline expires first, orchestration records a timeout.
+Call `accept` with a reason before starting a test. To skip testing, call `skip` with a reason and return from the callback. Each callback must make its decision before the ingestion deadline; see [orchestration](../orchestration/README.md) for admission behavior.
+
+`start_screen_test` returns the tracking workflow's ID once it starts. The test continues after the callback finishes. The returned ID confirms startup; later database or test failures are reported by the tracking workflow. A fact must be accepted before that workflow can create a run and execute the test.
 
 ## Check a run
 
-Each `start_screen_test` call creates a row in `screentestfact_runs` with its own UUID (`id`), creation time, and a snapshot of the launch settings. One accepted callback can start multiple tests, including tests with identical settings. Temporal retries of an individual launch reuse that launch's run and wrapper workflow ID.
+Each `start_screen_test` call creates a separate run. An accepted callback can launch multiple tests. Runs are saved in `screentestfact_runs` with a UUID (`id`), timestamps, and the launch settings.
 
-The run stores the resolved script ID, `workflow_id` and `run_id` for the wrapper, and `test_workflow_id` and `test_run_id` for the test. The `callback_workflow_id` links to the triggering fact through `orchestration_runs`.
+The run stores the resolved script ID, `workflow_id` and `run_id` for the tracking workflow, and `test_workflow_id` and `test_run_id` for the test. The `callback_workflow_id` links to the triggering fact through `orchestration_runs`.
 
-The run stays `NOT_STARTED` until the wrapper begins processing it and sets it to `RUNNING`. If the wrapper cannot start, the callback reports the launch error and the run stays `NOT_STARTED`.
-
-The run records start and completion times, the test's return value as JSON, and any execution error. A normal return sets `COMPLETED`, even when the return value is `False`. An execution error sets `FAILED`, and cancellation sets `CANCELED`. The test workflow defines what its return value means.
+Run statuses are `NOT_STARTED`, `RUNNING`, `COMPLETED`, `FAILED`, and `CANCELED`. The test's return value is stored as JSON in `outcome`, alongside any execution error. `COMPLETED` means the workflow returned normally, including when it returned `False`; the test workflow defines what its result means.
 
 ```sql
 SELECT id, callback_workflow_id, status, test_workflow_id, test_run_id, outcome, error

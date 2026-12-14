@@ -21,12 +21,13 @@ import (
 const RunWorkflowName = ModuleName + "/run_screen_test"
 
 type runScreenTestArgs struct {
-	ID string
+	ID      string
+	Context callbackExecution
+	Options screenTestLaunchOptions
 }
 
-// runScreenTest is the wrapper workflow started by startScreenTestActivity. It runs the
-// selected script workflow as a child and records its execution and outcome
-// through the loadScreenTestRunActivity and updateScreenTestRunActivity activities.
+// runScreenTest creates its run record, then executes the selected script as a child
+// and records the test's execution and outcome through activities.
 func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ *RunResult, err error) {
 	execution := workflow.GetInfo(ctx).WorkflowExecution
 	state := RunState{
@@ -34,6 +35,11 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 		WorkflowID: execution.ID,
 		RunID:      execution.RunID,
 		StartedAt:  workflow.Now(ctx),
+	}
+	if _, err = m.createScreenTestRunActivityFn(ctx, createScreenTestRunArgs{
+		ID: state.ID, Context: args.Context, WorkflowID: state.WorkflowID, RunID: state.RunID, Options: args.Options,
+	}).Get(ctx); err != nil {
+		return nil, fmt.Errorf("create screen test run: %w", err)
 	}
 	defer func() {
 		if canceled := ctx.Err(); canceled != nil {

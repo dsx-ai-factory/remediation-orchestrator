@@ -30,6 +30,7 @@ func TestRunScreenTest(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		outcome    any
+		createErr  error
 		startErr   error
 		childErr   error
 		queryErr   error
@@ -43,6 +44,7 @@ func TestRunScreenTest(t *testing.T) {
 		{name: "false outcome", outcome: false, wantStatus: RunStatusCompleted},
 		{name: "nil outcome", wantStatus: RunStatusCompleted},
 		{name: "None without a query", queryErr: temporal.NewNonRetryableApplicationError("query not registered", "UnknownQueryType", nil), wantStatus: RunStatusCompleted},
+		{name: "run creation failed", createErr: errors.New("run unavailable"), wantError: "run unavailable"},
 		{name: "start failed", startErr: errors.New("unable to start test"), wantStatus: RunStatusFailed, wantError: "unable to start test"},
 		{name: "child failed", childErr: errors.New("test did not execute"), wantStatus: RunStatusFailed, wantError: "test did not execute"},
 		{name: "child canceled", childErr: temporal.NewCanceledError(), wantStatus: RunStatusCanceled},
@@ -65,19 +67,40 @@ func TestRunScreenTest(t *testing.T) {
 			if tc.name == "nil outcome" {
 				options.LaunchArgs = nil
 			}
+			launchOptions := options
+			launchOptions.ScriptID = nil
+			callback := callbackExecution{WorkflowID: "fact-callback", RunID: "fact-callback-run"}
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: wrapperID})
+			const createActivity = "create_screen_test_run"
 			const loadActivity = "load_screen_test_run"
 			const updateActivity = "update_screen_test_run"
 			m := &Module{
+				createScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[createScreenTestRunArgs, struct{}](
+					ModuleName, createActivity, nil, temporalutil.DefaultFastTimeout),
 				loadScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[loadScreenTestRunArgs, screenTestLaunchOptions](
 					ModuleName, loadActivity, nil, temporalutil.DefaultFastTimeout),
 				updateScreenTestRunActivityFn: temporalutil.NewExecuteActivityFunc[RunState, struct{}](
 					ModuleName, updateActivity, nil, temporalutil.DefaultFastTimeout),
 			}
+			var steps []string
+			var created createScreenTestRunArgs
+			env.RegisterActivityWithOptions(func(ctx context.Context, args createScreenTestRunArgs) (*struct{}, error) {
+				steps = append(steps, "create")
+				created = args
+				execution := activity.GetInfo(ctx).WorkflowExecution
+				if args.WorkflowID != execution.ID || args.RunID != execution.RunID {
+					return nil, temporal.NewNonRetryableApplicationError("run creation must use the tracking workflow execution", "InvalidRunExecution", nil)
+				}
+				if tc.createErr != nil {
+					return nil, temporal.NewNonRetryableApplicationError(tc.createErr.Error(), "CreateFailed", tc.createErr)
+				}
+				return &struct{}{}, nil
+			}, activity.RegisterOptions{Name: ModuleName + "/" + createActivity})
 			var loaded loadScreenTestRunArgs
 			env.RegisterActivityWithOptions(func(_ context.Context, args loadScreenTestRunArgs) (*screenTestLaunchOptions, error) {
+				steps = append(steps, "load")
 				loaded = args
 				return &options, nil
 			}, activity.RegisterOptions{Name: ModuleName + "/" + loadActivity})
@@ -106,6 +129,7 @@ func TestRunScreenTest(t *testing.T) {
 			}
 			var starts []core.WorkflowExecutionRequest
 			m.executeChildWorkflow = func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
+				steps = append(steps, "start")
 				starts = append(starts, req)
 				if tc.startErr != nil {
 					return nil, tc.startErr
@@ -134,7 +158,7 @@ func TestRunScreenTest(t *testing.T) {
 				return tc.outcome, tc.queryErr
 			}
 
-			env.ExecuteWorkflow(m.runScreenTest, runScreenTestArgs{ID: id})
+			env.ExecuteWorkflow(m.runScreenTest, runScreenTestArgs{ID: id, Context: callback, Options: launchOptions})
 			err := env.GetWorkflowError()
 			switch {
 			case tc.wantStatus == RunStatusCanceled:
@@ -153,6 +177,19 @@ func TestRunScreenTest(t *testing.T) {
 				if err := env.GetWorkflowResult(&result); err != nil || !reflect.DeepEqual(result.Outcome, tc.outcome) {
 					t.Fatalf("workflow result = %+v, %v, want %v", result, err, tc.outcome)
 				}
+			}
+			if created.ID != id || created.Context != callback || created.WorkflowID != wrapperID || created.RunID == "" ||
+				!reflect.DeepEqual(created.Options, launchOptions) {
+				t.Fatalf("run creation = %+v, want tracking execution, callback %+v and launch options %+v", created, callback, launchOptions)
+			}
+			if tc.createErr != nil {
+				if !reflect.DeepEqual(steps, []string{"create"}) || len(starts) != 0 || len(states) != 0 {
+					t.Fatalf("failed run creation continued: steps = %v, starts = %d, states = %+v", steps, len(starts), states)
+				}
+				return
+			}
+			if !reflect.DeepEqual(steps, []string{"create", "load", "start"}) || loaded.RunID != created.RunID {
+				t.Fatalf("run execution order = %v, create = %+v, load = %+v", steps, created, loaded)
 			}
 			if loaded.ID != id || loaded.WorkflowID != wrapperID || loaded.RunID == "" || loaded.StartedAt.IsZero() {
 				t.Fatalf("run load = %+v, want wrapper identity and start time", loaded)

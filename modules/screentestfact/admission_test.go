@@ -14,25 +14,19 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
-	"github.com/stretchr/testify/mock"
-	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/interceptor"
-	"go.temporal.io/sdk/mocks"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
-	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -41,6 +35,11 @@ import (
 )
 
 func TestScreenTestAdmissionBindings(t *testing.T) {
+	type launchIdentity struct {
+		ID         uuid.UUID
+		WorkflowID string
+		RunID      string
+	}
 	pool := dbtest.NewMaestroTestDB(t)
 	w := workertest.NewRecordingWorker()
 	infra := modules.NoopInfra()
@@ -54,6 +53,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 	store := orchestration.NewRunStore(pool)
 	for _, tc := range []struct {
 		name, body, wantError string
+		wantChildError        string
 		tenantID, prefix      string
 		requestedBy           string
 		actor                 identity.Identity
@@ -63,7 +63,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 		wrongTenant           bool
 		wrongExecution        bool
 		defaultLaunchArgs     bool
-		retryStart            bool
+		retryCreate           bool
 		differentTest         bool
 	}{
 		{
@@ -77,7 +77,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
     return second`,
 		},
 		{
-			name: "launch activity retry reuses the same test", decision: orchestration.Accepted, wantStarts: 2, retryStart: true,
+			name: "run creation retry keeps one child and one run", decision: orchestration.Accepted, wantStarts: 1, retryCreate: true,
 			body: `    accept(context=fact, reason="selected")
     return start_screen_test(context=fact, **settings)`,
 		},
@@ -155,16 +155,16 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
     return start_screen_test(context=fact, **request["settings"])`,
 		},
 		{
-			name: "launch requires explicit acceptance", decision: orchestration.Ingesting,
-			body:      `    return start_screen_test(context=fact, **settings)`,
-			wantError: "accept this fact before starting a screen test",
+			name: "child requires explicit acceptance before creating a run", decision: orchestration.Ingesting, wantStarts: 1,
+			body:           `    return start_screen_test(context=fact, **settings)`,
+			wantChildError: "accept this fact before starting a screen test",
 		},
 		{
-			name: "skip is repeatable and prevents a launch", decision: orchestration.Skipped,
+			name: "skip is repeatable and prevents creating a run", decision: orchestration.Skipped, wantStarts: 1,
 			body: `    skip(context=fact, reason="selected")
     skip(context=fact, reason="selected")
     return start_screen_test(context=fact, **settings)`,
-			wantError: "accept this fact before starting a screen test",
+			wantChildError: "accept this fact before starting a screen test",
 		},
 		{
 			name: "conflicting decisions are rejected", decision: orchestration.Accepted,
@@ -258,38 +258,59 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mockClient := mocks.NewClient(t)
-			var launches []screenTestRunLaunch
-			var launchActivityIDs []string
-			for i := range tc.wantStarts {
-				var startErr error
-				if tc.retryStart {
-					if i == 0 {
-						startErr = serviceerror.NewUnavailable("workflow start response lost")
-					} else {
-						startErr = serviceerror.NewWorkflowExecutionAlreadyStarted("already started", "", "wrapper-run")
-					}
-				}
-				mockClient.On("ExecuteWorkflow", mock.Anything, mock.MatchedBy(func(options client.StartWorkflowOptions) bool {
-					return options.TaskQueue == core.ScriptWorkflowName &&
-						options.WorkflowIDReusePolicy == enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE &&
-						options.WorkflowIDConflictPolicy == enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING
-				}), RunWorkflowName, mock.AnythingOfType("screentestfact.runScreenTestArgs")).
-					Run(func(args mock.Arguments) {
-						id, _ := uuid.Parse(args.Get(3).(runScreenTestArgs).ID)
-						launches = append(launches, screenTestRunLaunch{ID: id, WorkflowID: args.Get(1).(client.StartWorkflowOptions).ID})
-						launchActivityIDs = append(launchActivityIDs, activity.GetInfo(args.Get(0).(context.Context)).ActivityID)
-					}).Return(nil, startErr).Once()
-			}
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: callbackID})
 			env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator(), identity.NewPropagator()})
-			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{temporaltest.ActivityClient(mockClient)}})
-			for _, name := range []string{"get_request", "transition_ingestion", "start_screen_test"} {
+			for _, name := range []string{"get_request", "transition_ingestion"} {
 				activityName := ModuleName + "/" + name
 				env.RegisterActivityWithOptions(w.Activities[activityName], activity.RegisterOptions{Name: activityName})
 			}
+			var launches []launchIdentity
+			var childErrors []error
+			var createAttempts []struct{ ID, WorkflowID, RunID, ActivityID string }
+			env.SetOnChildWorkflowStartedListener(func(info *workflow.Info, _ workflow.Context, values converter.EncodedValues) {
+				var args runScreenTestArgs
+				if decodeErr := values.Get(&args); decodeErr != nil {
+					t.Fatal(decodeErr)
+				}
+				id, parseErr := uuid.Parse(args.ID)
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				launches = append(launches, launchIdentity{ID: id, WorkflowID: info.WorkflowExecution.ID, RunID: info.WorkflowExecution.RunID})
+			})
+			env.SetOnChildWorkflowCompletedListener(func(_ *workflow.Info, _ converter.EncodedValue, childErr error) {
+				childErrors = append(childErrors, childErr)
+			})
+			env.RegisterActivityWithOptions(func(activityCtx context.Context, args createScreenTestRunArgs) (*struct{}, error) {
+				info := activity.GetInfo(activityCtx)
+				if args.WorkflowID != info.WorkflowExecution.ID || args.RunID != info.WorkflowExecution.RunID {
+					return nil, fmt.Errorf("run creation must execute inside its tracking child")
+				}
+				if tc.retryCreate {
+					createAttempts = append(createAttempts, struct{ ID, WorkflowID, RunID, ActivityID string }{
+						args.ID, args.WorkflowID, args.RunID, info.ActivityID,
+					})
+				}
+				result, createErr := m.createScreenTestRunActivity(activityCtx, args)
+				if createErr == nil && tc.retryCreate && info.Attempt == 1 {
+					return nil, serviceerror.NewUnavailable("run creation response lost")
+				}
+				return result, createErr
+			}, activity.RegisterOptions{Name: ModuleName + "/create_screen_test_run"})
+			env.RegisterWorkflowWithOptions(func(childCtx workflow.Context, args runScreenTestArgs) error {
+				info := workflow.GetInfo(childCtx)
+				parent := info.ParentWorkflowExecution
+				if parent == nil || parent.ID != args.Context.WorkflowID || parent.RunID != args.Context.RunID {
+					return fmt.Errorf("tracking workflow must be a child of its fact callback")
+				}
+				_, createErr := m.createScreenTestRunActivityFn(childCtx, createScreenTestRunArgs{
+					ID: args.ID, Context: args.Context, WorkflowID: info.WorkflowExecution.ID,
+					RunID: info.WorkflowExecution.RunID, Options: args.Options,
+				}).Get(childCtx)
+				return createErr
+			}, workflow.RegisterOptions{Name: RunWorkflowName})
 			workflowTenant := tenantUUID.String()
 			if tc.wrongTenant {
 				workflowTenant = uuid.NewString()
@@ -302,8 +323,11 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				thread := &starlark.Thread{}
 				ctx = tenantcontext.WithTenantID(tenantcontext.WithTenantUUID(ctx, workflowTenant), tenantID)
 				ctx = identity.WithIdentityInWorkflow(ctx, tc.actor)
-				thread.SetLocal("temporal-context", ctx)
+				callbackCtx, cancel := workflow.WithCancel(ctx)
+				thread.SetLocal("temporal-context", callbackCtx)
 				value, callErr := starlark.Call(thread, callbacks["callback"], starlark.Tuple{fact, settings}, nil)
+				// Script cleanup cancels the callback context after the binding returns.
+				cancel()
 				if callErr != nil {
 					return "", callErr
 				}
@@ -311,11 +335,23 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if !ok {
 					return "", fmt.Errorf("callback returned %v, want a workflow ID", value)
 				}
+				// Only the harness waits for persistence; start_screen_test returns on start.
+				if waitErr := workflow.Await(ctx, func() bool { return len(childErrors) == tc.wantStarts }); waitErr != nil {
+					return "", waitErr
+				}
 				return workflowID, nil
 			})
 			workflowErr := env.GetWorkflowError()
 			if tc.wantError == "" && workflowErr != nil || tc.wantError != "" && (workflowErr == nil || !strings.Contains(workflowErr.Error(), tc.wantError)) {
 				t.Fatalf("callback error = %v, want %q", workflowErr, tc.wantError)
+			}
+			if len(childErrors) != tc.wantStarts {
+				t.Fatalf("completed children = %d, want %d", len(childErrors), tc.wantStarts)
+			}
+			for _, childErr := range childErrors {
+				if tc.wantChildError == "" && childErr != nil || tc.wantChildError != "" && (childErr == nil || !strings.Contains(childErr.Error(), tc.wantChildError)) {
+					t.Fatalf("tracking child error = %v, want %q", childErr, tc.wantChildError)
+				}
 			}
 			callback, err := store.Get(ctx, ModuleName, callbackID)
 			if err != nil || callback.IngestionState != tc.decision {
@@ -337,21 +373,20 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			if (requestCount == 1) != tc.withRequest || requestCount > 1 || len(launches) != tc.wantStarts {
 				t.Fatalf("stored requests = %d, starts = %d, want saved request = %t and %d starts", requestCount, len(launches), tc.withRequest, tc.wantStarts)
 			}
-			if tc.wantStarts == 0 {
-				if runCount != 0 {
-					t.Fatalf("stored runs = %d, want none", runCount)
-				}
-				return
-			}
 			wantRuns := tc.wantStarts
-			if tc.retryStart {
-				wantRuns = 1
-				if launches[0] != launches[1] || launchActivityIDs[0] != launchActivityIDs[1] {
-					t.Fatalf("retry changed launch: runs = %+v, activity IDs = %v", launches, launchActivityIDs)
+			if tc.wantChildError != "" {
+				wantRuns = 0
+			}
+			if tc.retryCreate {
+				if len(createAttempts) != 2 || createAttempts[0] != createAttempts[1] {
+					t.Fatalf("retry changed run creation identity: %+v", createAttempts)
 				}
 			}
 			if runCount != wantRuns {
 				t.Fatalf("stored runs = %d, want %d", runCount, wantRuns)
+			}
+			if tc.wantStarts == 0 {
+				return
 			}
 			if tc.wantError == "" {
 				var result string
@@ -359,6 +394,9 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if resultErr := env.GetWorkflowResult(&result); resultErr != nil || lastWorkflowID != result {
 					t.Fatalf("workflow result = %q, %v, want workflow ID %q", result, resultErr, lastWorkflowID)
 				}
+			}
+			if wantRuns == 0 {
+				return
 			}
 			want := options
 			want.RequestedBy = tc.requestedBy
@@ -376,19 +414,18 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				want.LaunchArgs = map[string]any{"mode": "selected"}
 			}
 			for i, launched := range launches {
-				var run screenTestRunLaunch
+				var run launchIdentity
 				var snapshot screenTestLaunchOptions
-				if err := pool.QueryRow(ctx, `SELECT id, workflow_id, options FROM screentestfact_runs
+				if err := pool.QueryRow(ctx, `SELECT id, workflow_id, run_id, options FROM screentestfact_runs
 					WHERE tenant_uuid = $1 AND id = $2 AND callback_workflow_id = $3`, tenantUUID, launched.ID, callbackID).
-					Scan(&run.ID, &run.WorkflowID, &snapshot); err != nil {
+					Scan(&run.ID, &run.WorkflowID, &run.RunID, &snapshot); err != nil {
 					t.Fatal(err)
 				}
 				if launched != run {
 					t.Fatalf("Temporal start = %+v, want saved run %+v", launched, run)
 				}
-				if !tc.retryStart && i > 0 && (launched.ID == launches[0].ID ||
-					launched.WorkflowID == launches[0].WorkflowID || launchActivityIDs[i] == launchActivityIDs[0]) {
-					t.Fatalf("separate calls reused a launch: runs = %+v, activity IDs = %v", launches, launchActivityIDs)
+				if i > 0 && (launched.ID == launches[0].ID || launched.WorkflowID == launches[0].WorkflowID) {
+					t.Fatalf("separate calls reused a launch: %+v", launches)
 				}
 				if tc.prefix != "" {
 					namespace := tenantID + ":" + tenantUUID.String() + ":"
@@ -402,6 +439,16 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if tc.differentTest && i > 0 {
 					expectedOptions.WorkflowName = "validate_again"
 					expectedOptions.LaunchArgs = map[string]any{"mode": "changed"}
+				}
+				if tc.prefix == "" {
+					prefix := expectedOptions.CustomWorkflowIDPrefix
+					if prefix == "" {
+						prefix = expectedOptions.ScriptName
+					}
+					wantID := tenantID + ":" + tenantUUID.String() + ":screentestfact-" + prefix + "-" + expectedOptions.WorkflowName + "-" + strings.ReplaceAll(run.ID.String(), "-", "")
+					if run.WorkflowID != wantID {
+						t.Fatalf("workflow ID = %q, want %q", run.WorkflowID, wantID)
+					}
 				}
 				if !reflect.DeepEqual(snapshot, expectedOptions) {
 					t.Fatalf("run snapshot = %+v, want %+v", snapshot, expectedOptions)
