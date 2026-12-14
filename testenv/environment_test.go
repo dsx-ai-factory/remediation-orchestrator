@@ -5,6 +5,7 @@ package testenv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -296,5 +297,50 @@ func TestEnvironmentOwnsFreshDatabase(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("cleanup left %v", entries)
+	}
+}
+
+func TestEnvironmentRetainsFailedInitializationCleanupWithoutServices(t *testing.T) {
+	startupErr := errors.New("injected application startup failure")
+	cleanupErr := errors.New("transient application cleanup failure")
+	attempts, completed := 0, 0
+	env, startErr := New(t.Context(), slogt.New(t), Config{
+		TestName: t.Name(), MockDB: true,
+		SetupEnvBeforeWorkerStartHook: func(env *Environment) error {
+			env.cleanups = append(env.cleanups,
+				func() error { completed++; return nil },
+				func() error {
+					attempts++
+					if attempts == 1 {
+						return cleanupErr
+					}
+					return nil
+				},
+			)
+			return startupErr
+		},
+	})
+	if env == nil {
+		t.Fatalf("failed cleanup lost its retry handle: %v", startErr)
+	}
+	t.Cleanup(func() {
+		if err := env.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !errors.Is(startErr, startupErr) || !errors.Is(startErr, cleanupErr) || attempts != 1 || completed != 1 {
+		t.Fatalf("startup error=%v cleanup attempts=%d completed=%d", startErr, attempts, completed)
+	}
+	if env.closed || env.Context().Err() != context.Canceled {
+		t.Fatal("failed constructor handle is not canceled and awaiting cleanup")
+	}
+	if err := env.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !env.closed || attempts != 2 || completed != 1 {
+		t.Fatalf("retry cleanup: closed=%v attempts=%d completed=%d", env.closed, attempts, completed)
+	}
+	if err := env.Close(); err != nil || attempts != 2 || completed != 1 {
+		t.Fatalf("repeated cleanup: error=%v attempts=%d completed=%d", err, attempts, completed)
 	}
 }

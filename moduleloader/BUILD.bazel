@@ -77,11 +77,15 @@ js_library(
 
 go_test(
     name = "moduleloader_test",
-    srcs = ["runtime_cache_test.go"],
+    srcs = [
+        "dynamic_http_mux_cache_test.go",
+        "runtime_cache_test.go",
+    ],
     embed = [":moduleloader"],
     deps = [
         "//modules",
         "//sdk/scriptrt",
+        "//sdk/tenant",
         "//sdk/workflowexec",
         "@com_github_neilotoole_slogt//:slogt",
     ],

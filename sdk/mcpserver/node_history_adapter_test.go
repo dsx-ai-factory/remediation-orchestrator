@@ -16,8 +16,7 @@ import (
 
 // mockHistoryQueryProvider implements historyQueryProvider for tests.
 type mockHistoryQueryProvider struct {
-	QueryFunc     func(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error)
-	LastEventFunc func(ctx context.Context, clusterID, hostname string, excludeEventTypes []string, includeEventTypes []string, tags map[string]string) (*history.NodeHistory, error)
+	QueryFunc func(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error)
 }
 
 func (m *mockHistoryQueryProvider) Query(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
@@ -27,19 +26,12 @@ func (m *mockHistoryQueryProvider) Query(ctx context.Context, filter history.Que
 	return 0, nil, nil
 }
 
-func (m *mockHistoryQueryProvider) LastEvent(ctx context.Context, clusterID, hostname string, excludeEventTypes []string, includeEventTypes []string, tags map[string]string) (*history.NodeHistory, error) {
-	if m.LastEventFunc != nil {
-		return m.LastEventFunc(ctx, clusterID, hostname, excludeEventTypes, includeEventTypes, tags)
-	}
-	return nil, nil
-}
-
 // mockRecidivistCheckerForNodeHistory implements recidivistChecker for node history adapter tests.
 type mockRecidivistCheckerForNodeHistory struct {
 	CheckFunc func(ctx context.Context, input recidivism.CheckRecidivistInput) (*recidivism.RecidivistStatus, error)
 }
 
-func (m *mockRecidivistCheckerForNodeHistory) CheckRecidivistSync(ctx context.Context, input recidivism.CheckRecidivistInput) (*recidivism.RecidivistStatus, error) {
+func (m *mockRecidivistCheckerForNodeHistory) RecidivistSummary(ctx context.Context, input recidivism.CheckRecidivistInput) (*recidivism.RecidivistStatus, error) {
 	if m.CheckFunc != nil {
 		return m.CheckFunc(ctx, input)
 	}
@@ -54,18 +46,25 @@ func TestNewNodeHistoryAdapter(t *testing.T) {
 
 func TestNodeHistoryAdapter_GetNodeHistory_QueryError(t *testing.T) {
 	wantErr := errors.New("query failed")
-	hist := &mockHistoryQueryProvider{
-		QueryFunc: func(_ context.Context, _ history.QueryConditions) (int, []*history.NodeHistory, error) {
-			return 0, nil, wantErr
-		},
-	}
-	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: nil}
-	_, err := adapter.GetNodeHistory(context.Background(), &NodeHistoryParams{Identifier: "node-01"})
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !errors.Is(err, wantErr) {
-		t.Errorf("GetNodeHistory: got %v, want error wrapping %v", err, wantErr)
+	for _, tc := range []struct{ name, sortOrder string }{
+		{"history window", "ASC"},
+		{"latest event", "DESC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hist := &mockHistoryQueryProvider{
+				QueryFunc: func(_ context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
+					if filter.SortOrder == tc.sortOrder {
+						return 0, nil, wantErr
+					}
+					return 0, nil, nil
+				},
+			}
+			adapter := &nodeHistoryAdapterImpl{historyMod: hist}
+			_, err := adapter.GetNodeHistory(t.Context(), &NodeHistoryParams{Identifier: "node-01"})
+			if !errors.Is(err, wantErr) {
+				t.Errorf("GetNodeHistory: got %v, want error wrapping %v", err, wantErr)
+			}
+		})
 	}
 }
 
@@ -114,16 +113,14 @@ func TestNodeHistoryAdapter_GetNodeHistory_SuccessHostname(t *testing.T) {
 	}
 	hist := &mockHistoryQueryProvider{
 		QueryFunc: func(_ context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
-			if filter.Hostname == "node-01" && filter.Tags == nil {
-				return len(records), records, nil
+			if filter.Hostname != "node-01" || filter.ClusterID != "cluster-1" {
+				t.Errorf("expected history filtered by host and specified cluster, got %+v", filter)
+				return 0, nil, nil
 			}
-			return 0, nil, nil
-		},
-		LastEventFunc: func(_ context.Context, clusterID, hostname string, _ []string, _ []string, _ map[string]string) (*history.NodeHistory, error) {
-			if hostname == "node-01" {
-				return records[1], nil // EXITED_BREAKFIX
+			if filter.SortOrder == "DESC" {
+				return 1, records[1:], nil // EXITED_BREAKFIX
 			}
-			return nil, nil
+			return len(records), records, nil
 		},
 	}
 	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: nil}
@@ -181,12 +178,6 @@ func TestNodeHistoryAdapter_GetNodeHistory_SerialResolved(t *testing.T) {
 			}
 			return 0, nil, nil
 		},
-		LastEventFunc: func(_ context.Context, _, hostname string, _ []string, _ []string, _ map[string]string) (*history.NodeHistory, error) {
-			if hostname == "resolved-host" {
-				return hostnameRecords[0], nil
-			}
-			return nil, nil
-		},
 	}
 	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: nil}
 	result, err := adapter.GetNodeHistory(context.Background(), &NodeHistoryParams{
@@ -216,9 +207,6 @@ func TestNodeHistoryAdapter_GetNodeHistory_IsRecidivistFromModule(t *testing.T) 
 		QueryFunc: func(_ context.Context, _ history.QueryConditions) (int, []*history.NodeHistory, error) {
 			return 1, records, nil
 		},
-		LastEventFunc: func(_ context.Context, _, _ string, _ []string, _ []string, _ map[string]string) (*history.NodeHistory, error) {
-			return records[0], nil
-		},
 	}
 	recidivismCalled := false
 	recChecker := &mockRecidivistCheckerForNodeHistory{
@@ -239,10 +227,35 @@ func TestNodeHistoryAdapter_GetNodeHistory_IsRecidivistFromModule(t *testing.T) 
 		t.Fatalf("GetNodeHistory: %v", err)
 	}
 	if !recidivismCalled {
-		t.Error("recidivism CheckRecidivistSync was not called")
+		t.Error("recidivism RecidivistSummary was not called")
 	}
 	if !result.Summary.IsRecidivist {
 		t.Error("IsRecidivist = false, want true")
+	}
+}
+
+func TestNodeHistoryAdapter_GetNodeHistory_RecidivismError(t *testing.T) {
+	hist := &mockHistoryQueryProvider{}
+	wantErr := errors.New("recidivism failed")
+	asOf := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
+	recChecker := &mockRecidivistCheckerForNodeHistory{
+		CheckFunc: func(_ context.Context, input recidivism.CheckRecidivistInput) (*recidivism.RecidivistStatus, error) {
+			if window, err := time.ParseDuration(input.TimeWindow); err != nil || window != 48*time.Hour {
+				t.Errorf("TimeWindow %q = %v, %v; want 48h", input.TimeWindow, window, err)
+			}
+			if !input.Now.Equal(asOf) {
+				t.Errorf("Now = %s, want as_of_time %s", input.Now, asOf)
+			}
+			if input.RepeatCount != 0 || input.SameClassCountThreshold >= 0 {
+				t.Errorf("thresholds = %d/%d, want the module's", input.RepeatCount, input.SameClassCountThreshold)
+			}
+			return nil, wantErr
+		},
+	}
+	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: recChecker}
+	_, err := adapter.GetNodeHistory(t.Context(), &NodeHistoryParams{Identifier: "n1", ClusterID: "c1", LookbackDays: new(2), AsOfTime: asOf.Format(time.RFC3339)})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("GetNodeHistory error = %v, want %v", err, wantErr)
 	}
 }
 
@@ -260,9 +273,6 @@ func TestNodeHistoryAdapter_GetNodeHistory_IncludeFlags(t *testing.T) {
 	hist := &mockHistoryQueryProvider{
 		QueryFunc: func(_ context.Context, _ history.QueryConditions) (int, []*history.NodeHistory, error) {
 			return len(records), records, nil
-		},
-		LastEventFunc: func(_ context.Context, _, _ string, _ []string, _ []string, _ map[string]string) (*history.NodeHistory, error) {
-			return records[0], nil
 		},
 	}
 	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: nil}
@@ -301,25 +311,47 @@ func TestNodeHistoryAdapter_GetNodeHistory_IncludeFlags(t *testing.T) {
 }
 
 func TestNodeHistoryAdapter_GetNodeHistory_LookbackDays(t *testing.T) {
+	asOf := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	three := 3
+	previousEvent := &history.NodeHistory{
+		Hostname:   "n1",
+		EventType:  history.ENTERED_BREAKFIX,
+		OccurredAt: asOf.AddDate(0, 0, -4),
+	}
 	hist := &mockHistoryQueryProvider{
 		QueryFunc: func(_ context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error) {
+			if !filter.ToTime.Equal(asOf) {
+				t.Errorf("%s query ToTime = %s, want %s", filter.SortOrder, filter.ToTime, asOf)
+			}
+			if filter.SortOrder == "DESC" {
+				if !filter.FromTime.IsZero() {
+					t.Errorf("latest event query FromTime = %s, want zero", filter.FromTime)
+				}
+				return 1, []*history.NodeHistory{previousEvent}, nil
+			}
+			if start := asOf.AddDate(0, 0, -three); !filter.FromTime.Equal(start) {
+				t.Errorf("history window query FromTime = %s, want %s", filter.FromTime, start)
+			}
 			return 0, nil, nil
 		},
-		LastEventFunc: func(_ context.Context, _, _ string, _ []string, _ []string, _ map[string]string) (*history.NodeHistory, error) {
-			return nil, nil
-		},
 	}
-	adapter := &nodeHistoryAdapterImpl{historyMod: hist, recidivismMod: nil}
-	three := 3
-	result, err := adapter.GetNodeHistory(context.Background(), &NodeHistoryParams{
+	adapter := &nodeHistoryAdapterImpl{historyMod: hist}
+	result, err := adapter.GetNodeHistory(t.Context(), &NodeHistoryParams{
 		Identifier:   "n1",
 		LookbackDays: &three,
+		AsOfTime:     asOf.Format(time.RFC3339),
 	})
 	if err != nil {
 		t.Fatalf("GetNodeHistory: %v", err)
 	}
 	if result.HistoryWindow.LookbackDays != 3 {
 		t.Errorf("LookbackDays = %d, want 3", result.HistoryWindow.LookbackDays)
+	}
+	if result.CurrentState != "IN_BREAKFIX" {
+		t.Errorf("CurrentState = %q, want IN_BREAKFIX", result.CurrentState)
+	}
+	if len(result.Events) != 0 {
+		t.Errorf("len(Events) = %d, want 0", len(result.Events))
 	}
 }
 
