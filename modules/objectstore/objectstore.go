@@ -147,7 +147,14 @@ func (mc ModuleConfig) backend() string {
 	return mc.Backend
 }
 
+// Destination identifies the storage backend and bucket configured on a module.
+type Destination struct {
+	Backend string `json:"backend"`
+	Bucket  string `json:"bucket"`
+}
+
 type Module struct {
+	destination                      Destination
 	activity                         *objectStoreActivities
 	fileSourceName                   string
 	fileSource                       scriptrt.FileSource
@@ -178,6 +185,7 @@ func NewModule(moduleName string, mc *ModuleConfig, w worker.Worker) (*Module, e
 	fs := newFileSource(objectStoreProvider)
 
 	m := &Module{
+		destination:    Destination{Backend: mc.backend(), Bucket: mc.BucketName},
 		activity:       activity,
 		fileSourceName: fileSourceName,
 		fileSource:     fs,
@@ -193,6 +201,11 @@ func NewModule(moduleName string, mc *ModuleConfig, w worker.Worker) (*Module, e
 	m.verifyObjectFn = temporalutil.RegisterActivity(w, moduleName, "verify_object", activity.verifyObject, temporalutil.DefaultSlowTimeout)
 
 	return m, nil
+}
+
+// Destination returns the destination configured on the module.
+func (m *Module) Destination() Destination {
+	return m.destination
 }
 
 func (m *Module) FileSourceSpecs() []scriptrt.FileSourceSpec {

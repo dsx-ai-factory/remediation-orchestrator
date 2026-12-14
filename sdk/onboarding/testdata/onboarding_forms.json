@@ -3206,12 +3206,51 @@
           {
             "Fields": [
               {
+                "ID": "screentest-publication-type",
+                "JSONPath": "shared_result_store_publisher.type",
+                "Label": "Publication Type",
+                "Type": "text",
+                "Placeholder": "http",
+                "HelpText": "http (default) posts results; objectstore writes to the selected module's bucket. Credentials are configured in the selected transport module.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "screentest-publication-objectstore",
+                "JSONPath": "shared_result_store_publisher.objectstore_module",
+                "Label": "Objectstore Module",
+                "Type": "text",
+                "Placeholder": "objectstore_results",
+                "HelpText": "Required for type objectstore. Name an existing objectstore or objectstore_* module.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "screentest-publication-key-prefix",
+                "JSONPath": "shared_result_store_publisher.key_prefix",
+                "Label": "Object Key Prefix",
+                "Type": "text",
+                "Placeholder": "screen-test-results/",
+                "HelpText": "Optional relative prefix for objectstore publication. Keys are \u003cprefix\u003e/\u003cdispatch or result\u003e/\u003cSHA-256 of original document bytes\u003e.json.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
                 "ID": "screentest-shared-store-base-url",
                 "JSONPath": "shared_result_store_publisher.base_url",
                 "Label": "Posting URL",
                 "Type": "text",
                 "Placeholder": "e.g. https://ingest.example.com/documents",
-                "HelpText": "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy.",
+                "HelpText": "For type http: complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy.",
                 "Required": false
               }
             ]
@@ -3237,7 +3276,7 @@
                 "Label": "Publication Format",
                 "Type": "text",
                 "Placeholder": "raw",
-                "HelpText": "raw (default) sends the original JSON unchanged and accepts any HTTP 2xx response. envelope adds indexed metadata and requires HTTP 201 with status Created. HTTP acceptance does not confirm downstream storage.",
+                "HelpText": "raw (default) sends original JSON; envelope adds indexed metadata. HTTP raw accepts 2xx; HTTP envelope requires 201 with status Created. Objectstore succeeds when upload completes. Publication does not confirm downstream ingestion.",
                 "Required": false
               }
             ]

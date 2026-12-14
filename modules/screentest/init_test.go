@@ -10,6 +10,14 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 // TestParseConfig_RoundTrip proves the onboarding form payload (JSON keyed by
@@ -175,7 +183,7 @@ func TestConfigDescriptor_DefaultsMatchRuntime(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile", "shared_result_store_publisher.format"} {
+	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile", "shared_result_store_publisher.format", "shared_result_store_publisher.type", "shared_result_store_publisher.objectstore_module", "shared_result_store_publisher.key_prefix"} {
 		field, ok := fields[path]
 		if !ok || field.Type != "text" || field.Required {
 			t.Errorf("field %q = %+v, want optional text field for opt-in publishing", path, field)
@@ -356,5 +364,162 @@ func TestParseConfig_PreservesUnexposedFields(t *testing.T) {
 	}
 	if !cfg.CategorySelectionEnabled {
 		t.Error("CategorySelectionEnabled = false, want true (dropped by a missing json tag)")
+	}
+}
+
+func TestPublisherLoadsOnlySelectedNamedObjectstore(t *testing.T) {
+	loader := modules.NewLoader(
+		modules.ModuleSpec{
+			Name:       "objectstore_old",
+			Configured: true,
+			Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+				t.Fatal("loaded an unselected objectstore")
+				return modules.ModuleFeatures{}, nil
+			},
+		},
+		modules.ModuleSpec{
+			Name:       "objectstore_current",
+			Configured: true,
+			Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+				store, err := objectstore.NewModule("objectstore_current", &objectstore.ModuleConfig{
+					BucketName:      "results",
+					BaseEndpoint:    "https://objects.example.com",
+					AccessKeyID:     "test-key",
+					SecretAccessKey: "test-secret",
+				}, workertest.NewRecordingWorker())
+				return modules.ModuleFeatures{Name: "objectstore_current", Module: store}, err
+			},
+		},
+	)
+	var warnedName string
+	infra := modules.Infra{WarnUnresolvedName: func(setting, name string) {
+		if setting != "modules.screentest.shared_result_store_publisher.objectstore_module" {
+			t.Errorf("unexpected setting in unresolved module warning: %q", setting)
+		}
+		warnedName = name
+	}}
+	httpConfig := sharedresultstore.Config{BaseURL: "https://ingest.example.com/documents"}
+	for _, config := range []*sharedresultstore.Config{nil, &httpConfig} {
+		options, err := loadPublisherObjectstore(loader, infra, config)
+		if err != nil || len(options) != 0 {
+			t.Fatalf("unexpected storage dependency for publisher config %+v: %v", config, err)
+		}
+	}
+
+	cfg := sharedresultstore.Config{Type: "objectstore", ObjectstoreModule: "objectstore_current"}
+	options, err := loadPublisherObjectstore(loader, infra, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedresultstore.New(&cfg, nil, workertest.NewRecordingWorker(), options...); err != nil {
+		t.Fatalf("configured destination unavailable: %v", err)
+	}
+
+	cfg.ObjectstoreModule = "objectstore_old"
+	if _, err := sharedresultstore.New(&cfg, nil, workertest.NewRecordingWorker(), options...); err == nil {
+		t.Fatal("registered an unselected destination")
+	}
+
+	cfg.ObjectstoreModule = "objectstore_missing"
+	if _, err := loadPublisherObjectstore(loader, infra, &cfg); err == nil {
+		t.Fatal("accepted a missing destination")
+	}
+	if warnedName != cfg.ObjectstoreModule {
+		t.Fatalf("warned about %q, want %q", warnedName, cfg.ObjectstoreModule)
+	}
+}
+
+func TestNewModuleFromConfigLoadsOnlyPublisherObjectstore(t *testing.T) {
+	configuredModule := func(name string, module scriptrt.Module) modules.ModuleSpec {
+		return modules.ModuleSpec{
+			Name:       name,
+			Configured: true,
+			Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+				return modules.ModuleFeatures{Name: name, Module: module}, nil
+			},
+		}
+	}
+
+	storeConfig := objectstore.ModuleConfig{
+		BucketName:      "test-results",
+		BaseEndpoint:    "https://objects.example.com",
+		AccessKeyID:     "test-key",
+		SecretAccessKey: "test-secret",
+	}
+	const selectedName = "objectstore_results"
+	const unrelatedName = "objectstore_unrelated"
+	for _, tc := range []struct {
+		name          string
+		publisher     *sharedresultstore.Config
+		defaultStore  bool
+		selectedLoads int
+	}{
+		{"disabled", nil, false, 0},
+		{"http", &sharedresultstore.Config{BaseURL: "https://ingest.example.com/documents"}, false, 0},
+		{"named objectstore", &sharedresultstore.Config{Type: "objectstore", ObjectstoreModule: selectedName}, false, 1},
+		{"default objectstore", &sharedresultstore.Config{Type: "objectstore", ObjectstoreModule: "objectstore"}, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := workertest.NewRecordingWorker()
+			selectedLoads, unrelatedLoads := 0, 0
+			specs := []modules.ModuleSpec{
+				configuredModule("noderegistry", &noderegistry.Module{}),
+				configuredModule("slurm", &slurm.Module{}),
+				configuredModule(results.ModuleName, &results.Module{}),
+				configuredModule("http", &httpmodule.Module{}),
+				{
+					Name:       "objectstore",
+					Configured: tc.defaultStore,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						if !tc.defaultStore {
+							return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+						}
+						store, err := objectstore.NewModule("objectstore", &storeConfig, worker)
+						return modules.ModuleFeatures{Name: "objectstore", Module: store}, err
+					},
+				},
+				{
+					Name:       selectedName,
+					Configured: true,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						selectedLoads++
+						store, err := objectstore.NewModule(selectedName, &storeConfig, worker)
+						return modules.ModuleFeatures{Name: selectedName, Module: store}, err
+					},
+				},
+				{
+					Name:       unrelatedName,
+					Configured: true,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						unrelatedLoads++
+						invalid := storeConfig
+						invalid.BucketName = ""
+						_, err := objectstore.NewModule(unrelatedName, &invalid, worker)
+						return modules.ModuleFeatures{}, err
+					},
+				},
+			}
+			for _, name := range []string{"nautobot", "history", "nico", "slack"} {
+				specs = append(specs, modules.ModuleSpec{
+					Name: name,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+					},
+				})
+			}
+
+			cfg := &ModuleConfig{SharedResultStorePublisher: tc.publisher}
+			loader := modules.NewLoader(specs...)
+			if _, err := newModuleFromConfig(cfg, loader, modules.NoopInfra(), worker); err != nil {
+				t.Fatalf("construct ScreenTest: %v", err)
+			}
+			if selectedLoads != tc.selectedLoads || unrelatedLoads != 0 {
+				t.Fatalf("ScreenTest loaded selected store %d times and unrelated store %d times, want %d and 0", selectedLoads, unrelatedLoads, tc.selectedLoads)
+			}
+			// Loading the unrelated store independently still validates its configuration.
+			if _, err := loader.LoadByName(unrelatedName); err == nil {
+				t.Fatal("the unrelated store's invalid configuration should fail when loaded")
+			}
+		})
 	}
 }

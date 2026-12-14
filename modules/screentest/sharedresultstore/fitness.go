@@ -44,6 +44,16 @@ func (p *Publisher) Configured(ctx workflow.Context) (bool, error) {
 	return config.Enabled, nil
 }
 
+// FitnessConfigured reports whether the recorded destination supports the
+// synchronous fitness API. Objectstore export alone cannot decide fitness.
+func (p *Publisher) FitnessConfigured(ctx workflow.Context) (bool, error) {
+	config, err := p.configuration(ctx)
+	if err != nil {
+		return false, err
+	}
+	return config.Enabled && config.Config.TransportType() == "http", nil
+}
+
 // DecideFitness asks the store to decide the subject's fitness under the kept
 // policy and keep the decision. The store reads the evidence from the runs it
 // holds, so only the policy reference and the subject are sent. The request
@@ -57,7 +67,7 @@ func (p *Publisher) DecideFitness(ctx workflow.Context, policyID, policyVersion 
 	if err != nil {
 		return FitnessDecision{}, err
 	}
-	if !config.Enabled {
+	if !config.Enabled || config.Config.TransportType() != "http" {
 		return FitnessDecision{}, ErrNotConfigured
 	}
 	if p.client == nil {
