@@ -297,13 +297,17 @@ type DurationStatsResponse struct {
 	TotalRuns          int     `json:"total_runs"`
 }
 
+// maxTimeSeriesBuckets bounds the zero-filled buckets a time-series response may allocate.
+// It retains every dashboard preset, including 180 days of hourly buckets.
+const maxTimeSeriesBuckets = 5000
+
 // generateTimeBuckets returns a sorted slice of truncated UTC timestamps from start to end at the given interval.
 func generateTimeBuckets(start, end time.Time, interval string) []time.Time {
 	start = truncateTime(start.UTC(), interval)
 	end = end.UTC()
 
 	var buckets []time.Time
-	for t := start; !t.After(end); t = advanceTime(t, interval) {
+	for t := start; !t.After(end); t = advanceTime(t, interval, 1) {
 		buckets = append(buckets, t)
 	}
 	return buckets
@@ -332,19 +336,19 @@ func truncateTime(t time.Time, interval string) time.Time {
 	}
 }
 
-// advanceTime advances a time by one interval step.
-func advanceTime(t time.Time, interval string) time.Time {
+// advanceTime advances a time by n interval steps.
+func advanceTime(t time.Time, interval string, n int) time.Time {
 	switch interval {
 	case "hour":
-		return t.Add(time.Hour)
+		return t.Add(time.Duration(n) * time.Hour)
 	case "day":
-		return t.AddDate(0, 0, 1)
+		return t.AddDate(0, 0, n)
 	case "week":
-		return t.AddDate(0, 0, 7)
+		return t.AddDate(0, 0, 7*n)
 	case "month":
-		return t.AddDate(0, 1, 0)
+		return t.AddDate(0, n, 0)
 	default:
-		return t.AddDate(0, 0, 1)
+		return t.AddDate(0, 0, n)
 	}
 }
 
@@ -417,6 +421,33 @@ func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval strin
 	return start, end, interval
 }
 
+func parseTimeSeriesParams(r *http.Request) (start, end time.Time, interval string, err error) {
+	start, end, interval = parseTimeRangeParams(r)
+	if interval == "hour" {
+		// The 2020 default exceeds the hourly cap. Never shorten an explicit range.
+		query := r.URL.Query()
+		usesDefault := func(value string) bool {
+			if value == "" {
+				return true
+			}
+			t, err := time.Parse(time.RFC3339, value)
+			return err == nil && t.IsZero()
+		}
+		if query.Get("period") == "" && usesDefault(query.Get("start")) && usesDefault(query.Get("end")) {
+			start, end = periodToTimeRange("180d")
+		}
+	}
+	if end.Before(start) {
+		return time.Time{}, time.Time{}, "", fmt.Errorf("end must not be before start")
+	}
+	// Both endpoints count, so the first excluded bucket starts exactly n steps after alignment.
+	limit := advanceTime(truncateTime(start, interval), interval, maxTimeSeriesBuckets)
+	if !end.Before(limit) {
+		return time.Time{}, time.Time{}, "", fmt.Errorf("time range exceeds %d %s buckets", maxTimeSeriesBuckets, interval)
+	}
+	return start, end, interval, nil
+}
+
 // getDurationStatsHandler returns agent run duration statistics as JSON for chart rendering.
 // Supports query params: start (RFC3339), end (RFC3339), interval (hour|day|week|month).
 func (mod *Module) getDurationStatsHandler(w http.ResponseWriter, r *http.Request) {
@@ -425,7 +456,11 @@ func (mod *Module) getDurationStatsHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	start, end, interval := parseTimeRangeParams(r)
+	start, end, interval, err := parseTimeSeriesParams(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	stats, err := mod.indexStore.GetDurationStats(r.Context(), start, end, interval)
 	if err != nil {
@@ -576,7 +611,11 @@ func (mod *Module) getChoiceOverTimeStatsHandler(w http.ResponseWriter, r *http.
 		return
 	}
 
-	start, end, interval := parseTimeRangeParams(r)
+	start, end, interval, err := parseTimeSeriesParams(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	stats, err := mod.indexStore.GetChoiceOverTimeStats(r.Context(), start, end, interval)
 	if err != nil {
