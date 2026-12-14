@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
@@ -104,8 +105,44 @@ func twoPhaseNeverHoldReleaseSpec() map[string]any {
 	)
 }
 
+// twoFailureRolesSpec fails each phase to an awaited role of its own and
+// graduates to a bound role, with the handoff bindings and waits given
+func twoFailureRolesSpec(handoffBindings map[string]any, snstWait, mrstWait int) map[string]any {
+	roleBindings := map[string]any{"screening": "screening_reservation"}
+	for role, binding := range handoffBindings {
+		roleBindings[role] = binding
+	}
+	return touchlessSpecFixture(
+		[]any{
+			specPhaseFixture("SNST", "screening", passTo("MRST", "history"), creditFailTo("failed_snst")),
+			specPhaseFixture("MRST", "screening", graduateTo("healthy"), map[string]any{"node": map[string]any{"to_role": "failed_mrst", "on_return": "retest_phase"}}),
+		},
+		map[string]any{
+			"failed_snst": map[string]any{"wait_seconds": snstWait},
+			"failed_mrst": map[string]any{"wait_seconds": mrstWait},
+		},
+		map[string]any{
+			"role_bindings":      roleBindings,
+			"role_intake_policy": map[string]any{"failed_snst": "none", "failed_mrst": "none", "healthy": "none"},
+		},
+	)
+}
+
+// twoFailureRolesPhases and twoFailureRolesEdges are what every
+// twoFailureRolesSpec draws before its handoffs
+var (
+	twoFailureRolesPhases = []touchlessPhaseNode{
+		{ID: "SNST", Label: "SNST", Role: "screening", Binding: "screening_reservation", Order: 1},
+		{ID: "MRST", Label: "MRST", Role: "screening", Binding: "screening_reservation", Order: 2},
+	}
+	twoFailureRolesEdges = []touchlessPhaseEdge{
+		{ID: "SNST-MRST", FromPhaseID: "SNST", ToPhaseID: "MRST", Relationship: "HISTORY"},
+	}
+)
+
 // The parser classes the roles; the page only lays out the resolved shape,
-// drawing a role only where a phase or an edge reaches it
+// drawing a role only where a phase or an edge reaches it. A box is a
+// placement: destination roles one delivery would match draw as one box
 func TestTouchlessTopology(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -195,6 +232,63 @@ func TestTouchlessTopology(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "failure roles sharing a binding and delivery draw one box",
+			spec: twoFailureRolesSpec(map[string]any{"failed_snst": "failed_reservation", "failed_mrst": "failed_reservation", "healthy": "healthy_reservation"}, 10800, 10800),
+			want: touchlessTopology{
+				Phases: twoFailureRolesPhases,
+				Edges:  twoFailureRolesEdges,
+				Handoffs: []touchlessHandoffNode{
+					{ID: "screening", Label: "screening", Class: touchless.RoleClassTesting, Binding: "screening_reservation", SourcePhaseIDs: []string{}},
+					{ID: "healthy", Label: "healthy", Class: touchless.RoleClassGraduationTarget, Binding: "healthy_reservation", SourcePhaseIDs: []string{"MRST"}},
+					{ID: "failed_snst", Label: "failed_snst / failed_mrst", Class: touchless.RoleClassAwaitedFailure, Binding: "failed_reservation", WaitSeconds: 10800, SourcePhaseIDs: []string{"SNST", "MRST"}},
+				},
+			},
+		},
+		{
+			name: "failure roles with different bindings draw a box each",
+			spec: twoFailureRolesSpec(map[string]any{"failed_snst": "snst_reservation", "failed_mrst": "mrst_reservation", "healthy": "healthy_reservation"}, 10800, 10800),
+			want: touchlessTopology{
+				Phases: twoFailureRolesPhases,
+				Edges:  twoFailureRolesEdges,
+				Handoffs: []touchlessHandoffNode{
+					{ID: "screening", Label: "screening", Class: touchless.RoleClassTesting, Binding: "screening_reservation", SourcePhaseIDs: []string{}},
+					{ID: "healthy", Label: "healthy", Class: touchless.RoleClassGraduationTarget, Binding: "healthy_reservation", SourcePhaseIDs: []string{"MRST"}},
+					{ID: "failed_snst", Label: "failed_snst", Class: touchless.RoleClassAwaitedFailure, Binding: "snst_reservation", WaitSeconds: 10800, SourcePhaseIDs: []string{"SNST"}},
+					{ID: "failed_mrst", Label: "failed_mrst", Class: touchless.RoleClassAwaitedFailure, Binding: "mrst_reservation", WaitSeconds: 10800, SourcePhaseIDs: []string{"MRST"}},
+				},
+			},
+		},
+		{
+			// graduation and failure deliveries record different transitions,
+			// so no delivery matches both roles
+			name: "a graduation role and a failure role sharing a binding draw a box each",
+			spec: twoFailureRolesSpec(map[string]any{"failed_snst": "snst_reservation", "failed_mrst": "shared_reservation", "healthy": "shared_reservation"}, 10800, 10800),
+			want: touchlessTopology{
+				Phases: twoFailureRolesPhases,
+				Edges:  twoFailureRolesEdges,
+				Handoffs: []touchlessHandoffNode{
+					{ID: "screening", Label: "screening", Class: touchless.RoleClassTesting, Binding: "screening_reservation", SourcePhaseIDs: []string{}},
+					{ID: "healthy", Label: "healthy", Class: touchless.RoleClassGraduationTarget, Binding: "shared_reservation", SourcePhaseIDs: []string{"MRST"}},
+					{ID: "failed_snst", Label: "failed_snst", Class: touchless.RoleClassAwaitedFailure, Binding: "snst_reservation", WaitSeconds: 10800, SourcePhaseIDs: []string{"SNST"}},
+					{ID: "failed_mrst", Label: "failed_mrst", Class: touchless.RoleClassAwaitedFailure, Binding: "shared_reservation", WaitSeconds: 10800, SourcePhaseIDs: []string{"MRST"}},
+				},
+			},
+		},
+		{
+			// any one wait would misstate the other role's
+			name: "failure roles sharing a box with different waits show no wait",
+			spec: twoFailureRolesSpec(map[string]any{"failed_snst": "failed_reservation", "failed_mrst": "failed_reservation", "healthy": "healthy_reservation"}, 10800, 3600),
+			want: touchlessTopology{
+				Phases: twoFailureRolesPhases,
+				Edges:  twoFailureRolesEdges,
+				Handoffs: []touchlessHandoffNode{
+					{ID: "screening", Label: "screening", Class: touchless.RoleClassTesting, Binding: "screening_reservation", SourcePhaseIDs: []string{}},
+					{ID: "healthy", Label: "healthy", Class: touchless.RoleClassGraduationTarget, Binding: "healthy_reservation", SourcePhaseIDs: []string{"MRST"}},
+					{ID: "failed_snst", Label: "failed_snst / failed_mrst", Class: touchless.RoleClassAwaitedFailure, Binding: "failed_reservation", SourcePhaseIDs: []string{"SNST", "MRST"}},
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -213,6 +307,31 @@ func TestTouchlessTopology(t *testing.T) {
 				t.Fatalf("view =\n%+v\nwant\n%+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// A box whose grouped roles wait differently shows no wait, and a role joining
+// later with the first role's wait does not restore it
+func TestTouchlessHandoffNodesMixedWaitStaysHidden(t *testing.T) {
+	t.Parallel()
+	shape := touchless.SpecShape{
+		Phases: []touchless.SpecShapePhase{
+			{Name: "SNST", Role: "screening", OnPassTo: "MRST", OnFail: map[string]string{"node": "failed_a"}},
+			{Name: "MRST", Role: "screening", OnFail: map[string]string{"node": "failed_b", "rack": "failed_c"}},
+		},
+		Roles: []touchless.SpecShapeRole{
+			{Name: "failed_a", Class: touchless.RoleClassAwaitedFailure, Binding: "failed_reservation", Wait: 3 * time.Hour},
+			{Name: "failed_b", Class: touchless.RoleClassAwaitedFailure, Binding: "failed_reservation", Wait: time.Hour},
+			{Name: "failed_c", Class: touchless.RoleClassAwaitedFailure, Binding: "failed_reservation", Wait: 3 * time.Hour},
+			{Name: "screening", Class: touchless.RoleClassTesting, Binding: "screening_reservation"},
+		},
+	}
+	want := []touchlessHandoffNode{
+		{ID: "screening", Label: "screening", Class: touchless.RoleClassTesting, Binding: "screening_reservation", SourcePhaseIDs: []string{}},
+		{ID: "failed_a", Label: "failed_a / failed_b / failed_c", Class: touchless.RoleClassAwaitedFailure, Binding: "failed_reservation", SourcePhaseIDs: []string{"SNST", "MRST"}},
+	}
+	if got := touchlessHandoffNodes(shape); !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoffs =\n%+v\nwant\n%+v", got, want)
 	}
 }
 
@@ -250,9 +369,9 @@ func TestTouchlessHandoffReads(t *testing.T) {
 	}
 }
 
-// A handoff row counts in every drawn role its delivery matches: the record
-// names no role, so roles sharing a binding or a release transition each show
-// the same nodes
+// A handoff row counts in every drawn box its delivery matches. Roles sharing a
+// binding and a delivery share one box, so their nodes count once; release
+// roles sharing a transition each show the same nodes
 func TestTouchlessStateMetrics(t *testing.T) {
 	t.Parallel()
 	shape := touchless.SpecShape{
@@ -281,7 +400,8 @@ func TestTouchlessStateMetrics(t *testing.T) {
 		wantHandoffs []touchlessHandoffMetrics
 	}{
 		{
-			name: "failure roles sharing a binding and transition each count the delivered nodes",
+			// written_off shares the binding but records another transition
+			name: "failure roles sharing a binding and transition count the delivered nodes once",
 			handoffInfo: []pipeline.HandoffStateInfo{
 				row(breakfix, "shared_failed", "node-a", "node-b"),
 				row(unhealthy, "shared_failed", "node-d"),
@@ -289,7 +409,6 @@ func TestTouchlessStateMetrics(t *testing.T) {
 			live:       []string{"node-a", "node-b", "node-d"},
 			wantPhases: []touchlessPhaseMetrics{},
 			wantHandoffs: []touchlessHandoffMetrics{
-				{HandoffID: "failed_mrst", Count: 2, NodeIds: []string{"node-a", "node-b"}},
 				{HandoffID: "failed_snst", Count: 2, NodeIds: []string{"node-a", "node-b"}},
 				{HandoffID: "written_off", Count: 1, NodeIds: []string{"node-d"}},
 			},
@@ -321,7 +440,6 @@ func TestTouchlessStateMetrics(t *testing.T) {
 				FailedNodeIds: []string{}, ErroredNodeIds: []string{}, SkippedNodeIds: []string{},
 			}},
 			wantHandoffs: []touchlessHandoffMetrics{
-				{HandoffID: "failed_mrst", Count: 0, NodeIds: []string{}},
 				{HandoffID: "failed_snst", Count: 0, NodeIds: []string{}},
 			},
 		},

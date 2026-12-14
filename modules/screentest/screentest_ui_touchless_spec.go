@@ -93,14 +93,57 @@ func touchlessTopologyOf(shape touchless.SpecShape) touchlessTopology {
 			})
 		}
 	}
-	_, sources := touchlessRouteSources(shape)
-	for _, role := range touchlessDrawnRoles(shape) {
-		topology.Handoffs = append(topology.Handoffs, touchlessHandoffNode{
-			ID: role.Name, Label: role.Name, Class: role.Class,
-			Binding: role.Binding, Release: role.Release,
-			WaitSeconds:    int64(role.Wait.Seconds()),
-			SourcePhaseIDs: append([]string{}, sources[role.Name]...),
-		})
-	}
+	topology.Handoffs = append(topology.Handoffs, touchlessHandoffNodes(shape)...)
 	return topology
+}
+
+// touchlessHandoffNodes is the boxes the page draws for the drawn roles, in the
+// order the phases first reach them. A box is a placement: a delivery records
+// its transition and binding but no role, so destination roles that one
+// delivery would match draw as one box that counts each node once, taking its
+// first role's name as its ID. A release delivery records no binding, so a
+// release role is never grouped
+func touchlessHandoffNodes(shape touchless.SpecShape) []touchlessHandoffNode {
+	_, sources := touchlessRouteSources(shape)
+	type delivery struct {
+		transition pipeline.NodeTransitionType
+		binding    string
+	}
+	var nodes []touchlessHandoffNode
+	var firstRoles []touchless.SpecShapeRole
+	boxByDelivery := map[delivery]int{}
+	for _, role := range touchlessDrawnRoles(shape) {
+		transition, delivers := touchless.DeliveryTransition(role.Class)
+		groupable := delivers && !role.Release && role.Binding != ""
+		key := delivery{transition, role.Binding}
+		box, grouped := boxByDelivery[key]
+		if !groupable || !grouped {
+			if groupable {
+				boxByDelivery[key] = len(nodes)
+			}
+			box = len(nodes)
+			nodes = append(nodes, touchlessHandoffNode{
+				ID: role.Name, Label: role.Name, Class: role.Class,
+				Binding: role.Binding, Release: role.Release,
+				WaitSeconds:    int64(role.Wait.Seconds()),
+				SourcePhaseIDs: []string{},
+			})
+			firstRoles = append(firstRoles, role)
+		} else {
+			// a box whose roles wait differently shows no wait, since any one
+			// wait would misstate the others; a later role matching the first
+			// does not restore it
+			if firstRoles[box].Wait != role.Wait {
+				nodes[box].WaitSeconds = 0
+			}
+			nodes[box].Label += " / " + role.Name
+		}
+		// a phase routing to two grouped roles draws one edge to their box
+		for _, phase := range sources[role.Name] {
+			if !slices.Contains(nodes[box].SourcePhaseIDs, phase) {
+				nodes[box].SourcePhaseIDs = append(nodes[box].SourcePhaseIDs, phase)
+			}
+		}
+	}
+	return nodes
 }

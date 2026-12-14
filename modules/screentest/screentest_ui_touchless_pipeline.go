@@ -265,11 +265,11 @@ func touchlessHandoffReads(scope pipeline.PipelineScope, shape touchless.SpecSha
 }
 
 // touchlessStateMetrics attributes the live nodes the reads returned to the
-// drawn phases and handoff roles. A handoff row names the transition and the
+// drawn phases and handoff boxes. A handoff row names the transition and the
 // binding its nodes were delivered to, or for a release role only the
-// transition. The record names no role, so a row counts in every drawn role it
-// matches, and drawn roles sharing a binding or a release transition each show
-// the same nodes; a row no drawn role matches counts nowhere
+// transition. Roles sharing a binding and a transition share one box, so a row
+// counts there once; release roles sharing a transition each show the same
+// nodes, and a row no drawn box matches counts nowhere
 func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo, live map[touchlessPipelineNodeRef]struct{}) ([]touchlessPhaseMetrics, []touchlessHandoffMetrics, error) {
 	phaseMetrics := make([]touchlessPhaseMetrics, 0, len(phaseInfo))
 	for _, c := range phaseInfo {
@@ -296,21 +296,21 @@ func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.Phase
 		phaseMetrics = append(phaseMetrics, metrics)
 	}
 
-	drawn := touchlessDrawnRoles(shape)
+	handoffs := touchlessHandoffNodes(shape)
 	hostnamesByHandoff := map[string][]string{}
 	for _, info := range handoffInfo {
 		var matched []string
-		for _, role := range drawn {
-			transition, delivers := touchless.DeliveryTransition(role.Class)
+		for _, handoff := range handoffs {
+			transition, delivers := touchless.DeliveryTransition(handoff.Class)
 			// a release delivery records no binding, whatever the role also binds
-			recorded := role.Binding
-			if role.Release {
+			recorded := handoff.Binding
+			if handoff.Release {
 				recorded = ""
 			}
 			if !delivers || transition != info.TransitionType || recorded != info.ToReservation {
 				continue
 			}
-			matched = append(matched, role.Name)
+			matched = append(matched, handoff.ID)
 		}
 		if len(matched) == 0 {
 			continue
