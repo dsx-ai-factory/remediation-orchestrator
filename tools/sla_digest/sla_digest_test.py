@@ -1380,7 +1380,9 @@ class OnCallTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def run_main(self, env: dict, *args: str) -> tuple[int, str, str, mock.Mock]:
+    def run_main(
+        self, env: dict, *args: str, webhook: mock.Mock | None = None
+    ) -> tuple[int, str, str, mock.Mock]:
         base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
         # Bazel's runfiles lookup reads environment variables that the test clears.
         config = str(committed_config())
@@ -1392,7 +1394,7 @@ class MainTest(unittest.TestCase):
                 clear=True,
             ),
             mock.patch.object(sd, "collect", return_value=report()) as collect,
-            mock.patch.object(sd, "post_slack"),
+            mock.patch.object(sd, "post_slack", new=webhook or mock.Mock()),
             contextlib.redirect_stdout(io.StringIO()) as out,
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -1430,11 +1432,9 @@ class MainTest(unittest.TestCase):
             "SLACK_CHANNEL_ID": "C1",
             "SLACK_WEBHOOK_URL": "https://hooks.example/x",
         }
-        with (
-            mock.patch.object(sd, "post_in_thread", return_value=True) as post,
-            mock.patch.object(sd, "post_slack") as webhook,
-        ):
-            code, out, _, _ = self.run_main(env)
+        webhook = mock.Mock()
+        with mock.patch.object(sd, "post_in_thread", return_value=True) as post:
+            code, out, _, _ = self.run_main(env, webhook=webhook)
         self.assertEqual(code, 0)
         self.assertEqual(post.call_args.args[1], "C1")
         blocks = post.call_args.args[4]["blocks"]
