@@ -6,6 +6,7 @@ CREATE TABLE screentestfact_runs (
     id UUID NOT NULL,
     options JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     callback_workflow_id TEXT NOT NULL,
     workflow_id TEXT NOT NULL,
     run_id TEXT NOT NULL,

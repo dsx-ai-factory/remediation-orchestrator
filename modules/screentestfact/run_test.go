@@ -10,13 +10,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -29,23 +27,25 @@ import (
 
 func TestRunScreenTest(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		outcome    any
-		createErr  error
-		startErr   error
-		childErr   error
-		queryErr   error
-		runningErr error
-		finalErr   error
-		cancel     bool
-		wantStatus RunStatus
-		wantError  string
+		name               string
+		outcome            any
+		createErr          error
+		startErr           error
+		childErr           error
+		queryErr           error
+		runningErr         error
+		finalErr           error
+		cancel             bool
+		cancelDuringCreate bool
+		wantStatus         RunStatus
+		wantError          string
 	}{
 		{name: "opaque outcome", outcome: map[string]any{"diagnostic": "check finished", "nodes": []any{"node-001"}}, wantStatus: RunStatusCompleted},
 		{name: "false outcome", outcome: false, wantStatus: RunStatusCompleted},
 		{name: "nil outcome", wantStatus: RunStatusCompleted},
 		{name: "None without a query", queryErr: temporal.NewNonRetryableApplicationError("query not registered", "UnknownQueryType", nil), wantStatus: RunStatusCompleted},
 		{name: "run creation failed", createErr: errors.New("run unavailable"), wantError: "run unavailable"},
+		{name: "canceled before run creation returns", cancelDuringCreate: true, wantStatus: RunStatusCanceled},
 		{name: "start failed", startErr: errors.New("unable to start test"), wantStatus: RunStatusFailed, wantError: "unable to start test"},
 		{name: "child failed", childErr: errors.New("test did not execute"), wantStatus: RunStatusFailed, wantError: "test did not execute"},
 		{name: "child canceled", childErr: temporal.NewCanceledError(), wantStatus: RunStatusCanceled},
@@ -98,6 +98,9 @@ func TestRunScreenTest(t *testing.T) {
 				if tc.createErr != nil {
 					return nil, temporal.NewNonRetryableApplicationError(tc.createErr.Error(), "CreateFailed", tc.createErr)
 				}
+				if tc.cancelDuringCreate {
+					env.CancelWorkflow()
+				}
 				return &struct{}{}, nil
 			}, activity.RegisterOptions{Name: ModuleName + "/" + createActivity})
 			var loaded loadScreenTestRunArgs
@@ -109,6 +112,9 @@ func TestRunScreenTest(t *testing.T) {
 			var states []RunState
 			env.RegisterActivityWithOptions(func(_ context.Context, state RunState) (*struct{}, error) {
 				states = append(states, state)
+				if tc.cancel && state.Status == RunStatusRunning {
+					env.CancelWorkflow()
+				}
 				if state.Status == RunStatusRunning && tc.runningErr != nil {
 					return nil, tc.runningErr
 				}
@@ -119,16 +125,11 @@ func TestRunScreenTest(t *testing.T) {
 			}, activity.RegisterOptions{Name: ModuleName + "/" + updateActivity})
 			childWorkflow := func(ctx workflow.Context) error {
 				if tc.cancel {
-					return workflow.Sleep(ctx, time.Minute)
+					return workflow.Await(ctx, func() bool { return false })
 				}
 				return tc.childErr
 			}
 			env.RegisterWorkflow(childWorkflow)
-			if tc.cancel {
-				env.SetOnChildWorkflowStartedListener(func(*workflow.Info, workflow.Context, converter.EncodedValues) {
-					env.RegisterDelayedCallback(env.CancelWorkflow, time.Second)
-				})
-			}
 			var starts []core.WorkflowExecutionRequest
 			m.executeChildWorkflow = func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
 				steps = append(steps, "start")
@@ -187,6 +188,16 @@ func TestRunScreenTest(t *testing.T) {
 			if tc.createErr != nil {
 				if !reflect.DeepEqual(steps, []string{"create"}) || len(starts) != 0 || len(states) != 0 {
 					t.Fatalf("failed run creation continued: steps = %v, starts = %d, states = %+v", steps, len(starts), states)
+				}
+				return
+			}
+			if tc.cancelDuringCreate {
+				if !reflect.DeepEqual(steps, []string{"create"}) || len(starts) != 0 || len(states) != 1 {
+					t.Fatalf("canceled creation must only finalize its run: steps = %v, starts = %d, states = %+v", steps, len(starts), states)
+				}
+				final := states[0]
+				if final.Status != RunStatusCanceled || final.ID != id || final.WorkflowID != wrapperID || final.RunID != created.RunID || final.Error == "" {
+					t.Fatalf("canceled creation left invalid final state: %+v", final)
 				}
 				return
 			}

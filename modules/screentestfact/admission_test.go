@@ -13,13 +13,16 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
@@ -34,6 +37,46 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
+
+// Completion-wait events keep these fixtures independent of workflow scheduling order.
+type childCompletionWaitInterceptor struct {
+	interceptor.WorkerInterceptorBase
+	beforeWait func(workflow.Context, workflow.ChildWorkflowFuture) error
+}
+
+func (i *childCompletionWaitInterceptor) InterceptWorkflow(_ workflow.Context, next interceptor.WorkflowInboundInterceptor) interceptor.WorkflowInboundInterceptor {
+	return &childCompletionWaitInbound{WorkflowInboundInterceptorBase: interceptor.WorkflowInboundInterceptorBase{Next: next}, owner: i}
+}
+
+type childCompletionWaitInbound struct {
+	interceptor.WorkflowInboundInterceptorBase
+	owner *childCompletionWaitInterceptor
+}
+
+func (i *childCompletionWaitInbound) Init(next interceptor.WorkflowOutboundInterceptor) error {
+	return i.Next.Init(&childCompletionWaitOutbound{WorkflowOutboundInterceptorBase: interceptor.WorkflowOutboundInterceptorBase{Next: next}, owner: i.owner})
+}
+
+type childCompletionWaitOutbound struct {
+	interceptor.WorkflowOutboundInterceptorBase
+	owner *childCompletionWaitInterceptor
+}
+
+func (i *childCompletionWaitOutbound) ExecuteChildWorkflow(ctx workflow.Context, name string, args ...any) workflow.ChildWorkflowFuture {
+	return &childCompletionWaitFuture{ChildWorkflowFuture: i.Next.ExecuteChildWorkflow(ctx, name, args...), beforeWait: i.owner.beforeWait}
+}
+
+type childCompletionWaitFuture struct {
+	workflow.ChildWorkflowFuture
+	beforeWait func(workflow.Context, workflow.ChildWorkflowFuture) error
+}
+
+func (f *childCompletionWaitFuture) Get(ctx workflow.Context, value any) error {
+	if err := f.beforeWait(ctx, f.ChildWorkflowFuture); err != nil {
+		return err
+	}
+	return f.ChildWorkflowFuture.Get(ctx, value)
+}
 
 func TestScreenTestAdmissionBindings(t *testing.T) {
 	type launchIdentity struct {
@@ -281,6 +324,12 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			}
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
+			const finishTrackingChild = "finish_tracking_child"
+			env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{
+				&childCompletionWaitInterceptor{beforeWait: func(ctx workflow.Context, child workflow.ChildWorkflowFuture) error {
+					return child.SignalChildWorkflow(ctx, finishTrackingChild, nil).Get(ctx, nil)
+				}},
+			}})
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: callbackID})
 			env.SetContextPropagators([]workflow.ContextPropagator{tenantcontext.NewPropagator(), identity.NewPropagator()})
 			for _, name := range []string{"get_request", "transition_ingestion"} {
@@ -329,9 +378,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if parent == nil || parent.ID != args.Context.WorkflowID || parent.RunID != args.Context.RunID {
 					return fmt.Errorf("tracking workflow must be a child of its fact callback")
 				}
-				if sleepErr := workflow.Sleep(childCtx, time.Second); sleepErr != nil {
-					return sleepErr
-				}
+				workflow.GetSignalChannel(childCtx, finishTrackingChild).Receive(childCtx, nil)
 				_, createErr := m.createScreenTestRunActivityFn(childCtx, createScreenTestRunArgs{
 					ID: args.ID, Context: args.Context, WorkflowID: info.WorkflowExecution.ID,
 					RunID: info.WorkflowExecution.RunID, Options: args.Options,
@@ -375,6 +422,13 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				if len(childErrors) != wantCompleted {
 					return "", fmt.Errorf("launch returned after %d child completions, want %d", len(childErrors), wantCompleted)
 				}
+				if tc.runAsync {
+					for _, launched := range launches {
+						if signalErr := workflow.SignalExternalWorkflow(ctx, launched.WorkflowID, launched.RunID, finishTrackingChild, nil).Get(ctx, nil); signalErr != nil {
+							return "", signalErr
+						}
+					}
+				}
 				// The harness waits for asynchronous children before checking persistence.
 				if waitErr := workflow.Await(ctx, func() bool { return len(childErrors) == tc.wantStarts }); waitErr != nil {
 					return "", waitErr
@@ -405,9 +459,9 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			}
 			var requestCount, runCount int
 			if err := pool.QueryRow(ctx, `SELECT
-				(SELECT count(*) FROM screentestfact_requests WHERE tenant_uuid = $1),
-				(SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = $1 AND callback_workflow_id = $2)`,
-				tenantUUID, callbackID).Scan(&requestCount, &runCount); err != nil {
+				(SELECT count(*) FROM screentestfact_requests WHERE tenant_uuid = @tenant_uuid),
+				(SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = @tenant_uuid AND callback_workflow_id = @callback_workflow_id)`,
+				pgx.NamedArgs{"tenant_uuid": tenantUUID, "callback_workflow_id": callbackID}).Scan(&requestCount, &runCount); err != nil {
 				t.Fatal(err)
 			}
 			if (requestCount == 1) != tc.withRequest || requestCount > 1 || len(launches) != tc.wantStarts {
@@ -444,7 +498,7 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 			if tc.withRequest {
 				var original screenTestLaunchOptions
 				loadErr := pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
-					WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&original)
+					WHERE tenant_uuid = @tenant_uuid AND request_id = @request_id`, pgx.NamedArgs{"tenant_uuid": tenantUUID, "request_id": requestID}).Scan(&original)
 				wantOriginal := options
 				wantOriginal.CustomWorkflowIDPrefix = prefix
 				if loadErr != nil || !reflect.DeepEqual(original, wantOriginal) {
@@ -457,7 +511,8 @@ func TestScreenTestAdmissionBindings(t *testing.T) {
 				var run launchIdentity
 				var snapshot screenTestLaunchOptions
 				if err := pool.QueryRow(ctx, `SELECT id, workflow_id, run_id, options FROM screentestfact_runs
-					WHERE tenant_uuid = $1 AND id = $2 AND callback_workflow_id = $3`, tenantUUID, launched.ID, callbackID).
+					WHERE tenant_uuid = @tenant_uuid AND id = @id AND callback_workflow_id = @callback_workflow_id`,
+					pgx.NamedArgs{"tenant_uuid": tenantUUID, "id": launched.ID, "callback_workflow_id": callbackID}).
 					Scan(&run.ID, &run.WorkflowID, &run.RunID, &snapshot); err != nil {
 					t.Fatal(err)
 				}
@@ -508,24 +563,30 @@ func TestStartScreenTestSynchronousCancellation(t *testing.T) {
 	var childExecution workflow.Execution
 	var childErr error
 	var childFinished bool
+	var cancel workflow.CancelFunc
+	const trackingChildReady = "tracking_child_ready"
+	env.SetWorkerOptions(worker.Options{Interceptors: []interceptor.WorkerInterceptor{
+		&childCompletionWaitInterceptor{beforeWait: func(ctx workflow.Context, _ workflow.ChildWorkflowFuture) error {
+			workflow.GetSignalChannel(ctx, trackingChildReady).Receive(ctx, nil)
+			cancel()
+			return nil
+		}},
+	}})
 	env.RegisterWorkflowWithOptions(func(ctx workflow.Context, _ runScreenTestArgs) error {
-		childExecution = workflow.GetInfo(ctx).WorkflowExecution
-		childErr = workflow.Sleep(ctx, time.Hour)
+		info := workflow.GetInfo(ctx)
+		childExecution = info.WorkflowExecution
+		parent := info.ParentWorkflowExecution
+		if signalErr := workflow.SignalExternalWorkflow(ctx, parent.ID, parent.RunID, trackingChildReady, nil).Get(ctx, nil); signalErr != nil {
+			return signalErr
+		}
+		childErr = workflow.Await(ctx, func() bool { return false })
 		childFinished = true
 		return childErr
 	}, workflow.RegisterOptions{Name: RunWorkflowName})
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		callbackCtx, cancel := workflow.WithCancel(ctx)
+		var callbackCtx workflow.Context
+		callbackCtx, cancel = workflow.WithCancel(ctx)
 		defer cancel()
-		workflow.Go(ctx, func(cancelCtx workflow.Context) {
-			if waitErr := workflow.Await(cancelCtx, func() bool { return childExecution.ID != "" }); waitErr != nil {
-				return
-			}
-			// Let startScreenTest reach its completion wait before cancelling the callback.
-			if sleepErr := workflow.Sleep(cancelCtx, time.Millisecond); sleepErr == nil {
-				cancel()
-			}
-		})
 		workflowID, runID, launchErr := m.startScreenTest(callbackCtx, "validation.star", "validate",
 			map[string]any{"source": "inventory"}, nil, "", false)
 		if workflowID != childExecution.ID || runID != childExecution.RunID {

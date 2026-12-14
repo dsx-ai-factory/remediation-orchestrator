@@ -36,9 +36,11 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 		RunID:      execution.RunID,
 		StartedAt:  workflow.Now(ctx),
 	}
-	if _, err = m.createScreenTestRunActivityFn(ctx, createScreenTestRunArgs{
+	// Finish saving the run before handling cancellation so a committed row can be finalized.
+	createCtx, _ := workflow.NewDisconnectedContext(ctx)
+	if _, err = m.createScreenTestRunActivityFn(createCtx, createScreenTestRunArgs{
 		ID: state.ID, Context: args.Context, WorkflowID: state.WorkflowID, RunID: state.RunID, Options: args.Options,
-	}).Get(ctx); err != nil {
+	}).Get(createCtx); err != nil {
 		return nil, fmt.Errorf("create screen test run: %w", err)
 	}
 	defer func() {
@@ -63,6 +65,10 @@ func (m *Module) runScreenTest(ctx workflow.Context, args runScreenTestArgs) (_ 
 			err = errors.Join(err, fmt.Errorf("save final screen test state: %w", saveErr))
 		}
 	}()
+
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	options, err := m.loadScreenTestRunActivityFn(ctx, loadScreenTestRunArgs{
 		ID:         state.ID,

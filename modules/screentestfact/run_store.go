@@ -62,15 +62,17 @@ func (m *Module) createScreenTestRunActivity(ctx context.Context, args createScr
 		}
 		insertErr := tx.QueryRow(ctx, `INSERT INTO screentestfact_runs
 			(tenant_uuid, id, callback_workflow_id, workflow_id, run_id, options)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			VALUES (@tenant_uuid, @id, @callback_workflow_id, @workflow_id, @run_id, @options)
 			ON CONFLICT (tenant_uuid, id) DO UPDATE
 			SET id = EXCLUDED.id
 			WHERE screentestfact_runs.callback_workflow_id = EXCLUDED.callback_workflow_id
 			  AND screentestfact_runs.workflow_id = EXCLUDED.workflow_id
 			  AND screentestfact_runs.run_id = EXCLUDED.run_id
 			  AND screentestfact_runs.options = EXCLUDED.options
-			RETURNING id`, observed.TenantUUID, id, args.Context.WorkflowID,
-			args.WorkflowID, args.RunID, args.Options).Scan(&id)
+			RETURNING id`, pgx.NamedArgs{
+			"tenant_uuid": observed.TenantUUID, "id": id, "callback_workflow_id": args.Context.WorkflowID,
+			"workflow_id": args.WorkflowID, "run_id": args.RunID, "options": args.Options,
+		}).Scan(&id)
 		if errors.Is(insertErr, pgx.ErrNoRows) {
 			return invalidRun("this run already exists with different launch settings or execution", insertErr)
 		}
@@ -101,9 +103,10 @@ func (m *Module) loadScreenTestRunActivity(ctx context.Context, args loadScreenT
 	var pinnedID *uuid.UUID
 	var options screenTestLaunchOptions
 	if err = m.pool.QueryRow(ctx, `SELECT options, script_id FROM screentestfact_runs
-			WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
-			AND run_id = $4 AND completed_at IS NULL`,
-		tenantUUID, id, args.WorkflowID, args.RunID).Scan(&options, &pinnedID); err != nil {
+			WHERE tenant_uuid = @tenant_uuid AND id = @id AND workflow_id = @workflow_id
+			AND run_id = @run_id AND completed_at IS NULL`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "id": id, "workflow_id": args.WorkflowID, "run_id": args.RunID,
+	}).Scan(&options, &pinnedID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, invalidRun("screen test run is finished or does not match this workflow", err)
 		}
@@ -129,11 +132,16 @@ func (m *Module) loadScreenTestRunActivity(ctx context.Context, args loadScreenT
 	}
 	// Keep the first resolved revision across activity retries.
 	err = m.pool.QueryRow(ctx, `UPDATE screentestfact_runs
-		SET script_id = COALESCE(script_id, $4),
-		    status = 'RUNNING', started_at = COALESCE(started_at, $6)
-		WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
-		AND run_id = $5 AND completed_at IS NULL
-		RETURNING script_id`, tenantUUID, id, args.WorkflowID, script.ID, args.RunID, args.StartedAt).Scan(&pinnedID)
+		SET script_id = COALESCE(script_id, @script_id),
+		    status = 'RUNNING', started_at = COALESCE(started_at, @started_at),
+		    updated_at = CASE WHEN script_id IS NULL OR status <> 'RUNNING' OR started_at IS NULL
+		        THEN now() ELSE updated_at END
+		WHERE tenant_uuid = @tenant_uuid AND id = @id AND workflow_id = @workflow_id
+		AND run_id = @run_id AND completed_at IS NULL
+		RETURNING script_id`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "id": id, "workflow_id": args.WorkflowID,
+		"script_id": script.ID, "run_id": args.RunID, "started_at": args.StartedAt,
+	}).Scan(&pinnedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, invalidRun("screen test run is finished or does not match this workflow", err)
 	}
@@ -166,18 +174,27 @@ func (m *Module) updateScreenTestRunActivity(ctx context.Context, state RunState
 	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	updated, err := m.pool.Exec(ctx, `UPDATE screentestfact_runs
-		SET test_workflow_id = COALESCE(test_workflow_id, NULLIF($5, '')),
-		    test_run_id = COALESCE(test_run_id, NULLIF($6, '')),
-		    script_id = COALESCE(script_id, $11),
-		    status = CASE WHEN completed_at IS NULL THEN $7 ELSE status END,
-		    outcome = CASE WHEN completed_at IS NULL AND $7 <> 'RUNNING' THEN $8 ELSE outcome END,
-		    error = CASE WHEN completed_at IS NULL AND $7 <> 'RUNNING' THEN $9 ELSE error END,
-		    started_at = COALESCE(started_at, $10),
-		    completed_at = CASE WHEN completed_at IS NULL AND $7 <> 'RUNNING' THEN now() ELSE completed_at END
-		WHERE tenant_uuid = $1 AND id = $2 AND workflow_id = $3
-		AND run_id = $4`,
-		tenantUUID, id, state.WorkflowID, state.RunID, state.TestWorkflowID, state.TestRunID,
-		state.Status, outcome, state.Error, state.StartedAt, state.ScriptID)
+		SET test_workflow_id = COALESCE(test_workflow_id, NULLIF(@test_workflow_id, '')),
+		    test_run_id = COALESCE(test_run_id, NULLIF(@test_run_id, '')),
+		    script_id = COALESCE(script_id, @script_id),
+		    status = CASE WHEN completed_at IS NULL THEN @status ELSE status END,
+		    outcome = CASE WHEN completed_at IS NULL AND @status <> 'RUNNING' THEN @outcome ELSE outcome END,
+		    error = CASE WHEN completed_at IS NULL AND @status <> 'RUNNING' THEN @error ELSE error END,
+		    started_at = COALESCE(started_at, @started_at),
+		    completed_at = CASE WHEN completed_at IS NULL AND @status <> 'RUNNING' THEN now() ELSE completed_at END,
+		    updated_at = CASE WHEN
+		        (completed_at IS NULL AND (status <> @status OR @status <> 'RUNNING'))
+		        OR (test_workflow_id IS NULL AND @test_workflow_id <> '')
+		        OR (test_run_id IS NULL AND @test_run_id <> '')
+		        OR (script_id IS NULL AND @script_id IS NOT NULL)
+		        OR started_at IS NULL
+		        THEN now() ELSE updated_at END
+		WHERE tenant_uuid = @tenant_uuid AND id = @id AND workflow_id = @workflow_id
+		AND run_id = @run_id`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "id": id, "workflow_id": state.WorkflowID, "run_id": state.RunID,
+		"test_workflow_id": state.TestWorkflowID, "test_run_id": state.TestRunID, "script_id": state.ScriptID,
+		"status": state.Status, "outcome": outcome, "error": state.Error, "started_at": state.StartedAt,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("save screen test run state: %w", err)
 	}

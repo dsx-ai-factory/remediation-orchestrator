@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/orchestration"
@@ -54,6 +55,31 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	if _, err := m.createScreenTestRunActivity(ctx, createArgs); err != nil {
 		t.Fatal(err)
 	}
+	readUpdatedAt := func() time.Time {
+		t.Helper()
+		var updatedAt time.Time
+		if scanErr := pool.QueryRow(ctx, `SELECT updated_at FROM screentestfact_runs
+			WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+			"tenant_uuid": tenantUUID, "id": id,
+		}).Scan(&updatedAt); scanErr != nil {
+			t.Fatal(scanErr)
+		}
+		return updatedAt
+	}
+	oldUpdatedAt := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+	backdateUpdatedAt := func() {
+		t.Helper()
+		if _, updateErr := pool.Exec(ctx, `UPDATE screentestfact_runs SET updated_at = @updated_at
+			WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+			"updated_at": oldUpdatedAt, "tenant_uuid": tenantUUID, "id": id,
+		}); updateErr != nil {
+			t.Fatal(updateErr)
+		}
+	}
+	backdateUpdatedAt()
+	if _, retryErr := m.createScreenTestRunActivity(ctx, createArgs); retryErr != nil || !readUpdatedAt().Equal(oldUpdatedAt) {
+		t.Fatalf("creation retry changed updated_at or failed: %v", retryErr)
+	}
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
 	loadArgs := loadScreenTestRunArgs{ID: id.String(), WorkflowID: workflowID, RunID: runID, StartedAt: startedAt}
 	wrongID := loadArgs
@@ -79,13 +105,22 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 		}
 	}
 	verifyPin()
+	pinnedAt := readUpdatedAt()
+	if !pinnedAt.After(oldUpdatedAt) {
+		t.Fatalf("pinning kept updated_at = %v", pinnedAt)
+	}
 	second := scriptrt.Script{Name: first.Name, TenantUUID: tenantUUID, ID: uuid.New()}
 	m.store = mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{first, second}})
 	loadArgs.StartedAt = startedAt.Add(time.Minute)
 	verifyPin()
+	if updatedAt := readUpdatedAt(); !updatedAt.Equal(pinnedAt) {
+		t.Fatalf("pin retry changed updated_at from %v to %v", pinnedAt, updatedAt)
+	}
 	var savedOptions screenTestLaunchOptions
 	if scanErr := pool.QueryRow(ctx, `SELECT options FROM screentestfact_runs
-		WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id).Scan(&savedOptions); scanErr != nil || !reflect.DeepEqual(savedOptions, snapshot) {
+		WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "id": id,
+	}).Scan(&savedOptions); scanErr != nil || !reflect.DeepEqual(savedOptions, snapshot) {
 		t.Fatalf("run snapshot changed while pinning the target: %+v, %v", savedOptions, scanErr)
 	}
 	wrongRun := loadArgs
@@ -115,6 +150,10 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	if _, updateErr := m.updateScreenTestRunActivity(ctx, state); updateErr != nil {
 		t.Fatal(updateErr)
 	}
+	runningAt := readUpdatedAt()
+	if _, retryErr := m.updateScreenTestRunActivity(ctx, state); retryErr != nil || !readUpdatedAt().Equal(runningAt) {
+		t.Fatalf("running update retry changed updated_at or failed: %v", retryErr)
+	}
 
 	readState := func(id uuid.UUID, callbackID string) (RunState, *time.Time) {
 		t.Helper()
@@ -124,7 +163,9 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 		var completedAt *time.Time
 		if scanErr := pool.QueryRow(ctx, `SELECT id::text, callback_workflow_id, workflow_id, run_id,
 			script_id, COALESCE(test_workflow_id, ''), COALESCE(test_run_id, ''), status, outcome, error, started_at, completed_at
-			FROM screentestfact_runs WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id).Scan(
+			FROM screentestfact_runs WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+			"tenant_uuid": tenantUUID, "id": id,
+		}).Scan(
 			&saved.ID, &callback, &saved.WorkflowID, &saved.RunID, &saved.ScriptID, &saved.TestWorkflowID, &saved.TestRunID,
 			&status, &outcome, &saved.Error, &saved.StartedAt, &completedAt); scanErr != nil {
 			t.Fatal(scanErr)
@@ -143,6 +184,7 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 		t.Fatalf("running state = %+v, completed_at = %v, want %+v and no completion", saved, completed, state)
 	}
 
+	backdateUpdatedAt()
 	state.Status = RunStatusCompleted
 	state.Outcome = map[string]any{"result": false, "details": []any{"test returned a failing verdict"}}
 	if _, updateErr := m.updateScreenTestRunActivity(ctx, state); updateErr != nil {
@@ -151,6 +193,10 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	finished, completed := readState(id, callback.WorkflowID)
 	if !reflect.DeepEqual(finished, state) || completed == nil || completed.IsZero() {
 		t.Fatalf("completed state = %+v, completed_at = %v, want %+v and a completion time", finished, completed, state)
+	}
+	completedUpdateAt := readUpdatedAt()
+	if !completedUpdateAt.After(oldUpdatedAt) {
+		t.Fatalf("completion kept updated_at = %v", completedUpdateAt)
 	}
 
 	late := state
@@ -177,6 +223,9 @@ func TestRunStorePinsTargetAndPreservesLogicalRunState(t *testing.T) {
 	requireInvalidScreenTestRun(t, settingsErr)
 	if saved, savedCompletion := readState(id, callback.WorkflowID); !reflect.DeepEqual(saved, state) || savedCompletion == nil || !savedCompletion.Equal(*completed) {
 		t.Fatalf("late updates changed completed state to %+v, completed_at = %v", saved, savedCompletion)
+	}
+	if updatedAt := readUpdatedAt(); !updatedAt.Equal(completedUpdateAt) {
+		t.Fatalf("late updates changed updated_at from %v to %v", completedUpdateAt, updatedAt)
 	}
 
 	secondID := uuid.New()
@@ -239,7 +288,8 @@ func TestRunFromExternalFactPreservesStringOutcome(t *testing.T) {
 	_, skippedErr := m.createScreenTestRunActivity(ctx, skippedArgs)
 	requireNonRetryableRunStoreError(t, skippedErr, "InvalidScreenTestFact")
 	var count int
-	if scanErr := pool.QueryRow(ctx, `SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = $1`, tenantUUID).Scan(&count); scanErr != nil || count != 0 {
+	if scanErr := pool.QueryRow(ctx, `SELECT count(*) FROM screentestfact_runs WHERE tenant_uuid = @tenant_uuid`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID}).Scan(&count); scanErr != nil || count != 0 {
 		t.Fatalf("runs before acceptance = %d, %v, want zero", count, scanErr)
 	}
 	setRunStoreCallbackDecision(t, ctx, store, callback, orchestration.Accepted)
@@ -263,7 +313,9 @@ func TestRunFromExternalFactPreservesStringOutcome(t *testing.T) {
 	}
 	var saved string
 	if scanErr := pool.QueryRow(ctx, `SELECT outcome::text FROM screentestfact_runs
-		WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id).Scan(&saved); scanErr != nil {
+		WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "id": id,
+	}).Scan(&saved); scanErr != nil {
 		t.Fatal(scanErr)
 	}
 	if saved != `"false"` {
@@ -302,8 +354,10 @@ func TestLoadScreenTestRunRejectsMismatchedPinnedScript(t *testing.T) {
 			if _, createErr := m.createScreenTestRunActivity(ctx, createArgs); createErr != nil {
 				t.Fatal(createErr)
 			}
-			if _, pinErr := pool.Exec(ctx, `UPDATE screentestfact_runs SET script_id = $3
-				WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id, tc.script.ID); pinErr != nil {
+			if _, pinErr := pool.Exec(ctx, `UPDATE screentestfact_runs SET script_id = @script_id
+				WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+				"script_id": tc.script.ID, "tenant_uuid": tenantUUID, "id": id,
+			}); pinErr != nil {
 				t.Fatal(pinErr)
 			}
 			loaded, loadErr := m.loadScreenTestRunActivity(ctx, loadScreenTestRunArgs{
@@ -316,7 +370,9 @@ func TestLoadScreenTestRunRejectsMismatchedPinnedScript(t *testing.T) {
 			var status string
 			var started bool
 			if scanErr := pool.QueryRow(ctx, `SELECT status, started_at IS NOT NULL FROM screentestfact_runs
-				WHERE tenant_uuid = $1 AND id = $2`, tenantUUID, id).Scan(&status, &started); scanErr != nil {
+				WHERE tenant_uuid = @tenant_uuid AND id = @id`, pgx.NamedArgs{
+				"tenant_uuid": tenantUUID, "id": id,
+			}).Scan(&status, &started); scanErr != nil {
 				t.Fatal(scanErr)
 			}
 			if status != string(RunStatusNotStarted) || started {

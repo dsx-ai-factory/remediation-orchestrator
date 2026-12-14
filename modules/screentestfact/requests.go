@@ -22,7 +22,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 type requestScreenTestArgs struct {
@@ -36,11 +35,7 @@ type requestScreenTestResult struct{ RequestID string }
 // requestScreenTest is the Starlark binding for submitting a test request.
 // It creates a request ID stable across workflow replays, schedules
 // requestScreenTestActivity as a Temporal activity, and returns the request ID.
-func (m *Module) requestScreenTest(t *starlark.Thread, options map[string]any, prefix string) (string, error) {
-	ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-	if !ok {
-		return "", fmt.Errorf("requesting a screen test requires a workflow context")
-	}
+func (m *Module) requestScreenTest(ctx workflow.Context, options map[string]any, prefix string) (string, error) {
 	var requestID string
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&requestID); err != nil {
 		return "", err
@@ -68,6 +63,9 @@ func (m *Module) requestScreenTestActivity(ctx context.Context, args requestScre
 	if err = json.Unmarshal(rawOptions, &options); err != nil {
 		return nil, fmt.Errorf("decode screen test settings: %w", err)
 	}
+	if options.LaunchArgs == nil {
+		options.LaunchArgs = map[string]any{}
+	}
 	if strings.TrimSpace(options.ScriptName) == "" || strings.TrimSpace(options.WorkflowName) == "" {
 		return nil, fmt.Errorf("script_name and workflow_name are required")
 	}
@@ -94,7 +92,9 @@ func (m *Module) saveRequestAndPublishFact(ctx context.Context, requestID uuid.U
 	options.CustomWorkflowIDPrefix = customWorkflowIDPrefix
 	if _, err := m.pool.Exec(ctx, `
 		INSERT INTO screentestfact_requests (tenant_uuid, request_id, options)
-		VALUES ($1, $2, $3)`, tenantUUID, requestID, options); err != nil {
+		VALUES (@tenant_uuid, @request_id, @options)`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "request_id": requestID, "options": options,
+	}); err != nil {
 		return fmt.Errorf("save screen test request: %w", err)
 	}
 
@@ -114,8 +114,10 @@ func (m *Module) saveRequestAndPublishFact(ctx context.Context, requestID uuid.U
 		return fmt.Errorf("publish screen test request fact: %w", err)
 	}
 	if _, err := m.pool.Exec(ctx, `
-		UPDATE screentestfact_requests SET fact_published_at = now()
-		WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID); err != nil {
+		UPDATE screentestfact_requests SET fact_published_at = now(), updated_at = now()
+		WHERE tenant_uuid = @tenant_uuid AND request_id = @request_id`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "request_id": requestID,
+	}); err != nil {
 		m.logger.WarnContext(ctx, "Failed to mark screen test request fact published", "request_id", requestID, "error", err)
 	}
 	return nil
@@ -153,11 +155,7 @@ type getRequestResult struct {
 // getRequest is the Starlark binding for reading a saved request. It schedules
 // getRequestActivity as a Temporal activity and returns the request
 // dictionary, or None when the current tenant has no matching request.
-func (m *Module) getRequest(t *starlark.Thread, requestID string) (any, error) {
-	ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-	if !ok {
-		return nil, fmt.Errorf("looking up a screen test request requires a workflow context")
-	}
+func (m *Module) getRequest(ctx workflow.Context, requestID string) (any, error) {
 	result, err := m.getRequestActivityFn(ctx, getRequestArgs{RequestID: requestID}).Get(ctx)
 	if err != nil {
 		return nil, err
@@ -189,7 +187,9 @@ func (m *Module) getRequestActivity(ctx context.Context, args getRequestArgs) (*
 	var options screenTestLaunchOptions
 	var result getRequestResult
 	err = m.pool.QueryRow(ctx, `SELECT options, created_at, fact_published_at FROM screentestfact_requests
-		WHERE tenant_uuid = $1 AND request_id = $2`, tenantUUID, requestID).Scan(&options, &result.CreatedAt, &result.FactPublishedAt)
+		WHERE tenant_uuid = @tenant_uuid AND request_id = @request_id`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID, "request_id": requestID,
+	}).Scan(&options, &result.CreatedAt, &result.FactPublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &result, nil
 	}

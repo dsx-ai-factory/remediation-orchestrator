@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
@@ -36,6 +37,10 @@ func TestScreenTestRequestPollSchedule(t *testing.T) {
 	m, err := NewModule(modules.NoopInfra(), w)
 	if err != nil {
 		t.Fatal(err)
+	}
+	fallback, ok := any(m).(interface{ DefaultTenantScheduleFallback() bool })
+	if !ok || !fallback.DefaultTenantScheduleFallback() {
+		t.Fatal("default-tenant dynamic loading must discover the fact polling schedule")
 	}
 	schedules := m.ScheduleSpecs("test-queue")
 	if len(schedules) != 1 {
@@ -155,6 +160,7 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 		published   bool
 		actor       identity.Identity
 		requestedBy string
+		defaultArgs bool
 	}{
 		{
 			name: "publishes request", graph: graph, published: true,
@@ -169,13 +175,20 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 			name: "ignores supplied attribution with invalid identity", graph: graph, published: true,
 			actor: identity.Identity{Type: "invalid", ActorID: "untrusted@example.com"},
 		},
+		{name: "defaults omitted launch arguments", graph: graph, published: true, defaultArgs: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actorCtx := identity.WithIdentity(ctx, tc.actor)
 			m := &Module{pool: pool, kg: tc.graph, logger: slogt.New(t)}
 			id := uuid.NewString()
+			requestOptions := options
+			want := wantOptions
+			if tc.defaultArgs {
+				requestOptions = map[string]any{"script_name": scriptName, "workflow_name": workflowName}
+				want.LaunchArgs = map[string]any{}
+			}
 			result, err := m.requestScreenTestActivity(actorCtx, requestScreenTestArgs{
-				RequestID: id, Options: options, CustomWorkflowIDPrefix: prefix,
+				RequestID: id, Options: requestOptions, CustomWorkflowIDPrefix: prefix,
 			})
 			if tc.published {
 				if err != nil || result == nil || result.RequestID != id {
@@ -185,21 +198,30 @@ func TestRecordRequestedScreenTest(t *testing.T) {
 				t.Fatal("request succeeded, want an error")
 			}
 			var request screenTestLaunchOptions
-			var published bool
+			var createdAt, updatedAt time.Time
+			var publishedAt *time.Time
 			var hasRun bool
-			if scanErr := pool.QueryRow(ctx, `SELECT options, fact_published_at IS NOT NULL,
-				EXISTS (SELECT 1 FROM screentestfact_runs WHERE tenant_uuid = $1)
-				FROM screentestfact_requests WHERE tenant_uuid = $1 AND request_id = $2`, tenantID, id).Scan(
-				&request, &published, &hasRun); scanErr != nil {
+			if scanErr := pool.QueryRow(ctx, `SELECT options, created_at, updated_at, fact_published_at,
+				EXISTS (SELECT 1 FROM screentestfact_runs WHERE tenant_uuid = @tenant_uuid)
+				FROM screentestfact_requests WHERE tenant_uuid = @tenant_uuid AND request_id = @request_id`,
+				pgx.NamedArgs{"tenant_uuid": tenantID, "request_id": id}).Scan(
+				&request, &createdAt, &updatedAt, &publishedAt, &hasRun); scanErr != nil {
 				t.Fatalf("load saved request: %v", scanErr)
 			}
 			if hasRun {
 				t.Fatal("request submission created a run before callback admission")
 			}
-			want := wantOptions
 			want.RequestedBy = tc.requestedBy
+			published := publishedAt != nil
 			if !reflect.DeepEqual(request, want) || request.CustomWorkflowIDPrefix != prefix || published != tc.published {
 				t.Fatalf("saved request = %+v, published = %v, want options %+v, prefix %q, published = %v", request, published, want, prefix, tc.published)
+			}
+			wantUpdatedAt := createdAt
+			if publishedAt != nil {
+				wantUpdatedAt = *publishedAt
+			}
+			if createdAt.IsZero() || updatedAt.Before(createdAt) || !updatedAt.Equal(wantUpdatedAt) {
+				t.Fatalf("request timestamps = %v/%v, want updated_at %v", createdAt, updatedAt, wantUpdatedAt)
 			}
 			facts, _, err := graph.Query(ctx, &knowledge.Query{
 				SystemKeys: []string{id},
@@ -246,11 +268,9 @@ func TestRequestScreenTestFromWorkflow(t *testing.T) {
 	const activityName = ModuleName + "/request_screen_test"
 	env.RegisterActivityWithOptions(w.Activities[activityName], activity.RegisterOptions{Name: activityName})
 	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
-		thread := &starlark.Thread{}
 		ctx = tenantcontext.WithTenantUUID(ctx, tenantUUID)
 		ctx = identity.WithIdentityInWorkflow(ctx, identity.ForWorkflow("callback.star/request_test"))
-		thread.SetLocal("temporal-context", ctx)
-		return m.requestScreenTest(thread, map[string]any{
+		return m.requestScreenTest(ctx, map[string]any{
 			"script_name":   "validation.star",
 			"workflow_name": "validate",
 			"launch_args":   map[string]any{"nodes": []string{"node-001"}, "mode": "full"},
@@ -270,7 +290,8 @@ func TestRequestScreenTestFromWorkflow(t *testing.T) {
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID)
 	var saved screenTestLaunchOptions
 	if scanErr := pool.QueryRow(ctx, `SELECT options FROM screentestfact_requests
-		WHERE tenant_uuid = $1 AND request_id = $2 AND fact_published_at IS NOT NULL`, tenantUUID, id).Scan(&saved); scanErr != nil {
+		WHERE tenant_uuid = @tenant_uuid AND request_id = @request_id AND fact_published_at IS NOT NULL`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "request_id": id}).Scan(&saved); scanErr != nil {
 		t.Fatalf("load published request %s: %v", id, scanErr)
 	}
 	if saved.RequestedBy != "callback.star/request_test" {
@@ -307,13 +328,20 @@ func TestGetRequestBindingReturnsTenantSettingsOrNone(t *testing.T) {
 	m.kg = knowledge.New(pool)
 	tenantUUID := uuid.NewString()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID)
-	requestID, unpublishedID := uuid.New(), uuid.New()
+	requestID, unpublishedID, defaultArgsID := uuid.New(), uuid.New(), uuid.New()
 	options := screenTestLaunchOptions{
 		ScriptName: "verify.star", WorkflowName: "validate",
 		LaunchArgs: map[string]any{"nodes": []any{"node-001"}}, RequestedBy: "operator@example.com",
 	}
 	const prefix = "smoke-test"
 	if saveErr := m.saveRequestAndPublishFact(ctx, requestID, options, prefix); saveErr != nil {
+		t.Fatal(saveErr)
+	}
+	if _, saveErr := m.requestScreenTestActivity(ctx, requestScreenTestArgs{
+		RequestID:              defaultArgsID.String(),
+		Options:                map[string]any{"script_name": options.ScriptName, "workflow_name": options.WorkflowName},
+		CustomWorkflowIDPrefix: prefix,
+	}); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	m.kg = nil
@@ -336,16 +364,18 @@ func TestGetRequestBindingReturnsTenantSettingsOrNone(t *testing.T) {
 		"launch_args": options.LaunchArgs, "custom_workflow_id_prefix": prefix,
 	}
 	for _, tc := range []struct {
-		name      string
-		id        uuid.UUID
-		tenant    string
-		found     bool
-		published bool
+		name        string
+		id          uuid.UUID
+		tenant      string
+		found       bool
+		published   bool
+		defaultArgs bool
 	}{
 		{name: "published", id: requestID, tenant: tenantUUID, found: true, published: true},
 		{name: "unpublished", id: unpublishedID, tenant: tenantUUID, found: true},
 		{name: "unknown", id: uuid.New(), tenant: tenantUUID},
 		{name: "different tenant", id: requestID, tenant: uuid.NewString()},
+		{name: "omitted launch arguments stay a dictionary", id: defaultArgsID, tenant: tenantUUID, found: true, published: true, defaultArgs: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite
@@ -383,8 +413,15 @@ func TestGetRequestBindingReturnsTenantSettingsOrNone(t *testing.T) {
 				}
 				return
 			}
-			if got["request_id"] != tc.id.String() || !reflect.DeepEqual(got["settings"], wantSettings) {
-				t.Fatalf("get_request returned %+v, want saved request ID and reusable settings %+v", got, wantSettings)
+			expectedSettings := wantSettings
+			if tc.defaultArgs {
+				expectedSettings = map[string]any{
+					"script_name": options.ScriptName, "workflow_name": options.WorkflowName,
+					"launch_args": map[string]any{}, "custom_workflow_id_prefix": prefix,
+				}
+			}
+			if got["request_id"] != tc.id.String() || !reflect.DeepEqual(got["settings"], expectedSettings) {
+				t.Fatalf("get_request returned %+v, want saved request ID and reusable settings %+v", got, expectedSettings)
 			}
 			created, _ := got["created_at"].(string)
 			if _, err := time.Parse(time.RFC3339Nano, created); err != nil {

@@ -167,6 +167,10 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 
 func (m *Module) StarTypes() []scriptrt.StarType { return m.Controller.StarTypes() }
 
+// DefaultTenantScheduleFallback keeps fact polling enabled for the default tenant
+// while its dynamic schedules require an explicit opt-in from the module.
+func (*Module) DefaultTenantScheduleFallback() bool { return true }
+
 // ScheduleSpecs also works when the loader builds tenant metadata without a database.
 func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 	const pollWorkflow = ModuleName + "/poll_fact_triggers"
@@ -183,7 +187,8 @@ func (m *Module) FactLaunchSucceeded(context.Context, *orchestration.PreparedLau
 	return nil
 }
 
-// FactLaunchFailed reports that the callback could not start.
+// FactLaunchFailed needs no extra bookkeeping because the controller records
+// and returns the callback's launch error.
 func (m *Module) FactLaunchFailed(context.Context, *orchestration.PreparedLaunch, error) error {
 	return nil
 }
