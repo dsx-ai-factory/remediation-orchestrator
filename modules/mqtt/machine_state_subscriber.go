@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -24,9 +25,17 @@ import (
 
 const EntrypointTypeOnMachineState scriptrt.EntrypointType = "on_machine_state"
 
-const machineStateTopicOptKey = "topic"
+const (
+	machineStateTopicOptKey        = "topic"
+	machineStateFailureCauseOptKey = "failure_cause"
+)
+
+var machineStateFailureCauseName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 
 const onMachineStateDoc = `Register a workflow launched for each validated NICo machine-state failure incident.
+
+Set failure_cause to the exact serialized NICo failure variant to filter events before launching the workflow.
+Use lowercase ASCII letters and digits, starting with a letter. An empty value accepts all causes.
 
 Example:
     def repair_dpu(machine_id, machine_incident_key):
@@ -61,6 +70,7 @@ func (e *machineStateDispatchError) Unwrap() error {
 type machineStateSubscription struct {
 	key             string
 	topic           string
+	failureCause    string
 	entrypoint      *scriptrt.Entrypoint
 	dispatchContext context.Context
 }
@@ -84,11 +94,12 @@ func (m *Module) onMachineStateStarFn(s *scriptrt.Session) scriptrt.StarFn {
 			{Name: "callback_name", Doc: "The name of the callback to register."},
 			{Name: "workflow", Doc: "The workflow to launch for each failure incident."},
 			{Name: "topic", Doc: "The MQTT topic filter to subscribe to.", Optional: true, Default: NICOMachineStateTopic},
+			{Name: "failure_cause", Doc: "Exact NICo failure cause variant to match. Empty accepts all causes.", Optional: true, Default: ""},
 		},
 		[]scriptrt.Return{},
 		// Entrypoint registration runs while loading the script, before a workflow.Context exists.
 		// MakeStarFn requires the thread form for bindings that must run outside a workflow.
-		func(t *starlark.Thread, callbackName string, wf *workflows.Workflow, topic string) error {
+		func(t *starlark.Thread, callbackName string, wf *workflows.Workflow, topic string, failureCause string) error {
 			if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
 				return fmt.Errorf("cannot call mqtt.on_machine_state from a temporal workflow")
 			}
@@ -99,13 +110,20 @@ func (m *Module) onMachineStateStarFn(s *scriptrt.Session) scriptrt.StarFn {
 			if topic == "" {
 				return fmt.Errorf("machine-state topic cannot be empty")
 			}
+			opts := map[string]any{machineStateTopicOptKey: topic}
+			if failureCause != "" {
+				if !machineStateFailureCauseName.MatchString(failureCause) {
+					return fmt.Errorf("invalid failure_cause %q: use lowercase ASCII letters and digits, starting with a letter", failureCause)
+				}
+				opts[machineStateFailureCauseOptKey] = failureCause
+			}
 			return core.RegisterEntrypoint(
 				s,
 				wf.Spec,
 				callbackName,
 				EntrypointTypeOnMachineState,
 				nil,
-				map[string]any{machineStateTopicOptKey: topic},
+				opts,
 			)
 		},
 		scriptrt.AllowDuringValidation(),
@@ -141,10 +159,16 @@ func (r *topicRegistry) refreshMachineStateEntrypoints(ctx context.Context, entr
 			errs = append(errs, err)
 			continue
 		}
+		failureCause, err := scriptrt.GetOptionalEntrypointOpt[string](entrypoint, machineStateFailureCauseOptKey)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("entrypoint %q machine-state failure cause: %w", entrypoint.Name(), err))
+			continue
+		}
 		key := machineStateSubscriptionKey(entrypoint)
 		wanted[key] = machineStateSubscription{
 			key:             key,
 			topic:           topic,
+			failureCause:    *failureCause,
 			entrypoint:      entrypoint,
 			dispatchContext: dispatchContext,
 		}
@@ -221,6 +245,11 @@ func (r *topicRegistry) startMachineStateWorkflow(ctx context.Context, sub machi
 	if topicMachineID != event.HostMachineID {
 		r.recordMachineStateDispatchAttempt(ctx, "topic_mismatch")
 		return fmt.Errorf("machine-state topic identifies %q but payload identifies %q", topicMachineID, event.HostMachineID)
+	}
+	if event.ManagedHostState.State == MachineStateFailed && sub.failureCause != "" &&
+		!event.ManagedHostState.Details.hasCause(sub.failureCause) {
+		r.recordMachineStateDispatchAttempt(ctx, "failure_cause_mismatch")
+		return nil
 	}
 	incidentKey, err := event.FailureIncidentKey()
 	if err != nil {

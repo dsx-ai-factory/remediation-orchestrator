@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -51,22 +52,10 @@ func newS3ObjectStoreProvider(client S3Client, presignClient PresignClient) Obje
 }
 
 func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (ObjectStoreProvider, error) {
-	objectStoreCfg, err := config.LoadDefaultConfig(ctx)
+	// Credentials belong to the module, so ambient AWS identities must not affect initialization.
+	objectStoreCfg, err := config.LoadDefaultConfig(ctx, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create object store config: %w", err)
-	}
-
-	// Specifying the credentials explicitly. The last value is intentionally left blank because we don't
-	// have a session value to specify.
-	var creds aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
-	if mc.RoleArn != "" {
-		stsClient := sts.NewFromConfig(objectStoreCfg, func(o *sts.Options) {
-			o.Region = mc.Region
-			o.Credentials = creds
-		})
-		creds = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(stsClient, mc.RoleArn, func(o *stscreds.AssumeRoleOptions) {
-			o.RoleSessionName = "maestro-session"
-		}))
 	}
 
 	s3Client := s3.NewFromConfig(objectStoreCfg, func(o *s3.Options) {
@@ -91,7 +80,7 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 		// which was the default behavior in the past.
 		o.UsePathStyle = true
 
-		o.Credentials = creds
+		o.Credentials = s3CredentialsProvider(objectStoreCfg, mc)
 
 		if mc.DisableIntegrityProtections {
 			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
@@ -100,6 +89,38 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 	})
 
 	return newS3ObjectStoreProvider(s3Client, s3.NewPresignClient(s3Client)), nil
+}
+
+func s3CredentialsProvider(cfg aws.Config, mc *ModuleConfig) aws.CredentialsProvider {
+	if mc.WebIdentityTokenFile != "" {
+		// Web identity authenticates with the JWT, independently of any process-wide AWS credentials.
+		stsClient := sts.NewFromConfig(cfg, func(o *sts.Options) {
+			o.Region = mc.Region
+			o.Credentials = aws.AnonymousCredentials{}
+		})
+		return &webIdentityCredentialsCache{
+			provider: stscreds.NewWebIdentityRoleProvider(stsClient, mc.RoleArn,
+				stscreds.IdentityTokenFile(mc.WebIdentityTokenFile),
+				func(o *stscreds.WebIdentityRoleOptions) {
+					o.RoleSessionName = "nro-session"
+					o.Duration = mc.WebIdentitySessionDuration
+				},
+			),
+			now: time.Now,
+		}
+	}
+
+	creds := credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
+	if mc.RoleArn == "" {
+		return creds
+	}
+	stsClient := sts.NewFromConfig(cfg, func(o *sts.Options) {
+		o.Region = mc.Region
+		o.Credentials = creds
+	})
+	return aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(stsClient, mc.RoleArn, func(o *stscreds.AssumeRoleOptions) {
+		o.RoleSessionName = "maestro-session"
+	}))
 }
 
 func (p *s3ObjectStoreProvider) ObjectExists(ctx context.Context, bucketName, objectKey string) (bool, int64, error) {
@@ -331,9 +352,11 @@ func (p *s3ObjectStoreProvider) CreateReadOnlyPresignedURL(ctx context.Context, 
 	}
 
 	l.Info("creating read-only presigned URL", "input", input)
-	r, err := p.presignClient.PresignGetObject(ctx, input, func(options *s3.PresignOptions) {
-		options.Expires = duration
-		l.Info("setting options for read-only presigned URL", "options", options)
+	r, err := presignWithWebIdentityRefresh(ctx, duration, func(ctx context.Context) (*v4.PresignedHTTPRequest, error) {
+		return p.presignClient.PresignGetObject(ctx, input, func(options *s3.PresignOptions) {
+			options.Expires = duration
+			options.Presigner = s3ReadPresigner{signer: options.Presigner, duration: duration}
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create presigned URL: %w", err)
@@ -354,11 +377,14 @@ func (p *s3ObjectStoreProvider) CreateWritePresignedPost(ctx context.Context, bu
 
 	l.Info("creating write presigned post")
 
-	r, err := p.presignClient.PresignPostObject(ctx, input, func(options *s3.PresignPostOptions) {
-		options.Expires = duration
-		options.Conditions = []interface{}{
-			[]interface{}{"starts-with", "$key", objectKey},
-		}
+	r, err := presignWithWebIdentityRefresh(ctx, duration, func(ctx context.Context) (*s3.PresignedPostRequest, error) {
+		return p.presignClient.PresignPostObject(ctx, input, func(options *s3.PresignPostOptions) {
+			options.Expires = duration
+			options.PostPresigner = s3PostPresigner{signer: options.PostPresigner}
+			options.Conditions = []interface{}{
+				[]interface{}{"starts-with", "$key", objectKey},
+			}
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create presigned post: %w", err)
@@ -368,4 +394,65 @@ func (p *s3ObjectStoreProvider) CreateWritePresignedPost(ctx context.Context, bu
 		URL:    r.URL,
 		Fields: r.Values,
 	}, nil
+}
+
+func presignWithWebIdentityRefresh[T any](ctx context.Context, duration time.Duration, presign func(context.Context) (T, error)) (T, error) {
+	result, err := presign(ctx)
+	var expiryErr *webIdentityPresignExpiryError
+	if duration > maxWebIdentitySessionDuration || !errors.As(err, &expiryErr) {
+		return result, err
+	}
+	refresh := &webIdentityPresignRefresh{rejectedExpiry: expiryErr.sessionExpires}
+	return presign(context.WithValue(ctx, webIdentityPresignRefreshKey{}, refresh))
+}
+
+type s3ReadPresigner struct {
+	signer   s3.HTTPPresignerV4
+	duration time.Duration
+}
+
+func (p s3ReadPresigner) PresignHTTP(
+	ctx context.Context, creds aws.Credentials, request *http.Request,
+	payloadHash, service, region string, signingTime time.Time, opts ...func(*v4.SignerOptions),
+) (string, http.Header, error) {
+	if err := checkWebIdentityPresignExpiry(creds, signingTime.Add(p.duration)); err != nil {
+		return "", nil, err
+	}
+	return p.signer.PresignHTTP(ctx, creds, request, payloadHash, service, region, signingTime, opts...)
+}
+
+type s3PostPresigner struct {
+	signer s3.PresignPost
+}
+
+func (p s3PostPresigner) PresignPost(
+	creds aws.Credentials, bucket, key, region, service string, signingTime time.Time,
+	conditions []any, expiry time.Time, opts ...func(*v4.SignerOptions),
+) (map[string]string, error) {
+	if err := checkWebIdentityPresignExpiry(creds, expiry); err != nil {
+		return nil, err
+	}
+	return p.signer.PresignPost(creds, bucket, key, region, service, signingTime, conditions, expiry, opts...)
+}
+
+var errWebIdentityPresignExpiry = errors.New("requested expiry exceeds the remaining S3 Web Identity session lifetime")
+
+type webIdentityPresignExpiryError struct {
+	sessionExpires time.Time
+}
+
+func (e *webIdentityPresignExpiryError) Error() string {
+	return fmt.Sprintf("%s (session expires at %s)", errWebIdentityPresignExpiry, e.sessionExpires.UTC().Format(time.RFC3339))
+}
+
+func (e *webIdentityPresignExpiryError) Unwrap() error {
+	return errWebIdentityPresignExpiry
+}
+
+func checkWebIdentityPresignExpiry(creds aws.Credentials, expiry time.Time) error {
+	// S3 checks the lifetime of the session that signed the request, even after the SDK refreshes its credentials.
+	if creds.Source == stscreds.WebIdentityProviderName && expiry.After(creds.Expires) {
+		return &webIdentityPresignExpiryError{sessionExpires: creds.Expires}
+	}
+	return nil
 }

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_test")
@@ -66,15 +67,18 @@ go_test(
         "//moduleloader",
         "//modules",
         "//modules/all",
+        "//modules/bcm",
         "//modules/command",
         "//modules/featureflags",
         "//modules/history",
         "//modules/kubernetes",
+        "//modules/llm",
         "//modules/metrics",
         "//modules/mqtt",
         "//modules/noderegistry",
         "//modules/noderegistry/scriptnoderegistrypopulator",
         "//modules/noderegistry/syncnoderegistry",
+        "//modules/objectstore",
         "//modules/screentest/results",
         "//modules/signalstore",
         "//modules/slurm",
@@ -120,4 +124,10 @@ js_library(
     srcs = [":templates"],
     visibility = ["//visibility:public"],
     deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
 )

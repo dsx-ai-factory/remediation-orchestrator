@@ -51,8 +51,12 @@ type fakeScreentest struct {
 	locationReads [][]string
 	launchErr     error
 	started       []startCall
-	resolveErr    error
-	resolves      []string
+	// batchCalls logs each batch launch call; batchResults, when set, is
+	// every call's answer as given
+	batchCalls   []pipeline.LaunchScreenTestsCall
+	batchResults []pipeline.LaunchScreenTestResult
+	resolveErr   error
+	resolves     []string
 	// declaredLaunchArgs models the immutable argument declarations carried by
 	// a resolved validator, keyed by its script/workflow identity.
 	declaredLaunchArgs map[testIdentity][]string
@@ -388,6 +392,35 @@ func (f *fakeScreentest) LaunchScreenTest(_ workflow.Context, args ScreenTestLau
 	return true, fmt.Sprintf("screentest-%d", len(f.started)), launchable, nil
 }
 
+// LaunchScreenTests records the call and answers it from batchResults when
+// set, otherwise from the launchable and launchErr knobs, like LaunchScreenTest
+func (f *fakeScreentest) LaunchScreenTests(_ workflow.Context, call pipeline.LaunchScreenTestsCall) []pipeline.LaunchScreenTestResult {
+	f.batchCalls = append(f.batchCalls, call)
+	if f.batchResults != nil {
+		return f.batchResults
+	}
+	results := make([]pipeline.LaunchScreenTestResult, len(call.Requests))
+	for i, req := range call.Requests {
+		if f.launchErr != nil {
+			results[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestErrored, Error: f.launchErr.Error()}
+			continue
+		}
+		var accepted []string
+		if f.launchable != nil && len(f.launchable) < len(req.Hostnames) {
+			accepted = f.launchable
+		}
+		switch {
+		case accepted != nil && len(accepted) < req.MinLaunchable:
+			results[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestRefused, Accepted: accepted}
+		case accepted != nil:
+			results[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestPartial, Accepted: accepted, WorkflowID: fmt.Sprintf("batch-%d", i)}
+		default:
+			results[i] = pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestLaunched, WorkflowID: fmt.Sprintf("batch-%d", i)}
+		}
+	}
+	return results
+}
+
 // fakeCluster stands in for the world the executor acts on. Every capability
 // call appends to one ordered log, so tests assert on the sequence of world
 // mutations — the property the executor exists to get right — rather than on
@@ -510,6 +543,12 @@ type fakeCluster struct {
 	// launchTimes logs each dispatch's workflow clock, for pacing assertions;
 	// only recorded under a real workflow context
 	launchTimes []time.Time
+	// launchCalls logs each batch launch call; unknownHosts answers a launch
+	// naming one of them as a start that may have happened; shortLaunchAnswer
+	// drops a call's last answer, so the answer no longer pairs with its requests
+	launchCalls       []launchCall
+	unknownHosts      map[string]bool
+	shortLaunchAnswer bool
 
 	// lockedByHost marks hostnames holding a screen-test lock
 	lockedByHost map[string]lockHolder
@@ -623,21 +662,21 @@ func (f *fakeCluster) ReadLockHolders(_ workflow.Context, hostnames []string) (m
 // ReadTestStatuses answers for exactly the requested nodes, production's
 // shape: a node with no seeded status reads as no recorded history, and a
 // status seeded for an unrequested node never leaks into another read
-func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedScope, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
-	f.statusReads = append(f.statusReads, test.name())
+func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedScope, phase pipeline.PhaseType, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
+	f.statusReads = append(f.statusReads, test.name(phase))
 	if f.evidenceErr != nil {
 		return nil, f.evidenceErr
 	}
 	statuses := make(map[string]nodeTestStatus, len(nodes))
 	for _, node := range nodes {
-		if status, recorded := f.statusesByTest[test.name()][node.DatacenterNodeID]; recorded {
+		if status, recorded := f.statusesByTest[test.name(phase)][node.DatacenterNodeID]; recorded {
 			statuses[node.DatacenterNodeID] = status
 		}
 	}
 	return statuses, nil
 }
 
-func (f *fakeCluster) RunParticipants(_ workflow.Context, _ pipeline.ResolvedScope, _ suite) ([]runParticipant, error) {
+func (f *fakeCluster) RunParticipants(_ workflow.Context, _ pipeline.ResolvedScope, _ pipeline.PhaseType, _ suite) ([]runParticipant, error) {
 	if f.participationErr != nil {
 		return nil, f.participationErr
 	}
@@ -992,16 +1031,14 @@ func (f *fakeCluster) launchShouldFail(nodes []NodeRef) bool {
 	return false
 }
 
-func (f *fakeCluster) ResolveTests(_ workflow.Context, phase pipeline.PhaseType, tests []suite) error {
+func (f *fakeCluster) ResolveTest(_ workflow.Context, phase pipeline.PhaseType, test suite) error {
 	if f.resolveErr != nil {
 		return f.resolveErr
 	}
 	if f.resolvedTests == nil {
 		f.resolvedTests = map[pipeline.PhaseType][]string{}
 	}
-	for _, test := range tests {
-		f.resolvedTests[phase] = append(f.resolvedTests[phase], test.name())
-	}
+	f.resolvedTests[phase] = append(f.resolvedTests[phase], test.name(phase))
 	return nil
 }
 
@@ -1020,7 +1057,7 @@ func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope,
 	for _, node := range req.Nodes {
 		hostnames = append(hostnames, node.Hostname)
 	}
-	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suite{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name())
+	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suite{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name(req.Phase))
 	f.launchFloors = append(f.launchFloors, req.MinLaunchable)
 	f.launchTags = append(f.launchTags, append([]string(nil), req.RunTags...))
 	if f.outcomelessLaunches {
@@ -1046,6 +1083,34 @@ func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope,
 	return &LaunchOutcome{WorkflowID: fmt.Sprintf("orchestration-%d", len(f.calls)), Launched: accepted}, nil
 }
 
+type launchCall struct {
+	requests       []LaunchRequest
+	staggerSeconds int
+	startedEarlier bool
+}
+
+// LaunchAll answers each request through Launch's knobs, without its clock:
+// a batch call paces inside the activity, not on the workflow clock
+func (f *fakeCluster) LaunchAll(_ workflow.Context, scope pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int, startedEarlier bool) []LaunchAnswer {
+	f.launchCalls = append(f.launchCalls, launchCall{requests: reqs, staggerSeconds: staggerSeconds, startedEarlier: startedEarlier})
+	answers := make([]LaunchAnswer, len(reqs))
+	for i, req := range reqs {
+		if slices.ContainsFunc(req.Nodes, func(node NodeRef) bool { return f.unknownHosts[node.Hostname] }) {
+			answers[i].Outcome = LaunchOutcome{Unknown: true, Launched: hostnamesOf(req.Nodes), Reason: "start timed out"}
+			continue
+		}
+		outcome, err := f.Launch(nil, scope, req)
+		answers[i].Err = err
+		if outcome != nil {
+			answers[i].Outcome = *outcome
+		}
+	}
+	if f.shortLaunchAnswer {
+		answers = answers[:len(answers)-1]
+	}
+	return answers
+}
+
 func (f *fakeCluster) RegisterPipeline(_ workflow.Context, args pipeline.RegisterPipelineArgs) error {
 	f.log("register_pipeline")
 	if f.registerErr != nil {
@@ -1063,11 +1128,7 @@ func (f *fakeCluster) GetOrCreatePipelineRun(_ workflow.Context, scope pipeline.
 }
 
 func (f *fakeCluster) ResetPhaseTest(_ workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error {
-	names := make([]string, 0, len(req.Tests))
-	for _, test := range req.Tests {
-		names = append(names, test.name())
-	}
-	f.log("reset:" + strings.Join(hostnamesOf(req.Nodes), ",") + ":" + strings.Join(names, "+"))
+	f.log("reset:" + strings.Join(hostnamesOf(req.Nodes), ",") + ":" + req.Test.name(req.Phase))
 	f.resetCalls = append(f.resetCalls, req)
 	f.resetScopes = append(f.resetScopes, scope.Scope())
 	return f.resetErr

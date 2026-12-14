@@ -43,10 +43,10 @@ function toNveTheme(resolved: ResolvedTheme): string {
 }
 
 function applyTheme(scheme: ThemeScheme) {
-    document.documentElement.setAttribute(
-        'nve-theme',
-        toNveTheme(resolveScheme(scheme))
-    )
+    const theme = toNveTheme(resolveScheme(scheme))
+    if (document.documentElement.getAttribute('nve-theme') === theme) return
+    document.documentElement.setAttribute('nve-theme', theme)
+    window.dispatchEvent(new Event('theme-changed'))
 }
 
 function iconForScheme(scheme: ThemeScheme): 'moon' | 'eye' | 'sun' {

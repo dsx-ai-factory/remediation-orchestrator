@@ -40,23 +40,36 @@ const (
 	ScriptWorkflowDefBlueGreenRoutingWorkflowVersionKey = "script-workflow-def-blue-green-routing"
 )
 
-// RuntimeBuilder constructs a per-tenant *scriptrt.Runtime from a TOML config
+// RuntimeBuilder returns a per-tenant *scriptrt.Runtime for a TOML config
 // string. Called from within the workflow after fetching config via activity.
 // Injected to avoid import cycles with moduleloader.
 type RuntimeBuilder func(configTOML string) (*scriptrt.Runtime, error)
+
+// TenantRuntimeBuilder returns a per-tenant *scriptrt.Runtime for a tenant's
+// TOML config. Implementations may cache and reuse the wired runtime per
+// (tenantID, configTOML) across runs of the same tenant and config version.
+// Injected to avoid import cycles with moduleloader.
+type TenantRuntimeBuilder func(tenantID, configTOML string) (*scriptrt.Runtime, error)
 
 // WorkflowRunner holds dependencies needed to run the script workflow logic.
 type WorkflowRunner struct {
 	Runtime *scriptrt.Runtime
 
-	hook         scriptrt.FunctionHook
-	postCallHook scriptrt.FunctionReturnHook
+	traceFunctions bool
+	hook           scriptrt.FunctionHook
+	postCallHook   scriptrt.FunctionReturnHook
 
 	analysisLog *AnalysisLog
 
 	// runtimeBuilder produces a per-tenant runtime when the script workflow
-	// runs for a non-default tenant. The default tenant uses Runtime directly.
-	runtimeBuilder              RuntimeBuilder
+	// runs for a non-default tenant. Used directly for pinned ConfigRef runs
+	// (onboarding draft smoke tests) and as the fallback when
+	// tenantRuntimeBuilder is nil. The default tenant uses Runtime directly.
+	runtimeBuilder RuntimeBuilder
+	// tenantRuntimeBuilder, when set, is used for normal active-config runs
+	// (zero ConfigRef) so runtimes can be cached per (tenantID, configTOML)
+	// without admitting one-shot onboarding drafts into the live cache.
+	tenantRuntimeBuilder        TenantRuntimeBuilder
 	getDynamicConfigFn          temporalutil.ExecuteActivityFunc[getDynamicConfigArgs, getDynamicConfigResult]
 	getScriptFromIDFn           temporalutil.ExecuteActivityFunc[getScriptFromIDArgs, getScriptFromIDResult]
 	getLatestScriptFn           temporalutil.ExecuteActivityFunc[getLatestScriptArgs, getLatestScriptResult]
@@ -72,6 +85,12 @@ type WorkflowRunner struct {
 }
 
 type WorkflowRunnerOption func(*WorkflowRunner)
+
+// WithFunctionTracing enables observation-only function spans for recorded workflows.
+// It is opt-in because exporting a span per function can produce substantial volume.
+func WithFunctionTracing() WorkflowRunnerOption {
+	return func(wr *WorkflowRunner) { wr.traceFunctions = true }
+}
 
 func WithFunctionHooks(hook scriptrt.FunctionHook) WorkflowRunnerOption {
 	return func(wr *WorkflowRunner) {
@@ -95,6 +114,25 @@ func withRuntimeBuilder(runtimeBuilder RuntimeBuilder) WorkflowRunnerOption {
 	return func(wr *WorkflowRunner) {
 		wr.runtimeBuilder = runtimeBuilder
 	}
+}
+
+// WithTenantRuntimeBuilder configures a tenant-keyed runtime builder
+// (typically backed by a bounded LRU cache) used for normal active-config runs
+// (zero ConfigRef). NewWorkflowRunner requires both a non-nil runtimeBuilder
+// (used for pinned-ref onboarding draft runs) and a non-nil
+// dynamicConfigFetcher alongside it. NewWorkflowRunnerForReplayer rejects this
+// option so historical replays stay off the live cache.
+func WithTenantRuntimeBuilder(builder TenantRuntimeBuilder) WorkflowRunnerOption {
+	return func(wr *WorkflowRunner) {
+		wr.tenantRuntimeBuilder = builder
+	}
+}
+
+func (wr *WorkflowRunner) buildRuntime(tenantID string, ref tenant.ConfigRef, configTOML string) (*scriptrt.Runtime, error) {
+	if ref.IsZero() && wr.tenantRuntimeBuilder != nil {
+		return wr.tenantRuntimeBuilder(tenantID, configTOML)
+	}
+	return wr.runtimeBuilder(configTOML)
 }
 
 func formatDependencyResolutionSummary(resolutions []scriptrt.DependencyResolution) string {
@@ -128,6 +166,14 @@ func NewWorkflowRunner(
 	// Apply options
 	for _, opt := range opts {
 		opt(wr)
+	}
+	if wr.tenantRuntimeBuilder != nil {
+		if wr.runtimeBuilder == nil {
+			return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil runtimeBuilder")
+		}
+		if dynamicConfigFetcher == nil {
+			return nil, fmt.Errorf("WithTenantRuntimeBuilder requires a non-nil dynamicConfigFetcher")
+		}
 	}
 
 	// Initialize activities
@@ -194,7 +240,7 @@ func (wr *WorkflowRunner) ResolveRuntime(ctx workflow.Context, ref tenant.Config
 	rt := wr.Runtime
 	defaultTenantIDs := []string{tenant.DefaultTenantID, tenant.DefaultTenantUUID.String(), ""}
 	if result.ConfigTOML != "" && !slices.Contains(defaultTenantIDs, tenantID) {
-		rt, err = wr.runtimeBuilder(result.ConfigTOML)
+		rt, err = wr.buildRuntime(tenantID, ref, result.ConfigTOML)
 		if err != nil {
 			return ctx, nil, fmt.Errorf("failed to build tenant runtime: %w", err)
 		}
@@ -248,6 +294,9 @@ func NewWorkflowRunnerForReplayer(rt *scriptrt.Runtime, temporalClient client.Cl
 	// Apply options
 	for _, opt := range opts {
 		opt(wr)
+	}
+	if wr.tenantRuntimeBuilder != nil {
+		return nil, fmt.Errorf("WithTenantRuntimeBuilder is not supported by NewWorkflowRunnerForReplayer")
 	}
 
 	noopMeter := noop.NewMeterProvider().Meter("maestro-script-workflow")
@@ -354,6 +403,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			}
 		}
 
+		scriptCtx := core.WithAttachedChildren(ctx, ctx)
 		defer func() {
 			if !args.SkipIndexing {
 				return
@@ -365,12 +415,17 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			// Use a disconnected context so the activity can run when the workflow was canceled
 			// (the original ctx is canceled at that point).
 			disconnectedCtx, _ := workflow.NewDisconnectedContext(ctx)
+			wasCanceled := ctx.Err() != nil
 			if _, err := wr.selfCompleteSkipIndexingFn(disconnectedCtx, selfCompleteSkipIndexingWorkflowRunArgs{
 				WorkflowID:  workflowID,
 				RunID:       runID,
 				CompletedAt: completedAt,
 			}).Get(disconnectedCtx); err != nil {
 				workflow.GetLogger(ctx).Warn("failed to record completion time for skip-indexing workflow run", "error", err)
+			}
+			// Cancellation can arrive while the disconnected activity is running.
+			if !wasCanceled && ctx.Err() != nil {
+				core.CancelAttachedChildren(scriptCtx)
 			}
 		}()
 
@@ -388,7 +443,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			}
 		}
 
-		runScriptWorkflow := func(ctx workflow.Context) error {
+		runScript := func(ctx workflow.Context) error {
 			if _, err := wr.printWorkflowLogsUrlFn(ctx, printWorkflowLogsUrlArgs{
 				WorkflowID: workflowID,
 				RunID:      runID,
@@ -477,7 +532,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 					defaultTenantIDs := []string{tenant.DefaultTenantID, tenant.DefaultTenantUUID.String(), ""}
 					if result.ConfigTOML != "" && !slices.Contains(defaultTenantIDs, tenantID) {
-						runtime, err = wr.runtimeBuilder(result.ConfigTOML)
+						runtime, err = wr.buildRuntime(tenantID, args.ConfigRef, result.ConfigTOML)
 						if err != nil {
 							return fmt.Errorf("failed to build tenant runtime: %w", err)
 						}
@@ -538,6 +593,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			if args.BoundHistory {
 				functionHooks = append(functionHooks, incidentHistoryGuard)
 			}
+
 			// Always collect a call-count metric per Starlark function invocation
 			functionHooks = append(functionHooks, CreateFunctionCallMetricHook())
 
@@ -575,6 +631,11 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 			if len(functionHooks) > 0 {
 				tm = append(tm, scriptrt.WithFunctionHooks(functionHooks...))
+			}
+			// A rejecting before-hook must not leave a span without a matching return.
+			if wr.traceFunctions {
+				traceCall, traceReturn := functionTracingHooks(ctx)
+				tm = append(tm, scriptrt.WithFunctionHooks(traceCall), scriptrt.WithFunctionReturnHooks(traceReturn))
 			}
 			// Always install error metric handler
 			tm = append(tm, scriptrt.WithFunctionReturnHooks(CreateFunctionErrorMetricHook()))
@@ -632,6 +693,20 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 					}
 					return nil
 				}
+			}
+
+			// Without on_cancel, on_failure would run on the canceled context, where its
+			// activities fail. Cancel work belongs in on_cancel. Old workflows replay with
+			// DefaultVersion and keep retrying.
+			cancelSkipsFailure := func() bool {
+				return fn.OnCancelFn == nil && errors.Is(ctx.Err(), workflow.ErrCanceled) &&
+					workflow.GetVersion(ctx, "script-workflow-cancel-skips-failure-without-on-cancel", workflow.DefaultVersion, 1) != workflow.DefaultVersion
+			}
+
+			// The joined cancel closes the run as canceled even when the script turned
+			// the cancellation into a plain error.
+			if fn.OnErrorFn != nil && cancelSkipsFailure() {
+				return fmt.Errorf("error encountered while running starlark: %w", errors.Join(err, ctx.Err()))
 			}
 
 			// Handle error by executing on_failure if available
@@ -697,6 +772,10 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 						}
 						return nil
 					}
+					if cancelSkipsFailure() {
+						return fmt.Errorf("on_failure handler canceled on attempt %d: %w, original error: %w",
+							retryCount+1, onErrorErr, errors.Join(err, ctx.Err()))
+					}
 
 					lastOnFailureErr = onErrorErr
 					logger.Error("On-failure handler failed",
@@ -733,11 +812,21 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			return fmt.Errorf("error encountered while running starlark: %w", err)
 		}
 
-		if workflow.GetVersion(ctx, "script-workflow-control", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
-			return runScriptWorkflow(ctx)
+		runScriptWorkflow := func(scriptCtx workflow.Context) error {
+			err := runScript(scriptCtx)
+			// Only a cancelled workflow cancels its children. The control loop
+			// below also cancels scriptCtx when it restarts the workflow.
+			if ctx.Err() != nil {
+				core.CancelAttachedChildren(scriptCtx)
+			}
+			return err
 		}
 
-		cctx, cancel := workflow.WithCancel(ctx)
+		if workflow.GetVersion(ctx, "script-workflow-control", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			return runScriptWorkflow(scriptCtx)
+		}
+
+		cctx, cancel := workflow.WithCancel(scriptCtx)
 		fut, setter := workflow.NewFuture(cctx)
 		defer cancel()
 
@@ -776,6 +865,14 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			case ScriptWorkflowControlCommandNop:
 				// do nothing
 			case ScriptWorkflowControlCommandRestartWithLatest:
+				// A cancelled workflow finishes its cancellation, including
+				// cancelling its attached children, instead of restarting.
+				// Runs that started earlier recorded no marker and restart.
+				if ctx.Err() != nil && workflow.GetVersion(ctx, "ignore-restart-after-cancel", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+					workflow.GetLogger(ctx).Info("ignoring workflow control signal after cancellation", "command", rawCommand)
+					rawCommand = ""
+					continue
+				}
 				if args.BoundHistory {
 					return fmt.Errorf("incident workflows cannot restart from the script entrypoint; retain claim ownership and use operator recovery")
 				}

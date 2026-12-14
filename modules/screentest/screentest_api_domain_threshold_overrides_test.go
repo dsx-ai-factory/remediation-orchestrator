@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
@@ -59,6 +60,12 @@ func TestHandleCreateDomainThresholdOverride(t *testing.T) {
 	})
 	domainBlock := topology.NewBlock(0, "dom1", "", []string{"n1", "n2"})
 	domainBlock.DomainName = "dom1"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	module := &Module{
 		logger: slogt.New(t),
 		pool:   pool,
@@ -67,8 +74,9 @@ func TestHandleCreateDomainThresholdOverride(t *testing.T) {
 		},
 	}
 
-	body := `{"domain":"dom1","phases":["MNST","MRST","WLST"],"min_nodes":1,"override_reason":"approved reduced cohort"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides", bytes.NewBufferString(body)).WithContext(ctx)
+	// SNST too: any phase in the spec may take an override
+	body := `{"domain":"dom1","phases":["SNST","MNST","MRST","WLST"],"min_nodes":1,"override_reason":"approved reduced cohort"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides?pipeline="+pipeline.E2ETouchlessPipelineTag, bytes.NewBufferString(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	module.handleCreateDomainThresholdOverride(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -81,8 +89,8 @@ func TestHandleCreateDomainThresholdOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get active overrides: %v", err)
 	}
-	if len(active.Overrides) != 3 {
-		t.Fatalf("active overrides = %+v, want three", active.Overrides)
+	if len(active.Overrides) != 4 {
+		t.Fatalf("active overrides = %+v, want four", active.Overrides)
 	}
 }
 
@@ -97,6 +105,10 @@ func TestHandleCreateDomainThresholdOverrideNormalizesPhaseCase(t *testing.T) {
 	})
 	domainBlock := topology.NewBlock(0, "dom1", "", []string{"n1", "n2"})
 	domainBlock.DomainName = "dom1"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	module := &Module{
 		logger: slogt.New(t),
 		pool:   pool,
@@ -106,7 +118,7 @@ func TestHandleCreateDomainThresholdOverrideNormalizesPhaseCase(t *testing.T) {
 	}
 
 	body := `{"domain":"dom1","phases":["mnst"," Mrst "],"min_nodes":1,"override_reason":"lowercase phase check"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides", bytes.NewBufferString(body)).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides?pipeline="+pipeline.E2ETouchlessPipelineTag, bytes.NewBufferString(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	module.handleCreateDomainThresholdOverride(rec, req)
 	if rec.Code != http.StatusCreated {
@@ -138,10 +150,16 @@ func TestDomainThresholdOverridePipelineIsolation(t *testing.T) {
 	})
 	block := topology.NewBlock(0, "domain-a", "", []string{"node-a", "node-b"})
 	block.DomainName = "domain-a"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	module := &Module{logger: slogt.New(t), pool: pool, topologyProvider: &mockTopologyProvider{
 		topology: &topology.Topology{Blocks: []*topology.Block{block}},
 	}}
-	for _, query := range []string{"", "?pipeline=touchless-spec-testing"} {
+	for _, query := range []string{"?pipeline=" + pipeline.E2ETouchlessPipelineTag, "?pipeline=e2e_touchless_spec_pipeline"} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides"+query,
 			strings.NewReader(`{"domain":"domain-a","phases":["WLST"],"min_nodes":1}`)).WithContext(ctx)
 		rec := httptest.NewRecorder()
@@ -168,10 +186,10 @@ func TestDomainThresholdOverridePipelineIsolation(t *testing.T) {
 		pipelineID string
 		wantStatus int
 	}{
-		{"touchless", http.StatusNotFound},
+		{liveResultsView, http.StatusNotFound},
 		{"none", http.StatusBadRequest},
 		{"unknown", http.StatusBadRequest},
-		{"touchless-spec-testing", http.StatusNoContent},
+		{"e2e_touchless_spec_pipeline", http.StatusNoContent},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides/1/revoke?pipeline="+tt.pipelineID, nil).WithContext(ctx)
 		req.SetPathValue("overrideID", fmt.Sprint(specOverrides[0].ID))
@@ -195,6 +213,57 @@ func TestDomainThresholdOverridePipelineIsolation(t *testing.T) {
 	}
 }
 
+// a write that names no registered pipeline is refused, never landed on a
+// default, so it cannot gate a pipeline the caller did not choose
+func TestDomainThresholdOverrideRequiresRegisteredPipeline(t *testing.T) {
+	t.Parallel()
+	const wantBody = "threshold overrides require a registered pipeline\n"
+	tests := []struct {
+		name  string
+		seed  bool
+		query string
+	}{
+		{name: "missing pipeline", seed: true, query: ""},
+		{name: "unknown pipeline", seed: true, query: "?pipeline=unknown"},
+		{name: "manual view", seed: true, query: "?view=others"},
+		{name: "pipeline with manual view", seed: true, query: "?pipeline=" + liveResultsView + "&view=others"},
+		{name: "pipeline with unknown view", seed: true, query: "?pipeline=" + liveResultsView + "&view=bogus"},
+		{name: "none registered", query: ""},
+		{name: "none registered naming one", query: "?pipeline=" + liveResultsView},
+	}
+	// one database for the table, one tenant per case
+	pool := dbtest.NewMaestroTestDB(t)
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.New()}})
+			if tt.seed {
+				seedTouchlessPipelines(t, ctx, pool)
+			}
+			block := topology.NewBlock(0, "domain-a", "", []string{"node-a", "node-b"})
+			block.DomainName = "domain-a"
+			module := &Module{logger: slogt.New(t), pool: pool, topologyProvider: &mockTopologyProvider{
+				topology: &topology.Topology{Blocks: []*topology.Block{block}},
+			}}
+
+			createRec := httptest.NewRecorder()
+			module.handleCreateDomainThresholdOverride(createRec, httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides"+tt.query,
+				strings.NewReader(`{"domain":"domain-a","phases":["WLST"],"min_nodes":1}`)).WithContext(ctx))
+			revokeReq := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides/1/revoke"+tt.query, nil).WithContext(ctx)
+			revokeReq.SetPathValue("overrideID", "1")
+			revokeRec := httptest.NewRecorder()
+			module.handleRevokeDomainThresholdOverride(revokeRec, revokeReq)
+
+			for handler, rec := range map[string]*httptest.ResponseRecorder{"create": createRec, "revoke": revokeRec} {
+				if rec.Code != http.StatusBadRequest || rec.Body.String() != wantBody {
+					t.Errorf("%s response = %d %q, want 400 %q", handler, rec.Code, rec.Body.String(), wantBody)
+				}
+			}
+		})
+	}
+}
+
 func TestHandleCreateDomainThresholdOverrideRejectsInvalidRequest(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
@@ -203,6 +272,10 @@ func TestHandleCreateDomainThresholdOverrideRejectsInvalidRequest(t *testing.T) 
 	})
 	domainBlock := topology.NewBlock(0, "dom1", "", []string{"n1"})
 	domainBlock.DomainName = "dom1"
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	module := &Module{
 		logger: slogt.New(t),
 		pool:   pool,
@@ -219,9 +292,8 @@ func TestHandleCreateDomainThresholdOverrideRejectsInvalidRequest(t *testing.T) 
 	}{
 		{name: "unknown domain", body: `{"domain":"missing","phases":["MRST"],"min_nodes":1}`, wantStatus: http.StatusNotFound, wantBody: "unknown domain"},
 		{name: "missing phase", body: `{"domain":"dom1","min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: "phases are required"},
-		{name: "SNST phase", body: `{"domain":"dom1","phases":["SNST"],"min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: `phase "SNST" does not support domain threshold overrides`},
-		{name: "NONE phase", body: `{"domain":"dom1","phases":["NONE"],"min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: `phase "NONE" does not support domain threshold overrides`},
-		{name: "unknown phase", body: `{"domain":"dom1","phases":["UNKNOWN"],"min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: `phase "UNKNOWN" does not support domain threshold overrides`},
+		{name: "NONE phase", body: `{"domain":"dom1","phases":["NONE"],"min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: `phase "NONE" is not a launch phase`},
+		{name: "unknown phase", body: `{"domain":"dom1","phases":["UNKNOWN"],"min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: `phase "UNKNOWN" is not in pipeline`},
 		{name: "duplicate phase", body: `{"domain":"dom1","phases":["MNST","MNST"],"min_nodes":1}`, wantStatus: http.StatusBadRequest, wantBody: `phase "MNST" is duplicated`},
 		{name: "non-positive minimum", body: `{"domain":"dom1","phases":["MRST"],"min_nodes":0}`, wantStatus: http.StatusBadRequest, wantBody: "min_nodes must be greater than 0"},
 		{name: "minimum exceeds domain size", body: `{"domain":"dom1","phases":["MRST"],"min_nodes":2}`, wantStatus: http.StatusBadRequest, wantBody: "min_nodes cannot exceed"},
@@ -229,7 +301,7 @@ func TestHandleCreateDomainThresholdOverrideRejectsInvalidRequest(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides", strings.NewReader(tt.body)).WithContext(ctx)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides?pipeline="+pipeline.E2ETouchlessPipelineTag, strings.NewReader(tt.body)).WithContext(ctx)
 			rec := httptest.NewRecorder()
 			module.handleCreateDomainThresholdOverride(rec, req)
 			if rec.Code != tt.wantStatus || !strings.Contains(rec.Body.String(), tt.wantBody) {
@@ -245,6 +317,10 @@ func TestHandleRevokeDomainThresholdOverride(t *testing.T) {
 		SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID},
 	})
 	ctx = token.ContextWithClaims(ctx, &token.Claims{Email: "reviewer@example.com"})
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	module := &Module{logger: slogt.New(t), pool: pool}
 
 	created, err := pipeline.CreatePipelineDomainThresholdOverride(ctx, pool, "creator@example.com", pipeline.CreatePipelineDomainThresholdOverrideArgs{
@@ -260,7 +336,7 @@ func TestHandleRevokeDomainThresholdOverride(t *testing.T) {
 	}
 	overrideID := created.Overrides[0].ID
 
-	endpoint := fmt.Sprintf("/api/v1/screen-test/domain-threshold-overrides/%d/revoke", overrideID)
+	endpoint := fmt.Sprintf("/api/v1/screen-test/domain-threshold-overrides/%d/revoke?pipeline=%s", overrideID, pipeline.E2ETouchlessPipelineTag)
 	req := httptest.NewRequest(http.MethodPost, endpoint, nil).WithContext(ctx)
 	req.SetPathValue("overrideID", fmt.Sprintf("%d", overrideID))
 	rec := httptest.NewRecorder()
@@ -304,10 +380,11 @@ func TestHandleRevokeDomainThresholdOverride(t *testing.T) {
 }
 
 func TestHandleRevokeDomainThresholdOverrideRejectsInvalidID(t *testing.T) {
-	module := &Module{logger: slogt.New(t), pool: dbtest.NewMaestroTestDB(t)}
+	module := &Module{logger: slogt.New(t), pool: newTouchlessTestDB(t)}
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
 	for _, overrideID := range []string{"not-a-number", "0"} {
 		t.Run(overrideID, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides/revoke", nil)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides/revoke?pipeline="+liveResultsView, nil).WithContext(ctx)
 			req.SetPathValue("overrideID", overrideID)
 			rec := httptest.NewRecorder()
 			module.handleRevokeDomainThresholdOverride(rec, req)
@@ -333,5 +410,26 @@ func TestDomainThresholdOverrideRevokeRouteRequiresManageScope(t *testing.T) {
 	}
 	if len(authorizer.scopes) != 1 || authorizer.scopes[0] != ScopeScreentestManage {
 		t.Fatalf("authorized scopes = %v, want [%q]", authorizer.scopes, ScopeScreentestManage)
+	}
+}
+
+// the override panel offers the phases of the pipeline's spec, which are
+// what the store admits, whatever phases a catalog once listed
+func TestDomainThresholdOverridesPanelOffersSpecPhases(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
+	registration := pipeline.PipelineRegistration{Name: "rack_burn_in", Scope: pipeline.PipelineScope{ScriptName: "burn_in.star", EntrypointName: "main"}}
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, registration.Scope, registration.Name, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	module := &Module{logger: slogt.New(t), pool: pool}
+	panel, err := module.newDomainThresholdOverridesPanel(ctx, "domain-a", []string{"node-a"}, registration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `["FAST_IN_RACK","WLST"]`; panel.phasesJSON != want {
+		t.Errorf("panel phases = %s, want %s", panel.phasesJSON, want)
 	}
 }

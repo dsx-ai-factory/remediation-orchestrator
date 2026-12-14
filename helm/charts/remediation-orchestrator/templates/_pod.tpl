@@ -11,6 +11,10 @@ metadata:
   {{- if and (eq .Values.config.mode "managedFile") .Values.config.toml }}
   {{- $_ := set $annotations "checksum/config" (include "remediation-orchestrator.config" . | sha256sum) }}
   {{- end }}
+  {{- /* The service reads the site config file only at startup, so a change must roll the pods. */}}
+  {{- with include "remediation-orchestrator.siteConfig" . }}
+  {{- $_ := set $annotations "checksum/site-config" (. | sha256sum) }}
+  {{- end }}
   {{- with $annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -42,6 +46,10 @@ spec:
   {{- end }}
   {{- with .Values.topologySpreadConstraints }}
   topologySpreadConstraints:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.extraInitContainers }}
+  initContainers:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   containers:
@@ -95,6 +103,11 @@ spec:
           mountPath: /etc/remediation-orchestrator
           readOnly: true
         {{- end }}
+        {{- if include "remediation-orchestrator.siteConfig" . }}
+        - name: site-config
+          mountPath: /etc/remediation-orchestrator-site
+          readOnly: true
+        {{- end }}
         {{- if eq .Values.temporal.auth.mode "mtls" }}
         - name: temporal-tls
           mountPath: /var/remediation-orchestrator/temporal-tls
@@ -109,6 +122,9 @@ spec:
         {{- with .Values.extraVolumeMounts }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+    {{- with .Values.extraContainers }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
   volumes:
     - name: tmp
       emptyDir: {}
@@ -119,6 +135,14 @@ spec:
         items:
           - key: config.toml
             path: config.toml
+    {{- end }}
+    {{- if include "remediation-orchestrator.siteConfig" . }}
+    - name: site-config
+      configMap:
+        name: {{ printf "%s-site-config" (include "remediation-orchestrator.fullname" .) | quote }}
+        items:
+          - key: site.toml
+            path: site.toml
     {{- end }}
     {{- if eq .Values.temporal.auth.mode "mtls" }}
     - name: temporal-tls

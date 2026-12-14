@@ -14,7 +14,10 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//validation/schemas",
-        "@com_github_xeipuuv_gojsonschema//:gojsonschema",
+        "@com_github_santhosh_tekuri_jsonschema_v6//:jsonschema",
+        "@com_github_santhosh_tekuri_jsonschema_v6//kind",
+        "@org_golang_x_text//language",
+        "@org_golang_x_text//message",
     ],
 )
 

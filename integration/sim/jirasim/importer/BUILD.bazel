@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "importer",
@@ -9,4 +10,10 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/jirasim/importer",
     visibility = ["//visibility:public"],
     deps = ["//modules/atlassian"],
+)
+
+go_test(
+    name = "importer_test",
+    srcs = ["importer_test.go"],
+    embed = [":importer"],
 )

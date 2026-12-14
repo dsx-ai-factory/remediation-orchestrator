@@ -160,7 +160,7 @@ const (
 // Valid reports whether p is a well-formed phase token -- non-empty, uppercase
 // alphanumerics and underscores. It does not report whether the phase is valid for
 // any particular pipeline: the vocabulary is open, so that question can only be
-// answered with a scope in hand, by ValidatePhaseForScope in phases.go.
+// answered with a scope in hand, against the phases of its registered spec
 func (p PhaseType) Valid() bool {
 	if p == "" {
 		return false
@@ -299,14 +299,6 @@ type NodeState struct {
 	LastTransitionID                 *int64          `db:"last_transition_id" json:"last_transition_id,omitempty"`
 	LastTransitionAt                 time.Time       `db:"last_transition_at" json:"last_transition_at"`
 	UpdatedAt                        time.Time       `db:"updated_at" json:"updated_at"`
-}
-
-// HandoffReservations names the slurm reservation backing each terminal handoff drain
-// Empty fields are skipped by readers
-type HandoffReservations struct {
-	Breakfix  string
-	Unhealthy string // used for failed node handoff
-	Healthy   string // used for healthy node handoff, approved for prod handoff
 }
 
 // PhaseReservations names the slurm reservation backing each pipeline phase. Phases sharing

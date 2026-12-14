@@ -280,9 +280,9 @@ type (
 )
 
 func (a *nautobotActivities) dcimGet(ctx context.Context, args dcimGetArgs) (*dcimGetResult, error) {
-	query := fmt.Sprintf(`query { device(id: "%s") { `+deviceFields+` } }`, args.Id)
+	const query = `query ($id: ID!) { device(id: $id) { ` + deviceFields + ` } }`
 	var result dcimGetResult
-	if err := a.callNautobotGraphQL(ctx, query, nil, &result); err != nil {
+	if err := a.callNautobotGraphQL(ctx, query, map[string]any{"id": args.Id}, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -518,8 +518,9 @@ type (
 )
 
 func (a *nautobotActivities) getNvlinkDomain(ctx context.Context, args GetNvlinkDomainArgs) (*GetNvlinkDomainResult, error) {
+	const query = `query ($ids: [String]) { nvlink_domains(id: $ids) { ` + nvlinkDomainFields + ` } }`
 	var result GetNvlinkDomainResult
-	if err := a.callNautobotGraphQL(ctx, ` query { nvlink_domains(id: "`+args.Id+`") { `+nvlinkDomainFields+` } }`, nil, &result); err != nil {
+	if err := a.callNautobotGraphQL(ctx, query, map[string]any{"ids": []string{args.Id}}, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -578,6 +579,10 @@ func (a *nautobotActivities) processCallbacks(ctx context.Context, args processC
 	targetCallbacks, err := a.store.GetLatestEntrypoints(ctx, targetCallbackEntrypointType)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get target callbacks: %w", err)
+	}
+	// Nothing can match without a callback, so skip reading Nautobot.
+	if len(targetCallbacks) == 0 {
+		return &processCallbacksResult{}, nil
 	}
 
 	// This returns ALL devices, not just ones associated with an NVLink domains

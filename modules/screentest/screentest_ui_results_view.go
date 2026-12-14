@@ -5,10 +5,13 @@ package screentest
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
@@ -19,27 +22,48 @@ import (
 const (
 	showPreResetRunsParam        = "show_pre_reset_runs"
 	screenTestPipelineQueryParam = "pipeline"
+	// screenTestResultsViewParam selects the manual view in a param of its own:
+	// pipeline names are free-form, so no pipeline value can be reserved for it
+	screenTestResultsViewParam  = "view"
+	screenTestResultsViewOthers = "others"
 )
 
-type screenTestResultsView pipeline.PipelineID
+// errUnknownResultsView marks a results view query no registered pipeline or
+// manual view answers to, the caller's mistake rather than a failed read
+var errUnknownResultsView = errors.New("invalid ScreenTest results view")
 
-const (
-	screenTestResultsViewTouchless screenTestResultsView = screenTestResultsView(pipeline.PipelineTouchless)
-	screenTestResultsViewManual    screenTestResultsView = "none"
-
-	defaultScreenTestResultsView = screenTestResultsViewTouchless
-)
+// screenTestResultsView is the results view a request resolved: one
+// registered pipeline, or the manual view of every run no pipeline selects.
+// It is resolved once per request because the registry is per tenant and
+// changes whenever a tick registers a pipeline
+type screenTestResultsView struct {
+	// Name is the pipeline's name, empty for the manual view
+	Name string
+	// selected is nil for the manual view
+	selected *pipeline.PipelineRegistration
+	// registered is every pipeline of the tenant: the selector offers them
+	// and the manual view leaves out their runs
+	registered []pipeline.PipelineRegistration
+}
 
 type screenTestResultsViewChoice struct {
-	Value    screenTestResultsView
+	// URL opens the choice's view; the select requests it in place of its own
+	// value because the manual view and a pipeline use different params
+	URL      string
 	Label    string
 	Help     string
 	Selected bool
+	Manual   bool
 }
 
 type screenTestResultsViewSelector struct {
-	Choices              []screenTestResultsViewChoice
-	URL                  string
+	Choices []screenTestResultsViewChoice
+	URL     string
+	// QueryParam and QueryValue name the selected view. The selector renders
+	// them as a filter input so table requests, which include every filter
+	// input on the page, stay in the view
+	QueryParam           string
+	QueryValue           string
 	Description          string
 	SupportsResetHistory bool
 }
@@ -57,61 +81,82 @@ func (s screenTestResultsViewSelector) Render() (template.HTML, error) {
 	return template.HTML(rendered.String()), nil
 }
 
-func screenTestResultsViews() []pipeline.RegisteredPipeline {
-	// Manual / Other shares the presentation metadata but is not a registered
-	// pipeline, so it is appended only for the UI and has no state/reset scope.
-	return append(pipeline.RegisteredPipelines(), pipeline.RegisteredPipeline{
-		ID:          pipeline.PipelineID(screenTestResultsViewManual),
-		Label:       "Manual / Other",
-		Description: "Showing runs that do not match any registered pipeline.",
-		Help:        "Runs without a complete tag match for any registered pipeline, including untagged runs. Pipeline resets do not apply.",
-	})
-}
-
-func parseScreenTestResultsView(value string) (screenTestResultsView, error) {
-	if value == "" {
-		return defaultScreenTestResultsView, nil
+// resolveScreenTestResultsView resolves the pipeline and view query values
+// against the tenant's registry: view=others opens the manual view and
+// pipeline names a registered pipeline. Omitting both opens the first
+// pipeline, or the manual view for a tenant that has none, so such a tenant's
+// pages render without pipeline columns instead of failing
+func (m *Module) resolveScreenTestResultsView(ctx context.Context, pipelineName, viewValue string) (screenTestResultsView, error) {
+	switch {
+	case pipelineName != "" && viewValue != "":
+		return screenTestResultsView{}, fmt.Errorf("%w: choose a pipeline or view=%s, not both", errUnknownResultsView, screenTestResultsViewOthers)
+	case viewValue != "" && viewValue != screenTestResultsViewOthers:
+		return screenTestResultsView{}, fmt.Errorf("%w %q: use view=%s for runs outside any pipeline, or pipeline=<registered name> without view", errUnknownResultsView, viewValue, screenTestResultsViewOthers)
 	}
-	for _, spec := range screenTestResultsViews() {
-		if spec.ID == pipeline.PipelineID(value) {
-			return screenTestResultsView(spec.ID), nil
+	registered, err := pipeline.ListPipelineRegistrations(ctx, m.pool)
+	if err != nil {
+		return screenTestResultsView{}, err
+	}
+	view := screenTestResultsView{Name: pipelineName, registered: registered}
+	if view.Name == "" && viewValue == "" && len(registered) > 0 {
+		view.Name = registered[0].Name
+	}
+	if view.Name != "" {
+		i := slices.IndexFunc(registered, func(r pipeline.PipelineRegistration) bool { return r.Name == view.Name })
+		if i < 0 {
+			return screenTestResultsView{}, fmt.Errorf("%w: unknown pipeline %q", errUnknownResultsView, pipelineName)
 		}
+		view.selected = &registered[i]
 	}
-	return "", fmt.Errorf("invalid ScreenTest results view %q", value)
+	return view, nil
 }
 
-func screenTestResultsViewFromRequest(r *http.Request) (screenTestResultsView, error) {
-	return parseScreenTestResultsView(r.URL.Query().Get(screenTestPipelineQueryParam))
+// screenTestResultsViewFromRequest resolves the request's view, answering the
+// request itself when it cannot
+func (m *Module) screenTestResultsViewFromRequest(w http.ResponseWriter, r *http.Request) (screenTestResultsView, bool) {
+	query := r.URL.Query()
+	pipelineName, viewValue := query.Get(screenTestPipelineQueryParam), query.Get(screenTestResultsViewParam)
+	view, err := m.resolveScreenTestResultsView(r.Context(), pipelineName, viewValue)
+	if errors.Is(err, errUnknownResultsView) {
+		http.Error(w, unknownResultsViewMessage(pipelineName, viewValue), http.StatusBadRequest)
+		return screenTestResultsView{}, false
+	}
+	if err != nil {
+		m.logger.ErrorContext(r.Context(), "failed to resolve screentest results view", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "failed to read registered pipelines")
+		return screenTestResultsView{}, false
+	}
+	return view, true
 }
 
-func screenTestResultsViewFromTableRequest(req htmlutil.TableRequest) (screenTestResultsView, error) {
-	return parseScreenTestResultsView(req.Filters[screenTestPipelineQueryParam])
+// unknownResultsViewMessage answers a request no results view matches. It
+// names the values the request sent so the caller sees which one to change,
+// and leaves out the resolver's error, which is written for logs
+func unknownResultsViewMessage(pipelineName, viewValue string) string {
+	return fmt.Sprintf("no ScreenTest results view matches pipeline=%q view=%q: set pipeline to a registered pipeline name, or view=%s for runs outside any pipeline, not both",
+		pipelineName, viewValue, screenTestResultsViewOthers)
+}
+
+func (m *Module) screenTestResultsViewFromTableRequest(ctx context.Context, req htmlutil.TableRequest) (screenTestResultsView, error) {
+	return m.resolveScreenTestResultsView(ctx, req.Filters[screenTestPipelineQueryParam], req.Filters[screenTestResultsViewParam])
 }
 
 func (v screenTestResultsView) pipelineScope() (pipeline.PipelineScope, bool) {
-	spec := v.spec()
-	return spec.Scope, spec.IncludesPipelineState
+	if v.selected == nil {
+		return pipeline.PipelineScope{}, false
+	}
+	return v.selected.Scope, true
 }
 
-func (v screenTestResultsView) supportsResetHistory() bool {
-	return v.spec().SupportsResetHistory
-}
-
-func (v screenTestResultsView) spec() pipeline.RegisteredPipeline {
-	// An omitted view must use the same default as an omitted URL parameter.
-	if v == "" {
-		v = defaultScreenTestResultsView
+func (v screenTestResultsView) label() string {
+	if v.selected == nil {
+		return "Manual / Other"
 	}
-	for _, spec := range screenTestResultsViews() {
-		if spec.ID == pipeline.PipelineID(v) {
-			return spec
-		}
-	}
-	panic(fmt.Sprintf("unsupported ScreenTest results view %q", v))
+	return v.selected.Name
 }
 
 func (v screenTestResultsView) showsPreResetRuns(r *http.Request) bool {
-	return v.supportsResetHistory() && r.FormValue(showPreResetRunsParam) == "true"
+	return v.selected != nil && r.FormValue(showPreResetRunsParam) == "true"
 }
 
 func newScreenTestResultsViewSelector(r *http.Request, selected screenTestResultsView) screenTestResultsViewSelector {
@@ -121,67 +166,88 @@ func newScreenTestResultsViewSelector(r *http.Request, selected screenTestResult
 	query.Del("sort")
 	query.Del("dir")
 	query.Del(screenTestPipelineQueryParam)
+	query.Del(screenTestResultsViewParam)
 	query.Del(showPreResetRunsParam)
 	viewURL.RawQuery = query.Encode()
+	baseURL := viewURL.String()
 
-	specs := screenTestResultsViews()
-	choices := make([]screenTestResultsViewChoice, 0, len(specs))
-	for _, choice := range specs {
+	choices := make([]screenTestResultsViewChoice, 0, len(selected.registered)+1)
+	for _, registered := range selected.registered {
 		choices = append(choices, screenTestResultsViewChoice{
-			Value:    screenTestResultsView(choice.ID),
-			Label:    choice.Label,
-			Help:     choice.Help,
-			Selected: choice.ID == pipeline.PipelineID(selected),
+			URL:      resultsViewPath(baseURL, registered.Name, false),
+			Label:    registered.Name,
+			Help:     fmt.Sprintf("Runs the %s pipeline launched, using only its pipeline resets.", registered.Name),
+			Selected: registered.Name == selected.Name,
 		})
 	}
+	choices = append(choices, screenTestResultsViewChoice{
+		URL:      resultsViewPath(baseURL, "", false),
+		Label:    "Manual / Other",
+		Help:     "Runs without a complete tag match for any registered pipeline, including untagged runs. Pipeline resets do not apply.",
+		Selected: selected.selected == nil,
+		Manual:   true,
+	})
 
-	selectedSpec := selected.spec()
+	description := "Showing runs that do not match any registered pipeline."
+	queryParam, queryValue := screenTestResultsViewParam, screenTestResultsViewOthers
+	if selected.selected != nil {
+		description = fmt.Sprintf("Showing %s pipeline runs.", selected.selected.Name)
+		queryParam, queryValue = screenTestPipelineQueryParam, selected.Name
+	}
 	return screenTestResultsViewSelector{
 		Choices:              choices,
-		URL:                  viewURL.String(),
-		Description:          selectedSpec.Description,
-		SupportsResetHistory: selectedSpec.SupportsResetHistory,
+		URL:                  baseURL,
+		QueryParam:           queryParam,
+		QueryValue:           queryValue,
+		Description:          description,
+		SupportsResetHistory: selected.selected != nil,
 	}
 }
 
 func topologyHistoryOptions(resultsView screenTestResultsView, showPreResetRuns bool) history.HistoryQueryOptions {
-	if resultsView == screenTestResultsViewManual {
+	if resultsView.selected == nil {
 		// Exclude complete pipeline selections so partially tagged runs remain visible.
 		options := history.HistoryQueryOptions{}
-		for _, registered := range pipeline.RegisteredPipelines() {
-			options.ExcludedTagGroups = append(options.ExcludedTagGroups, registered.RunSelectionTags)
+		for _, registered := range resultsView.registered {
+			options.ExcludedTagGroups = append(options.ExcludedTagGroups, []string{registered.Name})
 		}
 		return options
 	}
-	spec := resultsView.spec()
-	options := history.HistoryQueryOptions{
-		Tags: spec.RunSelectionTags,
-	}
+	// a pipeline's name is the one tag every run it launches carries
+	tags := []string{resultsView.selected.Name}
+	options := history.HistoryQueryOptions{Tags: tags}
 	if showPreResetRuns {
 		return options
 	}
-	if spec.SupportsResetHistory {
-		options.ApplyResets = true
-		options.ResetScopes = []history.PipelineResetScope{{
-			Tags:                   spec.RunSelectionTags,
-			PipelineScriptName:     spec.Scope.ScriptName,
-			PipelineEntrypointName: spec.Scope.EntrypointName,
-		}}
-	}
+	options.ApplyResets = true
+	options.ResetScopes = []history.PipelineResetScope{{
+		Tags:                   tags,
+		PipelineScriptName:     resultsView.selected.Scope.ScriptName,
+		PipelineEntrypointName: resultsView.selected.Scope.EntrypointName,
+	}}
 	return options
 }
 
-func resultsViewPath(path string, resultsView screenTestResultsView, showPreResetRuns bool) string {
+// resultsViewPath links path in the pipeline named pipelineName, or in the
+// manual view when it is empty; only a pipeline has reset history
+func resultsViewPath(path, pipelineName string, showPreResetRuns bool) string {
 	parsed, err := url.Parse(path)
 	if err != nil {
 		panic(fmt.Sprintf("parse ScreenTest results path %q: %v", path, err))
 	}
 	query := parsed.Query()
-	query.Set(screenTestPipelineQueryParam, string(resultsView))
-	if showPreResetRuns && resultsView.supportsResetHistory() {
-		query.Set(showPreResetRunsParam, "true")
-	} else {
+	if pipelineName == "" {
+		query.Del(screenTestPipelineQueryParam)
+		query.Set(screenTestResultsViewParam, screenTestResultsViewOthers)
 		query.Del(showPreResetRunsParam)
+	} else {
+		query.Set(screenTestPipelineQueryParam, pipelineName)
+		query.Del(screenTestResultsViewParam)
+		if showPreResetRuns {
+			query.Set(showPreResetRunsParam, "true")
+		} else {
+			query.Del(showPreResetRunsParam)
+		}
 	}
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
@@ -208,15 +274,11 @@ func tenantScopedPath(path, tenantID string) string {
 	return parsed.String()
 }
 
-func rowResultsView(row map[string]any) screenTestResultsView {
+// rowResultsView is the pipeline name of the view a row was built in, empty
+// for the manual view, which the request resolved before building it
+func rowResultsView(row map[string]any) string {
 	value, _ := row[screenTestPipelineQueryParam].(string)
-	resultsView, err := parseScreenTestResultsView(value)
-	if err != nil {
-		// Href callbacks cannot return errors; invalid internal state must not
-		// silently navigate to a different pipeline.
-		panic(fmt.Errorf("invalid ScreenTest table row pipeline: %w", err))
-	}
-	return resultsView
+	return value
 }
 
 func rowShowsPreResetRuns(row map[string]any) bool {

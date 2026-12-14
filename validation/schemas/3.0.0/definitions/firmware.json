@@ -1,0 +1,74 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/firmware.json",
+    "title": "Firmware",
+    "description": "One firmware component of a unit and the version it runs. Purely declarative, like the target that carries it: it records what the unit runs, and says nothing on its own about whether that version is acceptable. GPU firmware components, NIC, DPU, NVSWITCH and NVME name the component instance. A node usually carries several of each, often at different versions, and an entry that does not say which one it describes cannot be matched to the device it came from.",
+    "type": "object",
+    "required": ["component", "version"],
+    "not": { "required": ["collected_at"] },
+    "properties": {
+        "component": {
+            "description": "Which firmware component this is. Closed, so a consumer can group and compare units by component without guessing whether two spellings name the same thing. BIOS is the system firmware. BMC is the baseboard management controller. CPLD is a board-level programmable logic device. GPU_VBIOS is one GPU's video BIOS. GPU_GSP is GPU System Processor firmware. GPU_INFOROM_IMG, GPU_INFOROM_OEM, GPU_INFOROM_ECC and GPU_INFOROM_PWR are the reported InfoROM image, OEM, ECC and power versions. NIC is one network adapter's firmware. DPU is one DPU's firmware. NVSWITCH is one NVSwitch's firmware. NVME is one NVMe drive's firmware. OTHER is none of these.",
+            "type": "string",
+            "enum": [
+                "BIOS",
+                "BMC",
+                "CPLD",
+                "GPU_VBIOS",
+                "GPU_GSP",
+                "GPU_INFOROM_IMG",
+                "GPU_INFOROM_OEM",
+                "GPU_INFOROM_ECC",
+                "GPU_INFOROM_PWR",
+                "NIC",
+                "DPU",
+                "NVSWITCH",
+                "NVME",
+                "OTHER"
+            ]
+        },
+        "version": {
+            "description": "The version, spelled as the component reports it. Opaque: version schemes differ across vendors and components, so this contract compares versions only for equality and never orders them.",
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "examples": ["1.4.2", "96.00.89.00.01"]
+        },
+        "component_identifier": {
+            "description": "Which instance of the component this entry describes, when the unit carries more than one, such as one GPU among eight named by its PCI bus ID or serial number. Required for GPU firmware components, NIC, DPU, NVSWITCH and NVME. For the other components, leaving it out means the entry describes the target itself.",
+            "allOf": [
+                { "$ref": "target_identifier.json" },
+                {
+                    "properties": {
+                        "target_id": {
+                            "minLength": 1,
+                            "pattern": "\\S"
+                        }
+                    }
+                }
+            ]
+        }
+    },
+    "if": {
+        "required": ["component"],
+        "properties": {
+            "component": {
+                "enum": [
+                    "GPU_VBIOS",
+                    "GPU_GSP",
+                    "GPU_INFOROM_IMG",
+                    "GPU_INFOROM_OEM",
+                    "GPU_INFOROM_ECC",
+                    "GPU_INFOROM_PWR",
+                    "NIC",
+                    "DPU",
+                    "NVSWITCH",
+                    "NVME"
+                ]
+            }
+        }
+    },
+    "then": {
+        "required": ["component_identifier"]
+    }
+}

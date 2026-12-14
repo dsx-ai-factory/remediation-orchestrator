@@ -13,7 +13,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	temporalworker "go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -38,10 +43,13 @@ func newAdmission(t *testing.T) (*Controller, *pgxpool.Pool, context.Context, *R
 func TestAdmissionDecisions(t *testing.T) {
 	for _, state := range []IngestionState{Accepted, Skipped} {
 		t.Run(string(state), func(t *testing.T) {
-			m, _, ctx, run := newAdmission(t)
+			m, pool, ctx, run := newAdmission(t)
 			args := ingestionDecisionArgs{WorkflowID: run.WorkflowID, RunID: uuid.NewString(), State: state, Reason: "local admission policy"}
 			first, err := m.activitySetIngestionDecision(ctx, args)
 			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = pool.Exec(ctx, "UPDATE orchestration_runs SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id", pgx.NamedArgs{"id": run.ID}); err != nil {
 				t.Fatal(err)
 			}
 			retry, err := m.activitySetIngestionDecision(ctx, args)
@@ -59,6 +67,38 @@ func TestAdmissionDecisions(t *testing.T) {
 				t.Fatalf("conflicting decision error=%v", err)
 			}
 		})
+	}
+}
+
+func TestSetIngestionDecisionWorkflow(t *testing.T) {
+	f := newControllerFixture(t, "")
+	run, _, err := f.runs.Insert(f.ctx, Run{
+		OrchestrationType: "breakfix", ScriptID: uuid.New(), ScriptName: "admission.star", CallbackName: "candidate", WorkflowName: "admit",
+		Source: "inventory", Fact: "asset_health", SystemKey: "health-001",
+		FactObservedAt: time.Now().UTC(), WorkflowID: uuid.NewString(), IngestionDeadline: time.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	for name, fn := range f.worker.Activities {
+		env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: name})
+	}
+	env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: f.ctx})
+	env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: run.WorkflowID})
+	env.ExecuteWorkflow(func(ctx workflow.Context) (*Run, error) {
+		return f.controller.SetIngestionDecision(ctx, Accepted, "eligible")
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	var decision Run
+	if err := env.GetWorkflowResult(&decision); err != nil {
+		t.Fatal(err)
+	}
+	if decision.ID != run.ID || decision.WorkflowID != run.WorkflowID || decision.TemporalRunID == nil || *decision.TemporalRunID == "" || decision.IngestionState != Accepted {
+		t.Fatalf("workflow decision = %+v", decision)
 	}
 }
 

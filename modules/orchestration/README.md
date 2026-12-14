@@ -55,10 +55,11 @@ declared polling schedule.
 `controller.go` supplies `Controller.SetIngestionDecision` and its shared activity for
 recording acceptance or skipping from a workflow. Concrete modules retain their
 admission policy; orchestration metadata stays in the shared run store.
-Construction registers the polling workflow and reconciliation activity on the
-worker, without creating schedules or starting execution. The declared schedule
-uses the `SKIP` overlap policy; the loader scopes its ID by tenant. Each scheduled
-pass reconciles existing pending runs before polling facts and considering launches.
+Construction registers the polling workflow and the reconciliation and ingestion
+decision activities on the worker, without creating schedules or starting
+execution. The declared schedule uses the `SKIP` overlap policy; the loader
+scopes its ID by tenant. Each scheduled pass reconciles existing pending runs
+before polling facts and considering launches.
 
 `controller.go` implements polling and launch, `facts.go` implements selector
 validation and observation identity, and `reconcile.go` follows up pending runs.
@@ -162,23 +163,24 @@ module-specific work, or `SKIPPED` when declining an observation. Launching a
 workflow does not accept its run. Reconciliation marks runs without a decision
 as failed or timed out.
 
-`Controller.SetIngestionDecision(ctx, state, reason)` is the workflow-facing helper
-for modules that only need to record admission. It schedules the
-`<orchestration_type>/transition_ingestion` activity with the current workflow and
-Temporal run IDs. The activity permits only `ACCEPTED` or `SKIPPED`, requires a
-nonblank reason, locks the tenant- and module-scoped run, and checks its ingestion
-deadline. It records the execution identity and decision in one transaction,
-returning the persisted `*Run` for callers that need it. Break-Fix ignores that
-return value and returns the original fact-only `RepairContext` to the script.
-Identical retries preserve the committed outcome, including after the deadline;
-conflicting decisions or execution IDs are rejected. Both execution and
-metadata-only controllers register this activity.
+`Controller.SetIngestionDecision(ctx, state, reason)` records `ACCEPTED` or
+`SKIPPED` from the current Temporal workflow. It schedules the shared
+`<orchestration_type>/transition_ingestion` activity, which locks the current
+tenant's run, checks its ingestion deadline, and saves the Temporal execution ID
+and decision
+in one transaction. A nonempty reason is required. Identical retries preserve the
+committed decision and completion time, including after the deadline; conflicting
+decisions or execution IDs are rejected. It returns the persisted `*Run` for
+callers that need it; modules can ignore that value and keep their workflow
+context unchanged. Modules expose their own accept and skip bindings and
+determine eligibility in the workflow. Both execution and metadata-only
+controllers register this activity.
 
-`RunStore.TransitionIngestion` records the supplied decision without enforcing
-the deadline. Modules that must create domain records atomically with acceptance
-can implement their own activity using a transaction-backed `RunStore`: lock the
-run with `GetForUpdate`, check its deadline and eligibility, and commit the domain
-record and decision together. Do not create the domain record separately from
+`RunStore.TransitionIngestion` remains available for module activities that need
+to commit their own records with admission. It records the supplied decision without
+enforcing the deadline. These activities should lock the run with `GetForUpdate`,
+check its deadline and eligibility, and commit their decision in the same
+transaction. Do not create the domain record separately from
 `SetIngestionDecision`. Reconciliation uses conditional transitions so a concurrent
 committed decision is preserved.
 

@@ -29,7 +29,6 @@ This module provides functionality for interacting with the node registry.
 
 ## Members
 
-- [dangerously_insert_node](#dangerously_insert_node)
 - [get_node](#get_node)
 - [get_node_by_hostname](#get_node_by_hostname)
 - [get_node_by_system_node_id](#get_node_by_system_node_id)
@@ -37,20 +36,6 @@ This module provides functionality for interacting with the node registry.
 - [get_nodes_with_duplicate_datacenter_node_id](#get_nodes_with_duplicate_datacenter_node_id)
 - [list_nodes](#list_nodes)
 - [wait_for_noderegistry_update](#wait_for_noderegistry_update)
-
-## dangerously_insert_node
-
-<StarlarkMember signature="noderegistry.dangerously_insert_node(datacenter_node_id, cluster_id?, hostname, identifiers)">
-DANGER: Manually insert a node into the node registry, bypassing normal registration flows. Only use this if you ABSOLUTELY know what you are doing, as incorrect usage can lead to data inconsistency. This should only be used in exceptional circumstances like when a node is offline after a cold swap, and we need the new serial to continue a workflow.
-
-<StarlarkParams label="Parameters">
-<StarlarkParam name="datacenter_node_id" type="string">The datacenter node ID of the node.</StarlarkParam>
-<StarlarkParam name="cluster_id" type="any" optional>Deprecated and ignored; the deployment cluster ID is resolved internally.</StarlarkParam>
-<StarlarkParam name="hostname" type="string">The hostname of the node.</StarlarkParam>
-<StarlarkParam name="identifiers" type="dict[string:string]">A map of system name to system node ID.</StarlarkParam>
-</StarlarkParams>
-
-</StarlarkMember>
 
 ## get_node
 

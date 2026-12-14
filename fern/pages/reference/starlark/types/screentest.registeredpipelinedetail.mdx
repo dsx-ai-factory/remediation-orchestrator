@@ -1,0 +1,43 @@
+---
+title: "screentest.RegisteredPipelineDetail"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A registered pipeline with its phases
+
+## Members
+
+- [entrypoint_name](#entrypoint_name)
+- [name](#name)
+- [phases](#phases)
+- [script_name](#script_name)
+
+## entrypoint_name
+
+<StarlarkMember signature="screentest.RegisteredPipelineDetail.entrypoint_name" type="string">
+the script entrypoint that runs the pipeline
+</StarlarkMember>
+
+## name
+
+<StarlarkMember signature="screentest.RegisteredPipelineDetail.name" type="string">
+the pipeline's registered name, the tag its runs carry
+</StarlarkMember>
+
+## phases
+
+<StarlarkMember signature="screentest.RegisteredPipelineDetail.phases" type="list[screentest.RegisteredPipelinePhase]">
+the pipeline's phases in spec order, read from the active script's spec, else the newest recorded one; empty when no spec is recorded
+</StarlarkMember>
+
+## script_name
+
+<StarlarkMember signature="screentest.RegisteredPipelineDetail.script_name" type="string">
+the script that runs the pipeline
+</StarlarkMember>

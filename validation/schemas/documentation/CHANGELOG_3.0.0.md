@@ -196,12 +196,17 @@ to present everything as a node.
 
 A target carries every identifier it goes by, each a `target_id` typed by a
 `target_id_type`: `HOSTNAME`, `SERIAL_NUMBER`, `ASSET_TAG`, `REGISTRY_ID`,
-`UUID`, `MAC_ADDRESS`, `IP_ADDRESS`, `PCI_BUS_ID`, `INSTANCE_ID`, `NAME` or
+`UUID`, `FW_CLASS`, `MAC_ADDRESS`, `IP_ADDRESS`, `PCI_BUS_ID`, `INSTANCE_ID`, `NAME` or
 `OTHER`.
 One unit has several names, and the one a framework finds natural is often not
 the one a consumer keys on, so the record carries them all and a consumer
 matches on whichever it holds. A framework should echo the identifiers it was
 dispatched with.
+
+Dispatch and result envelopes may carry a `metadata.snapshots[].targets[].firmware` list of `{component, version,
+component_identifier}` entries. The requester supplies it in a dispatch; a
+framework may report it but need not echo it. 2.x had no structured firmware,
+only test names and tags such as `firmware_validation`.
 
 This is where 2.x's per-host identity went. `hostname` is a `HOSTNAME` and
 `resource_id` an `INSTANCE_ID`. `hardware_identifiers` split by what they

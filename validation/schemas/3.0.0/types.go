@@ -81,12 +81,31 @@ const (
 	TargetIDTypeAssetTag     = "ASSET_TAG"
 	TargetIDTypeRegistryID   = "REGISTRY_ID"
 	TargetIDTypeUUID         = "UUID"
+	TargetIDTypeFWClass      = "FW_CLASS"
 	TargetIDTypeMACAddress   = "MAC_ADDRESS"
 	TargetIDTypeIPAddress    = "IP_ADDRESS"
 	TargetIDTypePCIBusID     = "PCI_BUS_ID"
 	TargetIDTypeInstanceID   = "INSTANCE_ID"
 	TargetIDTypeName         = "NAME"
 	TargetIDTypeOther        = "OTHER"
+
+	// FirmwareEntry.Component — closed so consumers can group units by component.
+	// GPU firmware components, NIC, DPU, NVSWITCH and NVME must name their instance, because a node
+	// carries several of each.
+	FirmwareComponentBIOS          = "BIOS"
+	FirmwareComponentBMC           = "BMC"
+	FirmwareComponentCPLD          = "CPLD"
+	FirmwareComponentGPUVBIOS      = "GPU_VBIOS"
+	FirmwareComponentGPUGSP        = "GPU_GSP"
+	FirmwareComponentGPUInfoROMIMG = "GPU_INFOROM_IMG"
+	FirmwareComponentGPUInfoROMOEM = "GPU_INFOROM_OEM"
+	FirmwareComponentGPUInfoROMECC = "GPU_INFOROM_ECC"
+	FirmwareComponentGPUInfoROMPWR = "GPU_INFOROM_PWR"
+	FirmwareComponentNIC           = "NIC"
+	FirmwareComponentDPU           = "DPU"
+	FirmwareComponentNVSwitch      = "NVSWITCH"
+	FirmwareComponentNVMe          = "NVME"
+	FirmwareComponentOther         = "OTHER"
 )
 
 // Comparison operators a Criterion may apply. GE/LE/GT/LT/EQ/NE read Limit; IN/OUT read
@@ -106,6 +125,7 @@ const (
 // Producers and readers share these types so requests and their result records
 // use the same definitions for tests, targets and criteria.
 type TestInvocationMessage struct {
+	Metadata       *Metadata          `json:"metadata,omitempty"`
 	SchemaVersion  string             `json:"schema_version"`
 	MessageID      string             `json:"message_id"`
 	CorrelationID  string             `json:"correlation_id"`
@@ -147,8 +167,9 @@ type Capture struct {
 // results. Most of it has no home in the current screentest tables and is preserved here
 // so the parser drops it deliberately rather than by omission.
 type RawResult struct {
-	SchemaVersion string `json:"schema_version"`
-	RecordID      string `json:"record_id"`
+	Metadata      *Metadata `json:"metadata,omitempty"`
+	SchemaVersion string    `json:"schema_version"`
+	RecordID      string    `json:"record_id"`
 	// CorrelationID threads a commissioned run across layers — minted by the
 	// orchestration layer, echoed here unchanged. Required by the contract.
 	CorrelationID string    `json:"correlation_id"`
@@ -287,6 +308,47 @@ type Target struct {
 	TargetIdentifiers      []TargetIdentifier `json:"target_identifiers"`
 	TargetType             string             `json:"target_type"`
 	ParentTargetIdentifier *TargetIdentifier  `json:"parent_target_identifier,omitempty"`
+}
+
+type Metadata struct {
+	Snapshots []MetadataSnapshot `json:"snapshots"`
+}
+
+// MetadataSnapshot contains observations gathered together by a producer.
+type MetadataSnapshot struct {
+	Collector   *MetadataCollector `json:"collector,omitempty"`
+	CollectedAt string             `json:"collected_at"`
+	Execution   *ExecutionMetadata `json:"execution,omitempty"`
+	Targets     []TargetMetadata   `json:"targets,omitempty"`
+}
+
+// MetadataCollector identifies the tool that gathered a snapshot.
+type MetadataCollector struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type ExecutionMetadata struct {
+	Software []SoftwareEntry `json:"software,omitempty"`
+}
+
+type SoftwareEntry struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type TargetMetadata struct {
+	Target   Target          `json:"target"`
+	Software []SoftwareEntry `json:"software,omitempty"`
+	Firmware []FirmwareEntry `json:"firmware,omitempty"`
+}
+
+// FirmwareEntry is one firmware component of a Target and the version it runs. A nil
+// ComponentIdentifier means the entry describes the Target itself.
+type FirmwareEntry struct {
+	Component           string            `json:"component"`
+	Version             string            `json:"version"`
+	ComponentIdentifier *TargetIdentifier `json:"component_identifier,omitempty"`
 }
 
 // TargetIdentifier is one name a Target goes by, typed with the namespace it belongs to.

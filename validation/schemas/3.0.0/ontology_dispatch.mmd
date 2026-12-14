@@ -2,6 +2,7 @@ classDiagram
     direction TB
 
     class DispatchMessage {
+        -metadata metadata
         +string schema_version
         +string message_id
         +string correlation_id
@@ -37,6 +38,12 @@ classDiagram
         -string version
     }
 
+    class firmware {
+        +enum component
+        +string version
+        -target_identifier component_identifier
+    }
+
     class framework {
         +string name
     }
@@ -49,6 +56,22 @@ classDiagram
         -object framework_options
     }
 
+    class metadata {
+        +metadata_snapshot[] snapshots
+    }
+
+    class metadata_snapshot {
+        +datetime collected_at
+        -collector collector
+        -execution execution
+        -target_metadata[] targets
+    }
+
+    class software {
+        +string name
+        +string version
+    }
+
     class target {
         +target_identifier[] target_identifiers
         +enum target_type
@@ -58,6 +81,12 @@ classDiagram
     class target_identifier {
         +string target_id
         +enum target_id_type
+    }
+
+    class target_metadata {
+        +target target
+        -firmware[] firmware
+        -software[] software
     }
 
     class test_cancel_body {
@@ -77,15 +106,36 @@ classDiagram
         +string test_type
     }
 
+    class collector {
+        <<inline>>
+        +string name
+        -string description
+    }
+
+    class execution {
+        <<inline>>
+        -software[] software
+    }
+
     DispatchMessage "1" *-- "1" command_body : command
     DispatchMessage "1" *-- "1" framework : framework
+    DispatchMessage "1" *-- "1" metadata : metadata
     DispatchMessage "1" *-- "1" test_cancel_body : test_cancel
     DispatchMessage "1" *-- "1" test_invocation_body : test_invocation
     command_body "1" *-- "*" target : targets
+    execution "1" *-- "*" software : software
+    firmware "1" *-- "1" target_identifier : component_identifier
     invocation "1" *-- "*" criterion : criteria
     invocation "1" *-- "*" target : targets
     invocation "1" *-- "1" test_entry_point : test_entry_point
+    metadata "1" *-- "*" metadata_snapshot : snapshots
+    metadata_snapshot "1" *-- "1" collector : collector
+    metadata_snapshot "1" *-- "1" execution : execution
+    metadata_snapshot "1" *-- "*" target_metadata : targets
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
+    target_metadata "1" *-- "*" firmware : firmware
+    target_metadata "1" *-- "*" software : software
+    target_metadata "1" *-- "1" target : target
     test_invocation_body "1" *-- "1" capture : capture
     test_invocation_body "1" *-- "*" invocation : invocations
 

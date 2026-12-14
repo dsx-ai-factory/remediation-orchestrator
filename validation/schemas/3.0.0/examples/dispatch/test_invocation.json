@@ -1,4 +1,54 @@
 {
+    "metadata": {
+        "snapshots": [
+            {
+                "collected_at": "2026-09-04T07:50:00Z",
+                "targets": [
+                    {
+                        "target": {
+                            "target_identifiers": [
+                                {
+                                    "target_id": "n-01",
+                                    "target_id_type": "HOSTNAME"
+                                },
+                                {
+                                    "target_id": "SN0001",
+                                    "target_id_type": "SERIAL_NUMBER"
+                                }
+                            ],
+                            "target_type": "NODE"
+                        },
+                        "firmware": [
+                            {
+                                "component": "BIOS",
+                                "version": "1.4.2"
+                            },
+                            {
+                                "component": "BMC",
+                                "version": "3.1.0"
+                            },
+                            {
+                                "component": "GPU_VBIOS",
+                                "version": "96.00.89.00.01",
+                                "component_identifier": {
+                                    "target_id": "0000:1b:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            },
+                            {
+                                "component": "GPU_VBIOS",
+                                "version": "96.00.89.00.02",
+                                "component_identifier": {
+                                    "target_id": "0000:1c:00.0",
+                                    "target_id_type": "PCI_BUS_ID"
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    },
     "schema_version": "3.0.0",
     "message_id": "b7c1a2d3-0001",
     "correlation_id": "9f2c14e3-aa11",

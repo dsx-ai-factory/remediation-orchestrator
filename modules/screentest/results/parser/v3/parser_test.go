@@ -407,3 +407,43 @@ func TestParse_ArtifactReferences(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_FirmwareUniqueness(t *testing.T) {
+	t.Parallel()
+	gpu := func(pci, version string) string {
+		return fmt.Sprintf(`{"component": "GPU_VBIOS", "version": %q, "component_identifier": {"target_id": %q, "target_id_type": "PCI_BUS_ID"}}`, version, pci)
+	}
+	tests := []struct {
+		name, firmware string
+		want           []string
+	}{
+		{"distinct GPUs", gpu("a", "1") + "," + gpu("b", "1"), nil},
+		{"duplicate GPU", gpu("a", "1") + "," + gpu("a", "2"), []string{"appears twice", "metadata snapshot 0 target 0"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data := fmt.Sprintf(`{
+                "schema_version":"3.0.0", "started_at":"2026-01-02T03:04:05Z",
+                "metadata":{"snapshots":[{"collected_at":"2026-01-02T03:04:05Z","targets":[{
+                    "target":{"target_type":"NODE","target_identifiers":[{"target_id":"n-01","target_id_type":"HOSTNAME"}]},
+                    "firmware":[%s]
+                }]}]}
+            }`, tc.firmware)
+			_, err := NewParser().Parse(context.Background(), []byte(data), "run-x")
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Parse() error = %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("Parse() succeeded, want a duplicate firmware error")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Parse() error = %v, want it to contain %q", err, w)
+				}
+			}
+		})
+	}
+}

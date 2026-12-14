@@ -37,19 +37,19 @@ func multiPhaseRootDict() map[string]any {
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "snst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MNST", "role": "screening",
-				"suites": []any{"mnst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mnst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to": "MRST", "via": "move"},
 				"on_fail": map[string]any{"node": map[string]any{"to_role": "breakfix", "on_return": "credit"}},
 			},
 			map[string]any{
 				"name": "MRST", "role": "multirack",
-				"suites": []any{"mrst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
+				"suite": "mrst", "launch": map[string]any{"unit": "domain"}, "min_nodes": 1, "max_test_runs": 2,
 				"on_pass": map[string]any{"to_role": "healthy"},
 			},
 		},
@@ -265,8 +265,8 @@ func TestPhaseWithSeveralGroupsEvidenceReadsEqualTestCount(t *testing.T) {
 		return nil
 	})
 
-	if len(cluster.statusReads) != len(phase.Suites) {
-		t.Errorf("evidence reads = %d, want exactly %d (one per test, three groups notwithstanding)", len(cluster.statusReads), len(phase.Suites))
+	if len(cluster.statusReads) != 1 {
+		t.Errorf("evidence reads = %d, want exactly 1 (one per phase, three groups notwithstanding)", len(cluster.statusReads))
 	}
 }
 
@@ -455,7 +455,7 @@ func TestEffectMakesTheNextPhaseReadFresh(t *testing.T) {
 	for name, action := range map[string]PlannedAction{
 		"move":   newMoveAction("SNST", node, "breakfix", "failed SNST"),
 		"resume": newResumeAction("SNST", node, "resumed"),
-		"launch": newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "snst", "g", 1, 0, nil, nil, nil),
+		"launch": newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "g", 1, 0, nil, nil, nil),
 	} {
 		action := action
 		t.Run(name, func(t *testing.T) {

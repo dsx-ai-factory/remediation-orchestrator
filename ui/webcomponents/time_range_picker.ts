@@ -314,14 +314,14 @@ class TimeRangePicker extends HTMLElement {
         const fromDate = fromInput?.value
         const toDate = toInput?.value
 
+        toInput?.setCustomValidity('')
         if (!fromDate || !toDate) return
 
         if (new Date(fromDate) > new Date(toDate)) {
-            window.maestro.displayNotification({
-                title: 'Invalid date range',
-                description: 'From date must be before or equal to To date.',
-                type: 'warning',
-            })
+            toInput?.setCustomValidity(
+                'From date must be before or equal to To date.'
+            )
+            toInput?.reportValidity()
             return
         }
 

@@ -7,7 +7,10 @@ load("//validation/schemas:schema_validation_test.bzl", "schema_validation_test"
 
 go_library(
     name = "schema_go",
-    srcs = ["types.go"],
+    srcs = [
+        "firmware.go",
+        "types.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0",
     visibility = ["//visibility:public"],
 )
@@ -130,7 +133,10 @@ schema_validation_test(
 
 go_test(
     name = "3_0_0_test",
-    srcs = ["dispatch_test.go"],
+    srcs = [
+        "dispatch_test.go",
+        "firmware_test.go",
+    ],
     deps = [
         ":schema_go",
         "//validation/schemas/validator",

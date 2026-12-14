@@ -12,7 +12,7 @@
             "examples": ["n-01", "SN0001", "0000:1b:00.0"]
         },
         "target_id_type": {
-            "description": "Which namespace target_id belongs to. Closed, so a consumer can pick out the identifiers it knows how to resolve and skip the rest without guessing from the shape of a string. HOSTNAME is the unit's network hostname. SERIAL_NUMBER is the manufacturer's serial for the unit itself, so a GPU's serial identifies that GPU's own target and never the node holding it. ASSET_TAG is the site's inventory tag. REGISTRY_ID is the key the requester's own registry holds the unit under; it is opaque to a test framework and means something only to the requester, so echoing it back saves the requester a lookup. UUID is a hardware UUID, such as an SMBIOS system UUID or a GPU UUID. MAC_ADDRESS and IP_ADDRESS name one of the unit's network interfaces, its BMC included. PCI_BUS_ID is a device's address within its host, so it identifies the device only alongside a parent_target_identifier naming that host. INSTANCE_ID is a cloud provider's id for the instance. NAME is a name the site gives a unit that has no hostname, such as a rack or an NVLink domain. OTHER is none of these.",
+            "description": "Which namespace target_id belongs to. Closed, so a consumer can pick out the identifiers it knows how to resolve and skip the rest without guessing from the shape of a string. HOSTNAME is the unit's network hostname. SERIAL_NUMBER is the manufacturer's serial for the unit itself, so a GPU's serial identifies that GPU's own target and never the node holding it. ASSET_TAG is the site's inventory tag. REGISTRY_ID is the key the requester's own registry holds the unit under; it is opaque to a test framework and means something only to the requester, so echoing it back saves the requester a lookup. UUID is a hardware UUID, such as an SMBIOS system UUID or a GPU UUID. FW_CLASS identifies a platform firmware class using the reported fw_class GUID. MAC_ADDRESS and IP_ADDRESS name one of the unit's network interfaces, its BMC included. PCI_BUS_ID is a device's address within its host, so it identifies the device only alongside a parent_target_identifier naming that host. INSTANCE_ID is a cloud provider's id for the instance. NAME is a name the site gives a unit that has no hostname, such as a rack or an NVLink domain. OTHER is none of these.",
             "type": "string",
             "enum": [
                 "HOSTNAME",
@@ -20,6 +20,7 @@
                 "ASSET_TAG",
                 "REGISTRY_ID",
                 "UUID",
+                "FW_CLASS",
                 "MAC_ADDRESS",
                 "IP_ADDRESS",
                 "PCI_BUS_ID",

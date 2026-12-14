@@ -5,6 +5,7 @@ package sharedresultstore
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestBuildDispatchContractProducesStableMessage(t *testing.T) {
 	if schemaErr := schema.Validate([]byte(got), v3.SchemaVersion300); schemaErr != nil {
 		t.Fatalf("built contract does not match dispatch schema: %v\ncontract: %s", schemaErr, got)
 	}
-	if !slices.Equal(input.Nodes, originalNodes) {
+	if !reflect.DeepEqual(input.Nodes, originalNodes) {
 		t.Error("building dispatch targets changed the caller's node order")
 	}
 
@@ -76,6 +77,43 @@ func TestBuildDispatchContractProducesStableMessage(t *testing.T) {
 	const want = `{"schema_version":"3.0.0","message_id":"7a15ffdf-3526-5a6f-992a-1f27eccac88e","correlation_id":"13996a73-5e84-5aaf-a0b3-8f71a4f9137f","kind":"TEST_INVOCATION","sender":"maestro/touchless","sent_at":"2026-10-16T19:34:56.123Z","test_invocation":{"invocations":[{"invocation_id":"d902cd8e-9adb-53d0-87f0-15e6229e4380","test_entry_point":{"reference":"snst-nvssvt:smoke","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}]},{"invocation_id":"218da6b5-5da3-5a62-b953-73cbaf30eb2c","test_entry_point":{"reference":"fast-nccl:single_node","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}],"criteria":[{"criterion_id":"busbw-floor","metric_name":"busbw","operation":"GE","limit":600}]}]}}`
 	if got != want {
 		t.Errorf("contract = %s", got)
+	}
+}
+
+func TestBuildDispatchContractCarriesNodeFirmware(t *testing.T) {
+	t.Parallel()
+	input := validDispatchContractInput()
+	firmware := []v3.FirmwareEntry{
+		{Component: v3.FirmwareComponentBIOS, Version: "1.4.2"},
+		{
+			Component:           v3.FirmwareComponentGPUVBIOS,
+			Version:             "96.00.89.00.01",
+			ComponentIdentifier: &v3.TargetIdentifier{TargetID: "0000:1b:00.0", TargetIDType: v3.TargetIDTypePCIBusID},
+		},
+	}
+	target := DispatchTargets(input.Nodes)[0]
+	input.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{
+		{
+			CollectedAt: "2026-09-04T07:00:00-07:00",
+			Collector:   &v3.MetadataCollector{Name: "redfish-inventory", Description: "Read the management controller inventory."},
+			Targets:     []v3.TargetMetadata{{Target: target, Firmware: firmware}},
+		},
+		{CollectedAt: "2026-09-04T07:10:00Z", Execution: &v3.ExecutionMetadata{Software: []v3.SoftwareEntry{{Name: "runner", Version: "1"}}}, Targets: []v3.TargetMetadata{{Target: target, Firmware: []v3.FirmwareEntry{{Component: v3.FirmwareComponentBIOS, Version: "2"}}}}},
+	}}
+	contract, err := BuildDispatchContract(input)
+	if err != nil {
+		t.Fatalf("BuildDispatchContract: %v", err)
+	}
+	schema := validator.NewValidator(validator.NewEmbeddedDispatchSchemaLoader())
+	if schemaErr := schema.Validate([]byte(contract), v3.SchemaVersion300); schemaErr != nil {
+		t.Fatalf("built contract does not match dispatch schema: %v\ncontract: %s", schemaErr, contract)
+	}
+	var message v3.TestInvocationMessage
+	if err := json.Unmarshal([]byte(contract), &message); err != nil {
+		t.Fatalf("decode contract: %v", err)
+	}
+	if !reflect.DeepEqual(message.Metadata, input.Metadata) {
+		t.Errorf("metadata = %+v, want %+v", message.Metadata, input.Metadata)
 	}
 }
 
@@ -112,6 +150,27 @@ func TestBuildDispatchContractGivesRepeatedTestsDistinctInvocationIDs(t *testing
 	}
 }
 
+func TestBuildDispatchContractRejectsInvalidFirmware(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry v3.FirmwareEntry
+		field string
+	}{
+		{"blank version", v3.FirmwareEntry{Component: v3.FirmwareComponentBIOS, Version: " "}, "version"},
+		{"missing component identifier", v3.FirmwareEntry{Component: v3.FirmwareComponentGPUVBIOS, Version: "1"}, "component_identifier"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := validDispatchContractInput()
+			observation := v3.TargetMetadata{Target: DispatchTargets(input.Nodes)[0], Firmware: []v3.FirmwareEntry{tc.entry}}
+			input.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{{CollectedAt: "2026-09-04T07:00:00Z", Targets: []v3.TargetMetadata{observation}}}}
+			got, err := BuildDispatchContract(input)
+			if got != "" || err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("contract = %q, error = %v; want empty contract and error naming %s", got, err, tc.field)
+			}
+		})
+	}
+}
+
 func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -129,6 +188,18 @@ func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
 		{"node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = "" }, "durable node id"},
 		{"blank node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = " \t" }, "durable node id"},
 		{"duplicate target", func(in *DispatchContractInput) { in.Nodes = append(in.Nodes, in.Nodes[0]) }, "appears twice"},
+		{"invalid collection time", func(in *DispatchContractInput) {
+			in.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{
+				{CollectedAt: "2026-09-04T07:00:00Z"},
+				{CollectedAt: "yesterday"},
+			}}
+		}, "metadata snapshot 1 collected_at"},
+		{"duplicate firmware", func(in *DispatchContractInput) {
+			in.Metadata = &v3.Metadata{Snapshots: []v3.MetadataSnapshot{{CollectedAt: "2026-09-04T07:00:00Z", Targets: []v3.TargetMetadata{{Target: DispatchTargets(in.Nodes)[0], Firmware: []v3.FirmwareEntry{
+				{Component: v3.FirmwareComponentBIOS, Version: "1"},
+				{Component: v3.FirmwareComponentBIOS, Version: "2"},
+			}}}}}}
+		}, "firmware BIOS appears twice"},
 	}
 	for _, tt := range tests {
 		tt := tt

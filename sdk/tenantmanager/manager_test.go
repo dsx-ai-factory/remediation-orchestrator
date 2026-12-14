@@ -23,16 +23,18 @@ import (
 
 // mockTenantStore is a simple mock implementation for testing.
 type mockTenantStore struct {
-	tenants        map[uuid.UUID]*tenantstore.Tenant
-	configs        map[uuid.UUID]*tenantstore.TenantConfig
-	getByIDCalls   int
-	getByUUIDCalls int
+	tenants            map[uuid.UUID]*tenantstore.Tenant
+	configs            map[uuid.UUID]*tenantstore.TenantConfig
+	getActiveConfigErr map[uuid.UUID]error
+	getByIDCalls       int
+	getByUUIDCalls     int
 }
 
 func newMockTenantStore() *mockTenantStore {
 	return &mockTenantStore{
-		tenants: make(map[uuid.UUID]*tenantstore.Tenant),
-		configs: make(map[uuid.UUID]*tenantstore.TenantConfig),
+		tenants:            make(map[uuid.UUID]*tenantstore.Tenant),
+		configs:            make(map[uuid.UUID]*tenantstore.TenantConfig),
+		getActiveConfigErr: make(map[uuid.UUID]error),
 	}
 }
 
@@ -161,6 +163,9 @@ func (m *mockTenantStore) CreateConfigIfStatus(ctx context.Context, tenantUUID u
 }
 
 func (m *mockTenantStore) GetActiveConfig(ctx context.Context, tenantUUID uuid.UUID) (*tenantstore.TenantConfig, error) {
+	if err, ok := m.getActiveConfigErr[tenantUUID]; ok {
+		return nil, err
+	}
 	config, ok := m.configs[tenantUUID]
 	if !ok {
 		return nil, tenantstore.ErrConfigNotFound
@@ -994,5 +999,111 @@ func TestTenantManager_DeactivateTenant(t *testing.T) {
 
 	if tnt.Status != tenantstore.TenantStatusSuspended {
 		t.Errorf("tenant status = %q, want %q", tnt.Status, tenantstore.TenantStatusSuspended)
+	}
+}
+
+func TestTenantManager_GetDynamicConfigSkipsDynamicUIBuilder(t *testing.T) {
+	ctx := context.Background()
+	store := newMockTenantStore()
+
+	dynamicLoads := 0
+	countingSpec := func(parsed *moduleloader.ParsedTOMLConfig, infra moduleloader.ModuleInfra) modules.ModuleSpec {
+		return modules.ModuleSpec{
+			Name: "dynamic-mod",
+			Load: func(l *modules.Loader) (modules.ModuleFeatures, error) {
+				dynamicLoads++
+				if !slices.Contains(parsed.GetModuleNames(), "dynamic-mod") {
+					return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+				}
+				return modules.ModuleFeatures{
+					Name:   "dynamic-mod",
+					Module: &fakeUIModule{name: "dynamic-mod", navID: "dynamic"},
+				}, nil
+			},
+		}
+	}
+
+	manager := NewTenantManager(store, WithDynamicUIBuilder(
+		moduleloader.WithAdditionalModuleSpec(countingSpec),
+	))
+
+	activeID := "tenant-active"
+	activeTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &activeID, Status: tenantstore.TenantStatusActive}
+	store.tenants[activeTenant.UUID] = activeTenant
+	store.configs[activeTenant.UUID] = &tenantstore.TenantConfig{
+		TenantUUID: activeTenant.UUID,
+		ConfigTOML: "[modules.dynamic-mod]",
+		Version:    1,
+	}
+
+	noConfigID := "tenant-empty"
+	noConfigTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &noConfigID, Status: tenantstore.TenantStatusActive}
+	store.tenants[noConfigTenant.UUID] = noConfigTenant
+
+	suspendedID := "tenant-suspended"
+	suspendedTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &suspendedID, Status: tenantstore.TenantStatusSuspended}
+	store.tenants[suspendedTenant.UUID] = suspendedTenant
+
+	got, err := manager.GetDynamicConfig(ctx, activeID)
+	if err != nil {
+		t.Fatalf("GetDynamicConfig(active) error = %v", err)
+	}
+	if got != "[modules.dynamic-mod]" {
+		t.Fatalf("GetDynamicConfig(active) = %q, want %q", got, "[modules.dynamic-mod]")
+	}
+	if dynamicLoads != 0 {
+		t.Fatalf("GetDynamicConfig invoked dynamic UI module loader %d times, want 0", dynamicLoads)
+	}
+
+	emptyGot, err := manager.GetDynamicConfig(ctx, noConfigID)
+	if err != nil {
+		t.Fatalf("GetDynamicConfig(noConfig) error = %v", err)
+	}
+	if emptyGot != "" {
+		t.Fatalf("GetDynamicConfig(noConfig) = %q, want empty string", emptyGot)
+	}
+
+	if _, err = manager.GetDynamicConfig(ctx, suspendedID); !errors.Is(err, tenantstore.ErrTenantNotFound) {
+		t.Fatalf("GetDynamicConfig(suspended) error = %v, want ErrTenantNotFound", err)
+	}
+
+	// Raw UUID lookup must also succeed without invoking BuildUIRegistryFromTOML.
+	gotByUUID, err := manager.GetDynamicConfig(ctx, activeTenant.UUID.String())
+	if err != nil {
+		t.Fatalf("GetDynamicConfig(uuid) error = %v", err)
+	}
+	if gotByUUID != "[modules.dynamic-mod]" {
+		t.Fatalf("GetDynamicConfig(uuid) = %q, want %q", gotByUUID, "[modules.dynamic-mod]")
+	}
+
+	// Default tenant lookup via human-readable alias resolves DefaultTenantUUID.
+	defaultID := tenant.DefaultTenantID
+	defaultTenant := &tenantstore.Tenant{UUID: tenant.DefaultTenantUUID, ID: &defaultID, Status: tenantstore.TenantStatusActive}
+	store.tenants[defaultTenant.UUID] = defaultTenant
+	store.configs[defaultTenant.UUID] = &tenantstore.TenantConfig{
+		TenantUUID: defaultTenant.UUID,
+		ConfigTOML: "[modules.dynamic-mod]\n# default",
+		Version:    1,
+	}
+	gotDefault, err := manager.GetDynamicConfig(ctx, tenant.DefaultTenantID)
+	if err != nil {
+		t.Fatalf("GetDynamicConfig(default) error = %v", err)
+	}
+	if gotDefault != "[modules.dynamic-mod]\n# default" {
+		t.Fatalf("GetDynamicConfig(default) = %q, want default config", gotDefault)
+	}
+
+	// Non-ErrConfigNotFound store errors must propagate wrapped rather than returning "".
+	storeFailure := errors.New("database connection lost")
+	errTenantID := "tenant-db-err"
+	errTenant := &tenantstore.Tenant{UUID: uuid.New(), ID: &errTenantID, Status: tenantstore.TenantStatusActive}
+	store.tenants[errTenant.UUID] = errTenant
+	store.getActiveConfigErr[errTenant.UUID] = storeFailure
+	if _, err = manager.GetDynamicConfig(ctx, errTenantID); !errors.Is(err, storeFailure) {
+		t.Fatalf("GetDynamicConfig(storeError) error = %v, want wrapped %v", err, storeFailure)
+	}
+
+	if dynamicLoads != 0 {
+		t.Fatalf("GetDynamicConfig invoked dynamic UI module loader %d times, want 0", dynamicLoads)
 	}
 }

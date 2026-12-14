@@ -1,0 +1,29 @@
+---
+title: "screentest.RegisteredPipelinePhase"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A registered pipeline's phase
+
+## Members
+
+- [name](#name)
+- [scope_level](#scope_level)
+
+## name
+
+<StarlarkMember signature="screentest.RegisteredPipelinePhase.name" type="string">
+the phase name
+</StarlarkMember>
+
+## scope_level
+
+<StarlarkMember signature="screentest.RegisteredPipelinePhase.scope_level" type="string">
+the level an override on this phase is filed at: rack for a rack-grouped phase, else domain
+</StarlarkMember>

@@ -1,0 +1,54 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/metadata_snapshot.json",
+    "title": "Metadata Snapshot",
+    "type": "object",
+    "properties": {
+        "collected_at": {
+            "description": "When the producer collected this snapshot.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "collector": {
+            "description": "The tool that gathered the observations in this snapshot.",
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": {
+                    "description": "A stable name for the collector.",
+                    "type": "string",
+                    "pattern": "\\S"
+                },
+                "description": {
+                    "description": "How the collector gathered these observations.",
+                    "type": "string"
+                }
+            }
+        },
+        "execution": {
+            "type": "object",
+            "properties": {
+                "software": {
+                    "description": "Software versions used to run the test, such as the test runner or its plugins.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "software.json"
+                    }
+                }
+            },
+            "not": {
+                "required": ["collected_at"]
+            }
+        },
+        "targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "target_metadata.json"
+            }
+        }
+    },
+    "description": "The metadata a producer gathered together. A snapshot may cover any subset of targets or components.",
+    "required": ["collected_at"]
+}

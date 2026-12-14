@@ -4,7 +4,10 @@
 package screentest
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -48,42 +51,48 @@ type runFailuresResponse = pageResponse[runFailureResponse]
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/runs/{workflowID}/failures [get]
 func (m *Module) apiRunFailures(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	workflowID := strings.TrimSpace(r.PathValue("workflowID"))
-	if workflowID == "" {
-		http.Error(w, "workflowID path segment is required", http.StatusBadRequest)
+	page, err := m.RunFailures(r.Context(), r.PathValue("workflowID"), r.URL.Query())
+	if err != nil {
+		m.writeAPIError(w, r, err)
 		return
 	}
+	m.writeJSON(w, r, page)
+}
 
-	query := r.URL.Query()
+// RunFailuresPage is one page of the failures of an orchestration.
+type RunFailuresPage = runFailuresResponse
+
+// RunFailures returns one page of the failures of one orchestration. The query
+// parameters and errors are those of
+// GET /api/v1/screen-test/runs/{workflowID}/failures.
+func (m *Module) RunFailures(ctx context.Context, workflowID string, query url.Values) (RunFailuresPage, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return RunFailuresPage{}, badRequest(errors.New("workflowID path segment is required"))
+	}
 
 	if err := validateQueryParams(query, "page", "page_size"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunFailuresPage{}, badRequest(err)
 	}
 
 	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunFailuresPage{}, badRequest(err)
 	}
 
 	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunFailuresPage{}, badRequest(err)
 	}
 
-	if !m.ensureOrchestrationExists(w, r, workflowID) {
-		return
+	if err = m.checkOrchestrationExists(ctx, workflowID); err != nil {
+		return RunFailuresPage{}, err
 	}
 
 	result, err := m.resultsStore.GetFailuresForWorkflow(ctx, workflowID, page, pageSize)
 	if err != nil {
 		m.logger.Error("failed to query screen test failures", "error", err, "workflow_id", workflowID)
-		http.Error(w, "failed to query screen test failures", http.StatusInternalServerError)
-		return
+		return RunFailuresPage{}, internalError("failed to query screen test failures")
 	}
 
 	rows := make([]runFailureResponse, 0, len(result.Rows))
@@ -109,11 +118,11 @@ func (m *Module) apiRunFailures(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	m.writeJSON(w, r, runFailuresResponse{
+	return RunFailuresPage{
 		Data:       rows,
 		TotalCount: result.TotalCount,
 		Page:       page,
 		PageSize:   pageSize,
 		HasMore:    hasMorePages(page, pageSize, len(rows), result.TotalCount, results.MaxPage),
-	})
+	}, nil
 }

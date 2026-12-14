@@ -214,7 +214,7 @@ for test in result['results']['tests']:
 
 This schema works with any JSON Schema validator:
 - **Python**: `jsonschema` library
-- **Go**: `github.com/xeipuuv/gojsonschema`
+- **Go**: `github.com/santhosh-tekuri/jsonschema/v6`
 - **JavaScript**: `ajv`
 - **Java**: `everit-org/json-schema`
 

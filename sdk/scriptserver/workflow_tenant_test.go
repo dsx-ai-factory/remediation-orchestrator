@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -42,6 +41,8 @@ type tenantRunClient struct {
 	executeCalls   int
 	describeCalls  int
 	historyCalls   int
+	resolvedRunID  string
+	historyRunID   string
 	describeErr    error
 	searchAttrData []byte
 }
@@ -58,7 +59,8 @@ func (c *tenantRunClient) DescribeWorkflowExecution(_ context.Context, workflowI
 	}
 	return &workflowservice.DescribeWorkflowExecutionResponse{
 		WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{
-			Status: enums.WORKFLOW_EXECUTION_STATUS_COMPLETED,
+			Status:    enums.WORKFLOW_EXECUTION_STATUS_COMPLETED,
+			Execution: &commonpb.WorkflowExecution{WorkflowId: workflowID, RunId: c.resolvedRunID},
 			SearchAttributes: &commonpb.SearchAttributes{IndexedFields: map[string]*commonpb.Payload{
 				core.SearchAttributeTenantUUID: {Data: attr},
 			}},
@@ -70,8 +72,9 @@ type emptyTenantHistory struct{ client.HistoryEventIterator }
 
 func (emptyTenantHistory) HasNext() bool { return false }
 
-func (c *tenantRunClient) GetWorkflowHistory(context.Context, string, string, bool, enums.HistoryEventFilterType) client.HistoryEventIterator {
+func (c *tenantRunClient) GetWorkflowHistory(_ context.Context, _ string, runID string, _ bool, _ enums.HistoryEventFilterType) client.HistoryEventIterator {
 	c.historyCalls++
+	c.historyRunID = runID
 	return emptyTenantHistory{}
 }
 
@@ -156,6 +159,7 @@ func TestWorkflowRunActionsRespectSelectedTenant(t *testing.T) {
 		{"cancel", http.MethodPost, "/api/v1/workflow/cancel", workflowTenantForm(t, map[string]string{"workflow_id": tenantRunID}), "multipart/form-data"},
 		{"command", http.MethodPost, "/api/v1/script/command", workflowTenantForm(t, map[string]string{"workflow_id": tenantRunID, "command": "cancel"}), "multipart/form-data"},
 		{"analysis", http.MethodGet, "/api/v1/script/debug?workflow_id=" + tenantRunID, nil, ""},
+		{"analysis download", http.MethodGet, "/api/v1/script/debug/download?workflow_id=" + tenantRunID, nil, ""},
 		{"bulk cancel query", http.MethodGet, "/api/v1/script/bulk_cancel_workflow/" + url.PathEscape(tenantRunID), nil, ""},
 		{"bulk restart query", http.MethodGet, "/api/v1/script/bulk_restart_workflow/" + url.PathEscape(tenantRunID), nil, ""},
 		{"bulk terminate query", http.MethodGet, "/api/v1/script/bulk_terminate_workflow/" + url.PathEscape(tenantRunID), nil, ""},
@@ -318,13 +322,16 @@ func TestSingleTenantRunActionsCheckLegacyOwner(t *testing.T) {
 	}
 }
 
-func TestBulkStartReportsUnverifiedTargets(t *testing.T) {
+func TestBulkStartChecksUnverifiedTargets(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
+		name         string
+		err          error
+		wantStatus   int
+		wantExecutes int
 	}{
-		{"missing", serviceerror.NewNotFound("missing")},
-		{"unavailable", errors.New("describe unavailable")},
+		{"missing", serviceerror.NewNotFound("missing"), http.StatusOK, 1},
+		{"invalid run ID", serviceerror.NewInvalidArgument("Invalid RunId."), http.StatusOK, 1},
+		{"unavailable", serviceerror.NewUnavailable("describe unavailable"), http.StatusInternalServerError, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ss, _, mux := setupScriptServerTest(t)
@@ -340,7 +347,7 @@ func TestBulkStartReportsUnverifiedTargets(t *testing.T) {
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/script/bulk_cancel_workflow", strings.NewReader(`{"workflows":[{"workflow_id":"target","run_id":"run-1"}],"reason":"test"}`))
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK || fake.describeCalls != 1 || fake.executeCalls != 1 {
+			if rec.Code != tc.wantStatus || fake.describeCalls != 1 || fake.executeCalls != tc.wantExecutes {
 				t.Fatalf("status=%d describes=%d executes=%d: %s", rec.Code, fake.describeCalls, fake.executeCalls, rec.Body.String())
 			}
 			var entry map[string]any

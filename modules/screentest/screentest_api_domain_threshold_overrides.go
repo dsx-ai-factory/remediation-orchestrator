@@ -8,6 +8,7 @@ package screentest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,23 +39,32 @@ type revokeDomainThresholdOverrideConflictResponse struct {
 	InvalidatedReason string `json:"invalidated_reason,omitempty"`
 }
 
-func thresholdOverrideScopeFromRequest(r *http.Request) (pipeline.PipelineScope, error) {
-	view, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		return pipeline.PipelineScope{}, err
+// thresholdOverrideScopeFromRequest answers the request itself when it names
+// no registered pipeline. The caller must name one: an override changes which
+// cohorts a pipeline launches, so landing on a default the way the views do
+// would write to a pipeline the caller never chose
+func (m *Module) thresholdOverrideScopeFromRequest(w http.ResponseWriter, r *http.Request) (pipeline.PipelineScope, bool) {
+	ctx := r.Context()
+	query := r.URL.Query()
+	if name := query.Get(screenTestPipelineQueryParam); name != "" {
+		view, err := m.resolveScreenTestResultsView(ctx, name, query.Get(screenTestResultsViewParam))
+		if err != nil && !errors.Is(err, errUnknownResultsView) {
+			m.logger.ErrorContext(ctx, "failed to resolve pipeline for threshold override", "error", err)
+			http.Error(w, "failed to read registered pipelines", http.StatusInternalServerError)
+			return pipeline.PipelineScope{}, false
+		}
+		if scope, ok := view.pipelineScope(); ok {
+			return scope, true
+		}
 	}
-	scope, ok := view.pipelineScope()
-	if !ok {
-		return pipeline.PipelineScope{}, fmt.Errorf("threshold overrides require a pipeline")
-	}
-	return scope, nil
+	http.Error(w, "threshold overrides require a registered pipeline", http.StatusBadRequest)
+	return pipeline.PipelineScope{}, false
 }
 
 func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	scope, err := thresholdOverrideScopeFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	scope, ok := m.thresholdOverrideScopeFromRequest(w, r)
+	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxDomainThresholdOverrideRequestBytes)
@@ -62,7 +72,7 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 	var req createDomainThresholdOverrideRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&req); err != nil {
+	if err := decoder.Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -80,13 +90,6 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 		http.Error(w, "min_nodes must be greater than 0", http.StatusBadRequest)
 		return
 	}
-	// Normalizes req.Phases in place, so a lowercase phase doesn't fail the allowlist
-	// check below with a message that reads like a policy rejection, not a case mismatch.
-	if err = validateThresholdOverridePhases(scope, req.Phases); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
 	hostnames, err := m.domainHostnames(ctx, req.Domain)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to resolve domain for threshold override", "error", err, "domain", req.Domain)
@@ -124,9 +127,8 @@ func (m *Module) handleCreateDomainThresholdOverride(w http.ResponseWriter, r *h
 }
 
 func (m *Module) handleRevokeDomainThresholdOverride(w http.ResponseWriter, r *http.Request) {
-	scope, err := thresholdOverrideScopeFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	scope, ok := m.thresholdOverrideScopeFromRequest(w, r)
+	if !ok {
 		return
 	}
 	overrideID, err := strconv.ParseInt(r.PathValue("overrideID"), 10, 64)
@@ -142,6 +144,10 @@ func (m *Module) handleRevokeDomainThresholdOverride(w http.ResponseWriter, r *h
 		InvalidatedReason: fmt.Sprintf("revoked by %s", router.UserFromRequest(r)),
 	})
 	if err != nil {
+		if pipeline.IsPipelineDomainThresholdOverrideValidationError(err) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		slog.ErrorContext(r.Context(), "failed to revoke domain threshold override", "error", err, "override_id", overrideID)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

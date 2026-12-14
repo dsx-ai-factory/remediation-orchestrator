@@ -48,7 +48,7 @@ func newPipelineEvidence(module screentestModule, historyMod historyModule, loca
 }
 
 //workflowcheck:ignore the map range only copies into a keyed map; no order is observable
-func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
+func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, phase pipeline.PhaseType, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
 	if len(nodes) == 0 {
 		return nil, nil
 	}
@@ -74,27 +74,27 @@ func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline
 			// A dispatch suite is selected by its recorded phase name, not a tag:
 			// tags match any-of, so a suite tag would widen the read instead of narrowing it.
 			Tags:        []string{scope.RunSelectionTag()},
-			PhaseName:   test.evidencePhaseName(),
+			PhaseName:   recordedPhaseName(phase, test),
 			Scope:       scope.Scope(),
 			Lookback:    0,
 			ApplyResets: true,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("read statuses for test %s: %w", test.name(), err)
+			return nil, fmt.Errorf("read statuses for test %s: %w", test.name(phase), err)
 		}
 		if result == nil {
-			return nil, fmt.Errorf("status read for test %s returned no result; refusing a producer bug", test.name())
+			return nil, fmt.Errorf("status read for test %s returned no result; refusing a producer bug", test.name(phase))
 		}
 		for _, status := range result.Statuses {
 			if status.DatacenterNodeID == "" {
-				return nil, fmt.Errorf("test %s status carries no datacenter node id; refusing a producer bug", test.name())
+				return nil, fmt.Errorf("test %s status carries no datacenter node id; refusing a producer bug", test.name(phase))
 			}
 			event, runs, err := mapTestEvent(status.EventType, status.NumberOfRuns)
 			if err != nil {
-				return nil, fmt.Errorf("test %s status for node %s: %w", test.name(), hostnameByID[status.DatacenterNodeID], err)
+				return nil, fmt.Errorf("test %s status for node %s: %w", test.name(phase), hostnameByID[status.DatacenterNodeID], err)
 			}
 			if _, dup := statuses[status.DatacenterNodeID]; dup {
-				return nil, fmt.Errorf("test %s status names node %s twice; refusing a producer bug", test.name(), hostnameByID[status.DatacenterNodeID])
+				return nil, fmt.Errorf("test %s status names node %s twice; refusing a producer bug", test.name(phase), hostnameByID[status.DatacenterNodeID])
 			}
 			runsByEvent := make(map[history.EventType]int, len(status.NumberOfRunsByEventType))
 			for eventType, count := range status.NumberOfRunsByEventType {
@@ -185,18 +185,18 @@ func (e *pipelineEvidence) RoutedNodes(ctx workflow.Context, scope pipeline.Reso
 	return routed, nil
 }
 
-func (e *pipelineEvidence) RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suite) ([]runParticipant, error) {
+func (e *pipelineEvidence) RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, phase pipeline.PhaseType, test suite) ([]runParticipant, error) {
 	// the pipeline's tag scopes the read to runs this pipeline started, like
 	// every other evidence read
 	rows, err := e.screentest.GetTestRunParticipants(ctx, pipeline.GetPipelineRunParticipantsArgs{
 		ScriptName:   test.ScriptName,
 		WorkflowName: test.WorkflowName,
 		Tags:         []string{scope.RunSelectionTag()},
-		PhaseName:    test.evidencePhaseName(),
+		PhaseName:    recordedPhaseName(phase, test),
 		Scope:        scope.Scope(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("read run participants for test %s: %w", test.name(), err)
+		return nil, fmt.Errorf("read run participants for test %s: %w", test.name(phase), err)
 	}
 	participants := make([]runParticipant, 0, len(rows))
 	seen := make(map[string]bool, len(rows))

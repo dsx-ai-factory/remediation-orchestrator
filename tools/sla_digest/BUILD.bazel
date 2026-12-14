@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_test")
+
+py_test(
+    name = "sla_digest_test",
+    size = "small",
+    srcs = [
+        "sla_digest.py",
+        "sla_digest_test.py",
+    ],
+    data = ["//:.github/sla.toml"],
+    main = "sla_digest_test.py",
+    deps = ["@rules_python//python/runfiles"],
+)

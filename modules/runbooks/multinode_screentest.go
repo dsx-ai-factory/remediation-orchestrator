@@ -23,8 +23,8 @@ import (
 const defaultPlaceholder string = "default_placeholder"
 
 // Single quotes suppress expansion, so the exit code is spliced out of them and
-// back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
-// message records the variable name.
+// back in — '"$_mnst_ec"'. Written inside, the message records the variable
+// name.
 //
 // A failed exit code alone cannot tell a test that missed its limits from an
 // srun that never got the nodes, so Slurm's allocation error is carried over
@@ -32,12 +32,12 @@ const defaultPlaceholder string = "default_placeholder"
 // backslash of the JSON-escaped newline and admits no quote, so the excerpt
 // needs no escaping to sit inside the message string. grep's own status is kept
 // so a report that could not be read is named rather than read as "no error".
-const mnstResultsFromExtended = `; _mnst_ec=\$?; _mnst_alloc=\$(grep -o 'Unable to allocate resources: [A-Za-z0-9 ,.()/_-]*' /logs/extended_results.json | head -n 1; exit \${PIPESTATUS[0]}); _mnst_grep=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_grep -eq 0 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"': '"\$_mnst_alloc"'"}' > /logs/results.json; elif [ \$_mnst_grep -eq 1 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"' (extended results unreadable, grep exit '"\$_mnst_grep"')"}' > /logs/results.json; fi; exit \$_mnst_ec`
+const mnstResultsFromExtended = `; _mnst_ec=$?; _mnst_alloc=$(grep -o 'Unable to allocate resources: [A-Za-z0-9 ,.()/_-]*' /logs/extended_results.json | head -n 1; exit ${PIPESTATUS[0]}); _mnst_grep=$?; if [ $_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ $_mnst_grep -eq 0 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"': '"$_mnst_alloc"'"}' > /logs/results.json; elif [ $_mnst_grep -eq 1 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"'"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"' (extended results unreadable, grep exit '"$_mnst_grep"')"}' > /logs/results.json; fi; exit $_mnst_ec`
 
 // Exit code 3 is multiperf's HOST_KEY_REJECTED_EXIT_CODE. Its message is a
 // fixed phrase so a workflow can match it and treat the run as one that never
 // tested the nodes: a rejected key says nothing about node health.
-const mnstIperfResultsFromExtended = `; _mnst_ec=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_ec -eq 3 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST SSH host key not trusted (exit code 3)"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; fi; exit \$_mnst_ec`
+const mnstIperfResultsFromExtended = `; _mnst_ec=$?; if [ $_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ $_mnst_ec -eq 3 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST SSH host key not trusted (exit code 3)"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"$_mnst_ec"'"}' > /logs/results.json; fi; exit $_mnst_ec`
 
 type MNSTConfig struct {
 	Iperf    MNSTIperfConfig    `toml:"iperf"`
@@ -117,12 +117,22 @@ func getSlurmConfigPath(ctx workflow.Context, m *Module, node noderegistry.Datac
 	return strings.TrimSpace(slurmConfResult.Stdout), nil
 }
 
-func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) string {
+func checkHostname(nodeID, hostname string) error {
+	if hostname != "" && !safeNamePattern.MatchString(hostname) {
+		return fmt.Errorf("node %s has invalid hostname %q", nodeID, hostname)
+	}
+	return nil
+}
+
+func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) (string, error) {
 	hostnames := make([]string, 0, len(hosts))
 	for _, host := range hosts {
+		if err := checkHostname(host.DatacenterNodeID, host.Hostname); err != nil {
+			return "", err
+		}
 		hostnames = append(hostnames, host.Hostname)
 	}
-	return strings.Join(hostnames, ",")
+	return strings.Join(hostnames, ","), nil
 }
 
 func renderTemplate(templateString string, vars any) (string, error) {
@@ -272,6 +282,11 @@ func MNSTIperfTestImpl(
 		wfrunTimeout = 30 * time.Minute
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build MNST node list: %w", err)
+	}
+
 	syslog_slice(ctx, m, args.Hosts, "MNST | Iperf Start")
 
 	// Write a static SQFS out to each of the test hosts containing iperf so we don't hit the registry for every test call
@@ -331,7 +346,7 @@ func MNSTIperfTestImpl(
 				--tests='%s' \
 				--output-file='/logs/extended_results.json' \
 				--startup-command='numactl --cpunodebind=0 --localalloc enroot start --mount="/tmp:/tmp" %s' \
-				--json%s`, datacenterNodesToCommaSeparated(args.Hosts), config.Tests, imageSqfs, knownHostsArg) + mnstIperfResultsFromExtended,
+				--json%s`, nodeList, config.Tests, imageSqfs, knownHostsArg) + mnstIperfResultsFromExtended,
 			IgnoreOutput: true,
 		},
 	})
@@ -426,6 +441,11 @@ func MNSTNVLinkTestImpl(
 		return nil, fmt.Errorf("failed to parse config.wfrunTimeout: %w", err)
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build MNST node list: %w", err)
+	}
+
 	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve cluster slurm configuration file path: %w", err)
@@ -433,20 +453,20 @@ func MNSTNVLinkTestImpl(
 
 	const commandTempate = `multinccl \
 	--env-var='SLURM_CONF={{.SlurmConf}}' \
-	--command-prefix='/cm/local/apps/slurm/current/bin/srun \
-	--job-name=mnst_nccl-tests_nvl \
-	--disable-status \
-	--input=none \
-	--immediate=600 \
-	--exclusive \
-	--gres=gpu:4 \
-	--time="{{.SlurmTimeout}}" \
-	--account="{{.SlurmAccount}}" \
-	--reservation="{{.SlurmReservation}}" \
-	--nodelist="{{.NodeList}}" \
-	--container-image="{{.PytorchImage}}" \
-	--no-container-mount-home \
-	--no-container-remap-root \
+	--command-prefix='/cm/local/apps/slurm/current/bin/srun
+	--job-name=mnst_nccl-tests_nvl
+	--disable-status
+	--input=none
+	--immediate=600
+	--exclusive
+	--gres=gpu:4
+	--time="{{.SlurmTimeout}}"
+	--account="{{.SlurmAccount}}"
+	--reservation="{{.SlurmReservation}}"
+	--nodelist="{{.NodeList}}"
+	--container-image="{{.PytorchImage}}"
+	--no-container-mount-home
+	--no-container-remap-root
 	--container-entrypoint-log' \
 	--nodes='{{.NodeList}}' \
 	--nccl-tests='{{.NcclTests}}' \
@@ -473,7 +493,7 @@ func MNSTNVLinkTestImpl(
 		SlurmTimeout:     config.SlurmTimeout,
 		SlurmAccount:     "root",
 		SlurmReservation: config.SlurmReservation,
-		NodeList:         datacenterNodesToCommaSeparated(args.Hosts),
+		NodeList:         nodeList,
 		PytorchImage:     config.PytorchImage,
 		NcclTests:        config.NCCLTests,
 		NcclTestsArgs:    config.NCCLTestsArgs,
@@ -603,6 +623,11 @@ func MNSTMegatronTestImpl(
 		return nil, fmt.Errorf("failed to parse config.wfrunTimeout: %w", err)
 	}
 
+	nodeList, err := datacenterNodesToCommaSeparated(args.Hosts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build MNST node list: %w", err)
+	}
+
 	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
 	if err != nil {
 		return nil, fmt.Errorf("failed to retrieve cluster slurm configuration file path: %w", err)
@@ -610,20 +635,20 @@ func MNSTMegatronTestImpl(
 
 	const commandTempate = `multimegatron \
 	--env-var='SLURM_CONF={{.SlurmConf}}' \
-	--command-prefix='/cm/local/apps/slurm/current/bin/srun \
-	--job-name=mnst_megatron \
-	--disable-status \
-	--input=none \
-	--immediate=120 \
-	--exclusive \
-	--gres=gpu:4 \
-	--time="{{.SlurmTimeout}}" \
-	--account="{{.SlurmAccount}}" \
-	--reservation="{{.SlurmReservation}}" \
-	--nodelist="{{.NodeList}}" \
-	--container-image="{{.PytorchImage}}" \
-	--no-container-mount-home \
-	--no-container-remap-root \
+	--command-prefix='/cm/local/apps/slurm/current/bin/srun
+	--job-name=mnst_megatron
+	--disable-status
+	--input=none
+	--immediate=120
+	--exclusive
+	--gres=gpu:4
+	--time="{{.SlurmTimeout}}"
+	--account="{{.SlurmAccount}}"
+	--reservation="{{.SlurmReservation}}"
+	--nodelist="{{.NodeList}}"
+	--container-image="{{.PytorchImage}}"
+	--no-container-mount-home
+	--no-container-remap-root
 	--container-entrypoint-log' \
 	--nodes='{{.NodeList}}' \
 	--test-args='{{.MegatronArgs}}' \
@@ -650,7 +675,7 @@ func MNSTMegatronTestImpl(
 		SlurmTimeout:     config.SlurmTimeout,
 		SlurmAccount:     "root",
 		SlurmReservation: config.SlurmReservation,
-		NodeList:         datacenterNodesToCommaSeparated(args.Hosts),
+		NodeList:         nodeList,
 		PytorchImage:     config.PytorchImage,
 		MegatronArgs:     config.MegatronArgs,
 		PretrainGPT:      config.PretrainGPT,

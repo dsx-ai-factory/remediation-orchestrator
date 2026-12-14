@@ -33,9 +33,8 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "domain is required", http.StatusBadRequest)
 		return
 	}
-	resultsView, err := screenTestResultsViewFromRequest(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	resultsView, ok := m.screenTestResultsViewFromRequest(w, r)
+	if !ok {
 		return
 	}
 
@@ -66,8 +65,8 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var thresholdOverridesPanel *domainThresholdOverridesPanel
-	if _, isPipeline := resultsView.pipelineScope(); isPipeline {
-		thresholdOverridesPanel, err = m.newDomainThresholdOverridesPanel(r.Context(), domain, hostnames, resultsView.spec())
+	if resultsView.selected != nil {
+		thresholdOverridesPanel, err = m.newDomainThresholdOverridesPanel(r.Context(), domain, hostnames, *resultsView.selected)
 		if err != nil {
 			m.logger.Error("failed to prepare threshold overrides for domain detail", "error", err, "domain", domain)
 			htmlutil.WriteInternalServerError(w, r, "failed to get threshold overrides")
@@ -81,14 +80,20 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	phaseColumns, err := m.domainSummaryPhaseColumns(r.Context(), resultsView)
+	if err != nil {
+		m.logger.ErrorContext(r.Context(), "failed to read phase columns for domain detail", "error", err, "domain", domain)
+		htmlutil.WriteInternalServerError(w, r, "failed to read registered pipeline phases")
+		return
+	}
 	var table *htmlutil.Table
 	var tableID string
 	description := ""
 	if len(racks) == 0 {
-		table, err = m.newDomainNodesTable(domain, hostnames, resultsView)
+		table, err = m.newDomainNodesTable(domain, hostnames, resultsView, phaseColumns)
 		tableID = "screentest-domain-detail-table"
 	} else {
-		table, err = m.newDomainRacksTable(domain, racks, resultsView)
+		table, err = m.newDomainRacksTable(domain, racks, resultsView, phaseColumns)
 		tableID = "screentest-domain-racks-table"
 		description = "Choose a rack to view its nodes and ScreenTest results."
 	}
@@ -116,7 +121,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 			Title:      "Screen Test Domain " + domain,
 			ScopeLabel: "Domain",
 			Breadcrumbs: []topologyDetailBreadcrumb{
-				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, resultsView, showPreResetRuns)},
+				{Label: "Domains Summary", Path: resultsViewPath(domainsSummaryPath, resultsView.Name, showPreResetRuns)},
 				{Label: "Domain " + domain},
 			},
 			Description:        description,
@@ -124,7 +129,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 			Infrastructure:     infrastructure,
 			ThresholdOverrides: thresholdOverridesView,
 			Notifications: &topologyNotificationsPanelView{
-				Endpoint: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain)+"/notifications", resultsView, false),
+				Endpoint: resultsViewPath("/screen-test/domain/"+url.PathEscape(domain)+"/notifications", resultsView.Name, false),
 			},
 			Table:            tableHTML,
 			HistoryTableID:   tableID,

@@ -6,6 +6,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,9 +221,8 @@ func TestActivitiesBatchApplyNodeTransitionRejectsUnknownPipelineRunID(t *testin
 // A screentest_pipeline_runs row with a blank script_name/entrypoint_name can only
 // come from data corruption -- GetOrCreatePipelineRun itself rejects a blank scope,
 // so the only way to construct one is to insert directly, simulating an already-bad
-// row. It must be rejected explicitly rather than falling into
-// validatePhaseForScopeOrUnregistered's permissive fallback for real unregistered
-// scopes, which would otherwise accept it silently.
+// row. It must be rejected explicitly, since phase validation alone would accept it
+// silently.
 func TestActivitiesBatchApplyNodeTransitionRejectsEmptyPipelineScope(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
@@ -354,38 +354,45 @@ func TestActivitiesResetPipelineDomain_CreatedBy(t *testing.T) {
 	}
 }
 
-// A phase valid on another registered scope but not the run's own scope must be
-// rejected non-retryably at the activity boundary, before any hostname resolution or
-// store call -- the same scope-aware check the store layer applies, not a narrowed
-// well-formedness-only pre-check.
-func TestActivitiesBatchApplyNodeTransitionRejectsPhaseFromAnotherScope(t *testing.T) {
+// The activity holds phases to token well-formedness only, like the store: a
+// phase the run's current spec no longer lists is an in-flight older run's, and
+// a malformed token is still refused before any hostname resolution
+func TestActivitiesBatchApplyNodeTransitionAcceptsPhaseOutsideTheCurrentSpec(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 
 	tenantUUID := uuid.New()
 	ctx := ctxWithTenant(t, tenantUUID)
-	liveRun := createPipelineRun(t, ctx, pool, tenantUUID, "activity-cross-scope-phase")
+	registerTestPipeline(t, ctx, pool, testPipelineScope(), []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain}})
+	run := createPipelineRun(t, ctx, pool, tenantUUID, "activity-phase-outside-current-spec")
 
+	var resolverCalls int
 	resolver := func(_ context.Context, _ []string) (map[string]string, error) {
-		t.Fatal("resolver must not be called for a rejected batch")
-		return nil, nil
+		resolverCalls++
+		return map[string]string{"dcn-act-outside-spec-host": "dcn-act-outside-spec"}, nil
 	}
 	acts := NewActivities(pool, nil, resolver)
 
+	if _, err := acts.BatchApplyNodeTransition(ctx, BatchApplyNodeTransitionArgs{
+		Transition: baseTransitionArgs(run.ID, "", NodeTransitionPhaseStarted, PhaseMRST),
+		State:      baseStateArgs("", PhaseMRST, PhaseStatusInProgress, PhaseMRST),
+		Nodes:      []BatchNodeTransitionNode{{Hostname: "dcn-act-outside-spec-host"}},
+	}); err != nil {
+		t.Fatalf("BatchApplyNodeTransition should accept MRST though the current spec lists only MNST: %v", err)
+	}
+
+	resolverCalls = 0
 	_, err := acts.BatchApplyNodeTransition(ctx, BatchApplyNodeTransitionArgs{
-		Transition: baseTransitionArgs(liveRun.ID, "", NodeTransitionPhaseStarted, PhaseFastInDomain),
-		State:      baseStateArgs("", PhaseFastInDomain, PhaseStatusInProgress, PhaseFastInDomain),
-		Nodes:      []BatchNodeTransitionNode{{Hostname: "dcn-act-cross-scope-host"}},
+		Transition: baseTransitionArgs(run.ID, "", NodeTransitionPhaseStarted, PhaseType("bad-phase")),
+		State:      baseStateArgs("", PhaseMRST, PhaseStatusInProgress, PhaseMRST),
+		Nodes:      []BatchNodeTransitionNode{{Hostname: "dcn-act-outside-spec-host"}},
 	})
 	if err == nil {
-		t.Fatal("BatchApplyNodeTransition should reject a spec-only phase on a live-scope run")
+		t.Fatal("BatchApplyNodeTransition should refuse a malformed phase token")
 	}
 	assertNonRetryable(t, err)
-	if !strings.Contains(err.Error(), string(PhaseFastInDomain)) {
-		t.Errorf("error %q should name the rejected phase", err)
-	}
-	if !strings.Contains(err.Error(), TouchlessPipelineEntrypointName) {
-		t.Errorf("error %q should name the scope", err)
+	if resolverCalls != 0 {
+		t.Errorf("resolver calls = %d, want none for a refused batch", resolverCalls)
 	}
 }
 
@@ -472,5 +479,75 @@ func TestActivitiesApplyTransitionRecordsEmptyInputIsANoOp(t *testing.T) {
 	res, err = acts.ApplyTransitionRecords(ctx, ApplyTransitionRecordsArgs{Records: []BatchApplyNodeTransitionArgs{{}}})
 	if err != nil || len(res.Records) != 1 || len(res.Records[0].FailedNodes) != 0 {
 		t.Errorf("node-less record: res = %+v, err = %v, want one empty result", res, err)
+	}
+}
+
+// get_pipeline resolves a name through the same listing list_pipelines
+// returns, so both are checked against one tenant's registrations
+func TestActivitiesListAndGetPipeline(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	burnIn := PipelineScope{ScriptName: "burn_in.star", EntrypointName: "burn_in"}
+	soak := PipelineScope{ScriptName: "soak.star", EntrypointName: "soak"}
+	burnInPhases := []SpecPhase{
+		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain},
+	}
+	tests := []struct {
+		name       string
+		get        string
+		dropSpecs  bool
+		wantPhases []SpecPhase
+		wantErr    string
+	}{
+		{name: "registered pipeline reads its spec phases", get: "burn_in", wantPhases: burnInPhases},
+		{name: "unknown name names the registered pipelines", get: "nightly", wantErr: `unknown pipeline "nightly"; registered pipelines: [burn_in, soak]`},
+		{name: "registered pipeline without a recorded spec reads no phases", get: "burn_in", dropSpecs: true},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tenantUUID := uuid.New()
+			ctx := ctxWithTenant(t, tenantUUID)
+			// soak registers first so the listing's order comes from the name
+			registerTestPipeline(t, ctx, pool, soak, nil)
+			registerTestPipeline(t, ctx, pool, burnIn, burnInPhases)
+			if tt.dropSpecs {
+				if _, err := pool.Exec(ctx, `
+					DELETE FROM screentest_pipeline_specs WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name`,
+					pgx.NamedArgs{"tenant_uuid": tenantUUID, "script_name": burnIn.ScriptName}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			acts := NewActivities(pool, nil, nil)
+
+			listed, err := acts.ListPipelines(ctx, ListPipelinesArgs{})
+			if err != nil {
+				t.Fatalf("ListPipelines: %v", err)
+			}
+			wantListed := []PipelineRegistration{{Name: "burn_in", Scope: burnIn}, {Name: "soak", Scope: soak}}
+			if !slices.Equal(listed.Pipelines, wantListed) {
+				t.Errorf("ListPipelines = %+v, want %+v", listed.Pipelines, wantListed)
+			}
+
+			got, err := acts.GetPipeline(ctx, GetPipelineArgs{Name: tt.get})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("GetPipeline(%q) error = %v, want %q", tt.get, err, tt.wantErr)
+				}
+				assertNonRetryable(t, err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetPipeline(%q): %v", tt.get, err)
+			}
+			if got.Pipeline != (PipelineRegistration{Name: "burn_in", Scope: burnIn}) {
+				t.Errorf("GetPipeline(%q).Pipeline = %+v, want burn_in", tt.get, got.Pipeline)
+			}
+			if !slices.Equal(got.Phases, tt.wantPhases) {
+				t.Errorf("GetPipeline(%q).Phases = %+v, want %+v", tt.get, got.Phases, tt.wantPhases)
+			}
+		})
 	}
 }
