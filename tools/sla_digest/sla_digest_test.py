@@ -1380,9 +1380,7 @@ class OnCallTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def run_main(
-        self, env: dict, *args: str, webhook: mock.Mock | None = None
-    ) -> tuple[int, str, str, mock.Mock]:
+    def run_main(self, env: dict, *args: str, webhook: mock.Mock | None = None) -> tuple[int, str, str, mock.Mock]:
         base = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
         # Bazel's runfiles lookup reads environment variables that the test clears.
         config = str(committed_config())
