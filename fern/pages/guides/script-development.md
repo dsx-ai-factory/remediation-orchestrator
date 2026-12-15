@@ -304,3 +304,47 @@ The limits of a module-less deployment:
 
 So a Remediation Orchestrator deployment without modules is useful for smoke tests and pure-compute helpers, not
 for remediation. Enable modules as scripts need them.
+
+## Retire an obsolete history episode
+
+A Machine replacement can leave the original episode open after its workflow
+completes. Use `history.retire_breakfix` only after your workflow independently
+verifies the replacement's return and confirms that provider work is complete.
+Pass the exact original `ENTERED_BREAKFIX` event ID, hostname, expected identity
+tags, retiring workflow ID and run ID, and a reason with the verification reference.
+Do not look up a new episode by hostname when retrying retirement.
+
+The operation requires positive proof that the exact retiring run is `COMPLETED`.
+Recorded entry, assignment, remediation, and validation runs, including `REPAIR`
+verification runs, must be terminal in the same tenant. An inherited run that
+Temporal reports as not found may have
+expired from retention and does not block retirement. A missing retiring run,
+tenant mismatch, permission error, or service outage still blocks retirement.
+Every assignment requires a resolution receipt. Quarantine blocks retirement.
+The operation appends an administrative `EXITED_BREAKFIX` event to the original
+episode, without transitioning tickets, resolving assignments, or changing a
+newer episode. Concurrent retries append at most one exit. History appends,
+membership edits, and timestamp edits for the same tenant and hostname serialize
+with the final evidence check. The final
+read locks episode rows against in-place tag changes and validates identity from
+that snapshot. A changed snapshot defers retirement so the caller can verify it
+again. Activities use the standard bounded retry policy.
+
+Membership edits reject destinations containing another hostname's records.
+Moves into empty destinations also serialize, preserving one hostname per
+episode. Same-host moves and clearing membership to zero remain supported.
+
+When a newer episode exists, the administrative exit is timestamped before its
+entry so host-level readers continue to see the newer episode as open.
+Resolution receipts keep their actual timestamps, and `created_at` records when
+the retirement exit was appended. If timestamp precision leaves no room between
+entries, retirement returns `history_changed` without writing an exit.
+
+The return value is `retired`, `already_exited`, `assignments_pending`,
+`workflow_pending`, or `history_changed`. Unknown retiring runs, missing identity,
+and read failures raise an error. Treat those errors as missing evidence. An exit
+records administrative retirement; it does not establish hardware repair or
+validation coverage. A review appended after administrative retirement still
+requires its own resolution. Native ticket closure preserves its actual
+resolution time even when its intake occurrence was backdated. Ordinary exits
+retain their existing timestamp guard.
