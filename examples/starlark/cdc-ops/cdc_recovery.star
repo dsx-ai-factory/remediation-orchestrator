@@ -725,3 +725,32 @@ def cdc_recovery(env = "test-rig", kind = "test-rig", production = False, repair
     return out
 
 register_workflow(cdc_recovery)
+
+# Entries without arguments, for a run a person starts from the Workflows page: the Run form asks for nothing
+# and the same file serves every deployment. As in cdc_triage.star, the environment is named HAND_ENV on all
+# of them (the stored results and the claim are kept per tenant, and a deployment's policy data describes
+# its own pipeline under that name), the kind and whether the deployment is production are not stated, and
+# repair armed is the module's own switch, cdc_repair_enabled, as lakehouse.cdc_status() reports it.
+HAND_ENV = "local"
+HAND_KIND = "unspecified"
+
+def cdc_recovery_dry_run():
+    """Decide the CDC recovery path for this deployment's pipeline and change nothing (read-only). Takes no arguments: start it from the Workflows page.
+
+    Returns:
+        dict: the result of cdc_recovery(read_only = True) for the environment named "local"
+    """
+    armed = bool(lakehouse.cdc_status().get("repair_enabled"))
+    return cdc_recovery(env = HAND_ENV, kind = HAND_KIND, production = None, repair_armed = armed, read_only = True)
+
+def cdc_recovery_run():
+    """Run the CDC recovery on this deployment's pipeline: decide and act, supervise, verify. Takes no arguments: start it from the Workflows page. The mutating tools wait for an approval and a policy decision where the deployment asks for them.
+
+    Returns:
+        dict: the result of cdc_recovery() for the environment named "local"
+    """
+    armed = bool(lakehouse.cdc_status().get("repair_enabled"))
+    return cdc_recovery(env = HAND_ENV, kind = HAND_KIND, production = None, repair_armed = armed)
+
+register_workflow(cdc_recovery_dry_run)
+register_workflow(cdc_recovery_run)

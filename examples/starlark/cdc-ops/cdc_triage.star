@@ -879,3 +879,24 @@ def cdc_triage(env = "test-rig", kind = "test-rig", production = False, repair_a
 # A run can also be started by hand through the script API, which is how a test rig drills it.
 
 register_workflow(cdc_triage)
+
+# An entry without arguments, for a run a person starts from the Workflows page: the Run form asks for nothing
+# and the same file serves every deployment. The environment is named HAND_ENV on all of them: the samples,
+# the readings and the last result are kept per tenant, so one name cannot collide between deployments, and
+# a deployment's policy data describes its own pipeline under that name. The kind and whether the deployment
+# is production are not stated (the policy reads production from its own catalog, never from the run).
+# Repair armed is the module's own switch, cdc_repair_enabled, as lakehouse.cdc_status() reports it. No notice
+# is posted: the result is on the run page.
+HAND_ENV = "local"
+HAND_KIND = "unspecified"
+
+def cdc_triage_run():
+    """Run the CDC health triage on this deployment's pipeline. Takes no arguments: start it from the Workflows page.
+
+    Returns:
+        dict: the result of cdc_triage() for the environment named "local"
+    """
+    armed = bool(lakehouse.cdc_status().get("repair_enabled"))
+    return cdc_triage(env = HAND_ENV, kind = HAND_KIND, production = None, repair_armed = armed)
+
+register_workflow(cdc_triage_run)

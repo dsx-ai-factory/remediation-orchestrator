@@ -108,6 +108,16 @@ waits in compile behind heavy statements and falls back to per-table statements 
 outside the hour, and the child run shows the schedule's workflow as its parent. On a test rig most runs are
 started by hand through the script API.
 
+Starting a run by hand, without arguments: `cdc_triage.star` and `cdc_recovery.star` each register entries that take
+no arguments, for a person who starts a run from the Workflows page (the Run form reads "No parameters required").
+`cdc_triage_run` is the triage, `cdc_recovery_dry_run` the recovery read-only (it decides the path and changes
+nothing), `cdc_recovery_run` the recovery that acts. They are the same on every deployment. The environment is named
+`local`: the samples, the stored results and the claim are kept per tenant, so one name cannot collide between
+deployments. A deployment that loads the policy rules describes its own pipeline under `local` in its policy data;
+without that entry the mutating tools are refused as an unknown environment. `kind` and `production` are not
+stated (the policy reads `production` from its own data, never from the run), repair armed is the module's
+`cdc_repair_enabled`, and no notice is posted: the result is on the run page.
+
 ## Enabling the programs
 
 Two modules carry the switches. Everything is off by default.
