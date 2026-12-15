@@ -21,16 +21,25 @@ func scatterPoints(n int, hostnameLen int) []results.ScatterPoint {
 	base := time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC)
 	points := make([]results.ScatterPoint, n)
 	for i := range points {
+		run := fmt.Sprintf("run%d", i)
+		points[i] = results.ScatterPoint{RunID: &run, Timestamp: base.Add(time.Duration(i) * time.Minute), Value: float64(i), IsOutlier: i%3 == 1}
+		if i%5 == 4 {
+			continue
+		}
 		host := fmt.Sprintf("node%04d", i)
 		host += strings.Repeat("x", max(0, hostnameLen-len(host)))
-		run := "run"
-		points[i] = results.ScatterPoint{Hostname: &host, RunID: &run, Timestamp: base.Add(time.Duration(i) * time.Minute), Value: float64(i)}
+		points[i].Hostname = &host
 	}
 	return points
 }
 
 func callMetricsData(t *testing.T, metrics results.MetricTrendResult, params ValidationMetricsDataParams) (string, error) {
 	t.Helper()
+	// The handler gets copies, so a change to its input does not also change the expected values.
+	metrics.ScatterPoints = slices.Clone(metrics.ScatterPoints)
+	metrics.TrendBuckets = slices.Clone(metrics.TrendBuckets)
+	metrics.HistBuckets = slices.Clone(metrics.HistBuckets)
+	metrics.BoxBuckets = slices.Clone(metrics.BoxBuckets)
 	reader := &mockValidationReader{metrics: metrics}
 	res, _, err := handleValidationMetricsData(reader)(context.Background(), nil, &params)
 	if err != nil {
@@ -65,7 +74,7 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 	full := results.MetricTrendResult{
 		Unit:          "GB/s",
 		Stats:         results.MetricStats{Count: 2},
-		ScatterPoints: scatterPoints(2, 0),
+		ScatterPoints: scatterPoints(5, 0),
 		TrendBuckets:  []results.TrendBucket{{Median: 1}},
 		HistBuckets:   []results.HistBucket{{Count: 2}},
 		BoxBuckets:    []results.BoxBucket{{Median: 1}},
@@ -85,6 +94,12 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 			metrics:  full,
 			wantKeys: []string{"stats", "trend_buckets", "unit"},
 			wantText: `"unit":"GB/s"`,
+		},
+		{
+			name:     "all sections",
+			metrics:  full,
+			include:  all,
+			wantKeys: allKeys,
 		},
 		{
 			name:     "only box buckets",
@@ -122,6 +137,9 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 			if _, ok := keys["box_buckets"]; ok && !reflect.DeepEqual(out.BoxBuckets, nonNil(tt.metrics.BoxBuckets)) {
 				t.Errorf("box_buckets = %+v, want %+v", out.BoxBuckets, tt.metrics.BoxBuckets)
 			}
+			if _, ok := keys["scatter_points"]; ok && !reflect.DeepEqual(out.ScatterPoints, nonNil(tt.metrics.ScatterPoints)) {
+				t.Errorf("scatter_points = %+v, want %+v", out.ScatterPoints, tt.metrics.ScatterPoints)
+			}
 			if !strings.Contains(text, tt.wantText) {
 				t.Errorf("result = %s, want it to contain %s", text, tt.wantText)
 			}
@@ -152,8 +170,8 @@ func TestValidationMetricsData_ScatterPoints(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			_, out := decodeMetricsData(t, text)
-			if !slices.EqualFunc(out.ScatterPoints, tt.points[:tt.wantKept], func(a, b results.ScatterPoint) bool { return *a.Hostname == *b.Hostname }) {
-				t.Errorf("got %d points, want the first %d", len(out.ScatterPoints), tt.wantKept)
+			if !reflect.DeepEqual(out.ScatterPoints, tt.points[:tt.wantKept]) {
+				t.Errorf("got %d points, want the first %d: %+v", len(out.ScatterPoints), tt.wantKept, out.ScatterPoints)
 			}
 			if *out.ScatterPointsTotal != len(tt.points) || *out.ScatterPointsTruncated != tt.wantTruncated {
 				t.Errorf("total = %d, truncated = %v, want %d, %v", *out.ScatterPointsTotal, *out.ScatterPointsTruncated, len(tt.points), tt.wantTruncated)
@@ -179,8 +197,8 @@ func TestValidationMetricsData_ByteLimit(t *testing.T) {
 	if kept == 0 || !*out.ScatterPointsTruncated {
 		t.Fatalf("kept %d points, truncated = %v, want some points and truncated", kept, *out.ScatterPointsTruncated)
 	}
-	if *out.ScatterPoints[kept-1].Hostname != *points[kept-1].Hostname {
-		t.Errorf("last point = %s, want %s", *out.ScatterPoints[kept-1].Hostname, *points[kept-1].Hostname)
+	if !reflect.DeepEqual(out.ScatterPoints, points[:kept]) {
+		t.Errorf("kept points differ from the first %d points", kept)
 	}
 	next, err := json.Marshal(points[kept])
 	if err != nil {

@@ -117,97 +117,126 @@ func handleValidationMetricsCatalog(reader validationReader) func(context.Contex
 // include, in at most validationMetricsMaxBytes.
 func handleValidationMetricsData(reader validationReader) func(context.Context, *mcp.CallToolRequest, *ValidationMetricsDataParams) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *ValidationMetricsDataParams) (*mcp.CallToolResult, any, error) {
-		include := params.Include
-		if len(include) == 0 {
-			include = validationMetricDefaultSections
-		}
-		for _, section := range include {
-			if !slices.Contains(validationMetricSections, section) {
-				return nil, nil, fmt.Errorf("include item %q is not known. Use %s", section, strings.Join(validationMetricSections, ", "))
-			}
-		}
-		withScatter := slices.Contains(include, metricSectionScatterPoints)
-		maxPoints := validationMetricsDefaultScatterPoints
-		if params.MaxScatterPoints != nil {
-			if !withScatter {
-				return nil, nil, fmt.Errorf("max_scatter_points is set, but include does not have %s", metricSectionScatterPoints)
-			}
-			maxPoints = *params.MaxScatterPoints
-			if maxPoints < 1 || maxPoints > validationMetricsMaxScatterPoints {
-				return nil, nil, fmt.Errorf("max_scatter_points must be from 1 to %d, got %d", validationMetricsMaxScatterPoints, maxPoints)
-			}
-		}
-
-		query := url.Values{}
-		if err := setListParams(query, listParam{"tags", params.Tags}); err != nil {
+		sections, maxPoints, err := metricsDataOptions(params)
+		if err != nil {
 			return nil, nil, err
 		}
-		setStringParam(query, "test_name", params.TestName)
-		setStringParam(query, "metric_name", params.MetricName)
-		setStringParam(query, "from", params.From)
-		setStringParam(query, "to", params.To)
-		setStringParam(query, "node_filter", params.NodeFilter)
-		setStringParam(query, "hw_config", params.HWConfig)
-		setStringParam(query, "sw_config", params.SWConfig)
+		query, err := metricsDataQuery(params)
+		if err != nil {
+			return nil, nil, err
+		}
 		data, err := reader.MetricsData(ctx, query)
 		if err != nil {
 			return nil, nil, err
 		}
-
-		out := ValidationMetricsDataResult{Unit: data.Unit}
-		for _, section := range include {
-			switch section {
-			case metricSectionStats:
-				stats := data.Stats
-				out.Stats = &stats
-			case metricSectionTrendBuckets:
-				out.TrendBuckets = nonNil(data.TrendBuckets)
-			case metricSectionHistBuckets:
-				out.HistBuckets = nonNil(data.HistBuckets)
-			case metricSectionBoxBuckets:
-				out.BoxBuckets = nonNil(data.BoxBuckets)
-			case metricSectionScatterPoints:
-				total, truncated := len(data.ScatterPoints), false
-				out.ScatterPointsTotal = &total
-				out.ScatterPointsTruncated = &truncated
-				out.ScatterPoints = []results.ScatterPoint{}
-			}
-		}
-
-		base, err := json.Marshal(out)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(base) > validationMetricsMaxBytes {
-			return nil, nil, fmt.Errorf("the result without scatter points is %d KB. The limit is %d KB. Use a shorter window or fewer sections in include",
-				kilobytes(len(base)), validationMetricsMaxBytes/1024)
-		}
-		if !withScatter {
-			return textToolResult(base), nil, nil
-		}
-
-		// The base has scatter_points_truncated false. true is one byte
-		// shorter, so the sum below is an upper bound of the final text.
-		size, kept := len(base), 0
-		for _, point := range data.ScatterPoints[:min(len(data.ScatterPoints), maxPoints)] {
-			encoded, err := json.Marshal(point)
-			if err != nil {
-				return nil, nil, err
-			}
-			add := len(encoded)
-			if kept > 0 {
-				add++
-			}
-			if size+add > validationMetricsMaxBytes {
-				break
-			}
-			size += add
-			kept++
-		}
-		out.ScatterPoints = append(out.ScatterPoints, data.ScatterPoints[:kept]...)
-		*out.ScatterPointsTruncated = kept < len(data.ScatterPoints)
-		return jsonToolResult(out)
+		return metricsDataResult(data, sections, maxPoints)
 	}
+}
+
+func metricsDataOptions(params *ValidationMetricsDataParams) ([]string, int, error) {
+	sections := params.Include
+	if len(sections) == 0 {
+		sections = validationMetricDefaultSections
+	}
+	for _, section := range sections {
+		if !slices.Contains(validationMetricSections, section) {
+			return nil, 0, fmt.Errorf("include item %q is not known. Use %s", section, strings.Join(validationMetricSections, ", "))
+		}
+	}
+	if params.MaxScatterPoints == nil {
+		return sections, validationMetricsDefaultScatterPoints, nil
+	}
+	if !slices.Contains(sections, metricSectionScatterPoints) {
+		return nil, 0, fmt.Errorf("max_scatter_points is set, but include does not have %s", metricSectionScatterPoints)
+	}
+	maxPoints := *params.MaxScatterPoints
+	if maxPoints < 1 || maxPoints > validationMetricsMaxScatterPoints {
+		return nil, 0, fmt.Errorf("max_scatter_points must be from 1 to %d, got %d", validationMetricsMaxScatterPoints, maxPoints)
+	}
+	return sections, maxPoints, nil
+}
+
+func metricsDataQuery(params *ValidationMetricsDataParams) (url.Values, error) {
+	query := url.Values{}
+	if err := setListParams(query, listParam{"tags", params.Tags}); err != nil {
+		return nil, err
+	}
+	setStringParam(query, "test_name", params.TestName)
+	setStringParam(query, "metric_name", params.MetricName)
+	setStringParam(query, "from", params.From)
+	setStringParam(query, "to", params.To)
+	setStringParam(query, "node_filter", params.NodeFilter)
+	setStringParam(query, "hw_config", params.HWConfig)
+	setStringParam(query, "sw_config", params.SWConfig)
+	return query, nil
+}
+
+func metricsDataResult(data *results.MetricTrendResult, sections []string, maxPoints int) (*mcp.CallToolResult, any, error) {
+	out := metricSectionsResult(data, sections)
+	base, err := json.Marshal(out)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(base) > validationMetricsMaxBytes {
+		return nil, nil, fmt.Errorf("the result without scatter points is %d KB. The limit is %d KB. Use a shorter window or fewer sections in include",
+			kilobytes(len(base)), validationMetricsMaxBytes/1024)
+	}
+	if !slices.Contains(sections, metricSectionScatterPoints) {
+		return textToolResult(base), nil, nil
+	}
+
+	kept, err := scatterPointsWithinLimit(data.ScatterPoints, maxPoints, len(base))
+	if err != nil {
+		return nil, nil, err
+	}
+	out.ScatterPoints = nonNil(kept)
+	*out.ScatterPointsTruncated = len(kept) < len(data.ScatterPoints)
+	return jsonToolResult(out)
+}
+
+func metricSectionsResult(data *results.MetricTrendResult, sections []string) ValidationMetricsDataResult {
+	out := ValidationMetricsDataResult{Unit: data.Unit}
+	for _, section := range sections {
+		switch section {
+		case metricSectionStats:
+			stats := data.Stats
+			out.Stats = &stats
+		case metricSectionTrendBuckets:
+			out.TrendBuckets = nonNil(data.TrendBuckets)
+		case metricSectionHistBuckets:
+			out.HistBuckets = nonNil(data.HistBuckets)
+		case metricSectionBoxBuckets:
+			out.BoxBuckets = nonNil(data.BoxBuckets)
+		case metricSectionScatterPoints:
+			total, truncated := len(data.ScatterPoints), false
+			out.ScatterPointsTotal = &total
+			out.ScatterPointsTruncated = &truncated
+			out.ScatterPoints = []results.ScatterPoint{}
+		}
+	}
+	return out
+}
+
+// baseSize has scatter_points_truncated false. true is one byte shorter, so
+// the sum is an upper bound of the final text.
+func scatterPointsWithinLimit(points []results.ScatterPoint, maxPoints, baseSize int) ([]results.ScatterPoint, error) {
+	size, kept := baseSize, 0
+	for _, point := range points[:min(len(points), maxPoints)] {
+		encoded, err := json.Marshal(point)
+		if err != nil {
+			return nil, err
+		}
+		add := len(encoded)
+		if kept > 0 {
+			add++
+		}
+		if size+add > validationMetricsMaxBytes {
+			break
+		}
+		size += add
+		kept++
+	}
+	return points[:kept], nil
 }
 
 func nonNil[T any](s []T) []T {

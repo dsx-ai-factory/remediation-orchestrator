@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -236,7 +237,13 @@ func TestAPIMetricExplorerData(t *testing.T) {
 		wantHosts  []string
 	}{
 		{name: "missing test_name", query: "metric_name=busbw", wantStatus: http.StatusBadRequest, wantBody: "test_name is required"},
+		{name: "missing metric_name", query: "test_name=nccl", wantStatus: http.StatusBadRequest, wantBody: "metric_name is required"},
 		{name: "bad from", query: "test_name=nccl&metric_name=busbw&from=yesterday", wantStatus: http.StatusBadRequest, wantBody: "invalid or missing 'from' parameter"},
+		{name: "bad to", query: "test_name=nccl&metric_name=busbw&from=2026-08-18T00:00:00Z&to=tomorrow", wantStatus: http.StatusBadRequest, wantBody: "invalid or missing 'to' parameter"},
+		{name: "bad slurm node list", query: window + "&node_filter=node[1-2", wantStatus: http.StatusBadRequest, wantBody: "invalid node filter: "},
+		{name: "slurm node list too large", query: window + fmt.Sprintf("&node_filter=node[0-%d]", maxExpandedNodes), wantStatus: http.StatusBadRequest, wantBody: fmt.Sprintf("node filter expands to more than %d nodes", maxExpandedNodes)},
+		{name: "slurm node list without hostnames", query: window + "&node_filter=node[]", wantStatus: http.StatusBadRequest, wantBody: "node filter matched no hostnames"},
+		{name: "node regex too long", query: window + "&node_filter=" + strings.Repeat("a", maxRegexLen+1), wantStatus: http.StatusBadRequest, wantBody: fmt.Sprintf("node filter regex must be %d characters or fewer", maxRegexLen)},
 		{name: "bad node regex", query: window + "&node_filter=(", wantStatus: http.StatusBadRequest, wantBody: "invalid node filter regex: "},
 		{name: "invalid store input", query: window, storeErr: results.ErrInvalidInput, wantStatus: http.StatusBadRequest, wantBody: "invalid input"},
 		{name: "store failure", query: window, storeErr: errors.New("connection refused"), wantStatus: http.StatusInternalServerError, wantBody: "failed to query metric data"},
