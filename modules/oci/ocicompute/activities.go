@@ -205,7 +205,7 @@ type OciInstance struct {
 	Instance *core.Instance
 }
 
-func (i *OciInstance) Attrs() scriptrt.StarDict {
+func (i *OciInstance) customerReportedHostStatusTag() map[string]any {
 	tag := map[string]any{"present": nil, "value": nil}
 	if i.Instance != nil {
 		raw, present := lookupInstanceCustomerReportedHostStatusTag(i.Instance)
@@ -214,7 +214,11 @@ func (i *OciInstance) Attrs() scriptrt.StarDict {
 			tag["value"] = value
 		}
 	}
-	hostStatusTag := scriptrt.MakeStarValue("The ComputeInstanceHostActions.CustomerReportedHostStatus defined tag. The present key is None when the instance is unavailable. The value key is the original string or None.", tag)
+	return tag
+}
+
+func (i *OciInstance) Attrs() scriptrt.StarDict {
+	hostStatusTag := scriptrt.MakeStarValue("The ComputeInstanceHostActions.CustomerReportedHostStatus defined tag. The present key is None when the instance is unavailable. The value key is the original string or None.", i.customerReportedHostStatusTag())
 
 	if i.Instance == nil {
 		return scriptrt.StarDict{
