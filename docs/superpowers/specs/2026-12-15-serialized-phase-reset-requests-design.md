@@ -55,7 +55,9 @@ Reuse the bounded hostlist expansion and reset target lookup in the screentest m
 
 Use one topology hierarchy snapshot at submission to place the selected hosts and count members. Follow the live membership logic in the screentest Domains Summary. Count unique hostnames across all racks and blocks in each domain, excluding topology placeholders. Require each selected hostname to belong to a domain in that snapshot. For each touched domain, `selected` counts distinct requested hosts and `total` counts all current members regardless of pipeline eligibility or test history. Store the summary with the request. Retries and lookups return the stored counts even if topology changes.
 
-Freeze the datacenter node ID, hostname and domain for each target. Do not resolve replacements during the tick. Attribute the request to the submitting actor using the existing reset identity rules. A tick must not substitute its own actor. Lookups happen through existing workflow-safe providers and activities. The enqueue activity writes only the request.
+Freeze the datacenter node ID, hostname and domain for each target. Do not resolve replacements during the tick. Lookups happen through existing workflow-safe providers and activities. The enqueue activity writes only the request.
+
+Store the original requester in an immutable, nonempty `requested_by` column at submission. Use the propagated actor ID, falling back to the workflow identity and then `store.DefaultUser` under the existing reset rules. Scripts cannot supply this value. Retries and rejection preserve it. When applying a request, the tick passes the stored `requested_by` as `ResetNodesFromPhaseArgs.CreatedBy` so cutoffs and reset markers identify the requester even when the tick runs as a different actor.
 
 ## Approaches
 
@@ -65,7 +67,7 @@ The alternative was to list IDs in the workflow and schedule one activity per re
 
 ## Storage and ordering
 
-Add a reversible migration for `screentest_pipeline_phase_reset_requests` and include it in the schema build. Store tenant, stable request UUID, a database-assigned sequence, pipeline scope and submitted name, normalized target phase, immutable node selection and domain counts, actor, requested time, status, processed time, processing run ID, applied phase names and rejection reason. A JSONB array of target records keeps each node's identifiers together. Enforce unique tenant/request ID, valid status and consistent outcome fields. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
+Add a reversible migration for `screentest_pipeline_phase_reset_requests` and include it in the schema build. Store tenant, stable request UUID, a database-assigned sequence, pipeline scope and submitted name, normalized target phase, immutable node selection and domain counts, `requested_by`, requested time, status, processed time, processing run ID, applied phase names and rejection reason. A JSONB array of target records keeps each node's identifiers together. Enforce unique tenant/request ID, valid status and consistent outcome fields. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
 
 Generate one request UUID per logical call using a replay-safe workflow side effect. Retry the enqueue activity with that same ID. On conflict return the original row without changing its selection, timestamp or outcome. An intentional second call gets a new ID. Use the database submission time at insertion, after validation, in UTC at PostgreSQL precision. Keep it unchanged on retry. The processing time never affects evidence.
 
@@ -96,6 +98,7 @@ Reuse the store helper's validation, pass traversal, evidence cutoffs, transitio
 ## Verification and scope
 
 - Exercise submission and lookup through Starlark, including hostlist limits, partial misses, replacement hardware, name reuse, tenant isolation and enqueue retries.
+- Submit as one actor and process as another. Verify the original requester on the request, cutoffs and reset markers, including after retries. Check attribution on rejected requests and the default user when no identity is available.
 - Submit a partial selection spanning domains with duplicate hosts and multiple blocks per domain. Check sorted counts, placeholder exclusion and unchanged results after topology changes. Verify that only selected nodes receive reset markers.
 - Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback, duplicate attempts and superseded attempts. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
 - Test request-time evidence before, at and after the cutoff. Preserve earlier passes and newer node transitions. Cover changed successors, a removed target and an outstanding handoff affecting only one selected node.
