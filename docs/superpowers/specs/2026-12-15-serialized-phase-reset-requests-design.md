@@ -46,7 +46,7 @@ Freeze the datacenter node ID, hostname and domain for each target. Do not resol
 
 ## Approaches
 
-We chose **one processing activity per live tick**. It captures a finite batch, then handles each request in its own transaction. This keeps individual outcomes in PostgreSQL and avoids a growing sequence of Temporal commands.
+We chose **one processing activity per live tick**. Each attempt queries pending requests once, then handles each request in its own transaction. This keeps individual outcomes in PostgreSQL and avoids a growing sequence of Temporal commands.
 
 The alternative was to list IDs in the workflow and schedule one activity per request. That makes each operation individually visible in Temporal and pins the list in workflow history, but adds scheduling overhead and more history. A separate coordinator workflow would duplicate the ordering already provided by non-overlapping ticks.
 
@@ -62,32 +62,30 @@ Serialize the short enqueue writes for a scope by locking its registry row befor
 
 Use the shared `beginTick` path in `modules/screentest/touchless/tick.go` for both `run_pipeline` and scripts using the individual primitives. Register the spec and obtain the pipeline run ID as today. After preflight succeeds and before reading participation, routing, evidence or making plans, synchronously await `ProcessPendingPhaseResets`. Skip it for dry runs. Gate the new workflow command with the existing `changeVersion` pattern so recorded workflows replay without issuing a new command. Relay through the existing screen test capability and module activity boundary.
 
-Pass the run ID, resolved scope and the tick's encoded spec to the activity. Decode that spec once for the batch with `pipeline.DecodeSpecPhases`. Do not load a newer registry spec on retry or pin a spec at submission. The tick's spec determines the current validators and successors, including phases added since submission.
+Pass the run ID, resolved scope and the tick's encoded spec to the activity. If there is work, decode that spec once per attempt with `pipeline.DecodeSpecPhases`. Do not load a newer registry spec on retry or pin a spec at submission. The tick's spec determines the current validators and successors, including phases added since submission.
 
-### Keep the batch stable across retries
+### Read pending requests once per attempt
 
-I propose storing two numbers on each `screentest_pipelines` row, the latest processing run ID and its last included request sequence. The existing pipeline run ID is stable across retries. Scope-serialized inserts allocate increasing sequences in commit order, so one upper bound captures the batch without copying a list of IDs. Use a sequence with no per-session caching. The boundary is the activity's first durable capture, after preflight.
+Select the IDs of all committed pending requests for the tick's tenant, script and entrypoint in ascending sequence order. An empty result returns immediately with no writes. Process the returned list once. Requests arriving after that query wait for the next attempt or the next live tick. There is no saved batch boundary and no change to the pipeline registration table.
 
-- Verify the run ID belongs to this tenant and scope. A newer run atomically records its ID and the largest visible pending sequence for this scope, or zero for an empty batch. Keep this bookkeeping independent of the registration timestamp. The empty path needs one database statement, including the write that remembers an empty batch.
-- A retry for the same run reuses its bound. Read pending requests through that bound in ascending order. A request submitted after capture has a higher sequence and waits for the next live tick. No pending row is reserved permanently by a failed tick.
-- An older run can never replace a newer run's capture. Each request transaction first locks the registry row and checks that the run still owns the batch. A late activity stops if superseded. A new capture waits for any active request transaction to finish. This prevents an old attempt from writing with a stale spec while the new tick is planning. Release the lock after each request. No lock spans a tick or an external call.
+For example, tick 42 reads requests 101 and 102. Request 103 arrives while they are being processed. If both commits succeed but the activity acknowledgement is lost, the retry reads only 103 and processes it before tick 42 plans work. If the first attempt returns successfully, 103 waits for the next live tick.
 
-For each eligible request in order, lock the tenant- and scope-matched request row in a fresh transaction and recheck its status. Skip terminal requests. Duplicate activity attempts must acquire rows in the same order and must not skip locked predecessors. Honor cancellation between requests and before committing. A committed request stands even if its tick later fails. Use activity timeouts and heartbeats appropriate for a batch. PostgreSQL owns progress.
+For each ID in order, lock the tenant- and scope-matched request row in a fresh transaction and recheck its status. Skip terminal requests. Duplicate attempts must acquire rows in the same order and must not skip locked predecessors. Check the supplied run against existing pipeline runs for that tenant and scope before applying a pending request. Stop a superseded attempt if a newer tick has taken over. Honor cancellation and activity deadlines before querying, between requests and before committing. Use activity heartbeats for long lists. A committed request stands even if its tick later fails.
 
 | Outcome | Transaction and tick behavior |
 | --- | --- |
 | Valid request | Call `pipeline.ResetNodesFromPhase` in the transaction with the stored targets, submitter, `ResetAt = requested_at`, scope and running spec. Save the actual ordered phases, processing run and `applied` result in the same commit. |
 | Invalid request | If any selected node has a recorded outstanding breakfix handoff, reject the whole request and name the affected hosts. Reject a missing phase or other `ErrResetValidation` with a useful reason. Leave no reset effects. Record `rejected` and continue. |
-| Infrastructure failure | Roll back the current request and propagate the error. Stop before planning. Retry the activity against the same batch. If retries are exhausted, the tick fails and the next live tick can pick up remaining pending rows. |
+| Infrastructure failure | Roll back the current request and propagate the error. Stop before planning. Each retry queries pending requests again. If retries are exhausted, the tick fails and the next live tick can pick up remaining pending rows. |
 
 Reuse the store helper's validation, pass traversal, evidence cutoffs, transition markers and conditional state rewind from #208. Have the store expose the resolved phase names from the same preparation that writes the cutoffs. Keep all request validation before the first reset write. Roll back the transaction if any write fails. Record terminal status and `processed_at` only for committed outcomes. A rejected request never becomes pending again. A fresh submission is required after breakfix returns.
 
 ## Verification and scope
 
 - Exercise submission and lookup through Starlark, including hostlist limits, partial misses, cross-domain opt-in, replacement hardware, name reuse, tenant isolation and enqueue retries.
-- Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback, duplicate attempts, a lost acknowledgement, superseded attempts, and arrivals after empty and nonempty captures.
+- Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback, duplicate attempts and superseded attempts. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
 - Test request-time evidence before, at and after the cutoff. Preserve earlier passes and newer node transitions. Cover changed successors, a removed target and an outstanding handoff affecting only one selected node.
 - Verify live tick ordering, dry runs, pre-change replay, processing failure before planning and the next tick's ability to recover. Exercise both shared tick entry paths.
 - Regenerate the Starlark reference and module catalog, run the relevant Bazel tests and build docs. Keep the existing synchronous reset APIs and task schedules unchanged.
 
-The builder can choose private type names, SQL query layout, timeout values and fixture organization. The stable batch mechanism and response fields above are design proposals for review.
+The builder can choose private type names, SQL query layout, timeout values and fixture organization.
