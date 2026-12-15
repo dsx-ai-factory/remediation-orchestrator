@@ -4,7 +4,9 @@
 package screentest
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -59,59 +61,61 @@ type runsResponse = pageResponse[runResponse]
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/runs [get]
 func (m *Module) apiRuns(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	query := r.URL.Query()
+	page, err := m.Runs(r.Context(), r.URL.Query())
+	if err != nil {
+		m.writeAPIError(w, r, err)
+		return
+	}
+	m.writeJSON(w, r, page)
+}
 
+// RunsPage is one page of screen test orchestration runs.
+type RunsPage = runsResponse
+
+// Runs returns one page of orchestration runs. The query parameters and errors
+// are those of GET /api/v1/screen-test/runs.
+func (m *Module) Runs(ctx context.Context, query url.Values) (RunsPage, error) {
 	if err := validateQueryParams(query,
 		"script_name", "entrypoint_name", "requested_by", "tags", "workflow_id",
 		"run_id", "sort_dir", "page", "page_size",
 	); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 
 	page, err := parsePositiveIntParam(query, "page", 1, orchRunsMaxPage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 
 	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, orchRunsMaxPageSize)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 
 	sortDir, err := parseSortDirParam(query)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 
 	scriptNames, err := parseCSVParam(query, "script_name")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 	entrypointNames, err := parseCSVParam(query, "entrypoint_name")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 	requestedBy, err := parseCSVParam(query, "requested_by")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 	tags, err := parseCSVParam(query, "tags")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 	workflowIDs, err := parseCSVParam(query, "workflow_id")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunsPage{}, badRequest(err)
 	}
 
 	result, err := GetScreenTestOrchestrationRuns(ctx, m.pool, GetScreenTestOrchestrationRunsArgs{
@@ -128,8 +132,7 @@ func (m *Module) apiRuns(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		m.logger.Error("failed to query screen test runs", "error", err)
-		http.Error(w, "failed to query screen test runs", http.StatusInternalServerError)
-		return
+		return RunsPage{}, internalError("failed to query screen test runs")
 	}
 
 	rows := make([]runResponse, 0, len(result.ScreenTestRuns))
@@ -161,11 +164,11 @@ func (m *Module) apiRuns(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 
-	m.writeJSON(w, r, runsResponse{
+	return RunsPage{
 		Data:       rows,
 		TotalCount: result.TotalResults,
 		Page:       result.Page,
 		PageSize:   result.PageSize,
 		HasMore:    hasMorePages(result.Page, result.PageSize, len(rows), result.TotalResults, orchRunsMaxPage),
-	})
+	}, nil
 }

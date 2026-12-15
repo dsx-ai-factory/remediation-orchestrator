@@ -239,6 +239,9 @@ navigation:
               - page: "screentest_results"
                 slug: "screentest_results"
                 path: ./pages/reference/starlark/modules/screentest_results.mdx
+              - page: "screentestfact"
+                slug: "screentestfact"
+                path: ./pages/reference/starlark/modules/screentestfact.mdx
               - page: "signalstore"
                 slug: "signalstore"
                 path: ./pages/reference/starlark/modules/signalstore.mdx
@@ -372,6 +375,9 @@ navigation:
               - page: "jira.SpaceInfo"
                 slug: "jira.spaceinfo"
                 path: ./pages/reference/starlark/types/jira.spaceinfo.mdx
+              - page: "jira.User"
+                slug: "jira.user"
+                path: ./pages/reference/starlark/types/jira.user.mdx
               - page: "jira.WorkItem"
                 slug: "jira.workitem"
                 path: ./pages/reference/starlark/types/jira.workitem.mdx
@@ -645,6 +651,12 @@ navigation:
               - page: "screentest.Validator"
                 slug: "screentest.validator"
                 path: ./pages/reference/starlark/types/screentest.validator.mdx
+              - page: "screentestfact.Fact"
+                slug: "screentestfact.fact"
+                path: ./pages/reference/starlark/types/screentestfact.fact.mdx
+              - page: "screentestfact.FactCatalog"
+                slug: "screentestfact.factcatalog"
+                path: ./pages/reference/starlark/types/screentestfact.factcatalog.mdx
               - page: "signalstore.WorkflowSignal"
                 slug: "signalstore.workflowsignal"
                 path: ./pages/reference/starlark/types/signalstore.workflowsignal.mdx
@@ -660,12 +672,18 @@ navigation:
               - page: "slurm.BulkSetSlurmStateSummary"
                 slug: "slurm.bulksetslurmstatesummary"
                 path: ./pages/reference/starlark/types/slurm.bulksetslurmstatesummary.mdx
+              - page: "slurm.LocalWorkload"
+                slug: "slurm.localworkload"
+                path: ./pages/reference/starlark/types/slurm.localworkload.mdx
               - page: "slurm.Node"
                 slug: "slurm.node"
                 path: ./pages/reference/starlark/types/slurm.node.mdx
               - page: "slurm.ParsedDrainReason"
                 slug: "slurm.parseddrainreason"
                 path: ./pages/reference/starlark/types/slurm.parseddrainreason.mdx
+              - page: "slurm.WorkloadStep"
+                slug: "slurm.workloadstep"
+                path: ./pages/reference/starlark/types/slurm.workloadstep.mdx
               - page: "ssh.ExecuteResult"
                 slug: "ssh.executeresult"
                 path: ./pages/reference/starlark/types/ssh.executeresult.mdx

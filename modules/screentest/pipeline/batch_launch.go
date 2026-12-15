@@ -3,7 +3,11 @@
 
 package pipeline
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+import (
+	"encoding/json"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+)
 
 // The batch launch contract lives here because the touchless engine builds
 // these calls and reads their results but cannot import the screentest package
@@ -61,7 +65,8 @@ type LaunchScreenTestDispatch struct {
 	DatacenterNodeIDs []string
 	// InvocationsKey names the call's invocation set, so a suite's invocations
 	// cross history once per call rather than once per group
-	InvocationsKey string
+	InvocationsKey  string
+	FrameworkConfig json.RawMessage `json:",omitempty"`
 }
 
 // LaunchScreenTestsCall is one phase's batch of launches

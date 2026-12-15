@@ -1,0 +1,259 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+)
+
+type validationCall struct {
+	method string
+	id     string
+	query  url.Values
+}
+
+type mockValidationReader struct {
+	call validationCall
+	err  error
+}
+
+func (m *mockValidationReader) Runs(_ context.Context, query url.Values) (screentest.RunsPage, error) {
+	m.call = validationCall{method: "Runs", query: query}
+	return screentest.RunsPage{TotalCount: 7, Page: 1, PageSize: 100}, m.err
+}
+
+func (m *mockValidationReader) TestResults(_ context.Context, query url.Values) (screentest.TestResultsPage, error) {
+	m.call = validationCall{method: "TestResults", query: query}
+	return screentest.TestResultsPage{TotalCount: 7, Page: 1, PageSize: 100}, m.err
+}
+
+func (m *mockValidationReader) RunSummaries(_ context.Context, workflowID string, query url.Values) (screentest.RunSummariesPage, error) {
+	m.call = validationCall{method: "RunSummaries", id: workflowID, query: query}
+	return screentest.RunSummariesPage{TotalCount: 7, Page: 1, PageSize: 100}, m.err
+}
+
+func (m *mockValidationReader) RunFailures(_ context.Context, workflowID string, query url.Values) (screentest.RunFailuresPage, error) {
+	m.call = validationCall{method: "RunFailures", id: workflowID, query: query}
+	return screentest.RunFailuresPage{TotalCount: 7, Page: 1, PageSize: 100}, m.err
+}
+
+func (m *mockValidationReader) RunNodeGroups(_ context.Context, workflowID string, query url.Values) (screentest.RunNodeGroupsPage, error) {
+	m.call = validationCall{method: "RunNodeGroups", id: workflowID, query: query}
+	return screentest.RunNodeGroupsPage{TotalCount: 7, Page: 1, PageSize: 100}, m.err
+}
+
+func (m *mockValidationReader) NodeGroupRun(_ context.Context, runID string) (screentest.NodeGroupRunIDs, error) {
+	m.call = validationCall{method: "NodeGroupRun", id: runID}
+	return screentest.NodeGroupRunIDs{WorkflowID: "group-wf", ChildRunID: runID}, m.err
+}
+
+func TestValidationTools(t *testing.T) {
+	tests := []struct {
+		name     string
+		call     func(validationReader) (*mcp.CallToolResult, any, error)
+		wantCall validationCall
+		wantText string
+		wantErr  string
+	}{
+		{
+			name: "runs sends only the set filters",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRuns(r)(context.Background(), nil, &ValidationRunsParams{
+					ScriptName: []string{"a.star", "b.star"},
+					Tags:       []string{"burn-in"},
+					RunID:      "orch-run",
+					SortDir:    "asc",
+					Page:       intPtr(2),
+					PageSize:   intPtr(250),
+				})
+			},
+			wantCall: validationCall{method: "Runs", query: url.Values{
+				"script_name": {"a.star,b.star"},
+				"tags":        {"burn-in"},
+				"run_id":      {"orch-run"},
+				"sort_dir":    {"asc"},
+				"page":        {"2"},
+				"page_size":   {"250"},
+			}},
+			wantText: `"total_count":7`,
+		},
+		{
+			name: "runs without parameters sends an empty query",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRuns(r)(context.Background(), nil, &ValidationRunsParams{})
+			},
+			wantCall: validationCall{method: "Runs", query: url.Values{}},
+			wantText: `"total_count":7`,
+		},
+		{
+			name: "test results sends every filter",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationTestResults(r)(context.Background(), nil, &ValidationTestResultsParams{
+					HostStatus:       []string{"FAILED", "ERRORED"},
+					DatacenterNodeID: "SN123",
+					WorkflowID:       "orch-wf",
+					ChildRunID:       "child-run",
+					Tags:             []string{"t1", "t2"},
+					From:             "2026-08-18T00:00:00Z",
+					To:               "2026-08-18T23:59:59Z",
+					Sort:             "hostname",
+					SortDir:          "asc",
+					Page:             intPtr(3),
+					PageSize:         intPtr(50),
+				})
+			},
+			wantCall: validationCall{method: "TestResults", query: url.Values{
+				"host_status":        {"FAILED,ERRORED"},
+				"datacenter_node_id": {"SN123"},
+				"workflow_id":        {"orch-wf"},
+				"child_run_id":       {"child-run"},
+				"tags":               {"t1,t2"},
+				"from":               {"2026-08-18T00:00:00Z"},
+				"to":                 {"2026-08-18T23:59:59Z"},
+				"sort":               {"hostname"},
+				"sort_dir":           {"asc"},
+				"page":               {"3"},
+				"page_size":          {"50"},
+			}},
+			wantText: `"total_count":7`,
+		},
+		{
+			name: "run summaries sends the workflow and the page",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRunSummaries(r)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "orch-wf", Page: intPtr(2)})
+			},
+			wantCall: validationCall{method: "RunSummaries", id: "orch-wf", query: url.Values{"page": {"2"}}},
+			wantText: `"total_count":7`,
+		},
+		{
+			name: "run failures sends the workflow and the page size",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRunFailures(r)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "orch-wf", PageSize: intPtr(10)})
+			},
+			wantCall: validationCall{method: "RunFailures", id: "orch-wf", query: url.Values{"page_size": {"10"}}},
+			wantText: `"total_count":7`,
+		},
+		{
+			name: "node groups sends the phase",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationNodeGroups(r)(context.Background(), nil, &ValidationNodeGroupsParams{WorkflowID: "orch-wf", PhaseNumber: intPtr(2)})
+			},
+			wantCall: validationCall{method: "RunNodeGroups", id: "orch-wf", query: url.Values{"phase_number": {"2"}}},
+			wantText: `"total_count":7`,
+		},
+		{
+			name: "node group run returns the workflow ID",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationNodeGroupRun(r)(context.Background(), nil, &ValidationNodeGroupRunParams{RunID: "child-run"})
+			},
+			wantCall: validationCall{method: "NodeGroupRun", id: "child-run"},
+			wantText: `{"workflow_id":"group-wf","child_run_id":"child-run"}`,
+		},
+		{
+			name: "runs rejects a list item with a comma",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRuns(r)(context.Background(), nil, &ValidationRunsParams{
+					ScriptName: []string{"a.star", "b.star,c.star"},
+				})
+			},
+			wantErr: `script_name item "b.star,c.star" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "test results rejects a list item with a comma",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationTestResults(r)(context.Background(), nil, &ValidationTestResultsParams{
+					Tags: []string{"t1,t2"},
+				})
+			},
+			wantErr: `tags item "t1,t2" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "run summaries without workflow_id",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRunSummaries(r)(context.Background(), nil, &ValidationRunPageParams{})
+			},
+			wantErr: "workflow_id is required",
+		},
+		{
+			name: "run failures without workflow_id",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationRunFailures(r)(context.Background(), nil, &ValidationRunPageParams{})
+			},
+			wantErr: "workflow_id is required",
+		},
+		{
+			name: "node groups without workflow_id",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationNodeGroups(r)(context.Background(), nil, &ValidationNodeGroupsParams{})
+			},
+			wantErr: "workflow_id is required",
+		},
+		{
+			name: "node group run without run_id",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationNodeGroupRun(r)(context.Background(), nil, &ValidationNodeGroupRunParams{})
+			},
+			wantErr: "run_id is required",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := &mockValidationReader{}
+			res, _, err := tt.call(reader)
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("error = %v, want %q", err, tt.wantErr)
+				}
+				if reader.call.method != "" {
+					t.Errorf("reader called with %+v, want no call", reader.call)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(reader.call, tt.wantCall) {
+				t.Errorf("reader call = %+v, want %+v", reader.call, tt.wantCall)
+			}
+			if text := toolResultText(t, res); !strings.Contains(text, tt.wantText) {
+				t.Errorf("result = %s, want it to contain %s", text, tt.wantText)
+			}
+		})
+	}
+}
+
+func TestValidationTools_ReaderError(t *testing.T) {
+	wantErr := errors.New("no such orchestration workflow")
+	reader := &mockValidationReader{err: wantErr}
+	_, _, err := handleValidationRunFailures(reader)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "unknown"})
+	if !errors.Is(err, wantErr) {
+		t.Errorf("error = %v, want %v", err, wantErr)
+	}
+}
+
+func toolResultText(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	if res == nil || len(res.Content) != 1 {
+		t.Fatalf("result = %+v, want one content item", res)
+	}
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("content type = %T, want *mcp.TextContent", res.Content[0])
+	}
+	if !json.Valid([]byte(text.Text)) {
+		t.Fatalf("result is not JSON: %s", text.Text)
+	}
+	return text.Text
+}

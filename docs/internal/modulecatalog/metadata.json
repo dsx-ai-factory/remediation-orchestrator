@@ -310,6 +310,12 @@
         "setup": "- Loads automatically with screentest; no configuration needed."
     },
     {
+        "name": "screentestfact",
+        "prerequisites": "- Registered Starlark workflow that runs the test.\n- PostgreSQL and Temporal.",
+        "guidance": "Lets Starlark callbacks accept or skip facts and start a test from saved or callback-supplied settings. Records the test workflow's status and outcome.",
+        "setup": "- Enable `[modules.screentestfact]` in the tenant configuration.\n- See the [module guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentestfact/README.md) for an example."
+    },
+    {
         "name": "scriptnoderegistrypopulator",
         "prerequisites": "- Inventory collection script.",
         "guidance": "Collects node inventory through an operator-provided Starlark workflow.",
@@ -329,8 +335,8 @@
     },
     {
         "name": "slurm",
-        "prerequisites": "- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) and [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) modules.\n- Slurm control host with `scontrol` JSON support and management permissions.",
-        "guidance": "Synchronizes Slurm cluster state and supports node, reservation and topology operations.",
+        "prerequisites": "- Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) and [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) modules.\n- Slurm control host with `scontrol` JSON support and management permissions.\n- `inspect_local_workload` requires a propagated tenant UUID and exactly one current node registry entry matching the worker's `hostname` output. The SSH login needs Bash, `find`, GNU `stat`, `awk` and read access to the Slurm cgroups under `/sys/fs/cgroup`. Direct Teleport can use the cached node ID or resolve the hostname with configured labels.\n- On cgroup v1, use the standard `systemd` and `freezer` mounts and the host PID and cgroup namespaces. The v1 probe rejects hybrid layouts with any cgroup v2 mount. The login must be able to read `/proc` and `cgroup.procs` throughout `freezer/slurm/uid_*/job_*/step_*`. An empty step must have no child cgroups.\n- On cgroup v2, use a single Slurm step tree. Both top-level and nested scope paths must end in `system.slice/slurmstepd.scope`. The probe cannot inspect steps under a custom `CgroupSlice` or a node-prefixed scope. No mount may hide task cgroups from the SSH login. The login needs `pgrep` or `pidof`, access to `/proc` and `cgroup.procs` for visible `slurmd` processes, and read access to each step's `user/cgroup.events`.\n- For `EMPTY` on the standard v2 path, `systemctl show slurmstepd.scope` must confirm the active unit at `/system.slice/slurmstepd.scope`. The login need not see `slurmd`, but any visible `slurmd` must run as root. If no top-level scope exists, the probe can locate a nested scope through a single root-owned `slurmd` in its `slurmd` child. The daemon and scope must remain the same throughout that scan.",
+        "guidance": "Synchronizes Slurm cluster state and supports node, reservation and topology operations.\n\n`inspect_local_workload(hostname)` checks the worker over SSH without querying Slurm or waiting for sync. It allows one probe attempt and two minutes including setup and queue time. If the probe reports a populated non-extern step, the result is `BUSY` even if a later read failed. If the probe times out before delivering its result, the caller gets `UNKNOWN` with reason `timeout`. A populated extern step alone gives `UNKNOWN` because it can contain a helper or an adopted login.\n\n`EMPTY` means the verified tree contained no observed step tasks. The probe does not check how Slurm tracks processes or search other trees. A conflicting daemon location prevents `EMPTY`, but a login that cannot see `slurmd` can miss a second tree. Check allocations separately. A job can hold resources without starting tasks or start after the scan. No result authorizes a reset.",
         "setup": "- Enable Slurm:\n\n```toml\n[modules.slurm]\ncluster_id = \"example\"\nscontrol_node_tag = \"scontrol-host\"\nbreakfix_batch_size = 5\nsync_enabled = true\nsync_interval = \"1m\"\n```\n\n- Register the execution host in noderegistry with the matching cluster ID and tag.\n- See [configuration and inventory examples](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml)."
     },
     {

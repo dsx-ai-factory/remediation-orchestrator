@@ -854,6 +854,34 @@ func (c *connectionImpl) ServerInfo(ctx context.Context) (*models.ServerInformat
 }
 
 // ============================================================================
+// User Operations
+// ============================================================================
+
+// UserSearch returns the users whose display name or email address matches
+// query. Cloud matches the query parameter; Server and Data Center match the
+// username parameter, which also covers email addresses.
+func (c *connectionImpl) UserSearch(ctx context.Context, query string) ([]*models.UserScheme, *models.ResponseScheme, error) {
+	params := url.Values{}
+	endpoint := "rest/api/2/user/search"
+	if c.isV3 {
+		endpoint = "rest/api/3/user/search"
+		params.Set("query", query)
+	} else {
+		params.Set("username", query)
+	}
+	req, err := c.NewRequest(ctx, http.MethodGet, endpoint+"?"+params.Encode(), "application/json", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var users []*models.UserScheme
+	resp, err := c.Call(req, &users)
+	if err != nil {
+		return nil, resp, err
+	}
+	return users, resp, nil
+}
+
+// ============================================================================
 // Issue Create/Update Operations
 // ============================================================================
 

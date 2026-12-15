@@ -18,20 +18,21 @@ func dispatchLaunchArgs(ctx workflow.Context, req LaunchRequest, launchableHostn
 		return nil, nil
 	}
 	if ctx == nil {
-		return nil, fmt.Errorf("dispatch launch for suite %s has no workflow context", req.SuiteName)
+		return nil, fmt.Errorf("dispatch launch for phase %s has no workflow context", req.Phase)
 	}
 	launchableNodes, err := dispatchLaunchableNodes(req.Nodes, launchableHostnames)
 	if err != nil {
-		return nil, fmt.Errorf("dispatch launch for suite %s: %w", req.SuiteName, err)
+		return nil, fmt.Errorf("dispatch launch for phase %s: %w", req.Phase, err)
 	}
 	contract, err := sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID:          workflow.GetInfo(ctx).WorkflowExecution.RunID,
-		LaunchSequence: launchSequence,
-		SentAt:         workflow.Now(ctx),
-		SuiteName:      req.SuiteName,
-		Sender:         dispatchSenderTouchless,
-		Nodes:          dispatchNodes(launchableNodes),
-		Invocations:    dispatchInvocations(req.Invocations),
+		RunID:           workflow.GetInfo(ctx).WorkflowExecution.RunID,
+		LaunchSequence:  launchSequence,
+		SentAt:          workflow.Now(ctx),
+		SuiteName:       string(req.Phase),
+		Sender:          dispatchSenderTouchless,
+		Nodes:           dispatchNodes(launchableNodes),
+		Invocations:     dispatchInvocations(req.Invocations),
+		FrameworkConfig: req.FrameworkConfig,
 	})
 	if err != nil {
 		return nil, err

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -2932,263 +2933,143 @@ func TestGetPhaseActivityInfoEmptyReservationsMatchesUnverifiedReadPath(t *testi
 	assertNodeIDs(t, "MNST missing", got[PhaseMNST].MissingHostnames, nil)
 }
 
-// Test reservations: the test fixtures use these names, the
-// GetHandoffStateInfoBySlurmReservation caller passes them in via the
-// HandoffReservations map.
-const (
-	testBreakfixReservation  = "test_breakfix_reservation"
-	testUnhealthyReservation = "test_unhealthy_reservation"
-	testHealthyReservation   = "test_healthy_node_reservation"
-)
-
-func testHandoffReservations() HandoffReservations {
-	return HandoffReservations{
-		Breakfix:  testBreakfixReservation,
-		Unhealthy: testUnhealthyReservation,
-		Healthy:   testHealthyReservation,
-	}
+// handoffTransitionArgs is a transition that recorded delivering the node to
+// toReservation; nil is a delivery to a release role, which records none
+func handoffTransitionArgs(pipelineRunID int64, nodeID string, transitionType NodeTransitionType, phase PhaseType, toReservation *string) NodeTransitionArgs {
+	args := baseTransitionArgs(pipelineRunID, nodeID, transitionType, phase)
+	args.ToReservation = toReservation
+	return args
 }
 
-func TestGetHandoffStateInfoBySlurmReservationIntersectsPipelineRouteWithPlacement(t *testing.T) {
+// A node counts at the reservation its last transition recorded, whatever the
+// transition type: an unhealthy routing into the failed role's reservation counts
+// there, which no transition-type pairing could know
+func TestGetHandoffStateInfoJoinsTheRecordedReservation(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
+	tenantA, tenantB := uuid.New(), uuid.New()
+	ctxA, ctxB := ctxWithTenant(t, tenantA), ctxWithTenant(t, tenantB)
+	runA := createPipelineRun(t, ctxA, pool, tenantA, "handoff-join-a")
+	runOtherScope := createPipelineRunWithIdentity(t, ctxA, pool, tenantA, "handoff-join-other-scope", testOtherPipelineScriptName, testOtherPipelineEntrypointName)
+	failed, triage, screening := "failed_reservation", "triage_reservation", "screening_reservation"
 
-	tenantA := uuid.New()
-	tenantB := uuid.New()
-	ctxA := ctxWithTenant(t, tenantA)
-	ctxB := ctxWithTenant(t, tenantB)
-	runA := createPipelineRun(t, ctxA, pool, tenantA, "handoff-state-a")
-	runB := createPipelineRun(t, ctxB, pool, tenantB, "handoff-state-b")
-	runOtherScope := createPipelineRunWithIdentity(t, ctxA, pool, tenantA, "handoff-state-other-scope", testOtherPipelineScriptName, testOtherPipelineEntrypointName)
-
-	// Seed slurm reservations for both tenants so cross-tenant placement can be asserted.
-	for _, tenant := range []uuid.UUID{tenantA, tenantB} {
-		for _, res := range []string{testBreakfixReservation, testUnhealthyReservation, testHealthyReservation} {
-			insertSlurmReservation(t, pool, tenant, res)
-		}
-	}
-
-	// Tenant A: one node in each handoff state with matching slurm placement → all three appear.
 	for _, c := range []struct {
 		nodeID         string
 		transitionType NodeTransitionType
 		phase          PhaseType
-		statusBefore   PhaseStatusType
-		reservation    string
+		toReservation  *string
 	}{
-		{"dcn-breakfix-in", NodeTransitionRoutedToBreakfix, PhaseMNST, PhaseStatusFailed, testBreakfixReservation},
-		{"dcn-unhealthy-in", NodeTransitionRoutedToUnhealthy, PhaseMRST, PhaseStatusFailed, testUnhealthyReservation},
-		{"dcn-healthy-in", NodeTransitionMovedToHealthy, PhaseWLST, PhaseStatusPassed, testHealthyReservation},
+		{"dcn-failed-unhealthy", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed},
+		{"dcn-failed-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST, &failed},
+		{"dcn-triage", NodeTransitionRoutedToBreakfix, PhaseMNST, &triage},
+		{"dcn-released", NodeTransitionMovedToHealthy, PhaseWLST, nil},
+		// a finish-in-place completion names the testing role's reservation, which is no handoff
+		{"dcn-in-place", NodeTransitionMovedToHealthy, PhaseWLST, &screening},
+		// a release delivery of a type no release role takes is no handoff either
+		{"dcn-unbound-routing", NodeTransitionRoutedToBreakfix, PhaseMNST, nil},
 	} {
 		applyTransitionForTest(t, ctxA, pool,
-			baseTransitionArgs(runA.ID, c.nodeID, c.transitionType, c.phase),
-			baseStateArgs(c.nodeID, c.phase, c.statusBefore, PhaseNone),
+			handoffTransitionArgs(runA.ID, c.nodeID, c.transitionType, c.phase, c.toReservation),
+			baseStateArgs(c.nodeID, c.phase, PhaseStatusFailed, PhaseNone),
 		)
-		placeNodeInReservation(t, pool, tenantA, c.nodeID+"-host", c.reservation)
 	}
-
-	// Routed to breakfix by pipeline, but slurm has since moved the node out (breakfix returned
-	// it to a pipeline reservation faster than the next pipeline tick observed). Should NOT
-	// appear under BREAKFIX — slurm placement no longer matches.
+	// routed to failed, then completed: only the last transition counts
 	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runA.ID, "dcn-breakfix-gone", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-breakfix-gone", PhaseMNST, PhaseStatusFailed, PhaseNone),
+		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
+		baseStateArgs("dcn-moved-on", PhaseSNST, PhaseStatusFailed, PhaseNone),
 	)
-	placeNodeInReservation(t, pool, tenantA, "dcn-breakfix-gone-host", "some_other_reservation")
-
-	// Node has a pipeline projection AND sits in a handoff reservation, but its last
-	// transition is NOT a handoff (still running a phase). Exercises the last_transition_id
-	// filter directly: even with a matching slurm placement, a non-handoff projection must
-	// not appear.
 	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runA.ID, "dcn-running-in-healthy", NodeTransitionPhaseStarted, PhaseWLST),
-		baseStateArgs("dcn-running-in-healthy", PhaseWLST, PhaseStatusInProgress, PhaseWLST),
+		handoffTransitionArgs(runA.ID, "dcn-moved-on", NodeTransitionMovedToHealthy, PhaseWLST, nil),
+		baseStateArgs("dcn-moved-on", PhaseWLST, PhaseStatusPassed, PhaseNone),
 	)
-	placeNodeInReservation(t, pool, tenantA, "dcn-running-in-healthy-host", testHealthyReservation)
-
-	// Cross-tenant: same shape on tenant B (routed + placed in healthy reservation). Tenant A's
-	// query must not see it.
+	// another pipeline in the tenant, and another tenant, never count
+	applyTransitionForTest(t, ctxA, pool,
+		handoffTransitionArgs(runOtherScope.ID, "dcn-other-pipeline", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
+		baseStateArgs("dcn-other-pipeline", PhaseSNST, PhaseStatusFailed, PhaseNone),
+	)
+	runB := createPipelineRun(t, ctxB, pool, tenantB, "handoff-join-b")
 	applyTransitionForTest(t, ctxB, pool,
-		baseTransitionArgs(runB.ID, "dcn-other-tenant-healthy", NodeTransitionMovedToHealthy, PhaseWLST),
-		baseStateArgs("dcn-other-tenant-healthy", PhaseWLST, PhaseStatusPassed, PhaseNone),
+		handoffTransitionArgs(runB.ID, "dcn-other-tenant", NodeTransitionRoutedToUnhealthy, PhaseSNST, &failed),
+		baseStateArgs("dcn-other-tenant", PhaseSNST, PhaseStatusFailed, PhaseNone),
 	)
-	placeNodeInReservation(t, pool, tenantB, "dcn-other-tenant-healthy-host", testHealthyReservation)
 
-	// Same tenant, different pipeline identity: tenant filtering alone is not enough for
-	// SCADA readers because node_state is global per node.
-	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runOtherScope.ID, "dcn-other-pipeline-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-other-pipeline-breakfix", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-	placeNodeInReservation(t, pool, tenantA, "dcn-other-pipeline-breakfix-host", testBreakfixReservation)
-
-	nodeIDs, err := GetHandoffStateInfoBySlurmReservation(ctxA, pool, testPipelineScope(), testHandoffReservations())
+	info, err := GetHandoffStateInfo(ctxA, pool, GetHandoffStateInfoArgs{
+		Scope:              testPipelineScope(),
+		Bindings:           []string{failed, triage},
+		ReleaseTransitions: []NodeTransitionType{NodeTransitionMovedToHealthy},
+	})
 	if err != nil {
-		t.Fatalf("GetHandoffStateInfoBySlurmReservation: %v", err)
+		t.Fatalf("GetHandoffStateInfo: %v", err)
 	}
-	nodeIDsByTransition := handoffStateHostnamesByTransition(nodeIDs)
-	if len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]) != 1 {
-		t.Fatalf("ROUTED_TO_BREAKFIX node count = %d, want 1", len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]))
+	got := handoffStateHostnamesByKey(info)
+	want := map[string][]string{
+		"failed_reservation":                              {"dcn-failed-breakfix-host", "dcn-failed-unhealthy-host"},
+		"triage_reservation":                              {"dcn-triage-host"},
+		"release:" + string(NodeTransitionMovedToHealthy): {"dcn-moved-on-host", "dcn-released-host"},
 	}
-	if nodeIDsByTransition[NodeTransitionRoutedToBreakfix][0] != "dcn-breakfix-in-host" {
-		t.Fatalf("ROUTED_TO_BREAKFIX node = %q, want dcn-breakfix-in-host", nodeIDsByTransition[NodeTransitionRoutedToBreakfix][0])
-	}
-	if len(nodeIDsByTransition[NodeTransitionRoutedToUnhealthy]) != 1 {
-		t.Fatalf("ROUTED_TO_UNHEALTHY node count = %d, want 1", len(nodeIDsByTransition[NodeTransitionRoutedToUnhealthy]))
-	}
-	if nodeIDsByTransition[NodeTransitionRoutedToUnhealthy][0] != "dcn-unhealthy-in-host" {
-		t.Fatalf("ROUTED_TO_UNHEALTHY node = %q, want dcn-unhealthy-in-host", nodeIDsByTransition[NodeTransitionRoutedToUnhealthy][0])
-	}
-	if len(nodeIDsByTransition[NodeTransitionMovedToHealthy]) != 1 {
-		t.Fatalf("MOVED_TO_HEALTHY node count = %d, want 1 (cross-tenant must be excluded)", len(nodeIDsByTransition[NodeTransitionMovedToHealthy]))
-	}
-	if nodeIDsByTransition[NodeTransitionMovedToHealthy][0] != "dcn-healthy-in-host" {
-		t.Fatalf("MOVED_TO_HEALTHY node = %q, want dcn-healthy-in-host", nodeIDsByTransition[NodeTransitionMovedToHealthy][0])
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
 	}
 }
 
-func TestGetHandoffStateInfoBySlurmReservationReturnsEmptyForEmptyReservationMap(t *testing.T) {
+// With placement verified, a bound handoff's node that has left the reservation
+// drops out; a release delivery has no placement to check and stays
+func TestGetHandoffStateInfoVerifiesPlacement(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "handoff-verify")
+	failed := "failed_reservation"
+
+	for _, c := range []struct {
+		nodeID         string
+		transitionType NodeTransitionType
+		toReservation  *string
+	}{
+		{"dcn-placed", NodeTransitionRoutedToUnhealthy, &failed},
+		{"dcn-left", NodeTransitionRoutedToUnhealthy, &failed},
+		{"dcn-released", NodeTransitionMovedToHealthy, nil},
+	} {
+		applyTransitionForTest(t, ctx, pool,
+			handoffTransitionArgs(run.ID, c.nodeID, c.transitionType, PhaseSNST, c.toReservation),
+			baseStateArgs(c.nodeID, PhaseSNST, PhaseStatusFailed, PhaseNone),
+		)
+	}
+	placeNodeInReservation(t, pool, tenant, "dcn-placed-host", failed)
+	placeNodeInReservation(t, pool, tenant, "dcn-left-host", "some_other_reservation")
+
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{
+		Scope:              testPipelineScope(),
+		Bindings:           []string{failed},
+		ReleaseTransitions: []NodeTransitionType{NodeTransitionMovedToHealthy},
+		VerifyPlacement:    true,
+	})
+	if err != nil {
+		t.Fatalf("GetHandoffStateInfo: %v", err)
+	}
+	got := handoffStateHostnamesByKey(info)
+	want := map[string][]string{
+		"failed_reservation":                              {"dcn-placed-host"},
+		"release:" + string(NodeTransitionMovedToHealthy): {"dcn-released-host"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff hostnames = %v, want %v", got, want)
+	}
+}
+
+func TestGetHandoffStateInfoReturnsEmptyWithoutHandoffs(t *testing.T) {
+	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := ctxWithTenant(t, uuid.New())
 
-	nodeIDs, err := GetHandoffStateInfoBySlurmReservation(ctx, pool, testPipelineScope(), HandoffReservations{})
+	info, err := GetHandoffStateInfo(ctx, pool, GetHandoffStateInfoArgs{Scope: testPipelineScope()})
 	if err != nil {
-		t.Fatalf("GetHandoffStateInfoBySlurmReservation: %v", err)
+		t.Fatalf("GetHandoffStateInfo: %v", err)
 	}
-	if len(nodeIDs) != 0 {
-		t.Fatalf("handoff state info = %d entries, want empty for empty reservation map", len(nodeIDs))
+	if len(info) != 0 {
+		t.Fatalf("handoff state info = %d entries, want empty without handoffs", len(info))
 	}
-}
-
-func TestGetHandoffStateInfoBySlurmReservationMultipleNodesPerHandoff(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenant := uuid.New()
-	ctx := ctxWithTenant(t, tenant)
-	run := createPipelineRun(t, ctx, pool, tenant, "handoff-multi")
-	insertSlurmReservation(t, pool, tenant, testBreakfixReservation)
-
-	for _, nodeID := range []string{"dcn-bf-1", "dcn-bf-2", "dcn-bf-3"} {
-		applyTransitionForTest(t, ctx, pool,
-			baseTransitionArgs(run.ID, nodeID, NodeTransitionRoutedToBreakfix, PhaseMNST),
-			baseStateArgs(nodeID, PhaseMNST, PhaseStatusFailed, PhaseNone),
-		)
-		placeNodeInReservation(t, pool, tenant, nodeID+"-host", testBreakfixReservation)
-	}
-
-	nodeIDs, err := GetHandoffStateInfoBySlurmReservation(ctx, pool, testPipelineScope(), HandoffReservations{Breakfix: testBreakfixReservation})
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoBySlurmReservation: %v", err)
-	}
-	got := handoffStateHostnamesByTransition(nodeIDs)[NodeTransitionRoutedToBreakfix]
-	want := []string{"dcn-bf-1-host", "dcn-bf-2-host", "dcn-bf-3-host"}
-	if len(got) != len(want) {
-		t.Fatalf("ROUTED_TO_BREAKFIX node count = %d, want %d", len(got), len(want))
-	}
-	for i, id := range want {
-		if got[i] != id {
-			t.Fatalf("ROUTED_TO_BREAKFIX node[%d] = %q, want %q", i, got[i], id)
-		}
-	}
-}
-
-// GetHandoffStateInfoByTransitionType buckets by last recorded transition alone, with no
-// slurm_nodes_reservations rows seeded. This is the exact scenario where the verified variant
-// (TestGetHandoffStateInfoBySlurmReservationIntersectsPipelineRouteWithPlacement) returns nothing.
-func TestGetHandoffStateInfoByTransitionTypeBucketsWithoutSlurmPlacement(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenant := uuid.New()
-	ctx := ctxWithTenant(t, tenant)
-	run := createPipelineRun(t, ctx, pool, tenant, "handoff-by-type")
-
-	for _, c := range []struct {
-		nodeID         string
-		transitionType NodeTransitionType
-		phase          PhaseType
-		statusBefore   PhaseStatusType
-	}{
-		{"dcn-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST, PhaseStatusFailed},
-		{"dcn-unhealthy", NodeTransitionRoutedToUnhealthy, PhaseMRST, PhaseStatusFailed},
-		{"dcn-healthy", NodeTransitionMovedToHealthy, PhaseWLST, PhaseStatusPassed},
-		// Last transition is not a handoff type: the transition-type filter must
-		// keep this node out of every bucket.
-		{"dcn-mid-pipeline", NodeTransitionMovedToNextPhaseReservation, PhaseMNST, PhaseStatusPassed},
-	} {
-		applyTransitionForTest(t, ctx, pool,
-			baseTransitionArgs(run.ID, c.nodeID, c.transitionType, c.phase),
-			baseStateArgs(c.nodeID, c.phase, c.statusBefore, PhaseNone),
-		)
-	}
-
-	nodeIDs, err := GetHandoffStateInfoByTransitionType(ctx, pool, testPipelineScope())
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoByTransitionType: %v", err)
-	}
-	nodeIDsByTransition := handoffStateHostnamesByTransition(nodeIDs)
-	assertNodeIDs(t, "ROUTED_TO_BREAKFIX", nodeIDsByTransition[NodeTransitionRoutedToBreakfix], []string{"dcn-breakfix-host"})
-	assertNodeIDs(t, "ROUTED_TO_UNHEALTHY", nodeIDsByTransition[NodeTransitionRoutedToUnhealthy], []string{"dcn-unhealthy-host"})
-	assertNodeIDs(t, "MOVED_TO_HEALTHY", nodeIDsByTransition[NodeTransitionMovedToHealthy], []string{"dcn-healthy-host"})
-	for transitionType, hostnames := range nodeIDsByTransition {
-		if slices.Contains(hostnames, "dcn-mid-pipeline-host") {
-			t.Fatalf("node with non-handoff last transition appeared in bucket %s", transitionType)
-		}
-	}
-}
-
-// A node routed to breakfix and then moved to healthy appears only in the healthy bucket:
-// the projection tracks the last transition alone.
-func TestGetHandoffStateInfoByTransitionTypeCountsOnlyLastTransition(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenant := uuid.New()
-	ctx := ctxWithTenant(t, tenant)
-	run := createPipelineRun(t, ctx, pool, tenant, "handoff-last-only")
-
-	applyTransitionForTest(t, ctx, pool,
-		baseTransitionArgs(run.ID, "dcn-moved", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-moved", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-	applyTransitionForTest(t, ctx, pool,
-		baseTransitionArgs(run.ID, "dcn-moved", NodeTransitionMovedToHealthy, PhaseWLST),
-		baseStateArgs("dcn-moved", PhaseWLST, PhaseStatusPassed, PhaseNone),
-	)
-
-	nodeIDs, err := GetHandoffStateInfoByTransitionType(ctx, pool, testPipelineScope())
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoByTransitionType: %v", err)
-	}
-	nodeIDsByTransition := handoffStateHostnamesByTransition(nodeIDs)
-	if len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]) != 0 {
-		t.Fatalf("ROUTED_TO_BREAKFIX node count = %d, want 0 (superseded by MOVED_TO_HEALTHY)", len(nodeIDsByTransition[NodeTransitionRoutedToBreakfix]))
-	}
-	assertNodeIDs(t, "MOVED_TO_HEALTHY", nodeIDsByTransition[NodeTransitionMovedToHealthy], []string{"dcn-moved-host"})
-}
-
-// node_state is global per node, so tenant scoping must exclude another tenant's identical route.
-func TestGetHandoffStateInfoByTransitionTypeIsolatesTenants(t *testing.T) {
-	pool := dbtest.NewMaestroTestDB(t)
-
-	tenantA := uuid.New()
-	tenantB := uuid.New()
-	ctxA := ctxWithTenant(t, tenantA)
-	ctxB := ctxWithTenant(t, tenantB)
-	runA := createPipelineRun(t, ctxA, pool, tenantA, "handoff-by-type-a")
-	runB := createPipelineRun(t, ctxB, pool, tenantB, "handoff-by-type-b")
-
-	applyTransitionForTest(t, ctxA, pool,
-		baseTransitionArgs(runA.ID, "dcn-a-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-a-breakfix", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-	applyTransitionForTest(t, ctxB, pool,
-		baseTransitionArgs(runB.ID, "dcn-b-breakfix", NodeTransitionRoutedToBreakfix, PhaseMNST),
-		baseStateArgs("dcn-b-breakfix", PhaseMNST, PhaseStatusFailed, PhaseNone),
-	)
-
-	nodeIDs, err := GetHandoffStateInfoByTransitionType(ctxA, pool, testPipelineScope())
-	if err != nil {
-		t.Fatalf("GetHandoffStateInfoByTransitionType: %v", err)
-	}
-	assertNodeIDs(t, "ROUTED_TO_BREAKFIX", handoffStateHostnamesByTransition(nodeIDs)[NodeTransitionRoutedToBreakfix], []string{"dcn-a-breakfix-host"})
 }
 
 func TestGetPipelineOverviewStats_Empty(t *testing.T) {
@@ -3197,8 +3078,9 @@ func TestGetPipelineOverviewStats_Empty(t *testing.T) {
 	ctx := ctxWithTenant(t, tenantUUID)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3255,8 +3137,9 @@ func TestGetPipelineOverviewStats_CountsTransitions(t *testing.T) {
 	registerNodeForTest(t, pool, tenantUUID, "dcn-running-1", "dcn-running-1-host")
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   queryNow,
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        queryNow,
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3281,6 +3164,60 @@ func TestGetPipelineOverviewStats_CountsTransitions(t *testing.T) {
 	wantFailureRate := 1.0 / 3.0
 	if stats.FailureRate != wantFailureRate {
 		t.Errorf("FailureRate = %f, want %f", stats.FailureRate, wantFailureRate)
+	}
+}
+
+// Cycle time starts at the pipeline's first phase, whatever the spec names it:
+// a node that started "P1" an hour before completing measures an hour from P1,
+// and nothing from a phase it never ran
+func TestGetPipelineOverviewStats_CycleTimeStartsAtTheEntryPhase(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := ctxWithTenant(t, tenantUUID)
+	run := createPipelineRun(t, ctx, pool, tenantUUID, "overview-entry-phase")
+	const entryPhase PhaseType = "P1"
+
+	applyTransitionForTest(t, ctx, pool,
+		baseTransitionArgs(run.ID, "dcn-done", NodeTransitionPhaseStarted, entryPhase),
+		baseStateArgs("dcn-done", entryPhase, PhaseStatusInProgress, entryPhase),
+	)
+	if _, err := pool.Exec(ctx, `
+		UPDATE screentest_pipeline_node_transitions SET created_at = created_at - interval '1 hour'
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = 'dcn-done'`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID}); err != nil {
+		t.Fatal(err)
+	}
+	applyTransitionForTest(t, ctx, pool,
+		baseTransitionArgs(run.ID, "dcn-done", NodeTransitionMovedToHealthy, entryPhase),
+		baseStateArgs("dcn-done", entryPhase, PhaseStatusPassed, PhaseNone),
+	)
+
+	stats := func(entry PhaseType) *PipelineOverviewStats {
+		t.Helper()
+		got, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
+			Scope: testPipelineScope(), EntryPhase: entry, Now: time.Now().UTC().Add(time.Hour),
+		})
+		if err != nil {
+			t.Fatalf("GetPipelineOverviewStats: %v", err)
+		}
+		return got
+	}
+	if got := stats(entryPhase).AvgCycleSeconds; got < 3590 || got > 3700 {
+		t.Errorf("AvgCycleSeconds from %s = %f, want about an hour", entryPhase, got)
+	}
+	if got := stats(PhaseSNST).AvgCycleSeconds; got != 0 {
+		t.Errorf("AvgCycleSeconds from SNST = %f, want 0: the node never ran SNST", got)
+	}
+}
+
+// An overview without an entry phase has nowhere to start cycle time, so it refuses
+func TestGetPipelineOverviewStats_RequiresAnEntryPhase(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := ctxWithTenant(t, uuid.New())
+	if _, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{Scope: testPipelineScope(), Now: time.Now().UTC()}); err == nil {
+		t.Fatal("GetPipelineOverviewStats accepted an empty entry phase")
 	}
 }
 
@@ -3321,8 +3258,9 @@ func TestGetPipelineOverviewStats_BreakfixAndUnhealthyCountDistinctNodes(t *test
 	)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   queryNow,
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        queryNow,
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3358,8 +3296,9 @@ func TestGetPipelineOverviewStats_FailureRateExcludesBreakfix(t *testing.T) {
 	)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   queryNow,
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        queryNow,
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3385,8 +3324,9 @@ func TestGetPipelineOverviewStats_ExcludesNilHostname(t *testing.T) {
 	)
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3436,8 +3376,9 @@ func TestGetPipelineOverviewStats_ReservationsExcludeDriftedNodes(t *testing.T) 
 	registerNodeForTest(t, pool, tenantUUID, "dcn-running-drifted", "dcn-running-drifted-host")
 
 	unverified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats (unverified): %v", err)
@@ -3451,6 +3392,7 @@ func TestGetPipelineOverviewStats_ReservationsExcludeDriftedNodes(t *testing.T) 
 
 	verified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
 		Scope:        testPipelineScope(),
+		EntryPhase:   PhaseSNST,
 		Now:          time.Now().UTC(),
 		Reservations: testPhaseReservations(),
 	})
@@ -3508,8 +3450,9 @@ func TestGetPipelineOverviewStats_ExcludesDecommissionedNodes(t *testing.T) {
 	}
 
 	unverified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats (unverified): %v", err)
@@ -3520,6 +3463,7 @@ func TestGetPipelineOverviewStats_ExcludesDecommissionedNodes(t *testing.T) {
 
 	verified, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
 		Scope:        testPipelineScope(),
+		EntryPhase:   PhaseSNST,
 		Now:          time.Now().UTC(),
 		Reservations: testPhaseReservations(),
 	})
@@ -3556,8 +3500,9 @@ func TestGetPipelineOverviewStats_OldTransitionsExcluded(t *testing.T) {
 	}
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3610,8 +3555,9 @@ func TestGetPipelineOverviewStats_P95CycleSeconds(t *testing.T) {
 	}
 
 	stats, err := GetPipelineOverviewStats(ctx, pool, GetPipelineOverviewStatsArgs{
-		Scope: testPipelineScope(),
-		Now:   time.Now().UTC(),
+		Scope:      testPipelineScope(),
+		EntryPhase: PhaseSNST,
+		Now:        time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("GetPipelineOverviewStats: %v", err)
@@ -3688,10 +3634,27 @@ func registerTestPipeline(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 func testSpec(t *testing.T, name string, phases []SpecPhase) []byte {
 	t.Helper()
 	rawPhases := make([]any, 0, len(phases))
+	suites := map[string]any{}
 	for _, phase := range phases {
-		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}})
+		// a phase that names no test kind runs a workflow named after it, so
+		// the suite still carries the workflow every spec must name
+		workflow := phase.TestKind
+		if workflow == "" {
+			workflow = string(phase.Name)
+		}
+		script := "test.star"
+		if phase.Validator.WorkflowName != "" {
+			workflow = phase.Validator.WorkflowName
+			script = phase.Validator.ScriptName
+		}
+		suite := map[string]any{"script_name": script, "workflow_name": workflow}
+		if phase.Dispatch {
+			suite["invocations"] = []any{map[string]any{"test_entry_point": map[string]any{"reference": string(phase.Name), "test_type": "smoke"}}}
+		}
+		suites[string(phase.Name)] = suite
+		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": string(phase.Name)})
 	}
-	spec, err := EncodeSpec(map[string]any{"name": name, "phases": rawPhases})
+	spec, err := EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3734,12 +3697,18 @@ func phaseActivityInfoByPhase(info []PhaseActivityInfo) map[PhaseType]PhaseActiv
 	return byPhase
 }
 
-func handoffStateHostnamesByTransition(info []HandoffStateInfo) map[NodeTransitionType][]string {
-	byTransition := make(map[NodeTransitionType][]string, len(info))
+// handoffStateHostnamesByKey keys each row by its reservation, or by its
+// release transition when it names none
+func handoffStateHostnamesByKey(info []HandoffStateInfo) map[string][]string {
+	byKey := make(map[string][]string, len(info))
 	for _, entry := range info {
-		byTransition[entry.TransitionType] = entry.Hostnames
+		key := entry.ToReservation
+		if key == "" {
+			key = "release:" + string(entry.ReleaseTransition)
+		}
+		byKey[key] = entry.Hostnames
 	}
-	return byTransition
+	return byKey
 }
 
 func assertPhaseActivityInfo(t *testing.T, got map[PhaseType]PhaseActivityInfo, phase PhaseType, ready, running, failed, errored, skipped []string) {
@@ -4493,7 +4462,7 @@ func TestResetPipelineTests_HappyPath(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4542,7 +4511,7 @@ func TestGetPipelineRetestMarks_NewestFromAnyCreator(t *testing.T) {
 
 	// an older reset, superseded by newer ones
 	if _, err := ResetPipelineTests(ctx, pool, "touchless-engine", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
+		Scope: scope, Phase: PhaseMNST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4552,7 +4521,7 @@ func TestGetPipelineRetestMarks_NewestFromAnyCreator(t *testing.T) {
 	}
 	newestPipelineResetAt := now.Add(2 * time.Hour)
 	if _, err := ResetPipelineTests(ctx, pool, "touchless-engine", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
+		Scope: scope, Phase: PhaseMNST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4562,7 +4531,7 @@ func TestGetPipelineRetestMarks_NewestFromAnyCreator(t *testing.T) {
 	}
 	// a later operator reset answers too
 	if _, err := ResetPipelineTests(ctx, pool, "operator", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
+		Scope: scope, Phase: PhaseMNST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "multi_node_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4602,7 +4571,7 @@ func TestResetPipelineTests_RackScopeNamesTheRack(t *testing.T) {
 	seedTestHistory(t, ctx, pool, tenantUUID, node, "example_screen_test.star", "screen_test_rack_screen_test", now)
 
 	if _, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseFastInRack, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_rack_screen_test"}},
+		Scope: scope, Phase: PhaseFastInRack, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_rack_screen_test"}},
 		DomainName:              "topo72001",
 		RackName:                "topo72001-r1",
 		DatacenterNodeIDs:       []string{node},
@@ -4649,7 +4618,7 @@ func TestResetPipelineTests_NormalizesTestWorkflowName(t *testing.T) {
 
 	// Note the missing screen_test_ prefix: the binding is no longer the thing that adds it.
 	if _, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "multi_rack_screen_test"}},
 		DomainName:              "topo72001",
 		DatacenterNodeIDs:       []string{nodeID},
 		DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4686,7 +4655,7 @@ func TestResetPipelineTests_FailsWhenTestTargetHasNoHistory(t *testing.T) {
 	// The node is parked correctly, but the test target is misspelled. A cutoff written for it
 	// would match nothing in get_status, so the reset must refuse rather than report success.
 	_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_tset"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_tset"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4734,7 +4703,7 @@ func TestResetPipelineTests_ScopesTheCutoffToTheSuite(t *testing.T) {
 	reset := func(suite string) error {
 		_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
 			Scope: scope, Phase: PhaseMRST,
-			Tests:                   []ResetTest{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", SuiteName: suite}},
+			Tests:                   []Validator{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", PhaseName: suite}},
 			DomainName:              "topo72001",
 			DatacenterNodeIDs:       []string{nodeID},
 			DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
@@ -4788,7 +4757,7 @@ func TestResetPipelineTests_AdmitsNodeAdvancedPastPhase(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4827,7 +4796,7 @@ func TestResetPipelineTests_AdmitsNodeWithoutProjectionRow(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -4981,7 +4950,7 @@ func TestResetPipelineTests_AdmitsSettledAtPhaseShape(t *testing.T) {
 		"example_screen_test.star", "screen_test_multi_rack_screen_test", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseMRST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
+		Scope: scope, Phase: PhaseMRST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_multi_rack_screen_test"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T01"},
 		DatacenterNodeHostnames: map[string]string{
@@ -5015,7 +4984,7 @@ func TestResetPipelineTests_AdmitsCanceledParkShape(t *testing.T) {
 		"example_screen_test.star", "screen_test_workload_screen_test_example_a_only", now)
 
 	flipped, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-		Scope: scope, Phase: PhaseWLST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_workload_screen_test_example_a_only"}},
+		Scope: scope, Phase: PhaseWLST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_workload_screen_test_example_a_only"}},
 		DomainName:        "topo72001",
 		DatacenterNodeIDs: []string{"test-cluster-topo72001-T02"},
 		DatacenterNodeHostnames: map[string]string{
@@ -5143,7 +5112,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	seedNodeState(t, ctx, pool, tenantUUID, scope, peer, "MNST", "FAILED", "MNST", now)
 	seedTestHistory(t, ctx, pool, tenantUUID, node, "example_screen_test.star", "screen_test_ran", now)
 	seedTestHistory(t, ctx, pool, tenantUUID, peer, "example_screen_test.star", "screen_test_also_ran", now)
-	args := func(tests ...ResetTest) ResetPipelineTestsArgs {
+	args := func(tests ...Validator) ResetPipelineTestsArgs {
 		return ResetPipelineTestsArgs{
 			Scope: scope, Phase: PhaseMNST, Tests: tests, DomainName: "topo72001",
 			DatacenterNodeIDs:       []string{node, peer},
@@ -5164,7 +5133,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	// a bad entry refuses the whole call before anything is written
-	if _, err := ResetPipelineTests(ctx, pool, "tester", args(ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: " "})); !errors.Is(err, ErrResetValidation) {
+	if _, err := ResetPipelineTests(ctx, pool, "tester", args(Validator{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, Validator{ScriptName: "example_screen_test.star", WorkflowName: " "})); !errors.Is(err, ErrResetValidation) {
 		t.Fatalf("err = %v, want the malformed test refused", err)
 	}
 	if got := cutoffs(); got != 0 {
@@ -5172,7 +5141,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	if _, err := ResetPipelineTests(ctx, pool, "tester", args(
-		ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"})); err != nil {
+		Validator{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, Validator{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_ran"}, Validator{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"})); err != nil {
 		t.Fatalf("multi-test reset: %v", err)
 	}
 	if got := cutoffs(); got != 2 {
@@ -5183,7 +5152,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	// a call where no test has history is refused, whatever its length
-	for _, tests := range [][]ResetTest{
+	for _, tests := range [][]Validator{
 		{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"}},
 		{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"}, {ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_never_ran"}},
 	} {
@@ -5218,7 +5187,7 @@ func TestGetPipelineRetestMarks_CarriesTheRoutingFromThePhase(t *testing.T) {
 	resetNode := func(node string, at time.Time) {
 		t.Helper()
 		if _, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
-			Scope: scope, Phase: PhaseMNST, Tests: []ResetTest{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}}, DomainName: "topo72001",
+			Scope: scope, Phase: PhaseMNST, Tests: []Validator{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}}, DomainName: "topo72001",
 			DatacenterNodeIDs: []string{node}, DatacenterNodeHostnames: map[string]string{node: "h-" + node},
 			ResetAt: at, CreatedBy: "tester",
 		}); err != nil {
@@ -5414,5 +5383,193 @@ func TestBatchApplyNodeTransitionRejectsBlankScopeAndWritesNothing(t *testing.T)
 	}
 	if written != 0 {
 		t.Errorf("rows written = %d, want none", written)
+	}
+}
+
+func applyTestPhaseReset(ctx context.Context, pool *pgxpool.Pool, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []SpecPhase) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		return ResetNodesFromPhase(ctx, tx, args, scope, phases)
+	})
+}
+
+func TestResetFromPhase(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	for name, test := range map[string]func(*testing.T, *pgxpool.Pool){
+		"atomic reset":                         testResetNodesFromPhaseAtomic,
+		"preserves earlier pass":               testResetFromPhasePreservesEarlierPass,
+		"rejects outstanding breakfix handoff": testResetFromPhaseRejectsOutstandingBreakfixHandoff,
+	} {
+		t.Run(name, func(t *testing.T) {
+			test(t, pool)
+		})
+	}
+}
+
+func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
+	tenant := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.String())
+	scope := PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	for id, phase := range map[string]string{"early": "SNST", "target": "MNST", "later": "MRST", "peer": "MRST"} {
+		seedNodeState(t, ctx, pool, tenant, scope, id, phase, "PASSED", "NONE", at.Add(-time.Minute))
+	}
+	phases := []SpecPhase{
+		{Name: "SNST", Successor: "MNST", Validator: Validator{ScriptName: "test.star", WorkflowName: "snst"}},
+		{Name: "MNST", Successor: "MRST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+		{Name: "MRST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}},
+	}
+	args := ResetNodesFromPhaseArgs{
+		DatacenterNodeIDs:       []string{"early", "target", "later", "missing"},
+		DomainByHostname:        map[string]string{"h1": "d1", "h2": "d1", "h3": "d2", "h4": "d2"},
+		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
+		CreatedBy:               "operator", ResetAt: at, Phase: PhaseMNST,
+	}
+	unknown := args
+	unknown.Phase = PhaseWLST
+	if err := applyTestPhaseReset(ctx, pool, unknown, scope, phases); !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "WLST") {
+		t.Fatalf("unknown phase: got %v, want validation error naming WLST", err)
+	}
+	// PostgreSQL rejects a NUL in the marker's domain after the cutoffs have been inserted.
+	bad := args
+	bad.DomainByHostname = maps.Clone(args.DomainByHostname)
+	bad.DomainByHostname["h4"] = "invalid\x00domain"
+	if err := applyTestPhaseReset(ctx, pool, bad, scope, phases); err == nil || !strings.Contains(err.Error(), "failed to insert reset transitions") {
+		t.Fatalf("invalid reset marker: %v", err)
+	}
+	var partial int
+	tenantArgs := pgx.NamedArgs{"tenant_uuid": tenant}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant_uuid`, tenantArgs).Scan(&partial); err != nil || partial != 0 {
+		t.Fatalf("partial write = %d, %v", partial, err)
+	}
+	reset := func() {
+		t.Helper()
+		if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset()
+	var markers []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(hostname || '/' || domain_name ORDER BY hostname)
+		FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid AND transition_type = 'RESET'`,
+		tenantArgs).Scan(&markers); err != nil || !slices.Equal(markers, []string{"h1/d1", "h2/d1", "h3/d2", "h4/d2"}) {
+		t.Fatalf("reset markers = %v, %v", markers, err)
+	}
+	for id, want := range map[string]PhaseType{"early": "SNST", "target": "MNST", "later": "MNST", "peer": "MRST"} {
+		state, err := GetNodeState(ctx, pool, id, scope)
+		if err != nil || state.CurrentPhase != want {
+			t.Fatalf("%s state = %+v: %v", id, state, err)
+		}
+		if want == "MNST" && (state.CurrentPhaseStatus != PhaseStatusDiscovered || state.NextStep != want || state.LastTransitionID == nil) {
+			t.Fatalf("rewound state = %+v", state)
+		}
+	}
+	_, err := pool.Exec(ctx, `UPDATE screentest_pipeline_node_state
+		SET current_phase = 'MRST', last_transition_at = @newer_transition_at
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = 'later'`, pgx.NamedArgs{
+		"tenant_uuid":         tenant,
+		"newer_transition_at": at.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset()
+	state, err := GetNodeState(ctx, pool, "later", scope)
+	if err != nil || state.CurrentPhase != "MRST" {
+		t.Fatalf("retry rewound newer state: %+v, %v", state, err)
+	}
+	var rows int
+	err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_resets
+		WHERE tenant_uuid = @tenant_uuid AND reset_phase IS NOT NULL`, tenantArgs).Scan(&rows)
+	if err != nil || rows != 8 {
+		t.Fatalf("cutoffs = %d, %v", rows, err)
+	}
+}
+
+func testResetFromPhasePreservesEarlierPass(t *testing.T, pool *pgxpool.Pool) {
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "reset-pass")
+	for _, phase := range []PhaseType{PhaseSNST, PhaseMNST, PhaseMRST} {
+		applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionPhasePassed, phase), baseStateArgs("node", phase, PhaseStatusPassed, PhaseNone))
+	}
+	// A newer handoff superseded the old SNST route. Clearing that handoff
+	// must not revive a nomination for breakfix.
+	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionRoutedToBreakfix, PhaseSNST), baseStateArgs("node", PhaseSNST, PhaseStatusFailed, PhaseNone))
+	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionMovedToNextPhaseReservation, PhaseMRST), baseStateArgs("node", PhaseMRST, PhaseStatusPassed, PhaseNone))
+	scope := testPipelineScope()
+	phases := []SpecPhase{
+		{Name: PhaseMNST, Successor: PhaseMRST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+		{Name: PhaseMRST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mrst"}},
+	}
+	args := ResetNodesFromPhaseArgs{
+		Phase: PhaseMNST, CreatedBy: "operator", ResetAt: time.Now().Add(time.Minute),
+		DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"},
+		DomainByHostname: map[string]string{"host": "domain"},
+	}
+	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
+		t.Fatal(err)
+	}
+	stories, err := GetNodeLastTransitions(ctx, pool, GetNodeLastTransitionsArgs{Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ApplyResets: true, IncludePassedPhases: true})
+	if err != nil || len(stories) != 1 || !slices.Equal(stories[0].PassedPhases, []PhaseType{PhaseSNST}) || stories[0].CurrentPhase != PhaseMNST {
+		t.Fatalf("stories after reset = %+v: %v", stories, err)
+	}
+	routes, err := GetNodeLastTransitions(ctx, pool, GetNodeLastTransitionsArgs{Scope: scope, DatacenterNodeIDs: args.DatacenterNodeIDs, ApplyResets: true, TransitionTypes: []NodeTransitionType{NodeTransitionRoutedToBreakfix, NodeTransitionMovedToNextPhaseReservation}})
+	if err != nil || len(routes) != 0 {
+		t.Fatalf("superseded route revived: %+v, %v", routes, err)
+	}
+	marks, err := GetPipelineRetestMarks(ctx, pool, GetPipelineRetestMarksArgs{Scope: scope, Phase: PhaseMNST, DatacenterNodeIDs: args.DatacenterNodeIDs})
+	if err != nil || len(marks) != 0 {
+		t.Fatalf("manual phase reset counted as remediation retest: %+v: %v", marks, err)
+	}
+}
+
+func testResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T, pool *pgxpool.Pool) {
+	tenant := uuid.New()
+	ctx := ctxWithTenant(t, tenant)
+	run := createPipelineRun(t, ctx, pool, tenant, "breakfix-reset")
+	scope := testPipelineScope()
+	record := func(node string, transition NodeTransitionType, status PhaseStatusType) {
+		t.Helper()
+		applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, node, transition, PhaseMNST), baseStateArgs(node, PhaseMNST, status, PhaseNone))
+	}
+	record("peer", NodeTransitionPhasePassed, PhaseStatusPassed)
+	record("away", NodeTransitionRoutedToBreakfix, PhaseStatusFailed)
+	// A newer status row must not hide the outstanding handoff.
+	record("away", NodeTransitionPhaseSkipped, PhaseStatusSkipped)
+	phases := []SpecPhase{
+		{Name: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+	}
+	args := ResetNodesFromPhaseArgs{
+		Phase: PhaseMNST, CreatedBy: "operator", DomainByHostname: map[string]string{"peer-host": "domain-a", "away-host": "domain-b"}, ResetAt: time.Now().UTC().Truncate(time.Microsecond),
+		DatacenterNodeIDs: []string{"peer", "away"}, DatacenterNodeHostnames: map[string]string{"peer": "peer-host", "away": "away-host"},
+	}
+	err := applyTestPhaseReset(ctx, pool, args, scope, phases)
+	if !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "away-host") {
+		t.Fatalf("outstanding handoff: got %v, want validation error naming away-host", err)
+	}
+	var cutoffs, markers int
+	err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM screentest_pipeline_resets WHERE tenant_uuid = @tenant_uuid),
+		(SELECT count(*) FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid AND transition_type = 'RESET')`,
+		pgx.NamedArgs{"tenant_uuid": tenant}).Scan(&cutoffs, &markers)
+	if err != nil || cutoffs != 0 || markers != 0 {
+		t.Fatalf("rejected reset wrote %d cutoffs and %d markers: %v", cutoffs, markers, err)
+	}
+	for id, want := range map[string]PhaseStatusType{"peer": PhaseStatusPassed, "away": PhaseStatusSkipped} {
+		state, err := GetNodeState(ctx, pool, id, scope)
+		if err != nil || state.CurrentPhaseStatus != want {
+			t.Fatalf("state of %s after refusal = %+v, %v", id, state, err)
+		}
+	}
+
+	record("away", NodeTransitionMovedToNextPhaseReservation, PhaseStatusInProgress)
+	args.ResetAt = time.Now().UTC().Truncate(time.Microsecond)
+	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); err != nil {
+		t.Fatalf("reset after recorded return: %v", err)
+	}
+	record("peer", NodeTransitionRoutedToBreakfix, PhaseStatusFailed)
+	args.ResetAt = time.Now().UTC().Truncate(time.Microsecond)
+	if err := applyTestPhaseReset(ctx, pool, args, scope, phases); !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "peer-host") {
+		t.Fatalf("new reset during second handoff: %v", err)
 	}
 }

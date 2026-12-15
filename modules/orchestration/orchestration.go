@@ -74,11 +74,12 @@ type Trigger struct {
 // execution for a fact-driven workflow module. LaunchLifecycle supplies the
 // module-specific preparation before a Temporal start.
 type Controller struct {
-	orchestrationType string
-	lifecycle         LaunchLifecycle
-	worker            worker.Worker
-	config            ControllerConfig
-	reconcileFn       temporalutil.ExecuteActivityFunc[struct{}, struct{}]
+	orchestrationType      string
+	lifecycle              LaunchLifecycle
+	worker                 worker.Worker
+	config                 ControllerConfig
+	reconcileFn            temporalutil.ExecuteActivityFunc[struct{}, struct{}]
+	setIngestionDecisionFn temporalutil.ExecuteActivityFunc[ingestionDecisionArgs, Run]
 }
 
 // NewController binds the orchestration type and lifecycle implementation
@@ -106,6 +107,8 @@ func NewController(orchestrationType string, lifecycle LaunchLifecycle, w worker
 	c.reconcileFn = temporalutil.RegisterActivity(w, c.orchestrationType,
 		"reconcile_fact_triggers", c.activityReconcileFactTriggers,
 		temporalutil.Timeout{StartToClose: config.ActivityTimeout, ScheduleToClose: config.ActivityTimeout})
+	c.setIngestionDecisionFn = temporalutil.RegisterActivity(w, c.orchestrationType,
+		"transition_ingestion", c.activitySetIngestionDecision, temporalutil.DefaultFastTimeout)
 	w.RegisterWorkflow(c.pollWorkflowName(), c.reconcileFactTriggersWorkflow)
 	return c, nil
 }
@@ -201,7 +204,7 @@ func (c *Controller) OnFact(s *scriptrt.Session, callbackName string, wf *workfl
 	if trigger.Source != trigger.Fact.System {
 		return fmt.Errorf("on_fact fact %s.%s belongs to source %q, not %q", trigger.Fact.System, trigger.FactName, trigger.Fact.System, trigger.Source)
 	}
-	if !s.ModuleLoaded(trigger.Source) {
+	if !s.Runtime().ModuleLoaded(trigger.Source) {
 		return fmt.Errorf("on_fact source %q is not loaded", trigger.Source)
 	}
 	if wf == nil || wf.Spec == nil || wf.Spec.MainFn == nil {

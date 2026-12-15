@@ -24,6 +24,82 @@ concurrency:
   cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
 
 jobs:
+  warm-apt-cache:
+    name: Populate APT download cache
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: linux-amd64-cpu32
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      cache-hit: ${{ steps.setup.outputs.cache-hit }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Bazel with APT downloads
+        id: setup
+        uses: ./.github/actions/setup-bazel-apt-cache
+
+      - name: Resolve and verify both architectures
+        id: warm
+        if: steps.setup.outputs.cache-hit != 'true'
+        run: python3 .github/scripts/bazel_apt_cache.py warm "${RUNNER_TEMP}/bazelisk" "${BAZEL_APT_CACHE}"
+
+      # Cache keys are immutable, so each incomplete attempt saves under its own
+      # key. Restores prefix-match the primary key, so the next attempt resumes
+      # from the newest incomplete archive.
+      - name: Save Bazel APT downloads
+        if: steps.setup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/bazel-apt-cache/content_addressable
+          key: >-
+            ${{ steps.warm.outputs.complete == 'true' && steps.setup.outputs.cache-key ||
+              format('{0}-partial-{1}-{2}', steps.setup.outputs.cache-key, github.run_id, github.run_attempt) }}
+
+      - name: Require every APT download
+        if: steps.setup.outputs.cache-hit != 'true' && steps.warm.outputs.complete != 'true'
+        run: |
+          echo "::error::Some APT downloads failed. Rerun this job to resume from the saved partial cache."
+          exit 1
+
+  verify-apt-cache:
+    name: Verify APT downloads without Ubuntu Snapshot
+    needs: warm-apt-cache
+    # Allow a main-branch dispatch to recheck a published cache after a failed probe.
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.warm-apt-cache.result == 'success' && needs.warm-apt-cache.outputs.cache-hit != 'true'))
+    runs-on: linux-amd64-cpu32
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Bazel with APT downloads
+        id: setup
+        uses: ./.github/actions/setup-bazel-apt-cache
+
+      - name: Require the newly published cache
+        env:
+          CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
+        run: |
+          if [[ "${CACHE_HIT}" != true ]]; then
+            echo "::error::The exact APT download cache was not restored"
+            exit 1
+          fi
+
+      - name: Resolve both architectures with Ubuntu Snapshot blocked
+        run: python3 .github/scripts/bazel_apt_cache.py verify "${RUNNER_TEMP}/bazelisk" "${BAZEL_APT_CACHE}"
+
   test:
     name: Bazel test
     runs-on: linux-amd64-cpu32
@@ -40,16 +116,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bazelisk
-        env:
-          BAZELISK_VERSION: 1.29.0
-          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
-        run: |
-          curl --fail --location --retry 3 \
-            --output "${RUNNER_TEMP}/bazelisk" \
-            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
-          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
-          chmod +x "${RUNNER_TEMP}/bazelisk"
+      - name: Test the APT download archive
+        run: python3 -B .github/scripts/bazel_apt_cache_test.py -v
+
+      - name: Set up Bazel with APT downloads
+        uses: ./.github/actions/setup-bazel-apt-cache
 
       - name: Show Bazel version
         run: |
@@ -75,7 +146,7 @@ jobs:
           monitor_pid=$!
 
           set +e
-          "${RUNNER_TEMP}/bazelisk" test --config=ci \
+          "${RUNNER_TEMP}/bazelisk" test --config=ci --repository_cache="${BAZEL_APT_CACHE}" \
             -- \
             //... \
             -//docs:docusaurus_test \
@@ -200,16 +271,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bazelisk
-        env:
-          BAZELISK_VERSION: 1.29.0
-          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
-        run: |
-          curl --fail --location --retry 3 \
-            --output "${RUNNER_TEMP}/bazelisk" \
-            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
-          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
-          chmod +x "${RUNNER_TEMP}/bazelisk"
+      - name: Set up Bazel with APT downloads
+        uses: ./.github/actions/setup-bazel-apt-cache
 
       - name: Show Bazel version
         run: |
@@ -237,7 +300,7 @@ jobs:
           set +e
           # The Playwright configuration and the Go runner read CI to select
           # the timeouts and the retries for a CI run.
-          "${RUNNER_TEMP}/bazelisk" test --config=ci \
+          "${RUNNER_TEMP}/bazelisk" test --config=ci --repository_cache="${BAZEL_APT_CACHE}" \
             --test_env=CI=true \
             -- \
             //ui-test/...
@@ -377,16 +440,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bazelisk
-        env:
-          BAZELISK_VERSION: 1.29.0
-          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
-        run: |
-          curl --fail --location --retry 3 \
-            --output "${RUNNER_TEMP}/bazelisk" \
-            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
-          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
-          chmod +x "${RUNNER_TEMP}/bazelisk"
+      - name: Set up Bazel with APT downloads
+        uses: ./.github/actions/setup-bazel-apt-cache
 
       - name: Show Bazel version
         run: |
@@ -400,7 +455,7 @@ jobs:
           GROUP: ${{ matrix.group }}
         run: |
           # Bazel query includes manual-tagged tests, while `bazel test //...` does not.
-          targets="$("${RUNNER_TEMP}/bazelisk" query "(${QUERY}) except attr(\"tags\", \"manual\", tests(//integration/...))")"
+          targets="$("${RUNNER_TEMP}/bazelisk" query --config=download-retries --repository_cache="${BAZEL_APT_CACHE}" "(${QUERY}) except attr(\"tags\", \"manual\", tests(//integration/...))")"
           if [[ -z "${targets}" ]]; then
             echo "::error::No integration test targets matched the ${GROUP} query."
             exit 1
@@ -424,7 +479,7 @@ jobs:
 
           set +e
           # shellcheck disable=SC2086 # Each target is a separate argument.
-          "${RUNNER_TEMP}/bazelisk" test --config=ci \
+          "${RUNNER_TEMP}/bazelisk" test --config=ci --repository_cache="${BAZEL_APT_CACHE}" \
             -- \
             ${targets}
           bazel_status=$?
@@ -600,23 +655,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bazelisk
-        env:
-          BAZELISK_VERSION: 1.29.0
-          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
-        run: |
-          curl --fail --location --retry 3 \
-            --output "${RUNNER_TEMP}/bazelisk" \
-            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
-          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
-          chmod +x "${RUNNER_TEMP}/bazelisk"
+      - name: Set up Bazel with APT downloads
+        uses: ./.github/actions/setup-bazel-apt-cache
 
       - name: Build
         shell: bash
         # The Documentation workflow builds the static site and generated
         # references with Pages routing. Keep this job focused on runtime targets.
         run: |
-          "${RUNNER_TEMP}/bazelisk" build --config=ci \
+          "${RUNNER_TEMP}/bazelisk" build --config=ci --repository_cache="${BAZEL_APT_CACHE}" \
             -- \
             //... \
             -//docs:build \
@@ -637,19 +684,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Bazelisk
-        env:
-          BAZELISK_VERSION: 1.29.0
-          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
-        run: |
-          curl --fail --location --retry 3 \
-            --output "${RUNNER_TEMP}/bazelisk" \
-            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
-          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
-          chmod +x "${RUNNER_TEMP}/bazelisk"
+      - name: Set up Bazel with APT downloads
+        uses: ./.github/actions/setup-bazel-apt-cache
 
       - name: Build Remediation Orchestrator image
         shell: bash
         run: |
-          "${RUNNER_TEMP}/bazelisk" build --config=ci \
+          "${RUNNER_TEMP}/bazelisk" build --config=ci --repository_cache="${BAZEL_APT_CACHE}" \
             //cmd/maestro:maestro.image.index

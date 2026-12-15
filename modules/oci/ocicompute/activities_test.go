@@ -852,6 +852,7 @@ func TestNewModuleRegistersCanonicalAndLegacyActivities(t *testing.T) {
 func TestMarkInstanceAsUnhealthyActivity(t *testing.T) {
 	tests := []struct {
 		name             string
+		nilDefinedTags   bool
 		initialStatus    string
 		updatedStatus    string
 		getErr           error
@@ -869,6 +870,12 @@ func TestMarkInstanceAsUnhealthyActivity(t *testing.T) {
 			initialStatus: "healthy",
 			updatedStatus: InstanceTagCustomerReportedStatusUnhealthyValue,
 			wantUpdates:   1,
+		},
+		{
+			name:           "marks instance with nil defined tags unhealthy",
+			nilDefinedTags: true,
+			updatedStatus:  InstanceTagCustomerReportedStatusUnhealthyValue,
+			wantUpdates:    1,
 		},
 		{
 			name:             "fetch not found is nonretryable",
@@ -930,6 +937,9 @@ func TestMarkInstanceAsUnhealthyActivity(t *testing.T) {
 					},
 				},
 				updateInstanceError: tt.updateErr,
+			}
+			if tt.nilDefinedTags {
+				mock.getInstanceResponse.DefinedTags = nil
 			}
 			a := newActivity(mock)
 			activityEnv.RegisterActivity(a.markInstanceAsUnhealthy)
@@ -1147,6 +1157,62 @@ func TestMarkClusterAsUnhealthyActivity(t *testing.T) {
 			want := markClusterAsUnhealthyResult{ComputeGpuMemoryClusterOCID: testClusterOCID, Success: true}
 			if result != want {
 				t.Errorf("markClusterAsUnhealthy() result = %+v, want %+v", result, want)
+			}
+		})
+	}
+}
+
+func TestOciInstanceCustomerReportedHostStatusTag(t *testing.T) {
+	withTag := func(value any) *core.Instance {
+		return &core.Instance{
+			DefinedTags: map[string]map[string]any{
+				InstanceTagComputeInstanceHostActionsKey: {
+					InstanceTagCustomerReportedHostStatusKey: value,
+				},
+			},
+		}
+	}
+	tests := []struct {
+		name     string
+		instance *core.Instance
+		want     string
+	}{
+		{name: "missing instance", want: `{"present": None, "value": None}`},
+		{name: "missing namespace", instance: &core.Instance{}, want: `{"present": False, "value": None}`},
+		{
+			name: "missing key",
+			instance: &core.Instance{DefinedTags: map[string]map[string]any{
+				InstanceTagComputeInstanceHostActionsKey: {"OtherTag": "unhealthy"},
+			}},
+			want: `{"present": False, "value": None}`,
+		},
+		{name: "unhealthy", instance: withTag("unhealthy"), want: `{"present": True, "value": "unhealthy"}`},
+		{name: "case variant", instance: withTag("UNHEALTHY"), want: `{"present": True, "value": "UNHEALTHY"}`},
+		{
+			name: "case variants in namespace and key",
+			instance: &core.Instance{DefinedTags: map[string]map[string]any{
+				"computeinstancehostactions": {"customerreportedhoststatus": "UNHEALTHY"},
+			}},
+			want: `{"present": True, "value": "UNHEALTHY"}`,
+		},
+		{name: "empty string", instance: withTag(""), want: `{"present": True, "value": ""}`},
+		{name: "non-string", instance: withTag(true), want: `{"present": True, "value": None}`},
+		{name: "null", instance: withTag(nil), want: `{"present": True, "value": None}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const attrName = "customer_reported_host_status_tag"
+			instance := &OciInstance{Instance: tt.instance}
+			attr, ok := instance.Attrs()[attrName]
+			if !ok {
+				t.Fatalf("missing %s attribute", attrName)
+			}
+			value, err := attr.ToStarValue(nil, attrName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := value.String(); got != tt.want {
+				t.Errorf("%s = %s, want %s", attrName, got, tt.want)
 			}
 		})
 	}

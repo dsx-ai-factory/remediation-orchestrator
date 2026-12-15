@@ -57,6 +57,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/runbooks"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentestfact"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/scripttesting"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"

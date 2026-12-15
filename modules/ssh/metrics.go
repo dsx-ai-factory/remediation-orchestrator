@@ -29,6 +29,7 @@ type metrics struct {
 	teleportLabelResolutionDuration metric.Float64Histogram
 	teleportDialDuration            metric.Float64Histogram
 	nativeDialDuration              metric.Float64Histogram
+	directEstablishmentDuration     metric.Float64Histogram
 	openedCount                     int64 // Same number as openSSHConnectionCounter, but for querying purposes
 	closedCount                     int64 // Same number as closeSSHConnectionCounter, but for querying purposes
 	currentOpenCount                int64 // Same number as currentOpenSSHConnectionGauge, but for querying purposes
@@ -146,7 +147,7 @@ func (m *metrics) defineMetrics() error {
 
 	nativeDialDuration, err := m.meter.Float64Histogram(
 		"maestro_ssh_native_dial_duration_seconds",
-		metric.WithDescription("Duration of native SSH dial (connection establishment) in seconds"),
+		metric.WithDescription("Duration of the target TCP connection, excluding SSH handshake and authentication, in seconds"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(networkLatencyBuckets...),
 	)
@@ -154,6 +155,16 @@ func (m *metrics) defineMetrics() error {
 		return err
 	}
 	m.nativeDialDuration = nativeDialDuration
+	directEstablishmentDuration, err := m.meter.Float64Histogram(
+		"maestro_ssh_direct_establishment_duration_seconds",
+		metric.WithDescription("Duration of direct TCP connection, SSH handshake and authentication in seconds"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(networkLatencyBuckets...),
+	)
+	if err != nil {
+		return err
+	}
+	m.directEstablishmentDuration = directEstablishmentDuration
 
 	return nil
 }
@@ -264,6 +275,20 @@ func (m *metrics) RecordNativeDialDuration(ctx context.Context, args recordNativ
 	}
 
 	m.nativeDialDuration.Record(ctx, args.DurationSeconds, metric.WithAttributes(attrs...))
+}
+
+type recordDirectEstablishmentDurationArgs struct {
+	DurationSeconds float64
+	Success         bool
+	ErrorCategory   string
+}
+
+func (m *metrics) RecordDirectEstablishmentDuration(ctx context.Context, args recordDirectEstablishmentDurationArgs) {
+	attrs := append(m.baseAttrs(ctx, 2), attribute.Bool("success", args.Success))
+	if args.ErrorCategory != "" {
+		attrs = append(attrs, attribute.String("error_category", args.ErrorCategory))
+	}
+	m.directEstablishmentDuration.Record(ctx, args.DurationSeconds, metric.WithAttributes(attrs...))
 }
 
 func (m *metrics) RecordConnectionFailure(ctx context.Context, errorCategory string) {

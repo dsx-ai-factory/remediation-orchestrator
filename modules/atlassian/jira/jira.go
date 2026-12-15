@@ -312,6 +312,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
 		scriptrt.MakeStarType("A Jira connection.", &Connection{}),
 		scriptrt.MakeStarType("Server information for a Jira connection.", &ConnectionInfo{}),
+		scriptrt.MakeStarType("A Jira user returned by connection.find_user(email).", &User{}),
 		scriptrt.MakeStarType("A Jira work item.", &WorkItem{}),
 		scriptrt.MakeStarType("A Jira project handle. Exposes the standard issue API (workitem / workitems / work_type). For JSM portal operations (creating customer requests with proper request-type routing), use connection.service_desk(sd_id) instead.", &Space{}),
 		scriptrt.MakeStarType("A JSM service desk handle. Exposes the SM portal API (request / requests / request_type). Returned by connection.service_desk(sd_id).", &ServiceDesk{}),

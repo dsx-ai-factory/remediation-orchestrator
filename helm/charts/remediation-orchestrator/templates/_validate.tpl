@@ -21,15 +21,16 @@ and the security contexts read below are present and well typed. */ -}}
 {{- $podNonRoot := dig "runAsNonRoot" "" $psc }}
 {{- if not (and (kindIs "bool" $podNonRoot) $podNonRoot) }}{{ fail "podSecurityContext.runAsNonRoot must be true" }}{{ end }}
 {{- if not (has (dig "seccompProfile" "type" "" $psc) $secure) }}{{ fail "podSecurityContext.seccompProfile.type must be RuntimeDefault or Localhost" }}{{ end }}
-{{- $nonRoot := dig "runAsNonRoot" true $sc }}
-{{- if not (and (kindIs "bool" $nonRoot) $nonRoot) }}{{ fail "securityContext.runAsNonRoot must be true or unset (the container setting overrides podSecurityContext.runAsNonRoot)" }}{{ end }}
-{{- if and (hasKey $sc "seccompProfile") (not (has (dig "seccompProfile" "type" "" $sc) $secure)) }}{{ fail "securityContext.seccompProfile.type must be RuntimeDefault or Localhost when set (the container setting overrides podSecurityContext.seccompProfile)" }}{{ end }}
-{{- $readOnlyRoot := dig "readOnlyRootFilesystem" "" $sc }}
-{{- if not (and (kindIs "bool" $readOnlyRoot) $readOnlyRoot) }}{{ fail "securityContext.readOnlyRootFilesystem must be true; add writable paths with extraVolumes and extraVolumeMounts" }}{{ end }}
-{{- $escalation := dig "allowPrivilegeEscalation" "" $sc }}
-{{- if not (and (kindIs "bool" $escalation) (not $escalation)) }}{{ fail "securityContext.allowPrivilegeEscalation must be false" }}{{ end }}
-{{- $drop := dig "capabilities" "drop" (list) $sc }}
-{{- if not (and (kindIs "slice" $drop) (has "ALL" $drop)) }}{{ fail "securityContext.capabilities.drop must contain ALL; add back individual capabilities with securityContext.capabilities.add" }}{{ end }}
+{{- include "remediation-orchestrator.validateContainerSecurity" (dict "sc" $sc "at" "securityContext" "mounts" "extraVolumeMounts") }}
+{{- $containerOwners := dict "remediation-orchestrator" "the chart" }}
+{{- range $field := list "extraInitContainers" "extraContainers" }}
+{{- range $i, $c := index $v $field }}
+{{- $at := printf "%s[%d]" $field $i }}
+{{- if hasKey $containerOwners $c.name }}{{ fail (printf "%s name %s is already used by %s; rename it" $at $c.name (index $containerOwners $c.name)) }}{{ end }}
+{{- $_ := set $containerOwners $c.name $at }}
+{{- include "remediation-orchestrator.validateContainerSecurity" (dict "sc" $c.securityContext "at" (printf "%s.securityContext" $at) "mounts" (printf "%s.volumeMounts" $at)) }}
+{{- end }}
+{{- end }}
 {{- $publicUrl := include "remediation-orchestrator.publicUrl" . -}}
 {{- $loopbackHttp := regexMatch "^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$" $publicUrl -}}
 {{- $exposed := or $v.ingress.enabled $v.httpRoute.enabled -}}
@@ -510,4 +511,20 @@ native time values before encoding so their wall-clock fields stay unchanged. */
 {{- $a := clean .a -}}
 {{- $b := clean .b -}}
 {{- if or (eq $a "/") (eq $b "/") (eq $a $b) (hasPrefix (printf "%s/" $a) $b) (hasPrefix (printf "%s/" $b) $a) -}}true{{- end -}}
+{{- end -}}
+
+{{/* The container-level hardening baseline, for the chart's container and each extra container. */}}
+{{- define "remediation-orchestrator.validateContainerSecurity" -}}
+{{- $sc := .sc -}}
+{{- $at := .at -}}
+{{- $secure := list "RuntimeDefault" "Localhost" -}}
+{{- $nonRoot := dig "runAsNonRoot" true $sc -}}
+{{- if not (and (kindIs "bool" $nonRoot) $nonRoot) }}{{ fail (printf "%s.runAsNonRoot must be true or unset (the container setting overrides podSecurityContext.runAsNonRoot)" $at) }}{{ end -}}
+{{- if and (hasKey $sc "seccompProfile") (not (has (dig "seccompProfile" "type" "" $sc) $secure)) }}{{ fail (printf "%s.seccompProfile.type must be RuntimeDefault or Localhost when set (the container setting overrides podSecurityContext.seccompProfile)" $at) }}{{ end -}}
+{{- $readOnlyRoot := dig "readOnlyRootFilesystem" "" $sc -}}
+{{- if not (and (kindIs "bool" $readOnlyRoot) $readOnlyRoot) }}{{ fail (printf "%s.readOnlyRootFilesystem must be true; add writable paths with extraVolumes and %s" $at .mounts) }}{{ end -}}
+{{- $escalation := dig "allowPrivilegeEscalation" "" $sc -}}
+{{- if not (and (kindIs "bool" $escalation) (not $escalation)) }}{{ fail (printf "%s.allowPrivilegeEscalation must be false" $at) }}{{ end -}}
+{{- $drop := dig "capabilities" "drop" (list) $sc -}}
+{{- if not (and (kindIs "slice" $drop) (has "ALL" $drop)) }}{{ fail (printf "%s.capabilities.drop must contain ALL; add back individual capabilities with %s.capabilities.add" $at $at) }}{{ end -}}
 {{- end -}}

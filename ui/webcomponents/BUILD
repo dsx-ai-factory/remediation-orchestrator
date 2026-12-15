@@ -161,3 +161,13 @@ copy_to_bin(
     srcs = ["modal_types.d.ts"],
     visibility = ["//visibility:public"],
 )
+
+# The reusable React wrapper needs only this element and its escaping helper.
+filegroup(
+    name = "frontend_components",
+    srcs = [
+        "html-utils.ts",
+        "time_range_picker.ts",
+    ],
+    visibility = ["//visibility:public"],
+)

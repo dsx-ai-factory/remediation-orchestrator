@@ -47,6 +47,7 @@ const (
 	ActivitySearchMultiple           = "search_multiple"
 	ActivityServerInfo               = "serverinfo"
 	ActivityTransitionGraph          = "transition_graph"
+	ActivityUserFindByEmail          = "user.find_by_email"
 	ActivityWorkItemAttach           = "workitem.attach"
 	ActivityWorkItemChangeLog        = "workitem.changelog"
 	ActivityWorkItemCommentAdd       = "workitem.comment_add"
@@ -125,6 +126,15 @@ func executeMediaID(ctx workflow.Context, conn *Connection, mediaURL string) (*m
 	return fn(ctx, mediaIDArgs{
 		Connection: conn,
 		MediaURL:   mediaURL,
+	}).Get(ctx)
+}
+
+func executeFindUserByEmail(ctx workflow.Context, conn *Connection, email string) (*findUserByEmailResult, error) {
+	fn := temporalutil.NewExecuteActivityFunc[findUserByEmailArgs, findUserByEmailResult](
+		ModuleName, ActivityUserFindByEmail, nil, temporalutil.DefaultFastTimeout)
+	return fn(ctx, findUserByEmailArgs{
+		Connection: conn,
+		Email:      email,
 	}).Get(ctx)
 }
 
@@ -426,6 +436,18 @@ type (
 	}
 )
 
+type (
+	findUserByEmailArgs struct {
+		Connection *Connection
+		Email      string
+	}
+	findUserByEmailResult struct {
+		AccountID   string
+		Name        string
+		DisplayName string
+	}
+)
+
 // registerActivities registers all Jira activities with the worker
 func registerActivities(w worker.Worker, clients *jiraClientProvider) {
 	registerConnectionActivities(w, clients)
@@ -461,6 +483,23 @@ func registerConnectionActivities(w worker.Worker, clients *jiraClientProvider) 
 		return &createWorkItemResult{
 			WorkItem: workItemFromIssueScheme(args.Connection, wi),
 		}, nil
+	}, temporalutil.DefaultFastTimeout)
+
+	temporalutil.RegisterActivity(w, ModuleName, ActivityUserFindByEmail, func(ctx context.Context, args findUserByEmailArgs) (*findUserByEmailResult, error) {
+		client, err := clients.Client(ctx, args.Connection.Name)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create client: %w", err)
+		}
+
+		users, err := atlassian.ErrorFromResponseWithValue(client.UserSearch(ctx, args.Email))
+		if err != nil {
+			return nil, err
+		}
+		user, err := matchUserByEmail(users, args.Email)
+		if err != nil {
+			return nil, err
+		}
+		return &findUserByEmailResult{AccountID: user.AccountID, Name: user.Name, DisplayName: user.DisplayName}, nil
 	}, temporalutil.DefaultFastTimeout)
 
 	temporalutil.RegisterActivity(w, ModuleName, ActivityGetCreateMeta, func(ctx context.Context, args getCreateMetaArgs) (*getCreateMetaResult, error) {

@@ -4,8 +4,11 @@
 package screentest
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -46,42 +49,48 @@ type runSummariesResponse = pageResponse[runSummaryResponse]
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/runs/{workflowID}/summaries [get]
 func (m *Module) apiRunSummaries(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	workflowID := strings.TrimSpace(r.PathValue("workflowID"))
-	if workflowID == "" {
-		http.Error(w, "workflowID path segment is required", http.StatusBadRequest)
+	page, err := m.RunSummaries(r.Context(), r.PathValue("workflowID"), r.URL.Query())
+	if err != nil {
+		m.writeAPIError(w, r, err)
 		return
 	}
+	m.writeJSON(w, r, page)
+}
 
-	query := r.URL.Query()
+// RunSummariesPage is one page of the per-run summaries of an orchestration.
+type RunSummariesPage = runSummariesResponse
+
+// RunSummaries returns one page of the summaries of one orchestration. The
+// query parameters and errors are those of
+// GET /api/v1/screen-test/runs/{workflowID}/summaries.
+func (m *Module) RunSummaries(ctx context.Context, workflowID string, query url.Values) (RunSummariesPage, error) {
+	workflowID = strings.TrimSpace(workflowID)
+	if workflowID == "" {
+		return RunSummariesPage{}, badRequest(errors.New("workflowID path segment is required"))
+	}
 
 	if err := validateQueryParams(query, "page", "page_size"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunSummariesPage{}, badRequest(err)
 	}
 
 	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunSummariesPage{}, badRequest(err)
 	}
 
 	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return RunSummariesPage{}, badRequest(err)
 	}
 
-	if !m.ensureOrchestrationExists(w, r, workflowID) {
-		return
+	if err = m.checkOrchestrationExists(ctx, workflowID); err != nil {
+		return RunSummariesPage{}, err
 	}
 
 	summaries, totalCount, err := m.resultsStore.GetSummariesForWorkflow(ctx, workflowID, page, pageSize)
 	if err != nil {
 		m.logger.Error("failed to query screen test run summaries", "error", err, "workflow_id", workflowID)
-		http.Error(w, "failed to query screen test run summaries", http.StatusInternalServerError)
-		return
+		return RunSummariesPage{}, internalError("failed to query screen test run summaries")
 	}
 
 	rows := make([]runSummaryResponse, 0, len(summaries))
@@ -104,11 +113,11 @@ func (m *Module) apiRunSummaries(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	m.writeJSON(w, r, runSummariesResponse{
+	return RunSummariesPage{
 		Data:       rows,
 		TotalCount: totalCount,
 		Page:       page,
 		PageSize:   pageSize,
 		HasMore:    hasMorePages(page, pageSize, len(rows), totalCount, results.MaxPage),
-	})
+	}, nil
 }

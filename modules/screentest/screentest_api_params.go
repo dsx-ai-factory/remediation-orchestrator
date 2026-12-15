@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,20 +100,36 @@ func hasMorePages(page, pageSize, returned, total, maxPage int) bool {
 }
 
 // ensureOrchestrationExists reports whether workflowID names an orchestration
-// this tenant can see, writing the 404 or 500 itself when it does not. Without
-// it an unknown ID reads exactly like one that has produced nothing yet.
+// this tenant can see, writing the 404 or 500 itself when it does not.
 func (m *Module) ensureOrchestrationExists(w http.ResponseWriter, r *http.Request, workflowID string) bool {
-	_, err := GetLatestScreenTestRunIDByWorkflowID(r.Context(), m.pool, workflowID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		http.Error(w, "no such orchestration workflow", http.StatusNotFound)
-		return false
-	case err != nil:
-		m.logger.Error("failed to look up screen test orchestration", "error", err, "workflow_id", workflowID)
-		http.Error(w, "failed to look up screen test orchestration", http.StatusInternalServerError)
+	if err := m.checkOrchestrationExists(r.Context(), workflowID); err != nil {
+		m.writeAPIError(w, r, err)
 		return false
 	}
 	return true
+}
+
+// checkOrchestrationExists returns a 404 apiError when workflowID names no
+// orchestration this tenant can see. Without it an unknown ID reads exactly
+// like one that has produced nothing yet.
+func (m *Module) checkOrchestrationExists(ctx context.Context, workflowID string) error {
+	_, err := GetLatestScreenTestRunIDByWorkflowID(ctx, m.pool, workflowID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return &apiError{httpStatus: http.StatusNotFound, message: "no such orchestration workflow"}
+	case err != nil:
+		m.logger.Error("failed to look up screen test orchestration", "error", err, "workflow_id", workflowID)
+		return internalError("failed to look up screen test orchestration")
+	}
+	return nil
+}
+
+func badRequest(err error) error {
+	return &apiError{httpStatus: http.StatusBadRequest, message: err.Error()}
+}
+
+func internalError(message string) error {
+	return &apiError{httpStatus: http.StatusInternalServerError, message: message}
 }
 
 // validateQueryParams rejects a parameter the endpoint does not read, or one

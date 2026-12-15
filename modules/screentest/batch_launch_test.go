@@ -5,6 +5,7 @@ package screentest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -654,6 +655,35 @@ func TestLaunchScreenTestsPinsTheLoadedScriptVersion(t *testing.T) {
 	}
 }
 
+// A module built by a tenant runtime holds a capturing worker that names no
+// queue, and the frontend refuses a start without one
+func TestLaunchScreenTestsStartsOnTheActivityQueueWhenTheWorkerNamesNone(t *testing.T) {
+	t.Parallel()
+	h := newLaunchHarness(t)
+	launcher := h.launcher(singleTenantWorkflowExecutor())
+	launcher.taskQueue = ""
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	var activityQueue string
+	env.RegisterActivityWithOptions(func(ctx context.Context, args launchScreenTestsArgs) (*launchScreenTestsResult, error) {
+		activityQueue = activity.GetInfo(ctx).TaskQueue
+		return launcher.run(ctx, args)
+	}, activity.RegisterOptions{Name: launchTestActivity})
+	if _, err := env.ExecuteActivity(launchTestActivity, launchScreenTestsArgs{
+		Requests: []pipeline.LaunchScreenTestRequest{launchTestRequest("a", "a")},
+	}); err != nil {
+		t.Fatalf("launch call: %v", err)
+	}
+	if activityQueue == "" {
+		t.Fatal("the test environment ran the activity on no queue")
+	}
+	if len(h.starts) != 1 {
+		t.Fatalf("starts = %d, want 1", len(h.starts))
+	}
+	if got := h.starts[0].TaskQueue; got != activityQueue {
+		t.Errorf("start task queue = %q, want the launching activity's %q", got, activityQueue)
+	}
+}
+
 // The serial path is the reference: the same requests at the same second must
 // start under the IDs it starts, tenant prefix and clamp position included. A
 // launch whose ID names no suite adds its phase after the script
@@ -915,7 +945,10 @@ func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 	h.gate = func(_ string, hostnames []string) ([]string, error) { return hostnames, nil }
 	request := launchTestRequest("snst", "node-b", "node-a")
 	request.PhaseName = "snst"
-	request.Dispatch = &pipeline.LaunchScreenTestDispatch{LaunchSequence: 1, DatacenterNodeIDs: []string{"registry-b", "registry-a"}, InvocationsKey: "snst"}
+	request.Dispatch = &pipeline.LaunchScreenTestDispatch{
+		LaunchSequence: 1, DatacenterNodeIDs: []string{"registry-b", "registry-a"}, InvocationsKey: "snst",
+		FrameworkConfig: json.RawMessage(`{"execution":{"parallelism":8}}`),
+	}
 	sentAt := time.Date(2026, time.October, 16, 12, 34, 56, 123000000, time.FixedZone("PDT", -7*60*60))
 	h.clock = sentAt
 	args := launchScreenTestsArgs{
@@ -933,13 +966,22 @@ func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 			{Hostname: "node-b", DatacenterNodeID: "registry-b"},
 			{Hostname: "node-a", DatacenterNodeID: "registry-a"},
 		},
-		Invocations: launchTestInvocations(),
+		Invocations: launchTestInvocations(), FrameworkConfig: request.Dispatch.FrameworkConfig,
 	})
 	if err != nil {
 		t.Fatalf("build expected contract: %v", err)
 	}
-	if got := h.startArgs[0].LaunchArgs[sharedresultstore.DispatchContractLaunchArg]; got != want {
+	got := h.startArgs[0].LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)
+	if got != want {
 		t.Errorf("batch contract = %v\nwant the serial path's %s", got, want)
+	}
+
+	var message v3.TestInvocationMessage
+	if decodeErr := json.Unmarshal([]byte(got), &message); decodeErr != nil {
+		t.Fatalf("decode contract: %v", decodeErr)
+	}
+	if config := string(message.TestInvocation.FrameworkConfig); config != string(request.Dispatch.FrameworkConfig) {
+		t.Errorf("batch framework_config = %s, want %s", config, request.Dispatch.FrameworkConfig)
 	}
 
 	// a call that names no sender fails its dispatch requests, never the rest
