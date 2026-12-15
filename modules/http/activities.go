@@ -4,14 +4,12 @@
 package http
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"mime/multipart"
 	"net"
 	stdhttp "net/http"
 	"net/url"
@@ -21,19 +19,20 @@ import (
 	"sync"
 	"time"
 
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"golang.org/x/oauth2"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 )
 
-// multipartPart is one form-data part. File is opened inside the activity via its
-// own FileSource, so only the file reference (not its bytes) rides in activity args.
-type multipartPart struct {
-	Field    string         `json:"field"`
-	FileName string         `json:"file_name"`
-	File     *scriptrt.File `json:"file"`
-}
+// POST, PUT and PATCH heartbeat for cancellation and worker-failure detection.
+// Keep the interval below the timeout; the SDK may throttle heartbeat delivery.
+const (
+	requestHeartbeatTimeout  = 30 * time.Second
+	requestHeartbeatInterval = 10 * time.Second
+)
 
 type requestActivityArgs struct {
 	Method        string            `json:"method"`
@@ -54,6 +53,10 @@ type requestActivityArgs struct {
 	// retryPolicy is workflow-only scheduling metadata, so it intentionally
 	// remains unexported and absent from the serialized activity payload.
 	retryPolicy *RetryPolicy
+
+	// bufferMultipart preserves Upload's buffered behavior.
+	// Set inside the activity; never serialized into activity input.
+	bufferMultipart bool
 }
 
 type activities struct {
@@ -61,7 +64,6 @@ type activities struct {
 	timeout      time.Duration
 	auth         map[string]OAuthClientCredentials
 	disableHTTP2 bool
-
 	// tokenSources caches one client-credentials TokenSource per auth profile,
 	// built lazily and guarded by tokenMu, so tokens are minted once and reused.
 	tokenMu      sync.Mutex
@@ -94,12 +96,18 @@ func (a *activities) Patch(ctx context.Context, args requestActivityArgs) (*Resp
 
 func (a *activities) Upload(ctx context.Context, args requestActivityArgs) (*Response, error) {
 	args.Method = stdhttp.MethodPost
+	args.bufferMultipart = true
 	return a.do(ctx, args)
 }
 
 func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Response, error) {
 	const maxResponseBodyBytes int64 = 32 << 20
 
+	if !args.bufferMultipart {
+		if err := validateMultipartRequest(args); err != nil {
+			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "http_multipart_arguments", nil)
+		}
+	}
 	if args.Method == "" {
 		return nil, fmt.Errorf("http: method is empty")
 	}
@@ -109,6 +117,24 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 
 	reqCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
+	if activity.IsActivity(ctx) && activity.GetInfo(ctx).HeartbeatTimeout > 0 {
+		// Deliver cancellation during upload or response I/O. Record no details
+		// so heartbeats do not copy request data into workflow history.
+		// A recorded activity can have a shorter deadline than new registrations.
+		interval := min(requestHeartbeatInterval, max(time.Nanosecond, activity.GetInfo(ctx).HeartbeatTimeout/3))
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-reqCtx.Done():
+					return
+				case <-ticker.C:
+					activity.RecordHeartbeat(reqCtx)
+				}
+			}
+		}()
+	}
 
 	if len(args.BodySecrets) > 0 {
 		resolvedBody, err := resolveBodySecrets(reqCtx, args.Body, args.BodySecrets)
@@ -121,10 +147,8 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 	if err != nil {
 		return nil, err
 	}
-	if args.BodyFile != nil {
-		if closer, ok := body.(io.Closer); ok {
-			defer closer.Close()
-		}
+	if closer, ok := body.(io.Closer); ok {
+		defer closer.Close()
 	}
 
 	requestURL, err := resolveRequestURL(reqCtx, args)
@@ -140,6 +164,9 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 	if err != nil {
 		return nil, err
 	}
+	if multipart, ok := body.(*multipartBody); ok {
+		req.ContentLength = multipart.length
+	}
 	req.Header = resolvedHeaders
 	if contentType != "" && resolvedHeaders.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", contentType)
@@ -149,7 +176,7 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 	}
 	req, err = a.applyAuth(req, args.AuthProfile)
 	if err != nil {
-		if args.BodyFile != nil {
+		if args.BodyFile != nil || (!args.bufferMultipart && args.Multipart != nil) {
 			return nil, safeRequestError(err)
 		}
 		return nil, err
@@ -311,8 +338,8 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 }
 
 func (a *activities) requestBody(ctx context.Context, args requestActivityArgs) (io.Reader, string, error) {
-	if len(args.Multipart) > 0 {
-		return buildMultipart(ctx, args.Multipart)
+	if args.Multipart != nil {
+		return encodeMultipart(ctx, args.Multipart, args.bufferMultipart)
 	}
 	if args.BodyFile != nil {
 		reader, err := args.BodyFile.Open(ctx)
@@ -325,37 +352,6 @@ func (a *activities) requestBody(ctx context.Context, args requestActivityArgs) 
 		return strings.NewReader(args.Body), args.ContentType, nil
 	}
 	return nil, args.ContentType, nil
-}
-
-func buildMultipart(ctx context.Context, parts []multipartPart) (io.Reader, string, error) {
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-	for _, part := range parts {
-		if part.File == nil {
-			return nil, "", fmt.Errorf("http: multipart part %q has no file", part.Field)
-		}
-		name := part.FileName
-		if name == "" {
-			name = part.File.Name
-		}
-		formFile, err := writer.CreateFormFile(part.Field, name)
-		if err != nil {
-			return nil, "", fmt.Errorf("http: create form file %q: %w", part.Field, err)
-		}
-		reader, err := part.File.Open(ctx)
-		if err != nil {
-			return nil, "", fmt.Errorf("http: open file %q: %w", name, err)
-		}
-		_, copyErr := io.Copy(formFile, reader)
-		reader.Close()
-		if copyErr != nil {
-			return nil, "", fmt.Errorf("http: copy file %q: %w", name, copyErr)
-		}
-	}
-	if err := writer.Close(); err != nil {
-		return nil, "", fmt.Errorf("http: finalize multipart body: %w", err)
-	}
-	return &buf, writer.FormDataContentType(), nil
 }
 
 func resolveHeaders(ctx context.Context, headers map[string]string) (stdhttp.Header, error) {

@@ -4,6 +4,7 @@
 package http
 
 import (
+	"context"
 	"crypto/x509"
 	"fmt"
 	"io"
@@ -14,10 +15,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -702,16 +704,28 @@ func TestUploadMultipart(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	const sourceName = "test-upload-src"
-	scriptrt.RegisterFileSource(sourceName, scriptrt.FileSourceFromFS(fstest.MapFS{
-		"log.txt": {Data: []byte("hello attachment")},
-	}))
-	file := scriptrt.NewFile("report.txt", sourceName, "log.txt")
-
-	activity := &activities{client: server.Client(), timeout: 5 * time.Second}
-	resp, err := activity.Upload(t.Context(), requestActivityArgs{
-		URL:       server.URL,
-		Multipart: []multipartPart{{Field: "attachment", File: file}},
+	source := postFileSource{open: func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("hello attachment")), nil
+	}}
+	script := fmt.Sprintf(`def run():
+    return http.upload(%q, file=objectstore.get_file("fixture"), field="attachment")`, server.URL)
+	resp, err := executeMultipartScript(t, script, source, 0, nil, func(env *testsuite.TestWorkflowEnvironment) {
+		env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, values converter.EncodedValues) {
+			// Pin today's public producer to the historical field/file protocol.
+			var old struct {
+				Multipart []struct {
+					Field string         `json:"field"`
+					File  *scriptrt.File `json:"file"`
+				} `json:"multipart"`
+			}
+			if err := values.Get(&old); err != nil {
+				t.Error(err)
+				return
+			}
+			if info.ActivityType.Name != "http/upload" || info.HeartbeatTimeout != 0 || len(old.Multipart) != 1 || old.Multipart[0].Field != "attachment" || old.Multipart[0].File == nil || old.Multipart[0].File.Name != "artifact.bin" {
+				t.Errorf("unexpected upload type/payload: %s %+v", info.ActivityType.Name, old)
+			}
+		})
 	})
 	if err != nil {
 		t.Fatalf("Do() error = %v, want nil", err)
@@ -719,8 +733,8 @@ func TestUploadMultipart(t *testing.T) {
 	if resp.StatusCode != stdhttp.StatusCreated {
 		t.Fatalf("StatusCode = %d, want %d", resp.StatusCode, stdhttp.StatusCreated)
 	}
-	if gotField != "attachment" || gotFileName != "report.txt" || gotContent != "hello attachment" {
-		t.Fatalf("multipart = (%q, %q, %q), want (attachment, report.txt, hello attachment)", gotField, gotFileName, gotContent)
+	if gotField != "attachment" || gotFileName != "artifact.bin" || gotContent != "hello attachment" {
+		t.Fatalf("multipart = (%q, %q, %q), want (attachment, artifact.bin, hello attachment)", gotField, gotFileName, gotContent)
 	}
 }
 
