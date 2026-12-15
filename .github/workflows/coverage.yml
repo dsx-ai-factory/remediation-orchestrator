@@ -43,11 +43,13 @@ jobs:
         run: |
           bazel="${RUNNER_TEMP}/bazelisk"
           partial=()
+          # Keep testing the Gazelle plugin, but don't instrument its helper binary.
+          # The tests compare stderr, and an instrumented helper warns about GOCOVERDIR.
           # CI normally skips runfile links and downloads only selected outputs.
           if ! "$bazel" coverage --config=ci --repository_cache="${BAZEL_APT_CACHE}" \
               --build_runfile_links --remote_download_outputs=all \
               --combined_report=lcov --test_lang_filters=go --instrument_test_targets=false \
-              --instrumentation_filter='^//,-^//third_party[/:],-^//ui-test[/:]' \
+              --instrumentation_filter='^//,-^//third_party[/:],-^//ui-test[/:],-^//ui/gazelle_plugin/tests:gazelle_binary$' \
               -- //... -//third_party/... -//ui-test/...; then
             echo "::warning::Bazel failed. Only passing tests can contribute coverage."
             partial=(--partial)
