@@ -205,7 +205,8 @@ func testPhaseShapePerScopeAndScriptVersion(t *testing.T, f *registryFixture) {
 		t.Fatalf("changed phase within one script version: got %v, want the version, registration constraint, and conflicting phase", err)
 	}
 	var count int
-	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM screentest_pipeline_specs WHERE script_id=$1`, version).Scan(&count); err != nil || count != 1 {
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM screentest_pipeline_specs WHERE script_id = @script_id`,
+		pgx.NamedArgs{"script_id": version}).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("registered specs = %d, err = %v, want one", count, err)
 	}
 	args.ScriptID = f.script(t, registryScope.ScriptName)
