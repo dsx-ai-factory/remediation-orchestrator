@@ -3,7 +3,9 @@
 
 load("@rules_oci//oci:defs.bzl", "oci_image")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("@rules_python//python:defs.bzl", "py_test")
 load("//validation/images/debian_curl/apt:packages.bzl", apt_packages = "packages")
+load(":runtime.bzl", "runtime_packages")
 
 pkg_tar(
     name = "apt_jammy_packages",
@@ -20,19 +22,21 @@ pkg_tar(
     }),
 )
 
+NOBLE_PACKAGES = select({
+    "@platforms//cpu:x86_64": [
+        "@debian_curl_index_noble_amd64//{}/amd64".format(pkg)
+        for pkg in apt_packages
+    ],
+    "@platforms//cpu:arm64": [
+        "@debian_curl_index_noble_arm64//{}/arm64".format(pkg)
+        for pkg in apt_packages
+    ],
+})
+
 pkg_tar(
     name = "noble_apt_packages",
     tags = ["no-cache"],
-    deps = select({
-        "@platforms//cpu:x86_64": [
-            "@debian_curl_index_noble_amd64//{}/amd64".format(pkg)
-            for pkg in apt_packages
-        ],
-        "@platforms//cpu:arm64": [
-            "@debian_curl_index_noble_arm64//{}/arm64".format(pkg)
-            for pkg in apt_packages
-        ],
-    }),
+    deps = NOBLE_PACKAGES,
 )
 
 # Newer ubuntu/debian distro docker images symlink /bin -> /usr/bin
@@ -75,4 +79,42 @@ oci_image(
         ":bin_symlinks",
     ],
     visibility = ["//visibility:public"],
+)
+
+runtime_packages(
+    name = "nro_packages",
+    srcs = NOBLE_PACKAGES,
+)
+
+pkg_tar(
+    name = "nro_apt_packages",
+    tags = ["no-cache"],
+    deps = [":nro_packages"],
+)
+
+oci_image(
+    name = "nro_runtime",
+    base = "@nro_ubuntu_noble",
+    tags = ["no-cache"],
+    tars = [
+        ":nro_apt_packages",
+        ":bin_symlinks",
+    ],
+    visibility = ["//cmd/maestro:__pkg__"],
+)
+
+py_test(
+    name = "runtime_test",
+    size = "medium",
+    srcs = ["runtime_test.py"],
+    args = [
+        "$(rootpath @nro_ubuntu_noble)",
+        "$(rootpath :nro_apt_packages)",
+        "$(rootpath //validation/images/debian_curl/apt:packages_nro.lock.json)",
+    ],
+    data = [
+        ":nro_apt_packages",
+        "//validation/images/debian_curl/apt:packages_nro.lock.json",
+        "@nro_ubuntu_noble",
+    ],
 )
