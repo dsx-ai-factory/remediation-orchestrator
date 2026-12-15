@@ -10,6 +10,40 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
+// A builtin may return a callback's EvalError unchanged; only its own Go
+// result error has the selected builtin as its origin.
+func directGoFailure(err error, callee *starlark.Builtin) error {
+	if evalErr, ok := err.(*starlark.EvalError); ok {
+		if callErr, ok := evalErr.Unwrap().(*goCallError); ok && callErr.origin == callee {
+			return callErr.cause
+		}
+	}
+	return nil
+}
+
+func makeTryFn(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("try_fn: expected a callable as the first positional argument")
+	}
+	callable, ok := args[0].(*starlark.Builtin)
+	if !ok {
+		return nil, fmt.Errorf("try_fn: expected a builtin, got %s", args[0].Type())
+	}
+	for _, kwarg := range kwargs {
+		if kwarg[0] == starlark.String("maestro") {
+			return nil, fmt.Errorf("try_fn: maestro cannot be supplied")
+		}
+	}
+	value, err := starlark.Call(thread, callable, args[1:], kwargs)
+	if err != nil {
+		if cause := directGoFailure(err, callable); cause != nil {
+			return Err(starlark.String(cause.Error())), nil
+		}
+		return value, err
+	}
+	return Ok(value), nil
+}
+
 // Result represents a Rust-like Result type for Starlark
 type Result struct {
 	value starlark.Value
