@@ -19,7 +19,11 @@ import {
     phaseVerdict,
     reportVerdict,
 } from './screen_test_v2_adapter.js'
-import { failureAction, readOverview } from './screen_test_v2_api.js'
+import {
+    failureAction,
+    readOverview,
+    readSummary,
+} from './screen_test_v2_api.js'
 import type {
     ResultsDocument,
     SummaryState,
@@ -551,5 +555,48 @@ describe('failureAction', () => {
 
     test('network failures remain retryable', () => {
         expect(failureAction(new Error('network failure'))).toBe('retry')
+    })
+})
+
+describe('readSummary', () => {
+    const fetchReport = jest.fn<typeof fetch>()
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    beforeEach(() => {
+        fetchReport.mockReset()
+        Object.defineProperty(globalThis, 'window', {
+            configurable: true,
+            value: { maestro: { fetch: fetchReport } },
+        })
+    })
+    afterEach(() => {
+        if (previous) Object.defineProperty(globalThis, 'window', previous)
+        else Reflect.deleteProperty(globalThis, 'window')
+    })
+
+    test.each([
+        ['the results document', '/json'],
+        ['the stored analysis', '/report-data'],
+    ])('waits for %s before it resolves', async (_name, heldPath) => {
+        let release = () => {}
+        const held = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        fetchReport.mockImplementation(async function read(input) {
+            const path = String(input)
+            if (path.endsWith(heldPath)) await held
+            return Response.json(path.endsWith('/json') ? document : analysis)
+        })
+        let settled = false
+        const read = readSummary(summary, new AbortController().signal).then(
+            function markSettled(value) {
+                settled = true
+                return value
+            }
+        )
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(fetchReport).toHaveBeenCalledTimes(2)
+        expect(settled).toBe(false)
+        release()
+        await expect(read).resolves.toEqual({ results: document, analysis })
     })
 })
