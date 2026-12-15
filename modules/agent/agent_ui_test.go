@@ -556,6 +556,28 @@ func TestIterationsTimelineEscapesEventType(t *testing.T) {
 	}
 }
 
+func TestDashboardStatsRejectMalformedTimestamps(t *testing.T) {
+	mod := &Module{indexStore: NewAgentIndexStore(nil)}
+	for name, handler := range map[string]http.HandlerFunc{
+		"duration":          mod.getDurationStatsHandler,
+		"choices":           mod.getChoiceStatsHandler,
+		"choices over time": mod.getChoiceOverTimeStatsHandler,
+	} {
+		for _, tc := range []struct{ query, field string }{
+			{"interval=hour&start=invalid", "start"},
+			{"interval=hour&end=invalid", "end"},
+			{"start=2024-01-01T00:00:00Z&end=invalid", "end"},
+			{"start=2024-01-01", "start"},
+		} {
+			w := httptest.NewRecorder()
+			handler(w, httptest.NewRequest(http.MethodGet, "/stats?"+tc.query, nil))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid "+tc.field) {
+				t.Errorf("%s %s: got %d %q, want 400 identifying %s", name, tc.query, w.Code, w.Body.String(), tc.field)
+			}
+		}
+	}
+}
+
 func TestTimeSeriesStatsBoundBuckets(t *testing.T) {
 	// Hour-only requests use the longest preset, including the next-day end.
 	synctest.Test(t, func(t *testing.T) {
@@ -567,9 +589,6 @@ func TestTimeSeriesStatsBoundBuckets(t *testing.T) {
 			start, end      time.Time
 		}{
 			{"interval=hour", "hour", now.AddDate(0, 0, -180), tomorrow},
-			{"interval=hour&start=invalid", "hour", now.AddDate(0, 0, -180), tomorrow},
-			{"interval=hour&end=invalid", "hour", now.AddDate(0, 0, -180), tomorrow},
-			{"interval=hour&start=" + now.Format(time.RFC3339) + "&end=invalid", "hour", now, tomorrow},
 			{"interval=hour&start=" + zero + "&end=" + zero, "hour", now.AddDate(0, 0, -180), tomorrow},
 			{"start=" + zero + "&end=2024-01-01T00:00:00Z", "day", time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
 			{"start=" + now.Format(time.RFC3339) + "&end=" + zero, "day", now, tomorrow},
@@ -602,7 +621,7 @@ func TestTimeSeriesStatsBoundBuckets(t *testing.T) {
 	}
 	for _, query := range []string{
 		"period=7d", "period=30d", "period=90d", "period=180d",
-		"period=7d&start=0001-01-02T00:00:00Z", "period=180d&interval=hour", "interval=hour",
+		"period=7d&start=invalid", "period=7d&start=0001-01-02T00:00:00Z", "period=180d&interval=hour", "interval=hour",
 		"start=0001-01-01T00:00:00Z&end=2024-01-01T00:00:00Z",
 		"start=" + time.Now().UTC().Format(time.RFC3339) + "&end=0001-01-01T00:00:00Z",
 		"interval=hour&start=" + time.Now().UTC().AddDate(0, 0, -100).Format(time.RFC3339),
