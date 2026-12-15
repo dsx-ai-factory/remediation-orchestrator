@@ -77,10 +77,10 @@ func TestAccepts(t *testing.T) {
 	}
 }
 
-type displayError struct{ message string }
+// valueError has a value-receiver Error method, so a typed nil can be logged.
+type valueError struct{}
 
-func (e displayError) Error() string          { return "invalid input: " + e.message }
-func (e displayError) DisplayMessage() string { return e.message }
+func (valueError) Error() string { return "value error" }
 
 type logRecord map[string]any
 
@@ -192,12 +192,6 @@ func TestWriteError(t *testing.T) {
 			wantStatus: http.StatusBadRequest, wantBody: "invalid limit\n", wantType: plain,
 		},
 		{
-			name:       "Error wrapping a display error keeps its own status",
-			err:        &Error{Status: http.StatusServiceUnavailable, Message: "results store not configured", Cause: displayError{message: "display-secret"}},
-			wantStatus: http.StatusServiceUnavailable, wantBody: "results store not configured\n", wantType: plain,
-			wantLog: logRecord{"level": "ERROR", "msg": "invalid input: display-secret", "status": float64(503), "error": "invalid input: display-secret"},
-		},
-		{
 			name:       "empty Message sends the status text",
 			err:        &Error{Status: http.StatusNotFound},
 			wantStatus: http.StatusNotFound, wantBody: "Not Found\n", wantType: plain,
@@ -223,16 +217,6 @@ func TestWriteError(t *testing.T) {
 			err:        &Error{Status: http.StatusNotFound, Message: "resource not found"},
 			accept:     "application/json",
 			wantStatus: http.StatusNotFound, wantBody: `{"error":"resource not found"}` + "\n", wantType: jsonType,
-		},
-		{
-			name:       "display error is sent as 400 without logging",
-			err:        fmt.Errorf("detail-secret: %w", displayError{message: "pick one, not both"}),
-			wantStatus: http.StatusBadRequest, wantBody: "pick one, not both\n", wantType: plain,
-		},
-		{
-			name:       "display error with an empty message sends the status text",
-			err:        displayError{},
-			wantStatus: http.StatusBadRequest, wantBody: "Bad Request\n", wantType: plain,
 		},
 		{
 			name:       "other error is sent as a generic 500 and logged",
@@ -418,7 +402,7 @@ func TestWriteErrorEdgeInputs(t *testing.T) {
 		{
 			name: "typed-nil cause can be logged",
 			write: func(w http.ResponseWriter, logger *slog.Logger) {
-				WriteError(w, request(), logger, &Error{Status: http.StatusInternalServerError, Cause: (*displayError)(nil)})
+				WriteError(w, request(), logger, &Error{Status: http.StatusInternalServerError, Cause: (*valueError)(nil)})
 			},
 			wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error\n", wantMsg: "<nil>",
 		},

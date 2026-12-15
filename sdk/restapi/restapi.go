@@ -205,8 +205,6 @@ func Handler(logger *slog.Logger, fn func(http.ResponseWriter, *http.Request) er
 //   - The first *Error in err's chain sends its Status, Message and Code. It logs
 //     one line when Cause or LogMessage is supplied. An invalid status is logged
 //     at ERROR and sent as a generic 500.
-//   - Otherwise an error with a DisplayMessage method sends 400 with that message
-//     and logs nothing.
 //   - Any other error, nil included, sends a generic 500 and logs err at ERROR.
 //
 // An empty message sends the status text, or "HTTP <status>" when Go provides no
@@ -279,10 +277,6 @@ func classify(ctx context.Context, logger *slog.Logger, err error) (status int, 
 	var failure *Error
 	if errors.As(err, &failure) {
 		return classifyError(ctx, logger, failure)
-	}
-	var display interface{ DisplayMessage() string }
-	if errors.As(err, &display) {
-		return http.StatusBadRequest, display.DisplayMessage(), "", ""
 	}
 	id = logLine(ctx, logger, slog.LevelError, "unhandled API error", "error", err)
 	return http.StatusInternalServerError, "", "", id
