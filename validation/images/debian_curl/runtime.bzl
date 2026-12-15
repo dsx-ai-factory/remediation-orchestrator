@@ -3,6 +3,9 @@
 
 """Keep the NRO utility layer from replacing packages provided by the runtime base."""
 
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_python//python:defs.bzl", "py_test")
+
 # Intersection of the pinned base's dpkg status and the Noble utility locks
 # on both architectures. Recheck this set when refreshing either input.
 _BASE_PACKAGES = [
@@ -83,4 +86,31 @@ def runtime_packages(name, srcs):
             cpu: ["@nro_runtime_apt//{}/{}:data".format(pkg, arch) for pkg in _MATCHED_PACKAGES]
             for cpu, arch in cpus.items()
         }),
+    )
+
+def runtime_test(name, arch, platform):
+    """Run Python on the host and select the image inputs for one Linux platform."""
+    base = name + "_base"
+    overlay = name + "_overlay"
+    for target, src in [(base, "@nro_ubuntu_noble"), (overlay, ":nro_apt_packages")]:
+        platform_transition_filegroup(
+            name = target,
+            testonly = True,
+            srcs = [src],
+            target_platform = platform,
+        )
+
+    lock = "//validation/images/debian_curl/apt:packages_nro.lock.json"
+    py_test(
+        name = name,
+        size = "medium",
+        srcs = ["runtime_test.py"],
+        main = "runtime_test.py",
+        args = [
+            arch,
+            "$(rootpath :%s)" % base,
+            "$(rootpath :%s)" % overlay,
+            "$(rootpath %s)" % lock,
+        ],
+        data = [":" + base, ":" + overlay, lock],
     )

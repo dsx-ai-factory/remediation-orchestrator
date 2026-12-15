@@ -3,9 +3,8 @@
 
 load("@rules_oci//oci:defs.bzl", "oci_image")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
-load("@rules_python//python:defs.bzl", "py_test")
 load("//validation/images/debian_curl/apt:packages.bzl", apt_packages = "packages")
-load(":runtime.bzl", "runtime_packages")
+load(":runtime.bzl", "runtime_packages", "runtime_test")
 
 pkg_tar(
     name = "apt_jammy_packages",
@@ -103,18 +102,22 @@ oci_image(
     visibility = ["//cmd/maestro:__pkg__"],
 )
 
-py_test(
+runtime_test(
+    name = "runtime_amd64_test",
+    arch = "amd64",
+    platform = "//platforms:linux_x86_64",
+)
+
+runtime_test(
+    name = "runtime_arm64_test",
+    arch = "arm64",
+    platform = "//platforms:linux_arm64",
+)
+
+test_suite(
     name = "runtime_test",
-    size = "medium",
-    srcs = ["runtime_test.py"],
-    args = [
-        "$(rootpath @nro_ubuntu_noble)",
-        "$(rootpath :nro_apt_packages)",
-        "$(rootpath //validation/images/debian_curl/apt:packages_nro.lock.json)",
-    ],
-    data = [
-        ":nro_apt_packages",
-        "//validation/images/debian_curl/apt:packages_nro.lock.json",
-        "@nro_ubuntu_noble",
+    tests = [
+        ":runtime_amd64_test",
+        ":runtime_arm64_test",
     ],
 )
