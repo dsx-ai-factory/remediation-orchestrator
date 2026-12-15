@@ -5,12 +5,14 @@
 """Exercise release-note selection and publication retries against real Git trees."""
 
 import importlib.util
+import io
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,11 +27,9 @@ class LocalGitHub(release.GitHub):
 
     def __init__(self):
         self.repo = "example/remediation-orchestrator"
-        self.remote = None
         self.releases = []
         self.requests = []
         self.uploads = {}
-        self.immutable = True
 
     def ref(self, name):
         result = subprocess.run(
@@ -54,22 +54,20 @@ class LocalGitHub(release.GitHub):
         if method == "GET" and path.startswith("/git/ref/tags/"):
             name = path.removeprefix("/git/ref/tags/")
             result = subprocess.run(
-                ["git", "--git-dir", str(self.remote), "rev-parse", "--verify", f"refs/tags/{name}"],
+                ["git", "rev-parse", "--verify", f"refs/tags/{name}"],
                 text=True,
                 capture_output=True,
             )
             if result.returncode:
                 return None
             oid = result.stdout.strip()
-            kind = release.git("--git-dir", str(self.remote), "cat-file", "-t", oid)
+            kind = release.git("cat-file", "-t", oid)
             return {"object": {"type": kind, "sha": oid}}
         if (method, path) == ("GET", "/releases/1"):
             return self.releases[0]
-        if (method, path) == ("GET", "/immutable-releases"):
-            return {"enabled": self.immutable}
         self.requests.append((method, path, payload))
         if (method, path) == ("PATCH", "/releases/1"):
-            self.releases[0] = {**payload, "immutable": self.immutable}
+            self.releases[0] = {**payload, "immutable": False}
             return self.releases[0]
         if (method, path) == ("POST", "/git/refs"):
             release.git("update-ref", payload["ref"], payload["sha"], "0" * 40)
@@ -79,19 +77,62 @@ class LocalGitHub(release.GitHub):
         raise AssertionError(f"Unexpected request: {method} {path}")
 
 
+class AssetDownloadTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.output = Path(directory.name) / "asset"
+        with patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "example/remediation-orchestrator",
+            "GITHUB_API_URL": "https://api.example.org",
+            "GH_TOKEN": "test-token",
+        }):
+            self.api = release.GitHub()
+
+    def test_retry_replaces_an_incomplete_download(self):
+        partial = io.BytesIO(b"incomplete")
+        partial.headers = {"Content-Length": "20"}
+        complete = io.BytesIO(b"complete")
+        complete.headers = {"Content-Length": "8"}
+        with (
+            patch.object(release.urllib.request, "urlopen", side_effect=[partial, complete]) as download,
+            patch.object(release.time, "sleep") as sleep,
+        ):
+            self.api.download_asset(1, self.output)
+        self.assertEqual(download.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertEqual(self.output.read_bytes(), b"complete")
+
+    def test_authorization_errors_are_not_retried(self):
+        error = urllib.error.HTTPError("https://api.example.org", 403, "Forbidden", None, None)
+        with patch.object(release.urllib.request, "urlopen", side_effect=error) as download:
+            with self.assertRaises(urllib.error.HTTPError):
+                self.api.download_asset(1, self.output)
+        download.assert_called_once()
+
+
 class ReleaseNotesTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         cwd = Path.cwd()
-        os.chdir(directory.name)
+        self.scratch = Path(directory.name)
+        checkout = self.scratch / "checkout"
+        checkout.mkdir()
+        os.chdir(checkout)
         self.addCleanup(os.chdir, cwd)
         release.git("init", "-q", "-b", "main")
         release.git("config", "user.name", "Example Maintainer")
         release.git("config", "user.email", "maintainer@example.com")
         release.git("config", "commit.gpgsign", "false")
         self.api = LocalGitHub()
-        self.env = patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "123"})
+        self.maintainer_key = self.signing_key("maintainer")
+        maintainer_public_key = self.maintainer_key.with_suffix(".pub").read_text()
+        self.env = patch.dict(os.environ, {
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_RUN_ID": "123",
+            "RELEASE_TAG_ALLOWED_SIGNERS": f"maintainer@example.com {maintainer_public_key}",
+        })
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -118,14 +159,24 @@ class ReleaseNotesTest(unittest.TestCase):
         result = release.release_notes(self.api, tag, sha, "body.md")
         return Path(result["body_path"]).read_text()
 
-    def setup_signing(self):
-        self.api.remote = Path("origin.git").resolve()
-        release.git("init", "-q", "--bare", str(self.api.remote))
-        release.git("remote", "add", "origin", str(self.api.remote))
-        key = Path("release-key").resolve()
+    def signing_key(self, name):
+        key = self.scratch / name
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
-        public = key.with_suffix(".pub")
-        assets = Path("assets").resolve()
+        return key
+
+    def signed_tag(self, candidate, sha, *, key=None):
+        stable = candidate.split("-rc.", 1)[0]
+        release.git("-c", "gpg.format=ssh", "-c", f"user.signingkey={key or self.maintainer_key}",
+                    "tag", "-s", "-m", f"Release {stable}", stable, sha)
+        return stable
+
+    def stable_release(self, *args, **kwargs):
+        candidate, sha = self.candidate(*args, **kwargs)
+        return self.signed_tag(candidate, sha), sha
+
+    def setup_signing(self):
+        key = self.signing_key("artifact-signing")
+        assets = self.scratch / "assets"
         assets.mkdir()
         for name in (release.ARCHIVE, release.SBOM, release.PROVENANCE):
             (assets / name).write_text(f"Fixture for {name}\n")
@@ -133,15 +184,14 @@ class ReleaseNotesTest(unittest.TestCase):
         env = patch.dict(os.environ, {
             "ASSET_DIR": str(assets),
             "RELEASE_SIGNING_KEY": key.read_text(),
-            "RELEASE_SIGNING_PUBLIC_KEY": public.read_text(),
-            "RELEASE_TOKEN": "test-token",
+            "RELEASE_SIGNING_PUBLIC_KEY": key.with_suffix(".pub").read_text(),
         })
         env.start()
         self.addCleanup(env.stop)
         return assets
 
     def test_selected_version_and_approved_revision_ignore_newer_notes(self):
-        tag, approved = self.candidate()
+        tag, approved = self.stable_release()
         self.commit({"release-notes/v1.2.0.md": "NEWER NOTES", "release-notes/v1.3.0.md": "OTHER VERSION"})
         release.git("branch", "-f", "release/1.2.0", "HEAD")
         release.git("tag", "v1.2.0-rc.2")
@@ -159,7 +209,7 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_release_specific_context_comes_from_reviewed_notes(self):
         notes = "This is the first public release; numbering continues the earlier private release sequence."
-        tag, sha = self.candidate("0.12.0", notes)
+        tag, sha = self.stable_release("0.12.0", notes)
         body = self.body(tag, sha)
         self.assertEqual(body.count(notes), 1)
         self.assertIn("Experimental and intended for evaluation", body)
@@ -167,16 +217,10 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertEqual(body.count("### Promotion"), 1)
         self.assertEqual(self.api.requests, [])
 
-    def test_missing_notes_fail_before_stable_tag(self):
-        tag, sha = self.candidate(notes=None)
-        for operation in (
-            lambda: release.select_candidate(self.api, tag, sha),
-            lambda: self.body(tag, sha),
-            lambda: release.promote(self.api, tag, sha),
-        ):
-            with self.assertRaisesRegex(ValueError, "required in the approved candidate"):
-                operation()
-        self.assertIsNone(self.api.ref("tags/v1.2.0"))
+    def test_missing_notes_fail_before_publication(self):
+        tag, sha = self.stable_release(notes=None)
+        with self.assertRaisesRegex(ValueError, "required in the approved candidate"):
+            self.body(tag, sha)
         self.assertFalse(Path("body.md").exists())
         self.assertEqual(self.api.requests, [])
 
@@ -198,28 +242,26 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIsNone(self.api.ref("tags/v1.2.0"))
 
     def test_notes_added_during_stabilization_require_the_new_candidate(self):
-        tag, sha = self.candidate(notes=None)
+        self.candidate(notes=None)
         approved = self.commit({"release-notes/v1.2.0.md": "Reviewed during stabilization."})
         release.git("branch", "-f", "release/1.2.0", approved)
         release.git("tag", "v1.2.0-rc.2", approved)
-        with self.assertRaisesRegex(ValueError, "required in the approved candidate"):
-            self.body(tag, sha)
-        self.assertIn("Reviewed during stabilization.", self.body("v1.2.0-rc.2", approved))
         release.check_candidate(self.api, "v1.2.0-rc.2")
-        self.setup_signing()
-        release.promote(self.api, "v1.2.0-rc.2", approved)
-        self.assertEqual(self.api.ref("tags/v1.2.0"), approved)
+        tag = self.signed_tag("v1.2.0-rc.2", approved)
+        body = self.body(tag, approved)
+        self.assertIn("Reviewed during stabilization.", body)
+        self.assertIn("Matching release candidate: `v1.2.0-rc.2`", body)
 
     def test_empty_notes_fail_promotion(self):
-        tag, sha = self.candidate(notes=" \n\t")
+        tag, sha = self.stable_release(notes=" \n\t")
         with self.assertRaisesRegex(ValueError, "must not be empty"):
-            release.promote(self.api, tag, sha)
+            self.body(tag, sha)
         self.assertEqual(self.api.requests, [])
 
     def test_note_whitespace_is_preserved_in_loader_and_body(self):
         release.git("config", "core.autocrlf", "false")
         notes = "    example --command\r\n\r\nReviewed text with a hard break.  \r\n \t\r\n"
-        tag, sha = self.candidate(notes=notes)
+        tag, sha = self.stable_release(notes=notes)
         self.assertEqual(release.custom_notes("1.2.0", sha), notes)
         result = release.release_notes(self.api, tag, sha, "body.md")
         body = Path(result["body_path"]).read_bytes()
@@ -245,16 +287,16 @@ class ReleaseNotesTest(unittest.TestCase):
             "~~~markdown\nProject lifecycle\n-----------------\n~~~\n\n"
             "Upgrade notes\n-------------\n\nReviewed instructions."
         )
-        tag, sha = self.candidate(notes=notes)
+        tag, sha = self.stable_release(notes=notes)
         self.assertEqual(release.custom_notes("1.2.0", sha), notes)
         body = self.body(tag, sha)
-        self.assertIn(f"### Promotion\n\n- Approved release candidate: `{tag}`", body)
+        self.assertIn(f"### Promotion\n\n- Matching release candidate: `{tag}-rc.1`", body)
         self.assertIn(f"- Approved source revision: `{sha}`", body)
         self.assertIn(f"- Promotion run: https://github.com/{self.api.repo}/actions/runs/123", body)
         self.assertTrue(body.endswith(f"\n\n{notes}\n"))
 
     def test_unclosed_fence_cannot_hide_generated_provenance(self):
-        tag, sha = self.candidate(notes="## Changes\n\n```markdown\nExample with an unclosed fence.")
+        tag, sha = self.stable_release(notes="## Changes\n\n```markdown\nExample with an unclosed fence.")
         body = self.body(tag, sha)
         fence = body.index("```markdown")
         self.assertLess(body.index("### Project lifecycle"), fence)
@@ -262,78 +304,87 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertLess(body.index(f"`{sha}`"), fence)
         self.assertLess(body.index(f"https://github.com/{self.api.repo}/actions/runs/123"), fence)
 
-    def test_oversized_body_fails_before_tag_including_utf16_characters(self):
-        tag, sha = self.candidate(notes="Example " + "\U0001f600" * 63000)
+    def test_oversized_body_fails_before_publication_including_utf16_characters(self):
+        tag, sha = self.stable_release(notes="Example " + "\U0001f600" * 63000)
         with self.assertRaisesRegex(ValueError, "124999-character limit"):
             self.body(tag, sha)
-        self.assertIsNone(self.api.ref("tags/v1.2.0"))
         self.assertFalse(Path("body.md").exists())
         self.assertEqual(self.api.requests, [])
 
-    def test_moved_candidate_rejects_old_approval_before_publication(self):
-        tag, approved = self.candidate()
+    def test_stable_tag_must_point_to_an_existing_candidate(self):
+        candidate, _ = self.candidate()
         newer = self.commit({"README.md": "Updated example source"})
         release.git("branch", "-f", "release/1.2.0", newer)
-        release.git("tag", "-f", tag, newer)
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            self.body(tag, approved)
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            release.promote(self.api, tag, approved)
-        self.assertIsNone(self.api.ref("tags/v1.2.0"))
+        tag = self.signed_tag(candidate, newer)
+        with self.assertRaisesRegex(ValueError, "must identify an existing release candidate"):
+            self.body(tag, newer)
         self.assertEqual(self.api.requests, [])
 
+    def test_patch_must_descend_from_the_previous_stable_tag(self):
+        previous = self.commit({"README.md": "Previous stable release"})
+        release.git("tag", "v1.2.0", previous)
+        self.api.releases.append({"tag_name": "v1.2.0", "draft": False, "prerelease": False})
+        release.git("checkout", "--orphan", "wrong-base")
+        tag, sha = self.stable_release("1.2.1")
+        with self.assertRaisesRegex(ValueError, "descend from the previous stable release"):
+            self.body(tag, sha)
+        self.assertEqual(self.api.requests, [])
+
+    def test_patch_base_ignores_an_unpublished_stable_tag(self):
+        previous = self.commit({"README.md": "Previous stable release"})
+        release.git("tag", "v1.2.0", previous)
+        self.api.releases.append({"tag_name": "v1.2.0", "draft": False, "prerelease": False})
+        release.git("checkout", "--orphan", "unpublished")
+        unpublished = self.commit({"README.md": "Unpublished release"})
+        release.git("tag", "v1.2.1", unpublished)
+        self.api.releases.append({"tag_name": "v1.2.1", "draft": True, "prerelease": False})
+        release.git("checkout", "main")
+        tag, sha = self.stable_release("1.2.2")
+        self.assertIn("Matching release candidate: `v1.2.2-rc.1`", self.body(tag, sha))
+
     def test_retry_reuses_stable_tag_and_replaces_body_without_duplicates(self):
-        tag, sha = self.candidate()
+        tag, sha = self.stable_release()
         original = self.body(tag, sha)
-        self.setup_signing()
-        release.promote(self.api, tag, sha)
-        oid = release.stable_tag_object(self.api, "v1.2.0")
-        self.api.releases.append({"tag_name": "v1.2.0", "draft": True, "prerelease": False})
+        oid = release.stable_tag_object(self.api, tag)
+        self.api.releases.append({"tag_name": tag, "draft": True, "prerelease": False})
         Path("body.md").write_text("Partial draft body")
         retry = self.body(tag, sha)
-        release.promote(self.api, tag, sha)
         self.assertEqual(retry, original)
-        self.assertEqual(self.api.ref("tags/v1.2.0"), sha)
-        self.assertEqual(release.stable_tag_object(self.api, "v1.2.0"), oid)
+        self.assertEqual(self.api.ref("tags/" + tag), sha)
+        self.assertEqual(release.stable_tag_object(self.api, tag), oid)
         self.api.releases[0]["draft"] = False
         with self.assertRaisesRegex(ValueError, "already been published"):
-            release.promote(self.api, tag, sha)
+            self.body(tag, sha)
         self.assertEqual(self.api.requests, [])
 
     def test_unsigned_stable_tag_cannot_be_reused_for_the_approved_commit(self):
-        tag, approved = self.candidate()
-        self.setup_signing()
+        _, approved = self.candidate()
         release.git("tag", "v1.2.0", approved)
-        release.git("push", "origin", "refs/tags/v1.2.0")
         with self.assertRaisesRegex(ValueError, "signed and annotated"):
-            release.promote(self.api, tag, approved)
+            self.body("v1.2.0", approved)
         self.assertEqual(self.api.ref("tags/v1.2.0"), approved)
 
-    def test_stable_tag_signed_with_a_different_key_cannot_be_reused(self):
-        tag, sha = self.candidate()
+    def test_artifact_signing_key_cannot_authorize_a_stable_tag(self):
+        candidate, sha = self.candidate()
         self.setup_signing()
-        release.promote(self.api, tag, sha)
-        key = Path("other-key").resolve()
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
-        with patch.dict(os.environ, {
-            "RELEASE_SIGNING_KEY": key.read_text(),
-            "RELEASE_SIGNING_PUBLIC_KEY": key.with_suffix(".pub").read_text(),
-        }), self.assertRaises(subprocess.CalledProcessError):
-            release.promote(self.api, tag, sha)
+        tag = self.signed_tag(candidate, sha, key=self.scratch / "artifact-signing")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.body(tag, sha)
 
-    def test_selection_requires_the_exact_qa_sha(self):
-        tag, sha = self.candidate()
-        with self.assertRaisesRegex(ValueError, "full QA-approved"):
-            release.select_candidate(self.api, tag, sha[:12])
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            release.select_candidate(self.api, tag, "0" * 40)
-        self.assertEqual(release.select_candidate(self.api, tag, sha)["sha"], sha)
+    def test_selection_requires_the_exact_commit_from_the_tag_push(self):
+        tag, sha = self.stable_release()
+        with self.assertRaisesRegex(ValueError, "full commit SHA"):
+            release.select_release(self.api, tag, sha[:12])
+        with self.assertRaisesRegex(ValueError, "does not match the triggering push"):
+            release.select_release(self.api, tag, "0" * 40)
+        self.assertEqual(release.select_release(self.api, tag, sha)["sha"], sha)
 
     def test_only_the_verified_draft_is_published(self):
-        tag, sha = self.candidate()
+        tag, sha = self.stable_release()
         notes = self.body(tag, sha)
+        oid = release.stable_tag_object(self.api, tag)
         assets = self.setup_signing()
-        release.promote(self.api, tag, sha)
+        release.sign_manifest(assets)
         self.api.releases.append({"tag_name": "v1.2.0", "draft": True, "prerelease": True, "body": "edited"})
         self.api.uploads = {name: assets / name for name in release.ASSETS}
         altered = Path("altered")
@@ -345,19 +396,17 @@ class ReleaseNotesTest(unittest.TestCase):
             with self.subTest(asset=name):
                 self.api.uploads[name] = altered
                 with self.assertRaises(error):
-                    release.publish(self.api, tag, sha, 1, assets, Path("body.md"), self.api)
+                    release.publish(self.api, tag, oid, 1, assets, Path("body.md"))
                 self.assertEqual(self.api.requests, [])
                 self.api.uploads[name] = assets / name
         signature = self.api.uploads.pop(release.SIGNATURE)
         with self.assertRaisesRegex(ValueError, "expected uploaded assets"):
-            release.publish(self.api, tag, sha, 1, assets, Path("body.md"), self.api)
+            release.publish(self.api, tag, oid, 1, assets, Path("body.md"))
         self.api.uploads[release.SIGNATURE] = signature
-        self.api.immutable = False
-        with self.assertRaisesRegex(ValueError, "enable immutable releases"):
-            release.publish(self.api, tag, sha, 1, assets, Path("body.md"), self.api)
+        with self.assertRaisesRegex(ValueError, "stable tag v1.2.0 changed before publication"):
+            release.publish(self.api, tag, "0" * 40, 1, assets, Path("body.md"))
         self.assertEqual(self.api.requests, [])
-        self.api.immutable = True
-        release.publish(self.api, tag, sha, 1, assets, Path("body.md"), self.api)
+        release.publish(self.api, tag, oid, 1, assets, Path("body.md"))
         self.assertEqual(self.api.requests, [("PATCH", "/releases/1", {
             "tag_name": "v1.2.0",
             "name": "Release v1.2.0",
@@ -366,6 +415,12 @@ class ReleaseNotesTest(unittest.TestCase):
             "prerelease": False,
             "make_latest": "legacy",
         })])
+
+    def test_publish_rejects_a_response_without_draft_state(self):
+        with patch.object(self.api, "request", return_value={"tag_name": "v1.2.0"}) as request:
+            with self.assertRaisesRegex(ValueError, "expected a draft release"):
+                release.publish(self.api, "v1.2.0", "0" * 40, 1, Path("assets"), Path("notes.md"))
+        request.assert_called_once_with("GET", "/releases/1")
 
     def test_provenance_and_sbom_describe_archived_candidate(self):
         tag, sha = self.candidate()
@@ -400,12 +455,13 @@ class ReleaseNotesTest(unittest.TestCase):
         approved = self.commit({"README.md": "Older source without a catalog"})
         release.git("branch", "-f", "release/1.2.0", approved)
         release.git("tag", "-f", tag, approved)
+        stable = self.signed_tag(tag, approved)
         with self.assertRaisesRegex(ValueError, "regular MODULES.md"):
-            self.body(tag, approved)
+            self.body(stable, approved)
         self.assertFalse(Path("body.md").exists())
-        release.git("tag", "v1.2.0", approved)
+        self.api.releases.append({"tag_name": stable, "draft": True})
         helper = self.commit({"MODULES.md": "# Current catalog", "release-notes/v1.2.0.md": "NEWER NOTES"})
-        body = self.body(tag, approved)
+        body = self.body(stable, approved)
         self.assertIn(f"/blob/{helper}/MODULES.md", body)
         self.assertIn("Reviewed example notes.", body)
         self.assertNotIn("NEWER NOTES", body)
@@ -413,12 +469,13 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_workflow_uploads_to_a_draft_before_verification_and_publication(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        trigger = (ROOT / ".github/workflows/stable-release-tag.yml").read_text()
         positions = [
             workflow.index(text)
             for text in (
                 "release.py notes",
                 "release.py assets",
-                "release.py promote",
+                "release.py sign-assets",
                 "uses: softprops/action-gh-release@",
                 "release.py publish",
             )
@@ -430,6 +487,14 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("draft: true", workflow)
         self.assertIn("DRAFT_ID: ${{ steps.draft.outputs.id }}", workflow)
         self.assertIn("fail_on_unmatched_files: true", workflow)
+        self.assertIn("name: Stable release tag", trigger)
+        self.assertIn('tags: ["v[0-9]+.[0-9]+.[0-9]+"]', trigger)
+        self.assertIn("permissions: {}", trigger)
+        self.assertNotIn("secrets.", trigger)
+        self.assertIn('workflows: ["Stable release tag"]', workflow)
+        self.assertIn("github.event.workflow_run.path == '.github/workflows/stable-release-tag.yml'", workflow)
+        self.assertIn("ref: ${{ github.workflow_sha }}", workflow)
+        self.assertNotIn("RELEASE_TOKEN", workflow)
 
 
 if __name__ == "__main__":

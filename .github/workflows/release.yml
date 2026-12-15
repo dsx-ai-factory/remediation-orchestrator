@@ -8,18 +8,14 @@ name: Release
 on:
   push:
     tags: ["v*-rc.*"]
+  workflow_run:
+    workflows: ["Stable release tag"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
         description: Existing vX.Y.Z-rc.N tag
         required: true
-        type: string
-      promote:
-        description: Promote this release candidate to stable
-        default: false
-        type: boolean
-      approved_sha:
-        description: Full QA-approved commit SHA (required for promotion)
         type: string
 
 permissions:
@@ -29,28 +25,8 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  select:
-    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && github.ref == 'refs/heads/main' && inputs.promote
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      sha: ${{ steps.ref.outputs.sha }}
-    steps:
-      - name: Check out trusted workflow helpers
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.workflow_sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Validate selected candidate
-        id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QA_APPROVED_SHA: ${{ inputs.approved_sha }}
-        run: python3 .github/scripts/release.py select
-
   check:
-    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && !inputs.promote
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -73,8 +49,14 @@ jobs:
         run: python3 .github/scripts/release.py check
 
   promote:
-    needs: select
-    if: inputs.promote
+    if: >-
+      github.repository == 'dsx-ai-factory/remediation-orchestrator' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.path == '.github/workflows/stable-release-tag.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release-signing
@@ -85,7 +67,8 @@ jobs:
     permissions:
       contents: write
     env:
-      APPROVED_SHA: ${{ needs.select.outputs.sha }}
+      RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Check out trusted workflow helpers
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -93,10 +76,11 @@ jobs:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Prepare approved release notes
+      - name: Verify the signed stable tag and prepare release notes
         id: notes
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_ALLOWED_SIGNERS: ${{ vars.RELEASE_TAG_ALLOWED_SIGNERS }}
           NOTES_OUTPUT: ${{ runner.temp }}/release-notes.md
         run: python3 .github/scripts/release.py notes
       - name: Install Trivy
@@ -104,23 +88,21 @@ jobs:
       - name: Package approved source and generate the SBOM
         env:
           ASSET_DIR: ${{ runner.temp }}/release-assets
+          RELEASE_CANDIDATE: ${{ steps.notes.outputs.candidate }}
           TRIVY_PATH: ${{ runner.temp }}/trivy
         run: python3 .github/scripts/release.py assets
-      - name: Sign the release and create the stable tag
-        id: release
+      - name: Sign the release checksum manifest
         env:
-          GH_TOKEN: ${{ github.token }}
           ASSET_DIR: ${{ runner.temp }}/release-assets
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
           RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-        run: python3 .github/scripts/release.py promote
+        run: python3 .github/scripts/release.py sign-assets
       - name: Upload signed source assets to a draft
         id: draft
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          tag_name: ${{ steps.release.outputs.tag }}
-          name: Release ${{ steps.release.outputs.tag }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Release ${{ env.RELEASE_TAG }}
           draft: true
           prerelease: false
           files: ${{ runner.temp }}/release-assets/*
@@ -134,6 +116,6 @@ jobs:
           ASSET_DIR: ${{ runner.temp }}/release-assets
           NOTES_OUTPUT: ${{ steps.notes.outputs.body_path }}
           RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           DRAFT_ID: ${{ steps.draft.outputs.id }}
+          VERIFIED_TAG_OBJECT: ${{ steps.notes.outputs.tag_object }}
         run: python3 .github/scripts/release.py publish
