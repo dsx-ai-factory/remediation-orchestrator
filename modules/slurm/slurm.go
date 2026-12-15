@@ -737,7 +737,7 @@ func (sm *Module) StarTypes() []scriptrt.StarType {
 
 func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
-		"facts": scriptrt.MakeStarValue("Knowledge Graph selectors for published Slurm observations.", sm.factCatalog),
+		"facts": scriptrt.MakeStarValue("Use `slurm.facts.node_state` to select Slurm node-state observations with system `slurm` and property `fact_type=node_state`. Add property conditions such as `state=DRAIN` through `on_fact()`'s match argument.", sm.factCatalog),
 		"inspect_local_workload": scriptrt.MakeStarFn(
 			"Check one compute node's Slurm step cgroups over SSH. This read-only check never queries the scheduler. "+
 				"BUSY means a non-extern step contains processes, even if the scan was incomplete. "+

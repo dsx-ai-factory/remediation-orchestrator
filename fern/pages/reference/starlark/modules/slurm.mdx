@@ -85,7 +85,7 @@ This module provides functionality for interacting with slurm.
 ## facts
 
 <StarlarkMember signature="slurm.facts" type="slurm.FactCatalog">
-Knowledge Graph selectors for published Slurm observations.
+Use `slurm.facts.node_state` to select Slurm node-state observations with system `slurm` and property `fact_type=node_state`. Add property conditions such as `state=DRAIN` through `on_fact()`'s match argument.
 </StarlarkMember>
 
 ## add_node_to_reservation
