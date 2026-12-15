@@ -1,0 +1,50 @@
+---
+title: "slurm.LocalWorkload"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+Observations from the target's Slurm cgroups.
+
+## Members
+
+- [omitted_steps](#omitted_steps)
+- [reason](#reason)
+- [status](#status)
+- [steps](#steps)
+- [truncated](#truncated)
+
+## omitted_steps
+
+<StarlarkMember signature="slurm.LocalWorkload.omitted_steps" type="int">
+Number of observed steps omitted from steps.
+</StarlarkMember>
+
+## reason
+
+<StarlarkMember signature="slurm.LocalWorkload.reason" type="string">
+Reason for the finding, blank for EMPTY. extern\_only cannot distinguish a helper from an adopted session.
+</StarlarkMember>
+
+## status
+
+<StarlarkMember signature="slurm.LocalWorkload.status" type="string">
+BUSY for a populated non-extern step, EMPTY for a verified tree with no observed step tasks, UNKNOWN otherwise.
+</StarlarkMember>
+
+## steps
+
+<StarlarkMember signature="slurm.LocalWorkload.steps" type="list[slurm.WorkloadStep]">
+Observed steps, with populated non-extern steps first, then populated extern steps, then inactive steps.
+</StarlarkMember>
+
+## truncated
+
+<StarlarkMember signature="slurm.LocalWorkload.truncated" type="bool">
+Whether the 512 KiB result limit omitted details. False does not imply a complete scan.
+</StarlarkMember>

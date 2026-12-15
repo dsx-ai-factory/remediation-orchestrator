@@ -15,10 +15,18 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 Synchronizes Slurm cluster state and supports node, reservation and topology operations.
 
+`inspect_local_workload(hostname)` checks the worker over SSH without querying Slurm or waiting for sync. It allows one probe attempt and two minutes including setup and queue time. If the probe reports a populated non-extern step, the result is `BUSY` even if a later read failed. If the probe times out before delivering its result, the caller gets `UNKNOWN` with reason `timeout`. A populated extern step alone gives `UNKNOWN` because it can contain a helper or an adopted login.
+
+`EMPTY` means the verified tree contained no observed step tasks. The probe does not check how Slurm tracks processes or search other trees. A conflicting daemon location prevents `EMPTY`, but a login that cannot see `slurmd` can miss a second tree. Check allocations separately. A job can hold resources without starting tasks or start after the scan. No result authorizes a reset.
+
 ### Prerequisites
 
 - Configured [history](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#history) and [command](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#command) modules.
 - Slurm control host with `scontrol` JSON support and management permissions.
+- `inspect_local_workload` requires a propagated tenant UUID and exactly one current node registry entry matching the worker's `hostname` output. The SSH login needs Bash, `find`, GNU `stat`, `awk` and read access to the Slurm cgroups under `/sys/fs/cgroup`. Direct Teleport can use the cached node ID or resolve the hostname with configured labels.
+- On cgroup v1, use the standard `systemd` and `freezer` mounts and the host PID and cgroup namespaces. The v1 probe rejects hybrid layouts with any cgroup v2 mount. The login must be able to read `/proc` and `cgroup.procs` throughout `freezer/slurm/uid_*/job_*/step_*`. An empty step must have no child cgroups.
+- On cgroup v2, use a single Slurm step tree. Both top-level and nested scope paths must end in `system.slice/slurmstepd.scope`. The probe cannot inspect steps under a custom `CgroupSlice` or a node-prefixed scope. No mount may hide task cgroups from the SSH login. The login needs `pgrep` or `pidof`, access to `/proc` and `cgroup.procs` for visible `slurmd` processes, and read access to each step's `user/cgroup.events`.
+- For `EMPTY` on the standard v2 path, `systemctl show slurmstepd.scope` must confirm the active unit at `/system.slice/slurmstepd.scope`. The login need not see `slurmd`, but any visible `slurmd` must run as root. If no top-level scope exists, the probe can locate a nested scope through a single root-owned `slurmd` in its `slurmd` child. The daemon and scope must remain the same throughout that scan.
 
 ### Setup
 
@@ -60,6 +68,7 @@ This module provides functionality for interacting with slurm.
 - [get_nodes](#get_nodes)
 - [get_rack_name](#get_rack_name)
 - [get_scontrol_node](#get_scontrol_node)
+- [inspect_local_workload](#inspect_local_workload)
 - [on_drain_node](#on_drain_node)
 - [on_reserve_node](#on_reserve_node)
 - [parse_drain_reason](#parse_drain_reason)
@@ -325,6 +334,21 @@ Get a datacenter node that has scontrol available for executing slurm commands.
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="node" type="noderegistry.DatacenterNode">The scontrol-capable datacenter node.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## inspect_local_workload
+
+<StarlarkMember signature="slurm.inspect_local_workload(hostname)">
+Check one compute node's Slurm step cgroups over SSH. This read-only check never queries the scheduler. BUSY means a non-extern step contains processes, even if the scan was incomplete. EMPTY means a complete scan of the verified tree found no step tasks. UNKNOWN means the evidence was inconclusive, including when only extern steps were populated. Check allocations separately. No result authorizes a reset. Example: result = slurm.inspect\_local\_workload("node01").
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="hostname" type="string">One literal hostname matching a current node in this tenant and the worker's hostname output exactly. Hostlists and localhost are invalid.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="result" type="slurm.LocalWorkload">Read .status and .reason for the finding. The 512 KiB limit can omit step details without changing the finding.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

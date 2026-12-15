@@ -199,7 +199,7 @@ func newAdapterFixture(t *testing.T, action, scenario string) (*fixture, *fixtur
 	f := newFixture(cfg, upstream)
 	f.http = server.Client()
 	k := &fixtureKubeMock{cfg: cfg.Fixture, replicas: 2}
-	k.raw = fmt.Sprintf("[modules.nico]\norg='test'\nenable_dpu_remediation=true\n[[modules.nico.data_halls]]\ncluster='test-hall'\nsite_id='11111111-1111-4111-8111-111111111111'\nrest_base_url='%s'\nadmin_grpc_addr='%s'\n[modules.mqtt]\nbroker_url='%s'\n", cfg.Fixture.RESTPublicURL, cfg.Fixture.GRPCPublicAddress, cfg.Fixture.MQTTPublicURL)
+	k.raw = fmt.Sprintf("[modules.nico]\norg='test'\nenable_dpu_remediation=true\n[[modules.nico.data_halls]]\ncluster='test-hall'\nrest_base_url='%s'\nadmin_grpc_addr='%s'\n[modules.mqtt]\nbroker_url='%s'\n", cfg.Fixture.RESTPublicURL, cfg.Fixture.GRPCPublicAddress, cfg.Fixture.MQTTPublicURL)
 	f.kube.execute = k.run
 	return f, upstream, k, fixtureCase(action, scenario)
 }
