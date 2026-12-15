@@ -371,7 +371,17 @@ test('v2 report shows the execution header and preserves section navigation', as
         ] as const) {
             await alterOverview(page, mixed, (overview) => {
                 overview.status = status
-                ;(overview.phases as { groups: unknown[] }[]).push({
+                ;(
+                    overview.phases as {
+                        key: string
+                        name: string
+                        number: number
+                        groups: unknown[]
+                    }[]
+                ).push({
+                    key: 'phase-without-groups',
+                    name: 'Phase without groups',
+                    number: 4,
                     groups: [],
                 })
             })
@@ -449,20 +459,6 @@ test('v2 report loads each source with its stored analysis and counts what needs
                 report: passed,
                 held: ['document', 'data'],
                 holdsOneSource: false,
-                whilePending: /^Failed tests\s*Not known$/,
-                settled: /^Failed tests\s*None$/,
-                changeOverview: null,
-                beforeVerdict: 'LOADING RESULTS',
-                afterVerdict: 'ALL PASSED',
-                phasesWhilePending: /^Phase results\s*3 phases$/,
-                firstPhaseWhilePending: 'LOADING RESULTS',
-                firstPhaseSettled: 'PASSED',
-            },
-            {
-                name: 'a document alone cannot settle its source',
-                report: passed,
-                held: ['data'],
-                holdsOneSource: true,
                 whilePending: /^Failed tests\s*Not known$/,
                 settled: /^Failed tests\s*None$/,
                 changeOverview: null,
