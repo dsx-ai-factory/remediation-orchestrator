@@ -165,7 +165,8 @@ def check_candidate(api, tag, *, verify_signed=False):
         raise ValueError("stable release branches are closed")
     signed_ref = api.ref_object("tags/" + SIGNING_TAGS + tag)
     if signed_ref and not verify_signed:
-        return request_signer(api, tag=tag)
+        request_signer(api, tag=tag)
+        return {}
     signed_sha = verify_published_tag(api, tag, signed_ref) if verify_signed else None
     result = prepare(api, tag)
     if signed_sha and result["sha"] != signed_sha:
@@ -272,7 +273,6 @@ def promote(api, tag, expected_sha):
 
 def request_signer(api, **inputs):
     api.request("POST", "/actions/workflows/sign-candidate.yml/dispatches", {"ref": "main", "inputs": inputs})
-    return {}
 
 
 def sign_candidate_run(api, run_id):
@@ -452,7 +452,8 @@ def main():
     elif args.command == "sign":
         result = sign_candidate_run(api, os.environ["CANDIDATE_RUN_ID"])
     else:
-        result = request_signer(api, run_id=os.environ["GITHUB_RUN_ID"])
+        request_signer(api, run_id=os.environ["GITHUB_RUN_ID"])
+        result = {}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in result.items():
             print(f"{key}={value}", file=output)

@@ -279,24 +279,6 @@ releases must continue from pre-conversion revisions with their original terms.
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
 
-#### Candidate signing setup
-
-Before the first automatic RC after rollout, a repository administrator must
-create the `rc-signing` Actions environment and allow deployments from the `main`
-branch only. Configure the environment with these settings:
-
-| Setting | Value |
-| --- | --- |
-| Secret `RC_TAG_SSH_KEY` | Dedicated SSH private signing key for the unattended signer. |
-| Variable `RC_TAG_SIGNER_EMAIL` | Email to record on the tag. |
-| Variable `RC_TAG_ALLOWED_SIGNERS` | Trusted SSH public key entry in the form `signer@example.com ssh-ed25519 <public-key>`. |
-
-The owner of the applicable `main` protection rule must require code-owner
-review. The release operator can verify setup after the first eligible push:
-the signed tag should point to the push commit, and the signer should report
-successful verification before dispatching candidate checks. Rerun **Sign release
-candidate** and confirm it reuses the same tag object.
-
 ### Retry and Recovery
 
 Candidate preparation, automatic RC creation, and promotion share a queue that
