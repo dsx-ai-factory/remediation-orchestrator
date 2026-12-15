@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
@@ -207,8 +206,7 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames []st
 		suiteName string
 		dispatch  bool
 	}
-	type validatorKey struct{ script, workflow string }
-	validatorUses := map[validatorKey]validatorUse{}
+	validatorUses := map[string]validatorUse{}
 	for i, phase := range phases {
 		suiteName := phaseSuiteNames[i]
 		s, declared := suitesByName[suiteName]
@@ -222,9 +220,9 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames []st
 		}
 		consumed[suiteName] = phase.Name
 		dispatch := len(s.Invocations) > 0
-		validator := validatorKey{s.ScriptName, testnames.NormalizeTestWorkflowName(s.WorkflowName)}
+		validator := s.validatorName()
 		if use, taken := validatorUses[validator]; taken && (!use.dispatch || !dispatch) {
-			return fmt.Errorf("suites %q and %q both run validator %s/%s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator.script, validator.workflow)
+			return fmt.Errorf("suites %q and %q both run validator %s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator)
 		}
 		validatorUses[validator] = validatorUse{suiteName: suiteName, dispatch: dispatch}
 	}

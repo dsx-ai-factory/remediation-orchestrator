@@ -5,7 +5,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -17,9 +16,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 )
 
-// ResetNodesFromPhaseArgs keeps the node selection and cutoff stable across activity attempts.
+// ResetNodesFromPhaseArgs identifies the selected nodes, first phase to repeat, and evidence cutoff.
 type ResetNodesFromPhaseArgs struct {
-	PipelineName            string
 	Phase                   PhaseType
 	DomainByHostname        map[string]string
 	DatacenterNodeIDs       []string
@@ -28,9 +26,13 @@ type ResetNodesFromPhaseArgs struct {
 	ResetAt                 time.Time
 }
 
-// ResetNodesFromPhase records one phase reset across all selected nodes and suites.
+// ResetNodesFromPhase follows the supplied spec from args.Phase and resets the selected nodes in tx.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
-func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, phases []SpecPhase) error {
+func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, spec []SpecPhase) error {
+	phases, err := resetPhasesFrom(spec, args.Phase)
+	if err != nil {
+		return err
+	}
 	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
 		return err
@@ -124,7 +126,17 @@ func (reset *preparedPhaseReset) apply(ctx context.Context, tx pgx.Tx) error {
 // resetPhasesFrom follows pass edges because declaration order can differ from execution order.
 func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]SpecPhase, error) {
 	byName := make(map[PhaseType]SpecPhase, len(phases))
+	// A plain validator reads every run of its workflow. Check the whole
+	// spec so a cutoff cannot also erase credit from an earlier phase.
+	type workflowKey struct{ script, workflow string }
+	owners := make(map[workflowKey]SpecPhase, len(phases))
 	for _, phase := range phases {
+		v := phase.Validator
+		key := workflowKey{v.ScriptName, testnames.NormalizeTestWorkflowName(v.WorkflowName)}
+		if other, ok := owners[key]; ok && (other.Validator.PhaseName == "" || v.PhaseName == "") {
+			return nil, fmt.Errorf("%w: phases %s and %s share evidence for %s/%s", ErrResetValidation, other.Name, phase.Name, key.script, key.workflow)
+		}
+		owners[key] = phase
 		byName[phase.Name] = phase
 	}
 	var chain []SpecPhase
@@ -141,38 +153,4 @@ func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]SpecPhase, error) 
 		next = phase.Successor
 	}
 	return nil, fmt.Errorf("%w: pass chain from %s never reached a terminal phase", ErrResetValidation, target)
-}
-
-// ResetPipelineNodesFromPhase prepares cutoffs from the registered phases before opening the write transaction.
-func ResetPipelineNodesFromPhase(ctx context.Context, db txBeginner, args ResetNodesFromPhaseArgs) ([]string, error) {
-	p, err := lookupPipelineByName(ctx, db, args.PipelineName)
-	if errors.Is(err, errUnknownPipeline) {
-		return nil, fmt.Errorf("%w: %w", ErrResetValidation, err)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if p.Phases == nil {
-		return nil, fmt.Errorf("%w: no registered spec for pipeline %q", ErrResetValidation, args.PipelineName)
-	}
-	phases, err := resetPhasesFrom(p.Phases, args.Phase)
-	if err != nil {
-		return nil, err
-	}
-	reset, err := preparePhaseReset(args, p.Pipeline.Scope, phases)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err = reset.apply(ctx, tx); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return reset.phases, nil
 }

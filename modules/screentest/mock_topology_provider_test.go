@@ -113,7 +113,7 @@ func (m *mockTopologyProvider) GetHostnamesInDomain(ctx context.Context, hostnam
 	}
 	block, err := topo.FindBlockForHostname(hostname)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", topology.ErrNoDomainForHostname, err)
+		return nil, err
 	}
 	return block.Hostnames(), nil
 }

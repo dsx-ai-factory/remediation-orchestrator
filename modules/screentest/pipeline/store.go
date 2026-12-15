@@ -361,7 +361,8 @@ func rewindNodeStateFromPhase(ctx context.Context, tx pgx.Tx, tenant uuid.UUID, 
 // InsertResetTransitions appends a RESET marker per node, scoped to the pipeline: its
 // pipeline_run_id is NULL and it carries its own scope. created_at is pinned to resetAt so
 // retried activities collide on uq_screentest_pipeline_node_transitions_reset and DO NOTHING;
-// phase is PhaseNone for a domain reset and the test's phase otherwise
+// phase is PhaseNone for a domain reset, the test's phase for a test reset,
+// or the first phase to repeat for a phase reset.
 func InsertResetTransitions(ctx context.Context, db pgConn, scope PipelineScope, datacenterNodeIDs []string, datacenterNodeHostnames map[string]string, domainName, rackName, createdBy string, phase PhaseType, resetAt time.Time) error {
 	if err := scope.Validate(); err != nil {
 		return fmt.Errorf("insert reset transitions: %w", err)

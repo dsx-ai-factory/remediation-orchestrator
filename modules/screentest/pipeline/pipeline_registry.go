@@ -222,31 +222,6 @@ func ListPipelineRegistrations(ctx context.Context, db pgConn) ([]PipelineRegist
 	return registrations, nil
 }
 
-var errUnknownPipeline = errors.New("unknown pipeline")
-
-// lookupPipelineByName resolves the name once so a rename cannot redirect the spec read.
-// A registration with no recorded spec returns nil phases.
-func lookupPipelineByName(ctx context.Context, db pgConn, name string) (*GetPipelineResult, error) {
-	pipelines, err := ListPipelineRegistrations(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range pipelines {
-		if p.Name == name {
-			phases, err := RegisteredSpecPhases(ctx, db, p.Scope)
-			if err != nil {
-				return nil, err
-			}
-			return &GetPipelineResult{Pipeline: p, Phases: phases}, nil
-		}
-	}
-	names := make([]string, len(pipelines))
-	for i, p := range pipelines {
-		names[i] = p.Name
-	}
-	return nil, fmt.Errorf("%w %q; registered pipelines: [%s]", errUnknownPipeline, name, strings.Join(names, ", "))
-}
-
 // RegisteredSpecPhases is scope's phases as the store validates against
 // them, so a page offers exactly the phases a write accepts. An unregistered
 // scope reads as nil

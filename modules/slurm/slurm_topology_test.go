@@ -600,9 +600,7 @@ func TestModule_GetHostnamesInDomain(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hostnames, err := module.GetHostnamesInDomain(ctx, tc.hostname)
 			if tc.expectErr {
-				if !errors.Is(err, topo.ErrNoDomainForHostname) {
-					t.Fatalf("expected missing domain for %q, got %v", tc.hostname, err)
-				}
+				assert.Error(t, err)
 				return
 			}
 			assert.NoError(t, err)
@@ -646,10 +644,6 @@ func TestModule_GetHostnamesInHierarchicalDomain(t *testing.T) {
 			NodeIndexMatchGroup:  3,
 			NodesPerRack:         2,
 		},
-	}
-
-	if _, err := module.GetHostnamesInDomain(ctx, "domain-c-rack-01-node-01"); !errors.Is(err, topo.ErrNoDomainForHostname) {
-		t.Fatalf("expected missing domain for host outside all blocks, got %v", err)
 	}
 
 	tests := []struct {

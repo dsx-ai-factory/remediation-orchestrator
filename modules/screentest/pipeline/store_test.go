@@ -4272,8 +4272,7 @@ func TestMarkUsedAndInvalidateOverridesAlsoMarkDangling(t *testing.T) {
 // specReads answers the first allowed spec reads and fails every later one
 type specReads struct {
 	txBeginner
-	allowed    int
-	beforeRead func()
+	allowed int
 }
 
 func (d *specReads) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -4282,9 +4281,6 @@ func (d *specReads) Query(ctx context.Context, sql string, args ...any) (pgx.Row
 			return nil, errors.New("simulated spec read failure")
 		}
 		d.allowed--
-		if d.beforeRead != nil {
-			d.beforeRead()
-		}
 	}
 	return d.txBeginner.Query(ctx, sql, args...)
 }
@@ -5419,14 +5415,20 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 		seedNodeState(t, ctx, pool, tenant, scope, id, phase, "PASSED", "NONE", at.Add(-time.Minute))
 	}
 	phases := []SpecPhase{
-		{Name: "MNST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+		{Name: "SNST", Successor: "MNST", Validator: Validator{ScriptName: "test.star", WorkflowName: "snst"}},
+		{Name: "MNST", Successor: "MRST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
 		{Name: "MRST", Validator: Validator{ScriptName: "test.star", WorkflowName: "mrst", PhaseName: "late"}},
 	}
 	args := ResetNodesFromPhaseArgs{
 		DatacenterNodeIDs:       []string{"early", "target", "later", "missing"},
-		DomainByHostname:        map[string]string{"h1": "domain", "h2": "domain", "h3": "domain", "h4": "domain"},
+		DomainByHostname:        map[string]string{"h1": "d1", "h2": "d1", "h3": "d2", "h4": "d2"},
 		DatacenterNodeHostnames: map[string]string{"early": "h1", "target": "h2", "later": "h3", "missing": "h4"},
-		CreatedBy:               "operator", ResetAt: at,
+		CreatedBy:               "operator", ResetAt: at, Phase: PhaseMNST,
+	}
+	unknown := args
+	unknown.Phase = PhaseWLST
+	if err := applyTestPhaseReset(ctx, pool, unknown, scope, phases); !errors.Is(err, ErrResetValidation) || !strings.Contains(err.Error(), "WLST") {
+		t.Fatalf("unknown phase: got %v, want validation error naming WLST", err)
 	}
 	// PostgreSQL rejects a NUL in the marker's domain after the cutoffs have been inserted.
 	bad := args
@@ -5447,6 +5449,12 @@ func testResetNodesFromPhaseAtomic(t *testing.T, pool *pgxpool.Pool) {
 		}
 	}
 	reset()
+	var markers []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(hostname || '/' || domain_name ORDER BY hostname)
+		FROM screentest_pipeline_node_transitions WHERE tenant_uuid = @tenant_uuid AND transition_type = 'RESET'`,
+		tenantArgs).Scan(&markers); err != nil || !slices.Equal(markers, []string{"h1/d1", "h2/d1", "h3/d2", "h4/d2"}) {
+		t.Fatalf("reset markers = %v, %v", markers, err)
+	}
 	for id, want := range map[string]PhaseType{"early": "SNST", "target": "MNST", "later": "MNST", "peer": "MRST"} {
 		state, err := GetNodeState(ctx, pool, id, scope)
 		if err != nil || state.CurrentPhase != want {
@@ -5491,11 +5499,11 @@ func testResetFromPhasePreservesEarlierPass(t *testing.T, pool *pgxpool.Pool) {
 	applyTransitionForTest(t, ctx, pool, baseTransitionArgs(run.ID, "node", NodeTransitionMovedToNextPhaseReservation, PhaseMRST), baseStateArgs("node", PhaseMRST, PhaseStatusPassed, PhaseNone))
 	scope := testPipelineScope()
 	phases := []SpecPhase{
-		{Name: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
+		{Name: PhaseMNST, Successor: PhaseMRST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
 		{Name: PhaseMRST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mrst"}},
 	}
 	args := ResetNodesFromPhaseArgs{
-		CreatedBy: "operator", ResetAt: time.Now().Add(time.Minute),
+		Phase: PhaseMNST, CreatedBy: "operator", ResetAt: time.Now().Add(time.Minute),
 		DatacenterNodeIDs: []string{"node"}, DatacenterNodeHostnames: map[string]string{"node": "host"},
 		DomainByHostname: map[string]string{"host": "domain"},
 	}
@@ -5533,7 +5541,7 @@ func testResetFromPhaseRejectsOutstandingBreakfixHandoff(t *testing.T, pool *pgx
 		{Name: PhaseMNST, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}},
 	}
 	args := ResetNodesFromPhaseArgs{
-		CreatedBy: "operator", DomainByHostname: map[string]string{"peer-host": "domain-a", "away-host": "domain-b"}, ResetAt: time.Now().UTC().Truncate(time.Microsecond),
+		Phase: PhaseMNST, CreatedBy: "operator", DomainByHostname: map[string]string{"peer-host": "domain-a", "away-host": "domain-b"}, ResetAt: time.Now().UTC().Truncate(time.Microsecond),
 		DatacenterNodeIDs: []string{"peer", "away"}, DatacenterNodeHostnames: map[string]string{"peer": "peer-host", "away": "away-host"},
 	}
 	err := applyTestPhaseReset(ctx, pool, args, scope, phases)
