@@ -27,6 +27,15 @@ class DevSetupTest(unittest.TestCase):
         self.emails = "other@example.com\nyou@example.com\n"
         self.registered_keys = ""
         self.auth_status = {"hosts": {}}
+        self.fork = "developer/remediation-orchestrator"
+        self.fork_metadata = {"fork": True, "visibility": "public", "parent": {"full_name": dev_setup.REPOSITORY}}
+        self.repositories = {}
+        self.lookup_error = None
+        self.effective_urls = {}
+        self.remotes = {
+            "origin": "git@github.com:developer/remediation-orchestrator.git",
+            "upstream": f"https://github.com/{dev_setup.REPOSITORY}.git",
+        }
         self.fail_at = None
         self.calls = []
         self.stdout = io.StringIO()
@@ -39,6 +48,7 @@ class DevSetupTest(unittest.TestCase):
         self.stack.enter_context(contextlib.redirect_stdout(self.stdout))
         self.stack.enter_context(contextlib.redirect_stderr(self.stderr))
         self.which = self.stack.enter_context(patch.object(dev_setup.shutil, "which", return_value="/mock/tool"))
+        self.real_run = subprocess.run
         self.process = self.stack.enter_context(patch.object(dev_setup.subprocess, "run", side_effect=self.execute))
 
     def tearDown(self):
@@ -55,17 +65,39 @@ class DevSetupTest(unittest.TestCase):
         elif command[:3] == ["gh", "auth", "status"]:
             output = json.dumps(self.auth_status)
         elif command[:2] == ["gh", "api"]:
-            output = {
-                "user": "developer\n",
-                "user/emails": self.emails,
-                "user/ssh_signing_keys": self.registered_keys,
-            }[command[4]]
+            endpoint = command[4]
+            if "--include" in command:
+                repo = self.repositories.get(endpoint.removeprefix("repos/"))
+                if self.lookup_error or repo is None:
+                    status = self.lookup_error or 404
+                    raise subprocess.CalledProcessError(
+                        1, command, output=f"HTTP/2.0 {status}\n\n{{}}", stderr=f"gh: HTTP {status}"
+                    )
+                output = "HTTP/2.0 200 OK\nContent-Type: application/json\n\n" + json.dumps(repo)
+            elif endpoint == f"repos/{dev_setup.REPOSITORY}/forks":
+                self.repositories[self.fork] = {"full_name": self.fork, **self.fork_metadata}
+                output = self.fork
+            else:
+                output = {
+                    "user": "developer\n",
+                    "user/emails": self.emails,
+                    "user/ssh_signing_keys": self.registered_keys,
+                }[endpoint]
+        elif command == ["git", "rev-parse", "--show-toplevel"]:
+            output = str(self.destination)
+        elif command == ["git", "remote"]:
+            output = "\n".join(self.remotes)
+        elif command[:3] == ["git", "remote", "get-url"]:
+            output = self.effective_urls.get((command[-1], "--push" in command), self.remotes[command[-1]])
+        elif command[:3] == ["git", "remote", "add"]:
+            self.remotes[command[3]] = command[4]
         elif command[0] == "ssh-keygen":
             key = Path(command[-1])
             key.write_text("private key fixture")
             Path(f"{key}.pub").write_text("ssh-ed25519 public-key-fixture local-comment\n")
         elif command[0] == "git" and "clone" in command:
             Path(command[-1]).mkdir()
+            self.remotes["origin"] = command[-2]
         return subprocess.CompletedProcess(command, 0, stdout=output)
 
     def invoke(self, *extra):
@@ -80,7 +112,22 @@ class DevSetupTest(unittest.TestCase):
         original_cwd = Path.cwd()
         self.assertEqual(self.invoke(), 0)
         self.assertEqual(Path.cwd(), original_cwd)
-        self.assertIn(["gh", "repo", "fork", dev_setup.REPOSITORY, "--clone=false"], self.calls)
+        self.assertIn(
+            [
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                f"repos/{dev_setup.REPOSITORY}/forks",
+                "--method",
+                "POST",
+                "-F",
+                "default_branch_only=true",
+                "--jq",
+                ".full_name",
+            ],
+            self.calls,
+        )
         self.assertIn(
             [
                 "git",
@@ -123,7 +170,7 @@ class DevSetupTest(unittest.TestCase):
             self.calls[-3:],
             [
                 ["git", "fetch", "upstream"],
-                ["git", "switch", "-c", "my-change", "upstream/main"],
+                ["git", "switch", "--no-track", "-c", "my-change", "upstream/main"],
                 ["bazelisk", "build", "//cmd/maestro"],
             ],
         )
@@ -139,9 +186,12 @@ class DevSetupTest(unittest.TestCase):
             self.assertEqual(options["env"], expected_env)
             self.assertNotIn("shell", options)
             self.assertNotIn("stdin", options)
-            self.assertNotIn("stderr", options)
+            self.assertEqual(options["stderr"], subprocess.PIPE if "--include" in command else None)
             capture = (
-                command == ["git", "version"] or command[:2] == ["gh", "api"] or command[:3] == ["gh", "auth", "status"]
+                command == ["git", "version"]
+                or command[:2] == ["gh", "api"]
+                or command[:3] == ["gh", "auth", "status"]
+                or command[:3] == ["git", "remote", "get-url"]
             )
             self.assertEqual(options["stdout"], subprocess.PIPE if capture else None)
             self.assertEqual(options["cwd"], self.destination if cloned else None)
@@ -266,6 +316,185 @@ class DevSetupTest(unittest.TestCase):
         self.assertEqual(sentinel.read_text(), "unchanged")
         self.process.assert_not_called()
 
+    def test_named_fork_and_github_selected_name(self):
+        self.fork = "developer/public-contributions"
+        for options in ([], ["--fork-name", "public-contributions"]):
+            with self.subTest(options=options):
+                self.repositories.clear()
+                self.calls.clear()
+                self.assertEqual(self.invoke(*options), 0)
+                create = next(c for c in self.calls if "--method" in c)
+                self.assertEqual("name=public-contributions" in create, bool(options))
+                clone = next(c for c in self.calls if "clone" in c)
+                self.assertEqual(clone[-2], f"https://github.com/{self.fork}.git")
+                self.destination.rmdir()
+
+    def test_fresh_checkout_checks_effective_fork_and_upstream_urls(self):
+        for remote, push in (("origin", True), ("upstream", False)):
+            with (
+                self.subTest(remote=remote),
+                patch.dict(self.effective_urls, {(remote, push): "https://example.com/other"}),
+            ):
+                self.calls.clear()
+                self.assertEqual(self.invoke(), 1)
+                self.assertIn(remote, self.stderr.getvalue())
+                self.assertFalse(any(c[:2] == ["git", "fetch"] for c in self.calls))
+                self.destination.rmdir()
+
+    def test_occupied_name_and_redirect_do_not_create_fork(self):
+        original = self.fork
+        for canonical in (original, "developer/private-archive"):
+            with self.subTest(canonical=canonical):
+                self.calls.clear()
+                self.repositories[original] = {"full_name": canonical, "visibility": "private", "fork": False}
+                self.assertEqual(self.invoke(), 1)
+                self.assertIn("--fork-name", self.stderr.getvalue())
+                self.assertFalse(any("POST" in c for c in self.calls))
+                self.assertFalse(self.destination.exists())
+                self.assertFalse(self.key.exists())
+        self.fork = "developer/public-contributions"
+        self.assertEqual(self.invoke("--fork-name", "public-contributions"), 0)
+        self.assertEqual(self.repositories[original]["visibility"], "private")
+
+    def test_failed_lookup_cannot_create_a_fork(self):
+        self.lookup_error = 403
+        self.assertEqual(self.invoke(), 1)
+        self.assertIn("403", self.stderr.getvalue())
+        self.assertFalse(any("POST" in c for c in self.calls))
+
+    def test_unexpected_fork_is_rejected_before_clone_or_keys(self):
+        for metadata in (
+            {"visibility": "private"},
+            {"fork": False, "parent": None},
+            {"parent": {"full_name": "other/repo"}},
+            {"full_name": "elsewhere/repo"},
+        ):
+            with self.subTest(metadata=metadata), patch.dict(self.fork_metadata, metadata):
+                self.repositories.clear()
+                self.assertEqual(self.invoke(), 1)
+        self.repositories.clear()
+        self.fork = "someone-else/fork"
+        self.assertEqual(self.invoke(), 1)
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(self.key.exists())
+
+    def test_name_mismatch_and_invalid_name(self):
+        self.assertEqual(self.invoke("--fork-name", "owner/repo"), 1)
+        self.process.assert_not_called()
+        self.assertEqual(self.invoke("--fork-name", "different"), 1)
+        self.assertFalse(self.destination.exists())
+
+    def test_existing_checkout_keeps_work_and_push_settings(self):
+        self.fork = "developer/public-contributions"
+        self.destination.mkdir()
+        self.assertEqual(self.invoke("--existing", "--fork-name", self.fork.split("/")[1]), 0)
+        add = ["git", "remote", "add", "public-fork", f"https://github.com/{self.fork}.git"]
+        self.assertIn(add, self.calls)
+        self.remotes["public-fork"] = f"git@github.com:{self.fork}.git"
+        self.calls.clear()
+        self.assertEqual(self.invoke("--existing", "--fork-name", self.fork.split("/")[1]), 0)
+        self.assertFalse(any(c[:3] == ["git", "remote", "add"] or "POST" in c for c in self.calls))
+        self.assertFalse(
+            any(
+                c[:2] in (["git", "fetch"], ["git", "switch"], ["bazelisk", "build"])
+                or "clone" in c
+                or "push.default" in c
+                for c in self.calls
+            )
+        )
+
+    def test_migration_rerun_and_sample_pr_with_real_git(self):
+        self.stack.enter_context(
+            patch.dict(
+                os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file"}
+            )
+        )
+        self.destination.mkdir()
+
+        def git(*args, cwd=None):
+            return self.real_run(
+                ["git", *args], cwd=cwd or self.destination, capture_output=True, text=True, check=True
+            ).stdout.strip()
+
+        def execute(command, **kwargs):
+            if command[0] == "git":
+                self.assertNotIn("push", command)
+                return self.real_run(command, **kwargs)
+            return self.execute(command, **kwargs)
+
+        self.process.side_effect = execute
+        self.fork = "developer/public-contributions"
+        git("init", "-q", "-b", "in-progress")
+        git("remote", "add", "origin", self.remotes["origin"])
+        git("remote", "add", "upstream", self.remotes["upstream"])
+        git("config", "user.name", "Developer")
+        git("config", "user.email", "you@example.com")
+        git("commit", "--allow-empty", "-m", "Initial public commit")
+        git("update-ref", "refs/remotes/upstream/main", "HEAD")
+        (self.destination / "private-only").touch()
+        git("add", "private-only")
+        git("commit", "-m", "Private change")
+        (self.destination / "selected").write_text("contribution")
+        git("add", "selected")
+        git("commit", "-m", "Selected change")
+        selected = git("rev-parse", "HEAD")
+        git("config", "branch.in-progress.remote", "origin")
+        git("config", "push.default", "nothing")
+        work = self.destination / "work"
+        work.write_text("staged")
+        git("add", "work")
+        work.write_text("unstaged")
+        (self.destination / "new-file").touch()
+        status = git("status", "--porcelain")
+        refs = git("show-ref")
+        # A URL rewriting rule can redirect even a newly added remote on its first setup.
+        rewrite = "url.https://example.com/.pushInsteadOf"
+        git("config", rewrite, "https://github.com/")
+        self.assertEqual(self.invoke("--existing", "--fork-name", "public-contributions"), 1)
+        self.assertIn("effective fetch or push URL", self.stderr.getvalue())
+        git("config", "--unset", rewrite)
+        for _ in range(2):
+            self.assertEqual(self.invoke("--existing", "--fork-name", self.fork.split("/")[1]), 0)
+        self.assertEqual(git("show-ref"), refs)
+        self.assertEqual(git("branch", "--show-current"), "in-progress")
+        self.assertEqual(git("status", "--porcelain"), status)
+        self.assertEqual(git("show", ":work"), "staged")
+        self.assertEqual(work.read_text(), "unstaged")
+        self.assertEqual(git("remote", "get-url", "--push", "origin"), self.remotes["origin"])
+        self.assertEqual(git("config", "branch.in-progress.remote"), "origin")
+        self.assertEqual(git("config", "push.default"), "nothing")
+        self.assertEqual(git("remote", "get-url", "--push", "public-fork"), f"https://github.com/{self.fork}.git")
+        # Exercise the documented PR base and head comparison without publishing a branch.
+        self.assertIn(["gh", "repo", "set-default", dev_setup.REPOSITORY], self.calls)
+        self.assertEqual(git("remote", "get-url", "upstream"), f"https://github.com/{dev_setup.REPOSITORY}.git")
+        public = self.root / "public-worktree"
+        git("worktree", "add", "--no-track", "-b", "my-public-change", str(public), "upstream/main")
+        git("cherry-pick", "--no-commit", selected, cwd=public)
+        git("-c", "commit.gpgsign=false", "ci", "-m", "Selected public change", cwd=public)
+        self.assertEqual(git("log", "--format=%s", "upstream/main..HEAD", cwd=public), "Selected public change")
+        self.assertEqual(git("diff", "--name-only", "upstream/main...HEAD", cwd=public), "selected")
+        self.assertEqual((public / "selected").read_text(), "contribution")
+        self.assertEqual(git("status", "--porcelain"), status)
+        self.assertEqual(git("rev-parse", "HEAD"), selected)
+
+        git("remote", "set-url", "--push", "public-fork", self.remotes["origin"])
+        self.assertEqual(self.invoke("--existing", "--fork-name", self.fork.split("/")[1]), 1)
+        self.assertEqual(git("remote", "get-url", "--push", "public-fork"), self.remotes["origin"])
+
+    def test_existing_checkout_rejects_remote_conflicts(self):
+        self.destination.mkdir()
+        for remotes in (
+            {"origin": "https://example.com/unrelated"},
+            {"upstream": "https://example.com/unrelated"},
+            {**self.remotes, "public-fork": "git@github.com:developer/wrong.git"},
+        ):
+            with self.subTest(remotes=remotes), patch.dict(self.remotes, remotes, clear=True):
+                self.calls.clear()
+                self.assertEqual(self.invoke("--existing", "--fork-name", self.fork.split("/")[1]), 1)
+                self.assertFalse(
+                    any(c[:2] == ["git", "config"] or c[:3] == ["git", "remote", "add"] for c in self.calls)
+                )
+
     def test_dangling_destination_symlink_rejected(self):
         self.destination.symlink_to(self.root / "missing")
         self.assertEqual(self.invoke(), 1)
@@ -360,6 +589,7 @@ class DevSetupTest(unittest.TestCase):
                 self.calls.clear()
                 self.stdout.truncate(0)
                 self.stdout.seek(0)
+                self.repositories.clear()
                 self.fail_at = index
                 self.assertEqual(self.invoke(), 42)
                 self.assertEqual(self.calls, expected[:index])

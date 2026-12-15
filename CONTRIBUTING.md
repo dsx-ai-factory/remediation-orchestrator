@@ -93,14 +93,19 @@ needed for the local service stack and container-based integration tests; verify
 that `docker compose version` and `docker buildx version` succeed before running
 those examples.
 
-Fork the repository into your GitHub account, then:
+The [GitHub developer setup guide](tools/developer-setup/README.md) configures
+your fork and commit signing. If a private repository already uses the fork
+name, follow [the migration instructions](tools/developer-setup/README.md#when-your-fork-name-is-already-taken).
+
+For manual setup, fork the repository into your GitHub account. Substitute your
+fork's actual repository name in the clone URL:
 
 ```sh
-git clone https://github.com/YOUR_USERNAME/remediation-orchestrator.git
+git clone https://github.com/YOUR_USERNAME/YOUR_FORK_NAME.git remediation-orchestrator
 cd remediation-orchestrator
 git remote add upstream https://github.com/dsx-ai-factory/remediation-orchestrator.git
 git fetch upstream
-git switch -c my-change upstream/main
+git switch --no-track -c my-change upstream/main
 bazelisk build //cmd/maestro
 ```
 
