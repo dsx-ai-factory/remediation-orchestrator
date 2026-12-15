@@ -7,7 +7,9 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -226,6 +228,10 @@ func (s *Server) setPauseOnMaintenance(w http.ResponseWriter, r *http.Request) {
 	s.renderTableOnly(w, r)
 }
 
+// Compact JSON with both booleans takes 52 to 54 bytes.
+// The 4 KiB (4096-byte) limit leaves room for whitespace.
+const maxWorkflowPauseRequestBytes = 4 << 10
+
 type workflowPauseRequest struct {
 	PauseWorkflows     bool `json:"pause_workflows"`
 	SetMaintenanceMode bool `json:"set_maintenance_mode"`
@@ -256,7 +262,18 @@ func (s *Server) setWorkflowPause(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req workflowPauseRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body := http.MaxBytesReader(w, r.Body, maxWorkflowPauseRequestBytes)
+	decodeErr := json.NewDecoder(body).Decode(&req)
+	// Decode can stop after the first value. Count the rest before changing state.
+	if _, err := io.Copy(io.Discard, body); err != nil {
+		decodeErr = err
+	}
+	if decodeErr != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(decodeErr, &maxBytesErr) {
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}

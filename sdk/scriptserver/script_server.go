@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/highlight"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
@@ -71,6 +72,12 @@ func (ss *ScriptServer) runtimeForRequest(ctx context.Context) (*scriptrt.Runtim
 	return ss.dynamicRuntimeBuilder(cfg)
 }
 
+const (
+	maxScriptRequestBytes = scriptbundle.MaxScriptBytes
+	// Allow 50% above the source budget for JSON escaping, names and framing.
+	maxBatchRequestBytes = scriptbundle.MaxBundleScriptBytes * 3 / 2
+)
+
 // AddNewScriptsBatchRequest is the request body for POST /api/v1/script/batch.
 type AddNewScriptsBatchRequest struct {
 	Scripts []AddNewScriptsBatchScript `json:"scripts"`
@@ -116,8 +123,19 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 	user := router.UserFromRequest(r)
 
 	var req AddNewScriptsBatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, fmt.Sprintf("invalid JSON: %v", err), http.StatusBadRequest)
+	body := http.MaxBytesReader(w, r.Body, maxBatchRequestBytes)
+	decodeErr := json.NewDecoder(body).Decode(&req)
+	// Decode can stop after the first value. Count the rest before applying scripts.
+	if _, err := io.Copy(io.Discard, body); err != nil {
+		decodeErr = err
+	}
+	if decodeErr != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(decodeErr, &maxBytesErr) {
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, fmt.Sprintf("invalid JSON: %v", decodeErr), http.StatusBadRequest)
 		return
 	}
 	if len(req.Scripts) == 0 {
@@ -599,8 +617,13 @@ func (ss *ScriptServer) addNewScript(w http.ResponseWriter, r *http.Request) {
 	// Extract user from request
 	createdBy := router.UserFromRequest(r)
 
-	starlarkCodeBytes, err := io.ReadAll(r.Body)
+	starlarkCodeBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScriptRequestBytes))
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

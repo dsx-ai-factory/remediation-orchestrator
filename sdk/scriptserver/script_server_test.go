@@ -249,6 +249,56 @@ func TestWorkflowAnalysisPageAllowsMissingWorkflowID(t *testing.T) {
 	}
 }
 
+func TestScriptUploadBodyLimits(t *testing.T) {
+	for _, tc := range []struct {
+		path   string
+		prefix string
+		limit  int
+	}{
+		{"limit.star", "x = 1\n#", maxScriptRequestBytes},
+		{"batch", `{"scripts":[{"name":"limit.star","content":"x = 1\n"}]}`, maxBatchRequestBytes},
+	} {
+		body := bytes.Repeat([]byte(" "), tc.limit+1)
+		copy(body, tc.prefix)
+		for _, test := range []struct {
+			name   string
+			size   int
+			status int
+		}{
+			{"at limit", tc.limit, http.StatusOK},
+			{"over limit", tc.limit + 1, http.StatusRequestEntityTooLarge},
+		} {
+			t.Run(tc.path+"/"+test.name, func(t *testing.T) {
+				_, st, mux := setupScriptServerTest(t)
+				req := httptest.NewRequest("POST", "/api/v1/script/"+tc.path, bytes.NewReader(body[:test.size]))
+				req.ContentLength = -1
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				if rec.Code != test.status {
+					t.Fatalf("status = %d, want %d: %s", rec.Code, test.status, rec.Body.String())
+				}
+				_, err := st.GetLatestVersionOfScript(t.Context(), "limit.star")
+				if test.status == http.StatusOK && err != nil {
+					t.Fatalf("missing uploaded script: %v", err)
+				}
+				if test.status == http.StatusRequestEntityTooLarge && !errors.Is(err, store.ErrRowNotFound) {
+					t.Fatalf("lookup after oversized upload = %v, want ErrRowNotFound", err)
+				}
+			})
+		}
+	}
+}
+
+func TestAddNewScriptsBatch_InvalidJSON(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", strings.NewReader(`{"scripts":`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+}
+
 func TestAddNewScript(t *testing.T) {
 	logger := slogt.New(t)
 	rt := scriptrt.NewRuntime(logger)
