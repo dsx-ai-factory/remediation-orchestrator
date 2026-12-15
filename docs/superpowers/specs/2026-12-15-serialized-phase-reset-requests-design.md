@@ -13,7 +13,6 @@ request = screentest.pipeline_request_reset_from_phase(
     pipeline="example",
     phase="MNST",
     node_list="node[01-04],node09",
-    allow_cross_domain=False,
 )
 result = screentest.pipeline_get_reset_from_phase_request(
     request_id=request["request_id"],
@@ -29,10 +28,22 @@ Both calls return a dictionary with the same keys. The following field names and
 | `request_id` | UUID string, stable across retries of the submission |
 | `pipeline`, `phase` | Submitted pipeline name and normalized starting phase |
 | `reset_hostnames` | Sorted unique hostnames selected at submission |
+| `domains` | One entry per selected domain, sorted by name, with `name`, `selected` and `total` |
 | `status` | `pending`, `applied`, or `rejected` |
 | `requested_at`, `processed_at` | UTC RFC 3339 timestamps. Processing time is `None` while pending |
 | `phases` | Applied phase names in pass order, empty until applied |
 | `rejection_reason` | Operator-readable reason for rejection, otherwise `None` |
+
+The node list can span any number of domains. For example, if the first four nodes above belong to one domain and the fifth to another, both calls return the same selection summary.
+
+```python
+[
+    {"name": "domain01", "selected": 4, "total": 16},
+    {"name": "domain02", "selected": 1, "total": 8},
+]
+```
+
+These counts describe the request even if it is later rejected. A partial selection is valid. Reset only the selected nodes and leave quorum decisions to the pipeline.
 
 The initial response normally says `pending`. A retry may see a terminal result. There is no polling loop in the submitter. Listing, cancellation, UI changes, expiration and a background processor are outside this change. A paused pipeline accumulates requests. Requests remain pending if that scope never runs again.
 
@@ -40,7 +51,9 @@ The initial response normally says `pending`. A retry may see a terminal result.
 
 Resolve the registered name to the tenant, script name and entrypoint. Store that scope so a rename or reuse of the display name cannot redirect a request. Require a nonempty pipeline name and a syntactically valid phase other than `NONE`. Leave phase membership and successor resolution to the running tick.
 
-Reuse the bounded hostlist expansion and reset target lookup in the screentest module. Accept exact, case-sensitive hostnames, comma-separated lists and bracket ranges on all platforms. Reject blank elements, malformed ranges, excessive expansion and an empty selection. Deduplicate hostnames and require every host to resolve through topology and the node registry. Verify canonical domain membership and reject multiple domains unless explicitly allowed. Reuse `resolveResetTargets` unchanged for multiple registry rows per hostname. It prefers current hardware, then the most recent row, and accepts a stale-only match during registry sync. After that lookup, reject distinct hostnames resolving to the same node ID. A missing host fails the whole submission. Infrastructure errors remain retryable.
+Reuse the bounded hostlist expansion and reset target lookup in the screentest module. Accept exact, case-sensitive hostnames, comma-separated lists and bracket ranges on all platforms. Reject blank elements, malformed ranges, excessive expansion and an empty selection. Deduplicate hostnames and require every host to resolve through topology and the node registry. Reuse `resolveResetTargets` unchanged for multiple registry rows per hostname. It prefers current hardware, then the most recent row, and accepts a stale-only match during registry sync. After that lookup, reject distinct hostnames resolving to the same node ID. A missing host fails the whole submission. Infrastructure errors remain retryable.
+
+Use one topology hierarchy snapshot at submission to place the selected hosts and count members. Follow the live membership logic in the screentest Domains Summary. Count unique hostnames across all racks and blocks in each domain, excluding topology placeholders. Require each selected hostname to belong to a domain in that snapshot. For each touched domain, `selected` counts distinct requested hosts and `total` counts all current members regardless of pipeline eligibility or test history. Store the summary with the request. Retries and lookups return the stored counts even if topology changes.
 
 Freeze the datacenter node ID, hostname and domain for each target. Do not resolve replacements during the tick. Attribute the request to the submitting actor using the existing reset identity rules. A tick must not substitute its own actor. Lookups happen through existing workflow-safe providers and activities. The enqueue activity writes only the request.
 
@@ -52,7 +65,7 @@ The alternative was to list IDs in the workflow and schedule one activity per re
 
 ## Storage and ordering
 
-Add a reversible migration for `screentest_pipeline_phase_reset_requests` and include it in the schema build. Store tenant, stable request UUID, a database-assigned sequence, pipeline scope and submitted name, normalized target phase, immutable node selection, actor, requested time, status, processed time, processing run ID, applied phase names and rejection reason. A JSONB array of target records keeps each node's identifiers together. Enforce unique tenant/request ID, valid status and consistent outcome fields. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
+Add a reversible migration for `screentest_pipeline_phase_reset_requests` and include it in the schema build. Store tenant, stable request UUID, a database-assigned sequence, pipeline scope and submitted name, normalized target phase, immutable node selection and domain counts, actor, requested time, status, processed time, processing run ID, applied phase names and rejection reason. A JSONB array of target records keeps each node's identifiers together. Enforce unique tenant/request ID, valid status and consistent outcome fields. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
 
 Generate one request UUID per logical call using a replay-safe workflow side effect. Retry the enqueue activity with that same ID. On conflict return the original row without changing its selection, timestamp or outcome. An intentional second call gets a new ID. Use the database submission time at insertion, after validation, in UTC at PostgreSQL precision. Keep it unchanged on retry. The processing time never affects evidence.
 
@@ -82,7 +95,8 @@ Reuse the store helper's validation, pass traversal, evidence cutoffs, transitio
 
 ## Verification and scope
 
-- Exercise submission and lookup through Starlark, including hostlist limits, partial misses, cross-domain opt-in, replacement hardware, name reuse, tenant isolation and enqueue retries.
+- Exercise submission and lookup through Starlark, including hostlist limits, partial misses, replacement hardware, name reuse, tenant isolation and enqueue retries.
+- Submit a partial selection spanning domains with duplicate hosts and multiple blocks per domain. Check sorted counts, placeholder exclusion and unchanged results after topology changes. Verify that only selected nodes receive reset markers.
 - Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback, duplicate attempts and superseded attempts. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
 - Test request-time evidence before, at and after the cutoff. Preserve earlier passes and newer node transitions. Cover changed successors, a removed target and an outstanding handoff affecting only one selected node.
 - Verify live tick ordering, dry runs, pre-change replay, processing failure before planning and the next tick's ability to recover. Exercise both shared tick entry paths.
