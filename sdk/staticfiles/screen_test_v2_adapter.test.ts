@@ -577,12 +577,12 @@ describe('readSummary', () => {
         ['the results document', '/json'],
         ['the stored analysis', '/report-data'],
     ])('waits for %s before it resolves', async (_name, heldPath) => {
-        let release = () => {}
+        let release!: () => void
         const held = new Promise<void>((resolve) => {
             release = resolve
         })
         fetchReport.mockImplementation(async function read(input) {
-            const path = String(input)
+            const path = input instanceof Request ? input.url : String(input)
             if (path.endsWith(heldPath)) await held
             return Response.json(path.endsWith('/json') ? document : analysis)
         })
