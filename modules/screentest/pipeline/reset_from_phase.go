@@ -29,15 +29,23 @@ type ResetNodesFromPhaseArgs struct {
 // ResetNodesFromPhase follows the supplied spec from args.Phase and resets the selected nodes in tx.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
 func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, spec []SpecPhase) error {
+	_, err := resetNodesFromPhase(ctx, tx, args, scope, spec)
+	return err
+}
+
+func resetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, spec []SpecPhase) ([]string, error) {
 	phases, err := resetPhasesFrom(spec, args.Phase)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return reset.apply(ctx, tx)
+	if err = reset.apply(ctx, tx); err != nil {
+		return nil, err
+	}
+	return reset.phases, nil
 }
 
 type preparedPhaseReset struct {

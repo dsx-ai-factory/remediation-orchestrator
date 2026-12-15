@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -475,4 +476,62 @@ func (a *Activities) GetOrCreatePipelineRun(ctx context.Context, args GetOrCreat
 		return nil, fmt.Errorf("get or create pipeline run (script_workflow_run_id=%d): %w", run.ID, err)
 	}
 	return &GetOrCreatePipelineRunResult{PipelineRun: pipelineRun}, nil
+}
+
+// ProcessPendingPhaseResetsArgs pins retries to the spec that will plan this tick.
+type ProcessPendingPhaseResetsArgs struct {
+	Scope PipelineScope
+	RunID int64
+	Spec  []byte
+}
+
+type ProcessPendingPhaseResetsResult struct{}
+
+// ProcessPendingPhaseResets takes one snapshot of pending IDs per attempt.
+// Only committed outcomes in PostgreSQL determine where a retry resumes.
+func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args ProcessPendingPhaseResetsArgs) (*ProcessPendingPhaseResetsResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// A single request can wait on a previous attempt's transaction. Keep receiving
+	// cancellation even when the queue has made no progress.
+	if activity.IsActivity(ctx) {
+		heartbeatCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-heartbeatCtx.Done():
+					return
+				case <-ticker.C:
+					activity.RecordHeartbeat(heartbeatCtx)
+				}
+			}
+		}()
+	}
+	ids, err := pendingPhaseResetIDs(ctx, a.pool, args.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return &ProcessPendingPhaseResetsResult{}, nil
+	}
+	spec, err := DecodeSpecPhases(args.Spec)
+	if err != nil {
+		return nil, fmt.Errorf("decode running phase reset spec: %w", err)
+	}
+	for _, id := range ids {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err = processPhaseReset(ctx, a.pool, args, spec, id); err != nil {
+			if errors.Is(err, errPhaseResetRunSuperseded) {
+				return nil, temporal.NewNonRetryableApplicationError(err.Error(), "SupersededPipelineRun", err)
+			}
+			return nil, fmt.Errorf("process phase reset %s: %w", id, err)
+		}
+	}
+	return &ProcessPendingPhaseResetsResult{}, nil
 }

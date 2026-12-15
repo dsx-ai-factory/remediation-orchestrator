@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+)
+
+const runningResetSpec = `{
+ "suites":{"m":{"script_name":"test.star","workflow_name":"mnst"},
+ "e":{"script_name":"test.star","workflow_name":"extra"},
+ "r":{"script_name":"test.star","workflow_name":"mrst"}},
+ "phases":[{"name":"MRST","suite":"r"},{"name":"MNST","suite":"m","on_pass":{"to":"EXTRA"}},
+ {"name":"EXTRA","suite":"e","on_pass":{"to":"MRST"}}]}`
+
+type requestQueue struct {
+	ctx    context.Context
+	pool   *pgxpool.Pool
+	tenant uuid.UUID
+	submit EnqueuePhaseResetArgs
+	tick   ProcessPendingPhaseResetsArgs
+}
+
+func newRequestQueue(t *testing.T) *requestQueue {
+	t.Helper()
+	ctx, pool, tenant, args := resetRequestFixture(t)
+	run := createPipelineRunWithIdentity(t, ctx, pool, tenant, "first", args.Scope.ScriptName, args.Scope.EntrypointName)
+	return &requestQueue{identity.WithIdentity(ctx, identity.ForWorkflow("tick")), pool, tenant, args, ProcessPendingPhaseResetsArgs{Scope: args.Scope, RunID: run.ID, Spec: []byte(runningResetSpec)}}
+}
+
+func (q *requestQueue) enqueue(t *testing.T, phase PhaseType) *PhaseResetRequest {
+	t.Helper()
+	args := q.submit
+	args.Phase = phase
+	args.RequestID = uuid.New()
+	r, err := EnqueuePhaseReset(q.ctx, q.pool, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (q *requestQueue) get(t *testing.T, r *PhaseResetRequest) *PhaseResetRequest {
+	t.Helper()
+	got, err := GetPhaseResetRequest(q.ctx, q.pool, r.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func (q *requestQueue) process() error {
+	_, err := NewActivities(q.pool, nil, nil).ProcessPendingPhaseResets(q.ctx, q.tick)
+	return err
+}
+
+func (q *requestQueue) checkEffects(t *testing.T, r *PhaseResetRequest, markers, cutoffs int) {
+	t.Helper()
+	params := pgx.NamedArgs{"tenant": q.tenant, "at": r.RequestedAt}
+	var n int
+	var actor string
+	for table, want := range map[string]int{"screentest_pipeline_node_transitions WHERE created_at=@at AND transition_type='RESET'": markers, "screentest_pipeline_resets WHERE reset_at=@at": cutoffs} {
+		err := q.pool.QueryRow(q.ctx, "SELECT count(*), coalesce(min(created_by),'') FROM "+table+" AND tenant_uuid=@tenant", params).Scan(&n, &actor)
+		if err != nil || n != want || (n > 0 && actor != "operator") {
+			t.Fatalf("%s: %d rows by %q, want %d: %v", table, n, actor, want, err)
+		}
+	}
+}
+
+func TestProcessPendingPhaseResets(t *testing.T) {
+	q := newRequestQueue(t)
+	first := q.enqueue(t, PhaseMNST)
+	middle := q.enqueue(t, "REMOVED")
+	last := q.enqueue(t, PhaseMRST)
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.SetWorkerOptions(worker.Options{BackgroundActivityContext: q.ctx})
+	process := NewActivities(q.pool, nil, nil).ProcessPendingPhaseResets
+	env.RegisterActivity(process)
+	if _, err := env.ExecuteActivity(process, q.tick); err != nil {
+		t.Fatal(err)
+	}
+	for r, want := range map[*PhaseResetRequest][]string{first: {"MNST", "EXTRA", "MRST"}, last: {"MRST"}} {
+		got := q.get(t, r)
+		if got.Status != "applied" || got.ProcessedAt == nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID || !slices.Equal(got.Phases, want) {
+			t.Fatal(got)
+		}
+		q.checkEffects(t, r, 1, len(want))
+	}
+	got := q.get(t, middle)
+	if got.Status != "rejected" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "REMOVED") || got.RequestedBy != "operator" || len(got.Phases) != 0 {
+		t.Fatal(got)
+	}
+	q.checkEffects(t, middle, 0, 0)
+}
+
+func TestPhaseResetRequestEvidence(t *testing.T) {
+	q := newRequestQueue(t)
+	r := q.enqueue(t, PhaseMNST)
+	seedNodeState(t, q.ctx, q.pool, q.tenant, q.tick.Scope, "one", "MRST", "PASSED", "NONE", r.RequestedAt.Add(time.Minute))
+	if err := q.process(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := GetNodeState(q.ctx, q.pool, "one", q.tick.Scope)
+	if err != nil || state.CurrentPhase != "MRST" {
+		t.Fatalf("newer state: %+v %v", state, err)
+	}
+	q.checkEffects(t, r, 1, 3)
+	q.submit.Targets = append(q.submit.Targets, PhaseResetTarget{Hostname: "node02", DatacenterNodeID: "two", Domain: "d"})
+	q.submit.Domains[0].Selected = 2
+	applyTransitionForTest(t, q.ctx, q.pool, baseTransitionArgs(q.tick.RunID, "two", NodeTransitionRoutedToBreakfix, PhaseMNST), baseStateArgs("two", PhaseMNST, PhaseStatusFailed, PhaseNone))
+	for _, reason := range []string{"node02", "share evidence"} {
+		if reason == "share evidence" {
+			q.tick.Spec = []byte(strings.Replace(runningResetSpec, "extra", "mnst", 1))
+		}
+		rejected := q.enqueue(t, PhaseMNST)
+		if err = q.process(); err != nil {
+			t.Fatal(err)
+		}
+		got := q.get(t, rejected)
+		if got.Status != "rejected" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, reason) {
+			t.Fatal(got)
+		}
+		q.checkEffects(t, rejected, 0, 0)
+	}
+}
+
+// Holding the first row gives us a deterministic boundary after the pending query.
+func (q *requestQueue) block(t *testing.T, r *PhaseResetRequest) (pgx.Tx, <-chan error) {
+	t.Helper()
+	tx, err := q.pool.Begin(q.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	_, err = tx.Exec(q.ctx, `SELECT request_id FROM screentest_pipeline_phase_reset_requests WHERE tenant_uuid=@tenant AND request_id=@id FOR UPDATE`, pgx.NamedArgs{"tenant": q.tenant, "id": r.RequestID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- q.process() }()
+	waitForResetLock(t, q.ctx, q.pool, tx)
+	return tx, done
+}
+
+func TestPhaseResetAttemptBoundary(t *testing.T) {
+	q := newRequestQueue(t)
+	spec := q.tick.Spec
+	q.tick.Spec = nil
+	if err := q.process(); err != nil {
+		t.Fatal(err)
+	}
+	q.tick.Spec = spec
+	first := q.enqueue(t, PhaseMNST)
+	second := q.enqueue(t, PhaseMNST)
+	tx, done := q.block(t, first)
+	third := q.enqueue(t, PhaseMRST)
+	if got := q.get(t, second); got.Status != "pending" {
+		t.Fatal(got)
+	}
+	if err := tx.Commit(q.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for r, want := range map[*PhaseResetRequest]string{first: "applied", second: "applied", third: "pending"} {
+		if got := q.get(t, r); got.Status != want {
+			t.Fatal(got)
+		}
+	}
+	// Simulate a lost acknowledgement and a duplicate still running behind it.
+	tx, done = q.block(t, third)
+	duplicate := make(chan error, 1)
+	go func() { duplicate <- q.process() }()
+	if err := tx.Commit(q.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-duplicate; err != nil {
+		t.Fatal(err)
+	}
+	if got := q.get(t, third); got.Status != "applied" {
+		t.Fatal(got)
+	}
+	q.checkEffects(t, first, 1, 3)
+	q.checkEffects(t, second, 1, 3)
+	q.checkEffects(t, third, 1, 1)
+}
+
+func TestPhaseResetAttemptFailure(t *testing.T) {
+	q := newRequestQueue(t)
+	first := q.enqueue(t, PhaseMNST)
+	middle := q.enqueue(t, PhaseMRST)
+	last := q.enqueue(t, PhaseMNST)
+	// Fail at the outcome update, after both kinds of reset writes.
+	_, err := q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_phase_reset_requests ADD CONSTRAINT fail_mrst CHECK (phase <> 'MRST' OR status='pending')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.process() == nil || q.get(t, first).Status != "applied" || q.get(t, middle).Status != "pending" || q.get(t, last).Status != "pending" {
+		t.Fatal("failed request did not stop the tick")
+	}
+	q.checkEffects(t, middle, 0, 0)
+	if _, err = q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_phase_reset_requests DROP CONSTRAINT fail_mrst`); err != nil {
+		t.Fatal(err)
+	}
+	if err = q.process(); err != nil {
+		t.Fatal(err)
+	}
+	q.checkEffects(t, first, 1, 3)
+	q.checkEffects(t, middle, 1, 1)
+	q.checkEffects(t, last, 1, 3)
+	pending := q.enqueue(t, PhaseMNST)
+	spec := q.tick.Spec
+	q.tick.Spec = []byte("invalid")
+	if q.process() == nil {
+		t.Fatal("accepted malformed running spec")
+	}
+	q.tick.Spec = spec
+	for _, expire := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(q.ctx)
+		cancel()
+		want := context.Canceled
+		if expire {
+			ctx, cancel = context.WithDeadline(q.ctx, time.Now().Add(-time.Minute))
+			cancel()
+			want = context.DeadlineExceeded
+		}
+		if _, e := NewActivities(q.pool, nil, nil).ProcessPendingPhaseResets(ctx, q.tick); !errors.Is(e, want) {
+			t.Fatal(e)
+		}
+	}
+	tx, done := q.block(t, pending)
+	createPipelineRunWithIdentity(t, q.ctx, q.pool, q.tenant, "newer", q.tick.Scope.ScriptName, q.tick.Scope.EntrypointName)
+	if err = tx.Commit(q.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err == nil || q.get(t, pending).Status != "pending" {
+		t.Fatalf("superseded worker: %v", err)
+	}
+	q.checkEffects(t, pending, 0, 0)
+}
