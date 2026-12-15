@@ -1036,6 +1036,7 @@ func (f *fakeTunnelCreator) CreateTunnel(context.Context, ssh.TunnelArgs) (*ssh.
 type fakeBMCOptions struct {
 	noDumpService  bool // answer 404 like a BMC without the OEM DumpService
 	downloadStatus int  // status for the Download action; 0 means 200
+	sessionStatus  int  // status for the session POST; 0 means 201
 }
 
 // newFakeBMC serves the Redfish endpoints this module uses, with session
@@ -1051,6 +1052,10 @@ func newFakeBMC(t *testing.T, events *cleanupEvents, opts fakeBMCOptions) *httpt
 				`"Managers":{"@odata.id":"/redfish/v1/Managers"},`+
 				`"Links":{"Sessions":{"@odata.id":"/redfish/v1/SessionService/Sessions"}}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/redfish/v1/SessionService/Sessions":
+			if opts.sessionStatus != 0 {
+				w.WriteHeader(opts.sessionStatus)
+				return
+			}
 			w.Header().Set("X-Auth-Token", "test-token")
 			w.Header().Set("Location", sessionPath)
 			w.WriteHeader(http.StatusCreated)
@@ -1246,6 +1251,61 @@ func TestTunneledActivitiesLogOutBeforeClosingTunnel(t *testing.T) {
 			}
 
 			assertLogoutThenCancel(t, events)
+		})
+	}
+}
+
+func TestTunneledActivitiesCloseTunnelWhenLoginFails(t *testing.T) {
+	const target = "bmc.example.com"
+	tests := []struct {
+		name string
+		run  func(ctx context.Context, m *Module) error
+	}{
+		{
+			name: "get_console_text",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := getConsoleText(ctx, m, target, "admin", "")
+				return err
+			},
+		},
+		{
+			name: "get_redfish_availability",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := getRedfishAvailability(ctx, m, target, "admin", "")
+				return err
+			},
+		},
+		{
+			name: "get_bmc_last_reset_timestamp",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := getLastResetTimestamp(ctx, m, target, "admin", "")
+				return err
+			},
+		},
+		{
+			name: "request",
+			run: func(ctx context.Context, m *Module) error {
+				_, err := redfishRequest(ctx, m, target, "admin", "", http.MethodGet, "/redfish/v1/Systems", "")
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := &cleanupEvents{}
+			srv := newFakeBMC(t, events, fakeBMCOptions{sessionStatus: http.StatusUnauthorized})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err := tt.run(ctx, newTunneledModule(srv, events))
+
+			if err == nil || !strings.Contains(err.Error(), "401") {
+				t.Fatalf("error = %v, want a 401 login failure", err)
+			}
+			if got, want := events.list(), []string{"cancel"}; !slices.Equal(got, want) {
+				t.Errorf("cleanup events = %v, want %v", got, want)
+			}
 		})
 	}
 }
