@@ -554,6 +554,7 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 		want  string
 	}{
 		"no suite":                 {map[string]any{"name": "SNST"}, "phase SNST names no suite"},
+		"legacy suites list":       {map[string]any{"name": "SNST", "suites": []any{"snst"}}, "phase SNST names no suite"},
 		"empty suite":              {map[string]any{"name": "SNST", "suite": " "}, "phase SNST names no suite"},
 		"undeclared suite":         {map[string]any{"name": "SNST", "suite": "missing"}, `phase SNST names suite "missing", which the spec does not declare`},
 		"empty phase name":         {map[string]any{"name": " ", "suite": "snst"}, `phase name "" must use only letters`},
@@ -563,8 +564,8 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 		name, tc := name, tc
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if phases, err := decode(t, tc.phase); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("decode = %+v, %v, want an error containing %q", phases, err, tc.want)
+			if phases, err := decode(t, tc.phase); !errors.Is(err, ErrPipelineSpecShape) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("decode = %+v, %v, want ErrPipelineSpecShape containing %q", phases, err, tc.want)
 			}
 		})
 	}
@@ -628,15 +629,6 @@ func testReadRegisteredSpec(t *testing.T, f *registryFixture) {
 	register(active, "second")
 	register(active, "first")
 	checkKnob("second")
-}
-
-func TestDecodeSpecPhasesRequiresSuite(t *testing.T) {
-	for _, phase := range []string{`{"name":"SNST"}`, `{"name":"SNST","suites":["smoke"]}`} {
-		_, err := DecodeSpecPhases([]byte(`{"phases":[` + phase + `],"suites":{"smoke":{"script_name":"st","workflow_name":"test"}}}`))
-		if !errors.Is(err, ErrPipelineSpecShape) || !strings.Contains(err.Error(), "phase SNST names no suite") {
-			t.Errorf("decode %s: got %v, want missing suite", phase, err)
-		}
-	}
 }
 
 func TestCompareSpecPhases(t *testing.T) {
