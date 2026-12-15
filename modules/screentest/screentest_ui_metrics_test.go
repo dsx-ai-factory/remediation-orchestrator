@@ -6,8 +6,10 @@ package screentest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,5 +210,54 @@ func TestHandleGetAvailableConfigs(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Fatalf("pairs = %d, want 2: %+v", len(got), got)
+	}
+}
+
+type metricTrendStore struct {
+	ResultsStoreProvider
+	opts   results.MetricTrendOptions
+	result *results.MetricTrendResult
+	err    error
+}
+
+func (s *metricTrendStore) GetMetricTrend(_ context.Context, opts results.MetricTrendOptions) (*results.MetricTrendResult, error) {
+	s.opts = opts
+	return s.result, s.err
+}
+
+func TestAPIMetricExplorerData(t *testing.T) {
+	const window = "test_name=nccl&metric_name=busbw&from=2026-08-18T00:00:00Z&to=2026-08-19T00:00:00Z"
+	tests := []struct {
+		name       string
+		query      string
+		storeErr   error
+		wantStatus int
+		wantBody   string
+		wantHosts  []string
+	}{
+		{name: "missing test_name", query: "metric_name=busbw", wantStatus: http.StatusBadRequest, wantBody: "test_name is required"},
+		{name: "bad from", query: "test_name=nccl&metric_name=busbw&from=yesterday", wantStatus: http.StatusBadRequest, wantBody: "invalid or missing 'from' parameter"},
+		{name: "bad node regex", query: window + "&node_filter=(", wantStatus: http.StatusBadRequest, wantBody: "invalid node filter regex: "},
+		{name: "invalid store input", query: window, storeErr: results.ErrInvalidInput, wantStatus: http.StatusBadRequest, wantBody: "invalid input"},
+		{name: "store failure", query: window, storeErr: errors.New("connection refused"), wantStatus: http.StatusInternalServerError, wantBody: "failed to query metric data"},
+		{name: "slurm node list", query: window + "&node_filter=node[1-2]", wantStatus: http.StatusOK, wantBody: `{"unit":"GB/s"`, wantHosts: []string{"node1", "node2"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &metricTrendStore{result: &results.MetricTrendResult{Unit: "GB/s"}, err: tt.storeErr}
+			m := &Module{logger: slogt.New(t), resultsStore: store}
+			rec := httptest.NewRecorder()
+			m.apiMetricExplorerData(rec, httptest.NewRequest(http.MethodGet, "/api/v1/screen-test/metrics/data?"+tt.query, nil))
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d (body %q)", rec.Code, tt.wantStatus, rec.Body.String())
+			}
+			if !strings.HasPrefix(rec.Body.String(), tt.wantBody) {
+				t.Errorf("body = %q, want prefix %q", rec.Body.String(), tt.wantBody)
+			}
+			if !slices.Equal(store.opts.ResolvedHostnames, tt.wantHosts) {
+				t.Errorf("hostnames = %v, want %v", store.opts.ResolvedHostnames, tt.wantHosts)
+			}
+		})
 	}
 }

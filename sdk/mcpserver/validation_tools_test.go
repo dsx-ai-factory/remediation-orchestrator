@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
 
 type validationCall struct {
@@ -24,8 +25,10 @@ type validationCall struct {
 }
 
 type mockValidationReader struct {
-	call validationCall
-	err  error
+	call    validationCall
+	err     error
+	catalog screentest.TestMetricCatalog
+	metrics results.MetricTrendResult
 }
 
 func (m *mockValidationReader) Runs(_ context.Context, query url.Values) (screentest.RunsPage, error) {
@@ -56,6 +59,19 @@ func (m *mockValidationReader) RunNodeGroups(_ context.Context, workflowID strin
 func (m *mockValidationReader) NodeGroupRun(_ context.Context, runID string) (screentest.NodeGroupRunIDs, error) {
 	m.call = validationCall{method: "NodeGroupRun", id: runID}
 	return screentest.NodeGroupRunIDs{WorkflowID: "group-wf", ChildRunID: runID}, m.err
+}
+
+func (m *mockValidationReader) MetricsCatalog(context.Context) (screentest.TestMetricCatalog, error) {
+	m.call = validationCall{method: "MetricsCatalog"}
+	return m.catalog, m.err
+}
+
+func (m *mockValidationReader) MetricsData(_ context.Context, query url.Values) (*results.MetricTrendResult, error) {
+	m.call = validationCall{method: "MetricsData", query: query}
+	if m.err != nil {
+		return nil, m.err
+	}
+	return &m.metrics, nil
 }
 
 func TestValidationTools(t *testing.T) {
@@ -161,6 +177,40 @@ func TestValidationTools(t *testing.T) {
 			wantText: `{"workflow_id":"group-wf","child_run_id":"child-run"}`,
 		},
 		{
+			name: "metrics catalog returns the catalog",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `"lookback_days":0`,
+		},
+		{
+			name: "metrics data sends every filter",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					TestName:   "nccl_all_reduce",
+					MetricName: "busbw",
+					From:       "2026-08-18T00:00:00Z",
+					To:         "2026-08-19T00:00:00Z",
+					NodeFilter: "node[001-004]",
+					Tags:       []string{"t1", "t2"},
+					HWConfig:   "gb200",
+					SWConfig:   "r580",
+				})
+			},
+			wantCall: validationCall{method: "MetricsData", query: url.Values{
+				"test_name":   {"nccl_all_reduce"},
+				"metric_name": {"busbw"},
+				"from":        {"2026-08-18T00:00:00Z"},
+				"to":          {"2026-08-19T00:00:00Z"},
+				"node_filter": {"node[001-004]"},
+				"tags":        {"t1,t2"},
+				"hw_config":   {"gb200"},
+				"sw_config":   {"r580"},
+			}},
+			wantText: `"unit":""`,
+		},
+		{
 			name: "runs rejects a list item with a comma",
 			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 				return handleValidationRuns(r)(context.Background(), nil, &ValidationRunsParams{
@@ -177,6 +227,43 @@ func TestValidationTools(t *testing.T) {
 				})
 			},
 			wantErr: `tags item "t1,t2" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "metrics data rejects a tag with a comma",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Tags: []string{"t1,t2"},
+				})
+			},
+			wantErr: `tags item "t1,t2" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "metrics data rejects an unknown section",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Include: []string{"stats", "points"},
+				})
+			},
+			wantErr: `include item "points" is not known. Use stats, trend_buckets, hist_buckets, box_buckets, scatter_points`,
+		},
+		{
+			name: "metrics data rejects max_scatter_points without scatter_points",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					MaxScatterPoints: intPtr(10),
+				})
+			},
+			wantErr: "max_scatter_points is set, but include does not have scatter_points",
+		},
+		{
+			name: "metrics data rejects max_scatter_points out of range",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Include:          []string{"scatter_points"},
+					MaxScatterPoints: intPtr(5001),
+				})
+			},
+			wantErr: "max_scatter_points must be from 1 to 5000, got 5001",
 		},
 		{
 			name: "run summaries without workflow_id",

@@ -195,7 +195,7 @@ The events of one response are at most 256 KB. A page ends before an event that 
 
 ## Validation tools
 
-The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the same parameters, limits and errors.
+The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the same parameters, limits and errors. `validation_metrics_data` also has `include` and `max_scatter_points`. The two metrics tools also have a size limit.
 
 | Tool | REST route | Parameters |
 |------|------------|------------|
@@ -205,14 +205,20 @@ The validation tools read the screen test data of the `screentest` module. They 
 | `validation_run_failures` | `GET /api/v1/screen-test/runs/{workflow_id}/failures` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
 | `validation_node_groups` | `GET /api/v1/screen-test/runs/{workflow_id}/node-groups` | `workflow_id` (required), `phase_number`, `page`, `page_size` (1 to 200) |
 | `validation_node_group_run` | `GET /api/v1/screen-test/node-group-runs/{run_id}` | `run_id` (required) |
+| `validation_metrics_catalog` | `GET /api/v1/screen-test/metrics/catalog` | none |
+| `validation_metrics_data` | `GET /api/v1/screen-test/metrics/data` | `test_name`, `metric_name`, `from`, `to` (required), `node_filter`, `tags` (list), `hw_config`, `sw_config`, `include` (list), `max_scatter_points` (1 to 5000) |
 
 The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100.
 
 ### Response
 
-`validation_node_group_run` returns `workflow_id` and `child_run_id`. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
+`validation_node_group_run` returns `workflow_id` and `child_run_id`. The metrics tools return the fields in the next paragraphs. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
 
 An empty page from `validation_test_results`, `validation_run_summaries` or `validation_run_failures` does not show that an orchestration was healthy. A validator that fails during setup records its error only on the node groups.
+
+`validation_metrics_catalog` returns `test_metrics` and `lookback_days`, as the REST route does. `validation_metrics_data` returns `unit` and only the sections in `include`: `stats`, `trend_buckets`, `hist_buckets`, `box_buckets` and `scatter_points`. The default is `stats` and `trend_buckets`. With `scatter_points`, the result also has `scatter_points_total` and `scatter_points_truncated`. The tool keeps the oldest points, at most `max_scatter_points` (default 500).
+
+The JSON text of a metrics result is at most 128 KB. The data tool removes the newer scatter points when the result would be larger, and sets `scatter_points_truncated` to `true`. If the result without scatter points is larger than 128 KB, the tool returns an error. Then use a shorter window or fewer sections.
 
 ## Transport
 
