@@ -378,11 +378,13 @@ func periodToInterval(_ string) string {
 // parseTimeRangeParams extracts time range and interval from query parameters.
 // Supports a "period" shorthand (1d, 7d, 30d, 90d) or explicit start/end (RFC3339).
 // The interval is automatically derived from the period unless explicitly overridden.
-func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval string) {
-	explicitInterval := r.URL.Query().Get("interval")
+// defaultRange reports whether both bounds fell back to their defaults.
+func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval string, defaultRange bool) {
+	query := r.URL.Query()
+	explicitInterval := query.Get("interval")
 
 	// Check for period shorthand first
-	if period := r.URL.Query().Get("period"); period != "" {
+	if period := query.Get("period"); period != "" {
 		start, end = periodToTimeRange(period)
 		interval = periodToInterval(period)
 		// Allow explicit override
@@ -390,7 +392,7 @@ func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval strin
 		case "hour", "day", "week", "month":
 			interval = explicitInterval
 		}
-		return start, end, interval
+		return start, end, interval, false
 	}
 
 	// Fall back to explicit start/end
@@ -400,42 +402,32 @@ func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval strin
 		interval = explicitInterval
 	}
 
-	if s := r.URL.Query().Get("start"); s != "" {
-		if t, err := time.Parse(time.RFC3339, s); err == nil {
-			start = t
+	// Missing, malformed and zero timestamps all use the same defaults.
+	parseBound := func(value string) time.Time {
+		t, err := time.Parse(time.RFC3339, value)
+		if err != nil {
+			return time.Time{}
 		}
+		return t
 	}
+	start = parseBound(query.Get("start"))
+	end = parseBound(query.Get("end"))
+	defaultRange = start.IsZero() && end.IsZero()
 	if start.IsZero() {
 		start = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	}
-
-	if e := r.URL.Query().Get("end"); e != "" {
-		if t, err := time.Parse(time.RFC3339, e); err == nil {
-			end = t
-		}
 	}
 	if end.IsZero() {
 		end = time.Now().Add(24 * time.Hour)
 	}
 
-	return start, end, interval
+	return start, end, interval, defaultRange
 }
 
 func parseTimeSeriesParams(r *http.Request) (start, end time.Time, interval string, err error) {
-	start, end, interval = parseTimeRangeParams(r)
-	if interval == "hour" {
-		// The 2020 default exceeds the hourly cap. Never shorten an explicit range.
-		query := r.URL.Query()
-		usesDefault := func(value string) bool {
-			if value == "" {
-				return true
-			}
-			t, err := time.Parse(time.RFC3339, value)
-			return err == nil && t.IsZero()
-		}
-		if query.Get("period") == "" && usesDefault(query.Get("start")) && usesDefault(query.Get("end")) {
-			start, end = periodToTimeRange("180d")
-		}
+	start, end, interval, defaultRange := parseTimeRangeParams(r)
+	// The 2020 default exceeds the hourly cap. Never shorten an explicit range.
+	if interval == "hour" && defaultRange {
+		start, end = periodToTimeRange("180d")
 	}
 	if end.Before(start) {
 		return time.Time{}, time.Time{}, "", fmt.Errorf("end must not be before start")
@@ -558,7 +550,7 @@ func (mod *Module) getChoiceStatsHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	start, end, _ := parseTimeRangeParams(r)
+	start, end, _, _ := parseTimeRangeParams(r)
 
 	stats, err := mod.indexStore.GetChoiceStats(r.Context(), start, end)
 	if err != nil {

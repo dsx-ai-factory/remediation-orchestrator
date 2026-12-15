@@ -567,6 +567,9 @@ func TestTimeSeriesStatsBoundBuckets(t *testing.T) {
 			start, end      time.Time
 		}{
 			{"interval=hour", "hour", now.AddDate(0, 0, -180), tomorrow},
+			{"interval=hour&start=invalid", "hour", now.AddDate(0, 0, -180), tomorrow},
+			{"interval=hour&end=invalid", "hour", now.AddDate(0, 0, -180), tomorrow},
+			{"interval=hour&start=" + now.Format(time.RFC3339) + "&end=invalid", "hour", now, tomorrow},
 			{"interval=hour&start=" + zero + "&end=" + zero, "hour", now.AddDate(0, 0, -180), tomorrow},
 			{"start=" + zero + "&end=2024-01-01T00:00:00Z", "day", time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
 			{"start=" + now.Format(time.RFC3339) + "&end=" + zero, "day", now, tomorrow},
