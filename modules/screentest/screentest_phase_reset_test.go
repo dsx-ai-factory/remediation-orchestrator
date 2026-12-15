@@ -37,7 +37,7 @@ func TestPhaseResetHostnames(t *testing.T) {
 	if got, err = phaseResetHostnames("n[0001-8000]"); err != nil || len(got) != 8000 {
 		t.Fatal(len(got), err)
 	}
-	for _, raw := range []string{"", ",n", "n,", "n, ,m", "n[1,,2]", "n[,1]", "n[1,]", "n[]", "n[1-", "n[3-1]", "n[0001-8001]", "n[0001-8000],n0001"} {
+	for _, raw := range []string{"", ",n", "n,", "n, ,m", "n,\u00a0,m", "n[1,\u00a0,2]", "n[1,,2]", "n[,1]", "n[1,]", "n[]", "n[1-", "n[3-1]", "n[0001-8001]", "n[0001-8000],n0001"} {
 		if _, err = phaseResetHostnames(raw); err == nil {
 			t.Errorf("accepted %q", raw)
 		}

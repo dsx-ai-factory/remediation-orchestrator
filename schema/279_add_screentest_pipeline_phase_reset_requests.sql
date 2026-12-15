@@ -15,10 +15,11 @@ CREATE TABLE screentest_pipeline_phase_reset_requests (
     requested_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'rejected')),
     processed_at TIMESTAMPTZ,
-    processing_run_id BIGINT REFERENCES screentest_pipeline_runs(id),
+    processing_run_id BIGINT,
     phases TEXT[] NOT NULL DEFAULT '{}',
     rejection_reason TEXT,
     PRIMARY KEY (tenant_uuid, request_id),
+    FOREIGN KEY (tenant_uuid, processing_run_id) REFERENCES screentest_pipeline_runs(tenant_uuid, id),
     -- Reset markers distinguish requests by scope and time, even across phases.
     UNIQUE (tenant_uuid, script_name, entrypoint_name, requested_at),
     CHECK ((status = 'pending') = (processed_at IS NULL)),

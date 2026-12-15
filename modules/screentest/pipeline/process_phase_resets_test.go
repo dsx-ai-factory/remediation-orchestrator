@@ -152,7 +152,7 @@ func (q *requestQueue) block(t *testing.T, r *PhaseResetRequest) (pgx.Tx, <-chan
 	}
 	done := make(chan error, 1)
 	go func() { done <- q.process() }()
-	waitForResetLock(t, q.ctx, q.pool, tx)
+	waitForResetLocks(t, q.ctx, q.pool, tx, 1)
 	return tx, done
 }
 
@@ -186,6 +186,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	tx, done = q.block(t, third)
 	duplicate := make(chan error, 1)
 	go func() { duplicate <- q.process() }()
+	waitForResetLocks(t, q.ctx, q.pool, tx, 2)
 	if err := tx.Commit(q.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -255,4 +256,19 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 		t.Fatalf("superseded worker: %v", err)
 	}
 	q.checkEffects(t, pending, 0, 0)
+}
+
+func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
+	q := newRequestQueue(t)
+	q.submit.Targets = append(q.submit.Targets, PhaseResetTarget{Hostname: " ", DatacenterNodeID: "invalid", Domain: "z"})
+	q.submit.Domains = append(q.submit.Domains, PhaseResetDomain{Name: "z", Selected: 1, Total: 1})
+	request := q.enqueue(t, PhaseMNST)
+	if err := q.process(); err != nil {
+		t.Fatal(err)
+	}
+	got := q.get(t, request)
+	if got.Status != "rejected" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "hostname") {
+		t.Fatalf("request = %+v", got)
+	}
+	q.checkEffects(t, request, 0, 0)
 }

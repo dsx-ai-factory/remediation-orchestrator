@@ -66,7 +66,13 @@ func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases
 	reset := &preparedPhaseReset{args: args, scope: scope, phases: make([]string, 0, len(phases))}
 	reset.nodesByDomain = make(map[string][]string)
 	for _, id := range args.DatacenterNodeIDs {
-		domain := args.DomainByHostname[args.DatacenterNodeHostnames[id]]
+		// Marker validation must finish before the first cutoff. A rejected
+		// request commits its outcome in the same transaction as these writes.
+		host := args.DatacenterNodeHostnames[id]
+		if strings.TrimSpace(host) == "" {
+			return nil, fmt.Errorf("%w: missing hostname for node %q", ErrResetValidation, id)
+		}
+		domain := args.DomainByHostname[host]
 		if strings.TrimSpace(domain) == "" {
 			return nil, fmt.Errorf("%w: missing topology domain for node %q", ErrResetValidation, id)
 		}

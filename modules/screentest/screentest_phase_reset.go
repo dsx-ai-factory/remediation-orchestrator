@@ -18,7 +18,8 @@ import (
 )
 
 // The shared range parser skips empty items. A reset must reject a partial list.
-var emptyPhaseResetItem = regexp.MustCompile(`(^|,|\[)\s*(,|\]|$)`)
+// Match strings.TrimSpace, including Unicode separators and the next-line character.
+var emptyPhaseResetItem = regexp.MustCompile(`(^|,|\[)[[:space:]\p{Z}\x{85}]*(,|\]|$)`)
 
 func phaseResetHostnames(nodeList string) ([]string, error) {
 	if emptyPhaseResetItem.MatchString(nodeList) {

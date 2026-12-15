@@ -66,17 +66,26 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 	}
 }
 
-func waitForResetLock(t *testing.T, ctx context.Context, pool *pgxpool.Pool, blocker pgx.Tx) {
+func waitForResetLocks(t *testing.T, ctx context.Context, pool *pgxpool.Pool, blocker pgx.Tx, count int) {
 	t.Helper()
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for {
-		var waiting bool
-		err := pool.QueryRow(deadline, `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE @pid = ANY(pg_blocking_pids(pid)))`, pgx.NamedArgs{"pid": int64(blocker.Conn().PgConn().PID())}).Scan(&waiting)
+		var waiting int
+		// A second row waiter can be blocked by the first waiter rather
+		// than directly by the test transaction. Follow the entire chain.
+		err := pool.QueryRow(deadline, `
+			WITH RECURSIVE blocked(pid) AS (
+				SELECT @pid::integer
+				UNION
+				SELECT a.pid FROM pg_stat_activity a
+				JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
+			)
+			SELECT count(*) - 1 FROM blocked`, pgx.NamedArgs{"pid": int64(blocker.Conn().PgConn().PID())}).Scan(&waiting)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if waiting {
+		if waiting == count {
 			return
 		}
 	}
@@ -97,7 +106,7 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 	var second *PhaseResetRequest
 	done := make(chan error, 1)
 	go func() { r, e := EnqueuePhaseReset(ctx, pool, args); second = r; done <- e }()
-	waitForResetLock(t, ctx, pool, tx)
+	waitForResetLocks(t, ctx, pool, tx, 1)
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -114,5 +123,23 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 		if !errors.As(err, &pgErr) || pgErr.Code != code {
 			t.Fatalf("%s: %v", set, err)
 		}
+	}
+}
+
+func TestPhaseResetRejectsForeignProcessingRun(t *testing.T) {
+	ctx, pool, tenant, args := resetRequestFixture(t)
+	request, err := EnqueuePhaseReset(ctx, pool, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := uuid.New()
+	run := createPipelineRunWithIdentity(t, ctxWithTenant(t, other), pool, other, "foreign", args.Scope.ScriptName, args.Scope.EntrypointName)
+	_, err = pool.Exec(ctx, `
+		UPDATE screentest_pipeline_phase_reset_requests
+		SET status='applied', processed_at=now(), processing_run_id=@run, phases=ARRAY['MNST']
+		WHERE tenant_uuid=@tenant AND request_id=@request`, pgx.NamedArgs{"tenant": tenant, "request": request.RequestID, "run": run.ID})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		t.Fatalf("foreign processing run: %v, want foreign key violation", err)
 	}
 }
