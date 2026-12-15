@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Page } from '@playwright/test'
 import { test, expect, takeScreenshot } from '@/utils/fixtures'
 import { withExpectedConsoleErrors } from '@/utils/expect-console-errors'
 
@@ -732,6 +733,143 @@ test('an idle pipe label between two roles sits clear of both frames', async ({
     expect(rightFrame).not.toBeNull()
     expect(labelBox!.x).toBeGreaterThan(leftFrame!.x + leftFrame!.width)
     expect(labelBox!.x + labelBox!.width).toBeLessThan(rightFrame!.x)
+
+    await takeScreenshot(page, testInfo)
+})
+
+// the last phase sits alone in a role whose name is wider than its frame, and
+// its pipe runs to a graduation target; names are free-form
+const lastPipeTopology = mockSpecTopology(
+    [
+        {
+            id: 'SNST',
+            role: 'screening',
+            pass: { to: 'FINAL_WORKLOAD_SCREEN', via: 'MOVE' },
+        },
+        {
+            id: 'FINAL_WORKLOAD_SCREEN',
+            role: 'final_workload_screening_role_for_large_domains',
+        },
+    ],
+    [
+        {
+            id: 'screening',
+            class: 'testing',
+            binding: 'example_val_screentest_reservation',
+        },
+        {
+            id: 'final_workload_screening_role_for_large_domains',
+            class: 'testing',
+            binding: 'example_val_workload_reservation',
+        },
+        {
+            id: 'healthy',
+            class: 'graduation_target',
+            release: true,
+            sourcePhaseIds: ['FINAL_WORKLOAD_SCREEN'],
+        },
+    ]
+)
+
+async function openLastPipeTopology(page: Page) {
+    await page.route(
+        '**/screen-test/pipeline/touchless/state-summary**',
+        async function (route) {
+            await route.fulfill({
+                json: {
+                    ...lastPipeTopology,
+                    phaseMetrics: [],
+                    handoffMetrics: [],
+                    updatedAt: '2026-05-17T17:24:53.000Z',
+                },
+            })
+        }
+    )
+    await page.route(
+        '**/screen-test/pipeline/touchless/overview**',
+        async function (route) {
+            await route.fulfill({ json: mockOverviewStats })
+        }
+    )
+    await page.goto('/screen-test/pipeline/touchless?tenant=default')
+    await expect(page.getByLabel('handoff healthy')).toBeVisible()
+    await page.evaluate(async function waitForLabelFonts() {
+        await document.fonts.ready
+    })
+}
+
+test('a role name wider than its frame is cut to fit', async ({
+    page,
+}, testInfo) => {
+    await openLastPipeTopology(page)
+    const roleId = 'final_workload_screening_role_for_large_domains'
+    const bucket = page.getByLabel(`bucket ${roleId}`, { exact: true })
+    await expect(bucket.locator('title')).toHaveText(
+        `${roleId} · example_val_workload_reservation`
+    )
+
+    // the diagram lays out again when a font finishes loading, so the boxes
+    // are read until they settle
+    await expect(async function labelFitsFrame() {
+        const text = await bucket.locator('text').textContent()
+        expect(text).toMatch(/…$/)
+        expect(roleId.startsWith(text!.slice(0, -1))).toBe(true)
+        const frame = await bucket.locator('rect').boundingBox()
+        const label = await bucket.locator('text').boundingBox()
+        expect(frame).not.toBeNull()
+        expect(label).not.toBeNull()
+        expect(label!.x + label!.width).toBeLessThanOrEqual(
+            frame!.x + frame!.width
+        )
+    }).toPass()
+
+    await takeScreenshot(page, testInfo)
+})
+
+test('the last pipe label sits clear of its frame and the graduation target', async ({
+    page,
+}, testInfo) => {
+    await openLastPipeTopology(page)
+    const label = page.getByLabel('edge FINAL_WORKLOAD_SCREEN-healthy label', {
+        exact: true,
+    })
+    await expect(label).toBeVisible()
+
+    // the layout measures in the body's font family, so the label must
+    // render in that family too
+    const families = await label
+        .locator('text')
+        .first()
+        .evaluate(function readFamilies(text) {
+            return [
+                getComputedStyle(text).fontFamily,
+                getComputedStyle(document.body).fontFamily,
+            ]
+        })
+    expect(families[0]).toBe(families[1])
+
+    // the frame encloses the tank, so a label right of the frame is also
+    // clear of the tank
+    await expect(async function labelClearsNeighbours() {
+        const labelBox = await label.boundingBox()
+        const frame = await page
+            .getByLabel(
+                'bucket final_workload_screening_role_for_large_domains',
+                {
+                    exact: true,
+                }
+            )
+            .locator('rect')
+            .boundingBox()
+        const target = await page
+            .getByLabel('handoff healthy', { exact: true })
+            .boundingBox()
+        expect(labelBox).not.toBeNull()
+        expect(frame).not.toBeNull()
+        expect(target).not.toBeNull()
+        expect(labelBox!.x).toBeGreaterThan(frame!.x + frame!.width)
+        expect(labelBox!.x + labelBox!.width).toBeLessThan(target!.x)
+    }).toPass()
 
     await takeScreenshot(page, testInfo)
 })

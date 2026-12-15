@@ -10,8 +10,8 @@ type PipeProps = {
 }
 
 const LABEL_OFFSET_FROM_PIPE = 14
-const LABEL_COUNT_FONT_SIZE = pipeLabelStyle.countFontSize
-const LABEL_ANNOTATION_FONT_SIZE = pipeLabelStyle.annotationFontSize
+const LABEL_COUNT_FONT_SIZE = pipeLabelStyle.count.fontSize
+const LABEL_ANNOTATION_FONT_SIZE = pipeLabelStyle.annotation.fontSize
 const LABEL_LINE_GAP = 4
 
 function pipeBodyWidth(weight: number) {
@@ -61,7 +61,7 @@ export function PipeLabel({ layout }: PipeProps) {
                 y={line1Y}
                 textAnchor="middle"
                 fontSize={LABEL_COUNT_FONT_SIZE}
-                fontWeight={600}
+                fontWeight={pipeLabelStyle.count.fontWeight}
                 fill={pipeStyle.countFill}
             >
                 {countLine}
@@ -71,6 +71,7 @@ export function PipeLabel({ layout }: PipeProps) {
                 y={line2Y}
                 textAnchor="middle"
                 fontSize={LABEL_ANNOTATION_FONT_SIZE}
+                fontWeight={pipeLabelStyle.annotation.fontWeight}
                 fill={pipeStyle.annotationFill}
             >
                 {annotationLine}

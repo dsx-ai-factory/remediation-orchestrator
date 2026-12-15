@@ -36,6 +36,7 @@ export function Bucket({ layout }: BucketProps) {
                 x={layout.x + bucketLabelStyle.offsetX}
                 y={layout.y + bucketLabelStyle.offsetY}
                 fontSize={bucketLabelStyle.fontSize}
+                fontWeight={bucketLabelStyle.fontWeight}
                 fill={colors.textMuted}
             >
                 {layout.roleLabel}
