@@ -426,6 +426,37 @@ def check_pinned(app_source, bootstrap_source):
     bootstrap_version = json.loads(bootstrap_meta)["version"]
     bootstrap_digest = check_chart_oci("BOOTSTRAP_PINNED_OCI", bootstrap, bootstrap_meta, bootstrap_version)
     check_bundle("BUNDLE_PINNED", {APP: app_digest, BOOTSTRAP: bootstrap_digest}, index_image)
+    flat_name = APP + "-chart"
+    flat, flat_meta, _ = check_package("APP_FLAT", flat_name, app_source, {"ci"}, {"name": flat_name}, digest)
+    check_pinned_render(flat, flat_meta, app_source, f"{APP}@{digest}")
+    flat_digest = check_chart_oci("APP_FLAT_OCI", flat, flat_meta, json.loads(flat_meta)["version"])
+    check_bundle("BUNDLE_FLAT", {flat_name: flat_digest, BOOTSTRAP: bootstrap_digest}, index_image)
+    check_provenance(
+        "BUNDLE_FLAT",
+        "//bazel/tests:bundle_flat",
+        [
+            ("//bazel/tests:bundle_flat_remediation_orchestrator_oci", flat_digest),
+            ("//bazel/tests:bundle_flat_remediation_orchestrator_bootstrap_oci", bootstrap_digest),
+        ],
+        ("//bazel/tests:image_index", "supplied", *index_image),
+    )
+
+    # Only the Helm package label and Helm's source comments may change.
+    # Preserve resource names, selectors, Services and explicit overrides.
+    def resources(path, release, *overrides):
+        args = ["-f", app_source / "ci/lint-values.yaml", "--set", "image.tag=", *overrides]
+        rendered = run(HELM, "template", release, path, *args)
+        return [line for line in rendered.splitlines() if not line.lstrip().startswith(("# Source:", "helm.sh/chart:"))]
+
+    for release, overrides in [
+        (APP, []),
+        ("custom", ["--set", "nameOverride="]),
+        ("custom", ["--set", "nameOverride=server,fullnameOverride=chosen"]),
+    ]:
+        check(
+            resources(app, release, *overrides) == resources(flat, release, *overrides), "flat chart changed resources"
+        )
+
     prefix = "//bazel/tests:bundle_pinned_"
     check_provenance(
         "BUNDLE_PINNED",

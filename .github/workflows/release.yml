@@ -73,6 +73,9 @@ jobs:
     if: inputs.promote
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
     concurrency:
       group: release-automation
       cancel-in-progress: false
@@ -124,3 +127,19 @@ jobs:
           append_body: false
           generate_release_notes: false
           make_latest: legacy
+
+  publish:
+    needs: promote
+    if: needs.promote.outputs.tag != 'v0.0.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch stable publication on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.promote.outputs.tag }}
+          SHA: ${{ needs.promote.outputs.sha }}
+        run: gh workflow run dsx-publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG" -f sha="$SHA"

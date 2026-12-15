@@ -196,6 +196,13 @@ def check_candidate(api, tag):
         "codeql.yml",
     ):
         api.request("POST", f"/actions/workflows/{workflow}/dispatches", {"ref": tag})
+    # Run the trusted publisher on main with the verified candidate revision.
+    if version != "0.0.0":
+        api.request(
+            "POST",
+            "/actions/workflows/dsx-publish.yml/dispatches",
+            {"ref": "main", "inputs": {"tag": tag, "sha": result["sha"]}},
+        )
     return result
 
 

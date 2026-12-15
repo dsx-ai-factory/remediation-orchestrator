@@ -42,6 +42,7 @@ attributes:
 | --- | --- | --- |
 | `srcs` | Labels, required | The chart's files, all from one repository and under `chart_root`, such as `@nro_helm//charts:remediation_orchestrator_package_srcs` |
 | `chart_root` | String, required | The directory that holds `Chart.yaml`, such as `charts/remediation-orchestrator`. It is a normalized path relative to the root of the repository that owns `srcs`, not to the calling package |
+| `chart_name` | String | Optional name in the staged Chart.yaml and archive. Use lowercase letters, digits and interior hyphens. Defaults to the source chart name |
 | `version` | String | Packaged chart version (`helm package --version`). Default: the source version, or with `image` the release version or the digest version described below |
 | `app_version` | String | Packaged `appVersion` (`helm package --app-version`). Default: the source value, or with `image` the packaged version in tag form |
 | `image` | Label | A target whose only default output is an OCI image layout directory with one root, as for [nro_oci_bundle](#nro_oci_bundle) `image`. The action reads the root digest that the layout's `index.json` names, without reading image blobs, and presets it in `values.yaml`. The image checks of `nro_oci_bundle` apply when you bundle the package |
@@ -197,6 +198,7 @@ The macro takes these arguments:
 | `name` | The bundle's name and the prefix of the generated chart targets |
 | `image` | Required. As `nro_oci_bundle` `image` |
 | `image_acquisition` | As `nro_oci_bundle` `image_acquisition`. Default: `supplied` |
+| `flat_registry` | When true, package the server as `remediation-orchestrator-chart` for publication alongside `remediation-orchestrator-image` and `remediation-orchestrator-bootstrap`. The bootstrap name stays unchanged. Default is false |
 | `stamp` | As `nro_helm_package` `stamp`, for both chart packages. Default: `-1` |
 | Other keyword arguments | Common attributes of the bundle |
 

@@ -6,12 +6,17 @@
 {{/*
 Identity helpers kept usable by Helmfile's template engine for a Helmfile extension loader,
 which this module's Helmfile does not include; the stack tests check this compatibility.
-Use only functions present in both Helm and Helmfile (default, trunc, trimSuffix, contains,
+Use only functions present in both Helm and Helmfile (default, eq, trunc, trimSuffix, contains,
 printf, quote, include). Do not add defines here; put new helpers in _helpers.tpl.
 */}}
 
 {{- define "remediation-orchestrator.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{/* Changing the registry package name must not change immutable workload selectors. */}}
+{{- $name := .Chart.Name -}}
+{{- if eq $name "remediation-orchestrator-chart" -}}
+{{- $name = "remediation-orchestrator" -}}
+{{- end -}}
+{{- default $name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{/* Fullname is capped at 50 characters so "-config", "-nginx" and "-test-status" suffixes fit in 63. */}}

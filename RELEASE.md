@@ -280,11 +280,65 @@ releases must continue from pre-conversion revisions with their original terms.
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
 
+### Private image and chart publication
+
+**Publish image and charts** runs on each push to `main`. For signed RC tags,
+including backports, **Release** dispatches it on `main` with the exact tag
+and SHA. The publisher verifies the RC signature again on manual retries.
+Promotion dispatches it after the stable GitHub release
+is published. Each dispatch starts a separate run. Check that run for the
+result before consuming any of the three artifacts. Candidate checks and
+QA proceed independently.
+
+| Source | Image and chart version |
+| --- | --- |
+| Push to `main` | `0.0.0-main.g<full-commit-sha>` |
+| `vX.Y.Z-rc.N` | `X.Y.Z-rc.N` |
+| `vX.Y.Z` | `X.Y.Z` |
+
+The `0.0.0` release sandbox is excluded. From the selected revision the
+workflow builds `//:flat_registry_bundle` in isolation. Older release branches
+must include the packaging changes before cutting a new candidate. Leave
+published tags fixed. The original `//:charts_with_image_bundle` and source
+chart keep their existing names.
+
+All repositories sit directly below the configured private prefix.
+
+| Repository | Contents |
+| --- | --- |
+| `remediation-orchestrator-image` | Linux amd64 and arm64 image index |
+| `remediation-orchestrator-chart` | Server chart |
+| `remediation-orchestrator-bootstrap` | Bootstrap chart |
+
+Use explicit versions. Keep the same Helm release name, namespace and naming
+overrides during upgrades. The server package name and `helm.sh/chart` label
+change. The default resource names and selectors stay the same. Update chart
+dependencies and any rules matching the package name or chart label.
+Both charts record the source SHA and pin the image index digest. Set
+`image.repository` to `<prefix>/remediation-orchestrator-image` and keep the packaged
+digest and empty tag. Version stamping can change the digest between a
+candidate and its promotion. The publisher leaves the legacy
+`<prefix>/remediation-orchestrator` repository untouched.
+
+Before enabling publication, restrict the `dsx-publish` environment to the
+`main` branch, secure creation and updates of release refs, and verify that
+each job gets an isolated, disposable runner. Set the environment secrets
+`NVCR_REGISTRY` (the private `nvcr.io/<org>/<team>` prefix) and `NGC_API_KEY`
+(the publisher service key). Keep both out of repository secrets and PR jobs.
+Keep all three repositories private and restrict other writers. The workflow
+records the source, version and digests in the run log.
+
 ### Retry and Recovery
 
 Candidate preparation and promotion share a queue that allows one job at a time.
 Candidate selection and dispatched CI runs stay outside that queue.
 
+- Rerun a failed **Publish image and charts** run for its original commit.
+  For a missed release dispatch, run it on `main` with the existing `tag` and
+  its full commit `sha`. This also works after GitHub release publication.
+  The publisher checks all destinations first, skips matching digests and
+  refuses conflicts. After a partial failure, verify all three references
+  before use. Stop on a digest mismatch and investigate the original build.
 - Run **Release** from the default branch with an existing RC `tag` and
   `promote=false` to verify the signature and retry candidate checks. A retry
   may start additional CI runs for the same tag.

@@ -155,11 +155,21 @@ class ReleaseNotesTest(unittest.TestCase):
         release.git("branch", "-D", "release/1.2.0")
         self.assertEqual(release.check_candidate(self.api, tag)["sha"], sha)
         self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
-        self.assertEqual(len(self.api.requests), 8)
-        for method, path, payload in self.api.requests[1:]:
+        branch, *checks, publication = self.api.requests
+        self.assertEqual(branch, ("POST", "/git/refs", {"ref": "refs/heads/release/1.2.0", "sha": sha}))
+        self.assertEqual(len(checks), 7)
+        for method, path, payload in checks:
             self.assertEqual(method, "POST")
             self.assertTrue(path.endswith("/dispatches"))
             self.assertEqual(payload, {"ref": tag})
+        self.assertEqual(
+            publication,
+            (
+                "POST",
+                "/actions/workflows/dsx-publish.yml/dispatches",
+                {"ref": "main", "inputs": {"tag": tag, "sha": sha}},
+            ),
+        )
         self.assertIsNone(self.api.ref("tags/v1.2.0"))
 
     def test_unverified_candidate_stops_before_branch_creation_or_dispatch(self):
@@ -191,7 +201,7 @@ class ReleaseNotesTest(unittest.TestCase):
         self.verified_candidate_tag(first, sha)
         self.assertEqual(release.check_candidate(self.api, first)["sha"], sha)
         self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
-        self.assertEqual(len(self.api.requests), 8)
+        self.assertEqual(len(self.api.requests), 9)
 
     def test_legacy_candidate_skips_github_and_workflow_output(self):
         output = Path("github-output")

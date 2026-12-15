@@ -102,6 +102,18 @@ nro_charts_with_image_bundle(
     visibility = ["//visibility:public"],
 )
 
+# Keep the original bundle contract for consumers using separate chart paths.
+nro_charts_with_image_bundle(
+    name = "flat_registry_bundle",
+    flat_registry = True,
+    image = "//cmd/maestro:maestro.image.index",
+    image_acquisition = "local-build-target",
+    tags = [
+        "manual",
+        "no-remote-cache",
+    ],
+)
+
 nro_oci_attest(
     name = "charts_with_image_bundle_attest",
     bundle = ":charts_with_image_bundle",
