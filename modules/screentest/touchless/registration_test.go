@@ -88,7 +88,7 @@ func TestDryTickRegistersNothing(t *testing.T) {
 			if err := runLiveEntry(t, cluster, entry); err != nil {
 				t.Fatal(err)
 			}
-			if len(cluster.registered) != 0 || slices.Contains(cluster.calls, "register_pipeline") || len(cluster.runScopes) != 0 {
+			if cluster.resetAttempts != 0 || len(cluster.registered) != 0 || slices.Contains(cluster.calls, "register_pipeline") || len(cluster.runScopes) != 0 {
 				t.Errorf("registered %+v, runs minted %v; want neither from a dry tick", cluster.registered, cluster.runScopes)
 			}
 		})
@@ -408,5 +408,49 @@ func TestLiveTickRegistersAnUncatalogedWorkflow(t *testing.T) {
 	}
 	if len(cluster.runScopes) != 1 || cluster.runScopes[0] != running {
 		t.Errorf("runs minted under %v, want %v", cluster.runScopes, running)
+	}
+}
+
+func TestLiveTickProcessesPhaseResets(t *testing.T) {
+	for _, entry := range []string{"tick_one", "run_live"} {
+		t.Run(entry, func(t *testing.T) {
+			cluster := newFakeCluster().withRole("screening", "n1", "n2")
+			cluster.processResets = func(args pipeline.ProcessPendingPhaseResetsArgs) error {
+				if len(cluster.contractRoles) == 0 || cluster.snapshotReads != 0 || args.RunID != 7 || args.Scope != pipeline.TouchlessPipelineScope() || !bytes.Equal(args.Spec, cluster.registered[0].Spec) {
+					t.Fatalf("processing at wrong boundary: %+v, %v", args, cluster.calls)
+				}
+				return errors.New("processing unavailable")
+			}
+			if err := runLiveEntry(t, cluster, entry); err == nil || !strings.Contains(err.Error(), "processing unavailable") || cluster.snapshotReads != 0 || cluster.resetAttempts != 1 {
+				t.Fatalf("failed tick: %v, calls %v", err, cluster.calls)
+			}
+			cluster.processResets = nil
+			if err := runLiveEntry(t, cluster, entry); err != nil || cluster.resetAttempts != 2 || cluster.snapshotReads != 1 {
+				t.Fatalf("recovery tick: %v, calls %v", err, cluster.calls)
+			}
+		})
+	}
+}
+
+func TestPhaseResetProcessingVersionGate(t *testing.T) {
+	for _, version := range []workflow.Version{workflow.DefaultVersion, 1} {
+		cluster := newFakeCluster().withRole("screening", "n1", "n2")
+		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+		env.OnGetVersion(phaseResetRequestsChangeID, workflow.DefaultVersion, 1).Return(version)
+		if err := runLiveEntryIn(t, env, cluster, "tick_one"); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if version == 1 {
+			want = 1
+		}
+		if cluster.resetAttempts != want {
+			t.Fatalf("version %d: %d attempts", version, cluster.resetAttempts)
+		}
+	}
+	cluster := newFakeCluster().withRole("screening", "n1", "n2")
+	cluster.verifyErr = errors.New("bad roles")
+	if err := runLiveEntry(t, cluster, "tick_one"); err == nil || cluster.resetAttempts != 0 {
+		t.Fatalf("preflight: %v, %d attempts", err, cluster.resetAttempts)
 	}
 }

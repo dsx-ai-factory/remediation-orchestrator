@@ -941,6 +941,7 @@ type Module struct {
 	recordSniffTickSummaryFn                   temporalutil.ExecuteActivityFunc[sniff.RecordTickSummaryArgs, sniff.RecordTickSummaryResult]
 
 	// pipeline store activities
+	processPendingPhaseResetsFn                 temporalutil.ExecuteActivityFunc[pipeline.ProcessPendingPhaseResetsArgs, pipeline.ProcessPendingPhaseResetsResult]
 	getOrCreatePipelineRunFn                    temporalutil.ExecuteActivityFunc[pipeline.GetOrCreatePipelineRunActivityArgs, pipeline.GetOrCreatePipelineRunResult]
 	registerPipelineFn                          temporalutil.ExecuteActivityFunc[pipeline.RegisterPipelineArgs, pipeline.RegisterPipelineResult]
 	listPipelinesFn                             temporalutil.ExecuteActivityFunc[pipeline.ListPipelinesArgs, pipeline.ListPipelinesResult]
@@ -1707,6 +1708,9 @@ func NewModule(
 		ha.MarkNodeState, temporalutil.DefaultFastTimeout)
 
 	// register pipeline store activities
+	resetTimeout := temporalutil.DefaultSlowTimeout
+	resetTimeout.HeartbeatTimeout = time.Minute
+	hm.processPendingPhaseResetsFn = temporalutil.RegisterActivity(w, "screentest", "process_pending_phase_resets", pipelineActivities.ProcessPendingPhaseResets, resetTimeout)
 	hm.getOrCreatePipelineRunFn = temporalutil.RegisterActivity(w, "screentest", "get_or_create_pipeline_run",
 		pipelineActivities.GetOrCreatePipelineRun, temporalutil.DefaultFastTimeout)
 	hm.registerPipelineFn = temporalutil.RegisterActivity(w, "screentest", "register_pipeline",
@@ -5384,6 +5388,12 @@ func (m *Module) GetE2EDynamicThresholdLaunchTags(ctx workflow.Context) ([]strin
 		return nil, nil
 	}
 	return result.tags(), nil
+}
+
+// ProcessPendingPhaseResets waits for committed outcomes before the tick reads evidence.
+func (m *Module) ProcessPendingPhaseResets(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error {
+	_, err := m.processPendingPhaseResetsFn(ctx, pipeline.ProcessPendingPhaseResetsArgs{Scope: scope, RunID: runID, Spec: spec}).Get(ctx)
+	return err
 }
 
 // GetOrCreatePipelineRun gets or creates the pipeline run row for a scope's

@@ -100,6 +100,7 @@ type screentestModule interface {
 	// GetOrCreatePipelineRun gets or creates the run row for a scope's
 	// script/entrypoint identity
 	GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.PipelineScope) (int64, error)
+	ProcessPendingPhaseResets(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error
 
 	// RegisterPipeline records a pipeline and the spec it ticks with
 	RegisterPipeline(ctx workflow.Context, args pipeline.RegisterPipelineArgs) error

@@ -248,7 +248,7 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	scope := liveScope(t).Scope()
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	raw := engineThreePhaseDict()
-	resetAt := at.Add(time.Second)
+
 	seedPass := func(workflow string, orchestrationID int, occurredAt time.Time) {
 		t.Helper()
 		runID := uuid.NewString()
@@ -320,28 +320,54 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	if !owed().Graduated {
 		t.Fatal("expected host with all passes to have graduated")
 	}
-	encoded, err := pipeline.EncodeSpec(raw)
+	_, err := pool.Exec(ctx, `INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name)
+		VALUES (@tenant, @script, @entry, 'example')`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName, "entry": scope.EntrypointName})
 	if err != nil {
 		t.Fatal(err)
 	}
-	phases, err := pipeline.DecodeSpecPhases(encoded)
+	var workflowRunID int64
+	err = pool.QueryRow(ctx, `INSERT INTO script_workflow_runs
+		(tenant_uuid, workflow_id, run_id, script_name, script_sha256, started_at, status, indexed_by_version)
+		VALUES (@tenant, 'tick', 'run', @script, 'sha', NOW(), 'COMPLETED', 1) RETURNING id`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName}).Scan(&workflowRunID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return pipeline.ResetNodesFromPhase(ctx, tx, pipeline.ResetNodesFromPhaseArgs{
-			Phase: pipeline.PhaseMNST, CreatedBy: "operator", ResetAt: resetAt,
-			DatacenterNodeIDs: []string{"d1"}, DatacenterNodeHostnames: map[string]string{"d1": "h1"},
-			DomainByHostname: map[string]string{"h1": "d"},
-		}, scope, phases)
+	run, err := pipeline.GetOrCreatePipelineRun(ctx, pool, pipeline.GetOrCreatePipelineRunArgs{Scope: scope, ScriptWorkflowRunID: workflowRunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := pipeline.EnqueuePhaseReset(ctx, pool, pipeline.EnqueuePhaseResetArgs{
+		RequestID: uuid.New(), Scope: scope, Pipeline: "example", Phase: pipeline.PhaseMNST, RequestedBy: "operator",
+		Targets: []pipeline.PhaseResetTarget{{Hostname: "h1", DatacenterNodeID: "d1", Domain: "d"}},
+		Domains: []pipeline.PhaseResetDomain{{Name: "d", Selected: 1, Total: 2}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := owed(); got.Graduated || got.Phase.Name != "MNST" || got.Snapshot.Disposition != dispositionFirstLaunch {
-		t.Fatalf("after reset: graduated=%v, owed=%s, disposition=%v", got.Graduated, got.Phase.Name, got.Snapshot.Disposition)
+	resetAt := request.RequestedAt
+	seedPass("screen_test_mnst", 4, resetAt.Add(-time.Microsecond))
+	queuedCluster := evidenceCluster()
+	queuedCluster.processResets = func(args pipeline.ProcessPendingPhaseResetsArgs) error {
+		args.RunID = run.ID
+		_, processErr := pipeline.NewActivities(pool, nil, nil).ProcessPendingPhaseResets(ctx, args)
+		if processErr == nil {
+			queuedCluster.statusesByTest = evidenceCluster().statusesByTest
+		}
+		return processErr
 	}
-
+	queuedModule := New(queuedCluster.deps())
+	tickSpec, err := queuedModule.resolveSpec(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := mustTick(t, queuedModule, tickSpec)
+	if got := walkedOne(t, queuedModule, tick, NodeRef{Hostname: "h1", DatacenterNodeID: "d1"}); got.Graduated || got.Phase.Name != "MNST" || got.Snapshot.Disposition != dispositionFirstLaunch {
+		t.Fatalf("after reset: %+v", got)
+	}
+	stored, err := pipeline.GetPhaseResetRequest(ctx, pool, request.RequestID)
+	if err != nil || stored.Status != "applied" {
+		t.Fatalf("request = %+v, %v", stored, err)
+	}
 	for _, tc := range []struct {
 		name, unit, group string
 		minNodes          int
@@ -381,15 +407,20 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 		})
 	}
 
-	seedPass("screen_test_mnst", 4, resetAt)
+	seedPass("screen_test_mnst", 5, resetAt)
 	statuses := statusesFor("screen_test_mnst")
 	if got := statuses["d1"]; got == nil || got.NumberOfRuns != 1 || !got.OccurredAt.Equal(resetAt) {
 		t.Errorf("selected host MNST status = %+v, want only the pass at the cutoff", got)
 	}
-	if got := statuses["peer"]; got == nil || got.NumberOfRuns != 2 {
-		t.Errorf("unselected host MNST status = %+v, want both passes", got)
+	if got := statuses["peer"]; got == nil || got.NumberOfRuns != 3 {
+		t.Errorf("unselected host MNST status = %+v, want all passes", got)
 	}
 	if got := statusesFor("screen_test_snst")["d1"]; got == nil || got.NumberOfRuns != 1 {
 		t.Errorf("selected host SNST status = %+v, want the pre-reset pass", got)
+	}
+
+	seedPass("screen_test_mnst", 6, resetAt.Add(2*time.Minute))
+	if got := statusesFor("screen_test_mnst")["d1"]; got == nil || got.NumberOfRuns != 2 {
+		t.Errorf("post-request pass lost: %+v", got)
 	}
 }
