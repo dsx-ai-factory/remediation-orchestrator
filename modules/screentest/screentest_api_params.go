@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
 )
@@ -104,12 +104,12 @@ func validateQueryParams(query url.Values, allowed ...string) error {
 
 // reportQueryError returns nil when the query is valid. Otherwise the client
 // gets a fixed message, and the full validator text stays in the log.
-func reportQueryError(query url.Values, allowed ...string) *restapi.Error {
+func reportQueryError(query url.Values, allowed ...string) *httpresponse.Error {
 	rejected := rejectedQueryParams(query, allowed...)
 	if rejected == nil {
 		return nil
 	}
-	return &restapi.Error{Status: http.StatusBadRequest, Message: rejected.publicMessage(), Cause: rejected, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
+	return &httpresponse.Error{Status: http.StatusBadRequest, Message: rejected.publicMessage(), Cause: rejected, LogMessage: "invalid report query parameters", LogLevel: slog.LevelInfo}
 }
 
 func rejectedQueryParams(query url.Values, allowed ...string) *queryParamError {

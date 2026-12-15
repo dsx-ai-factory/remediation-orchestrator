@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package restapi
+package httpresponse
 
 import (
 	"bytes"
@@ -397,7 +397,7 @@ func TestWriteErrorEdgeInputs(t *testing.T) {
 		{
 			name:       "nil *Error is a programming error",
 			write:      func(w http.ResponseWriter, logger *slog.Logger) { WriteError(w, request(), logger, (*Error)(nil)) },
-			wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error\n", wantMsg: "API error is a nil *restapi.Error",
+			wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error\n", wantMsg: "API error is a nil *httpresponse.Error",
 		},
 		{
 			name: "typed-nil cause can be logged",

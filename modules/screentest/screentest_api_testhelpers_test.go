@@ -11,7 +11,7 @@ import (
 )
 
 // newAPITestMux binds m.logger into each route, so set it to the
-// restapitest.NewLogger logger first. Call it once per fixture: each
+// httpresponsetest.NewLogger logger first. Call it once per fixture: each
 // registration starts an archive-cleanup goroutine that runs until the
 // process exits.
 func newAPITestMux(m *Module) *http.ServeMux {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package restapi_test
+package httpresponse_test
 
 import (
 	"errors"
@@ -10,27 +10,27 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 func ExampleHandler() {
 	getRun := func(w http.ResponseWriter, r *http.Request) error {
 		switch id := r.PathValue("id"); id {
 		case "42":
-			return restapi.WriteJSON(w, http.StatusOK, map[string]string{"id": id})
+			return httpresponse.WriteJSON(w, http.StatusOK, map[string]string{"id": id})
 		case "broken":
-			return &restapi.Error{
+			return &httpresponse.Error{
 				Status:     http.StatusInternalServerError,
 				Message:    "failed to load run",
 				Cause:      errors.New("database connection refused"),
 				LogMessage: "failed to load run",
 			}
 		default:
-			return &restapi.Error{Status: http.StatusNotFound, Message: "run not found", Code: "run_not_found"}
+			return &httpresponse.Error{Status: http.StatusNotFound, Message: "run not found", Code: "run_not_found"}
 		}
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET /runs/{id}", restapi.Handler(slog.New(slog.DiscardHandler), getRun))
+	mux.Handle("GET /runs/{id}", httpresponse.Handler(slog.New(slog.DiscardHandler), getRun))
 
 	for _, req := range []struct{ path, accept string }{
 		{path: "/runs/42", accept: "application/json"},

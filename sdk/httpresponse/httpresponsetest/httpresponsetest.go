@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package restapitest checks the error responses that restapi writes, and
+// Package httpresponsetest checks the error responses that httpresponse writes, and
 // the log lines that carry their private causes, in route tests.
-package restapitest
+package httpresponsetest
 
 import (
 	"bytes"
@@ -22,7 +22,7 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // Logs captures one logger's output. It is safe for concurrent use.
@@ -56,7 +56,7 @@ func (w logsWriter) Write(p []byte) (int, error) {
 }
 
 // NewLogger returns a slogt logger that also writes every record, Debug
-// included, to the returned Logs. restapi.Handler binds its logger when a
+// included, to the returned Logs. httpresponse.Handler binds its logger when a
 // route is registered, so a module must be built with this logger before its
 // routes are registered, or its failures are logged elsewhere.
 func NewLogger(t testing.TB) (*slog.Logger, *Logs) {
@@ -85,12 +85,12 @@ func Serve(t testing.TB, h http.Handler, req *http.Request, accept string) *http
 }
 
 // AssertError fails t unless rec holds status and message in the form
-// restapi writes. When asJSON the body must be one JSON object whose keys,
+// httpresponse writes. When asJSON the body must be one JSON object whose keys,
 // compared with case, are exactly "error", "code" when code is not "", and
-// "log_correlation_id" when the response has a restapi.CorrelationHeader, whose
+// "log_correlation_id" when the response has a httpresponse.CorrelationHeader, whose
 // value it must equal.
 // Otherwise the body is the message as plain text and code is not checked.
-// An empty message expects the text restapi sends in its place:
+// An empty message expects the text httpresponse sends in its place:
 // http.StatusText(status), else "HTTP <status>".
 func AssertError(t testing.TB, rec *httptest.ResponseRecorder, status int, message, code string, asJSON bool) {
 	t.Helper()
@@ -130,7 +130,7 @@ func AssertError(t testing.TB, rec *httptest.ResponseRecorder, status int, messa
 	if code != "" {
 		want["code"] = code
 	}
-	if id := rec.Header().Get(restapi.CorrelationHeader); id != "" {
+	if id := rec.Header().Get(httpresponse.CorrelationHeader); id != "" {
 		want["log_correlation_id"] = id
 	}
 	if !maps.Equal(body, want) {

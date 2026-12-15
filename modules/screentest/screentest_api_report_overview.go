@@ -20,7 +20,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 type reportOverviewResponse struct {
@@ -95,10 +95,10 @@ var reportAnchors, reportAnchorsErr = htmlutil.NewAnchorNamespace("screen-test-r
 // @Param workflowID path string true "Workflow ID"
 // @Param run_id query string true "Execution run ID"
 // @Success 200 {object} reportOverviewResponse
-// @Failure 400 {object} restapi.Body "Bad Request"
-// @Failure 404 {object} restapi.Body "Not Found"
-// @Failure 500 {object} restapi.Body "Internal Server Error"
-// @Failure 503 {object} restapi.Body "Service Unavailable"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
+// @Failure 503 {object} httpresponse.Body "Service Unavailable"
 // @Router /api/v1/screen-test/runs/{workflowID}/report-overview [get]
 func (m *Module) apiReportOverview(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -107,10 +107,10 @@ func (m *Module) apiReportOverview(w http.ResponseWriter, r *http.Request) error
 		return apiErr
 	}
 	if !query.Has("run_id") {
-		return &restapi.Error{Status: http.StatusBadRequest, Message: "run_id is required"}
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "run_id is required"}
 	}
 	if m.resultsStore == nil {
-		return &restapi.Error{
+		return &httpresponse.Error{
 			Status:     http.StatusServiceUnavailable,
 			Message:    "results store not configured",
 			Cause:      errResultsStoreNotConfigured,
@@ -122,14 +122,14 @@ func (m *Module) apiReportOverview(w http.ResponseWriter, r *http.Request) error
 	workflowID, runID := r.PathValue("workflowID"), query.Get("run_id")
 	run, err := m.screenTestRunInWorkflow(ctx, workflowID, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &restapi.Error{Status: http.StatusNotFound, Message: "no such screen test execution"}
+		return &httpresponse.Error{Status: http.StatusNotFound, Message: "no such screen test execution"}
 	}
 	var overview *reportOverviewResponse
 	if err == nil {
 		overview, err = m.buildReportOverview(ctx, run)
 	}
 	if err != nil {
-		return &restapi.Error{
+		return &httpresponse.Error{
 			Status:     http.StatusInternalServerError,
 			Message:    "failed to read screentest report overview",
 			Cause:      err,
@@ -137,7 +137,7 @@ func (m *Module) apiReportOverview(w http.ResponseWriter, r *http.Request) error
 			LogAttrs:   []any{"workflow_id", workflowID, "run_id", runID},
 		}
 	}
-	return restapi.WriteJSON(w, http.StatusOK, overview)
+	return httpresponse.WriteJSON(w, http.StatusOK, overview)
 }
 
 // A run of another workflow reads as missing, so a URL cannot pair a workflow

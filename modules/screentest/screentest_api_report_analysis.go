@@ -13,7 +13,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // Unpaged reads span a whole summary, so a request needs a deadline.
@@ -55,10 +55,10 @@ type reportRecommendationResponse struct {
 // @Produce json
 // @Param summaryID path int true "Summary ID"
 // @Success 200 {object} reportAnalysisResponse
-// @Failure 400 {object} restapi.Body "Bad Request"
-// @Failure 404 {object} restapi.Body "Not Found"
-// @Failure 500 {object} restapi.Body "Internal Server Error"
-// @Failure 503 {object} restapi.Body "Service Unavailable"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
+// @Failure 503 {object} httpresponse.Body "Service Unavailable"
 // @Router /api/v1/screen-test/summaries/{summaryID}/report-data [get]
 func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -67,10 +67,10 @@ func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error
 	}
 	summaryID, err := strconv.ParseInt(r.PathValue("summaryID"), 10, 64)
 	if err != nil || summaryID <= 0 {
-		return &restapi.Error{Status: http.StatusBadRequest, Message: "summaryID must be a positive integer"}
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "summaryID must be a positive integer"}
 	}
 	if m.resultsStore == nil {
-		return &restapi.Error{
+		return &httpresponse.Error{
 			Status:     http.StatusServiceUnavailable,
 			Message:    "report dependencies not configured",
 			Cause:      errResultsStoreNotConfigured,
@@ -81,10 +81,10 @@ func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error
 	defer cancel()
 	summary, err := m.resultsStore.GetSummaryByID(ctx, summaryID)
 	if errors.Is(err, results.ErrSummaryNotFound) {
-		return &restapi.Error{Status: http.StatusNotFound, Message: "summary not found"}
+		return &httpresponse.Error{Status: http.StatusNotFound, Message: "summary not found"}
 	}
 	if err != nil {
-		return &restapi.Error{
+		return &httpresponse.Error{
 			Status:     http.StatusInternalServerError,
 			Message:    "failed to read report summary",
 			Cause:      err,
@@ -94,7 +94,7 @@ func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error
 	}
 	data, err := m.buildReportAnalysis(ctx, summary)
 	if err != nil {
-		return &restapi.Error{
+		return &httpresponse.Error{
 			Status:     http.StatusInternalServerError,
 			Message:    "failed to read report data",
 			Cause:      err,
@@ -102,7 +102,7 @@ func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error
 			LogAttrs:   []any{"summary_id", summaryID},
 		}
 	}
-	return restapi.WriteJSON(w, http.StatusOK, data)
+	return httpresponse.WriteJSON(w, http.StatusOK, data)
 }
 
 func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.ScreentestRunSummary) (*reportAnalysisResponse, error) {

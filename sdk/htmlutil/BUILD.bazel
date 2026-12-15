@@ -34,7 +34,7 @@ go_library(
     deps = [
         "//sdk/auth/rbac",
         "//sdk/auth/token",
-        "//sdk/restapi",
+        "//sdk/httpresponse",
         "//sdk/staticurl",
         "//sdk/tenant",
         "//sdk/theme",

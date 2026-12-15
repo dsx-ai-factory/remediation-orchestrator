@@ -5,20 +5,20 @@ load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_test")
 
 go_library(
-    name = "restapi",
-    srcs = ["restapi.go"],
-    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi",
+    name = "httpresponse",
+    srcs = ["httpresponse.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse",
     visibility = ["//visibility:public"],
     deps = ["@io_opentelemetry_go_otel_trace//:trace"],
 )
 
 go_test(
-    name = "restapi_test",
+    name = "httpresponse_test",
     srcs = [
         "example_test.go",
-        "restapi_test.go",
+        "httpresponse_test.go",
     ],
-    embed = [":restapi"],
+    embed = [":httpresponse"],
     deps = [
         "@com_github_neilotoole_slogt//:slogt",
         "@io_opentelemetry_go_otel_trace//:trace",

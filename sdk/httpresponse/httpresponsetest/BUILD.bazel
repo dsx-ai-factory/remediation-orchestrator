@@ -4,12 +4,12 @@
 load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
-    name = "restapitest",
-    srcs = ["restapitest.go"],
-    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest",
+    name = "httpresponsetest",
+    srcs = ["httpresponsetest.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest",
     visibility = ["//visibility:public"],
     deps = [
-        "//sdk/restapi",
+        "//sdk/httpresponse",
         "@com_github_neilotoole_slogt//:slogt",
     ],
 )

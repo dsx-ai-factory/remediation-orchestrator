@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
@@ -183,7 +183,7 @@ func shouldRenderStatusPage(r *http.Request) bool {
 	if destination := r.Header.Get("Sec-Fetch-Dest"); destination != "" && destination != "document" {
 		return false
 	}
-	return restapi.Accepts(r, "text/html")
+	return httpresponse.Accepts(r, "text/html")
 }
 
 func statusPageDigits(status int) ([][15]bool, error) {

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package restapi is the response pattern for Remediation Orchestrator JSON APIs.
+// Package httpresponse is the response pattern for Remediation Orchestrator JSON APIs.
 // A handler returns an error instead of writing one, and is registered through
 // Handler:
 //
-//	mux.Handle("GET /runs/{id}", restapi.Handler(logger, getRun))
+//	mux.Handle("GET /runs/{id}", httpresponse.Handler(logger, getRun))
 //
 // WriteError turns the error into one public response and logs its private
 // detail. An *Error carries the public Status, Message and optional Code, and a
@@ -14,9 +14,9 @@
 // plain text otherwise. Success bodies go through WriteJSON, which marshals
 // before writing so an encoding failure still produces an error response.
 //
-// Tests use package restapitest to serve a route in both forms and to check that
+// Tests use package httpresponsetest to serve a route in both forms and to check that
 // a private cause reaches the log and not the response.
-package restapi
+package httpresponse
 
 import (
 	"context"
@@ -285,7 +285,7 @@ func classify(ctx context.Context, logger *slog.Logger, err error) (status int, 
 func classifyError(ctx context.Context, logger *slog.Logger, e *Error) (status int, message, code, id string) {
 	// A nil *Error matches errors.As but has no fields to read.
 	if e == nil {
-		id = logLine(ctx, logger, slog.LevelError, "API error is a nil *restapi.Error")
+		id = logLine(ctx, logger, slog.LevelError, "API error is a nil *httpresponse.Error")
 		return http.StatusInternalServerError, "", "", id
 	}
 	attrs := []any{"status", e.Status}

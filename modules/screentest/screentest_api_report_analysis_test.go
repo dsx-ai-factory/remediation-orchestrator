@@ -25,7 +25,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/factory"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 )
 
 const reportReadDocument = `{
@@ -50,7 +50,7 @@ const reportReadDocument = `{
 type reportReadFixture struct {
 	module    *Module
 	mux       http.Handler
-	logs      *restapitest.Logs
+	logs      *httpresponsetest.Logs
 	ctx       context.Context
 	summaryID int64
 	child     string
@@ -77,7 +77,7 @@ func newReportReadFixture(t *testing.T, pool *pgxpool.Pool) reportReadFixture {
 	}
 	m := newCorrectionsTestModule(t, pool, true)
 	m.pool, m.resultsStore, m.runAnalysisStore = pool, store, NewRunAnalysisStore(pool)
-	logger, logs := restapitest.NewLogger(t)
+	logger, logs := httpresponsetest.NewLogger(t)
 	m.logger = logger
 	return reportReadFixture{m, newAPITestMux(m), logs, ctx, id, child, updated}
 }
@@ -85,7 +85,7 @@ func newReportReadFixture(t *testing.T, pool *pgxpool.Pool) reportReadFixture {
 func (f reportReadFixture) read(t *testing.T, ctx context.Context, id, query, accept string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/screen-test/summaries/"+id+"/report-data"+query, nil).WithContext(ctx)
-	return restapitest.Serve(t, f.mux, request, accept)
+	return httpresponsetest.Serve(t, f.mux, request, accept)
 }
 
 type failingReportStore struct {
@@ -362,9 +362,9 @@ func testAPIReportAnalysis(t *testing.T, pool *pgxpool.Pool) {
 				}
 				return
 			}
-			restapitest.AssertError(t, rec, tc.status, tc.message, "", true)
+			httpresponsetest.AssertError(t, rec, tc.status, tc.message, "", true)
 			if tc.marker != "" {
-				restapitest.AssertPrivate(t, f.logs, mark, tc.marker, rec.Body.String())
+				httpresponsetest.AssertPrivate(t, f.logs, mark, tc.marker, rec.Body.String())
 			}
 		})
 	}

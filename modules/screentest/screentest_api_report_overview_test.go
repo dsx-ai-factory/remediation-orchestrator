@@ -21,7 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/factory"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/restapi/restapitest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 )
 
 const reportOverviewDocument = `{
@@ -144,13 +144,13 @@ func testAPIReportOverview(t *testing.T, pool *pgxpool.Pool) {
 	ids := seedReportOverview(t, ctx, pool, prefix)
 	m := newCorrectionsTestModule(t, pool, true)
 	m.pool, m.resultsStore = pool, results.NewStore(pool, nil)
-	logger, logs := restapitest.NewLogger(t)
+	logger, logs := httpresponsetest.NewLogger(t)
 	m.logger = logger
 	mux := newAPITestMux(m)
 	read := func(t *testing.T, ctx context.Context, workflowID, query, accept string) *httptest.ResponseRecorder {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, "/api/v1/screen-test/runs/"+workflowID+"/report-overview"+query, nil).WithContext(ctx)
-		return restapitest.Serve(t, mux, request, accept)
+		return httpresponsetest.Serve(t, mux, request, accept)
 	}
 	overview := func(t *testing.T) reportOverviewWireResponse {
 		t.Helper()
@@ -330,9 +330,9 @@ func testAPIReportOverview(t *testing.T, pool *pgxpool.Pool) {
 				t.Errorf("Cache-Control = %q", got)
 			}
 			if tc.status != http.StatusOK {
-				restapitest.AssertError(t, rec, tc.status, tc.message, "", true)
+				httpresponsetest.AssertError(t, rec, tc.status, tc.message, "", true)
 				if tc.marker != "" {
-					restapitest.AssertPrivate(t, logs, mark, tc.marker, rec.Body.String())
+					httpresponsetest.AssertPrivate(t, logs, mark, tc.marker, rec.Body.String())
 				}
 				return
 			}
