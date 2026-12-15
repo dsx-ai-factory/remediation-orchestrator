@@ -78,9 +78,11 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [node_selection_config](#node_selection_config)
 - [override_run](#override_run)
 - [parse_results](#parse_results)
+- [pipeline_get_reset_from_phase_request](#pipeline_get_reset_from_phase_request)
 - [pipeline_node_state_args](#pipeline_node_state_args)
 - [pipeline_node_transition_args](#pipeline_node_transition_args)
 - [pipeline_notification_args](#pipeline_notification_args)
+- [pipeline_request_reset_from_phase](#pipeline_request_reset_from_phase)
 - [pipeline_reset_domain](#pipeline_reset_domain)
 - [pipeline_reset_domain_test](#pipeline_reset_domain_test)
 - [record_group_event](#record_group_event)
@@ -686,6 +688,21 @@ Parse and store screentest results from a screen test results json file. Test ty
 
 </StarlarkMember>
 
+## pipeline_get_reset_from_phase_request
+
+<StarlarkMember signature="screentest.pipeline_get_reset_from_phase_request(request_id)">
+Read one reset request in the current tenant. A rejection affects the whole selection. Submit a new request after resolving the cause, such as an outstanding breakfix handoff. Example: result = screentest.pipeline\_get\_reset\_from\_phase\_request(request\_id=r\['request\_id'\])
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="request_id" type="string">UUID returned by pipeline\_request\_reset\_from\_phase.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="request" type="dict[string:any]">Dictionary with request\_id, pipeline, phase, reset\_hostnames, domains and status (pending, applied or rejected). Each domain reports name, selected and total at submission. requested\_at and processed\_at are UTC RFC 3339 timestamps. processed\_at is None while pending. phases lists the applied phases in pass order and is empty otherwise. rejection\_reason is None unless rejected.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## pipeline_node_state_args
 
 <StarlarkMember signature="screentest.pipeline_node_state_args(hostname, current_phase, current_phase_status, next_step, domain_name?, current_test_workflow_name?, current_screentest_orchestration_id?)">
@@ -753,6 +770,23 @@ Construct pipeline notification arguments registered by Module.StarTypes for sen
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="pipeline_notification_args" type="screentest.PipelineNotificationArgs">Pipeline notification arguments</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## pipeline_request_reset_from_phase
+
+<StarlarkMember signature="screentest.pipeline_request_reset_from_phase(pipeline, phase, node_list)">
+Queue a reset for selected nodes from a phase through its pass successors. The next live tick processes pending requests before planning. Submission does not start a tick. Paused pipelines keep requests pending. Running tests continue and results at or after requested\_at count. Example: r = screentest.pipeline\_request\_reset\_from\_phase(pipeline='example', phase='MNST', node\_list='node\[01-04\],node09')
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="pipeline" type="string">Registered pipeline name from screentest.list\_pipelines().</StarlarkParam>
+<StarlarkParam name="phase" type="string">Starting phase, excluding NONE. The processing tick checks it against its running spec.</StarlarkParam>
+<StarlarkParam name="node_list" type="string">Exact case-sensitive hostnames or bracket ranges, up to 8,000 expanded names. Partial selections can span domains. Every host must resolve to hardware and a domain.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="request" type="dict[string:any]">Dictionary with request\_id, pipeline, phase, reset\_hostnames, domains and status (pending, applied or rejected). Each domain reports name, selected and total at submission. requested\_at and processed\_at are UTC RFC 3339 timestamps. processed\_at is None while pending. phases lists the applied phases in pass order and is empty otherwise. rejection\_reason is None unless rejected.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

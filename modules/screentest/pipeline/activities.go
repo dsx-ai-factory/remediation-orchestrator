@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/sdk/activity"
@@ -534,4 +535,23 @@ func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args Process
 		}
 	}
 	return &ProcessPendingPhaseResetsResult{}, nil
+}
+
+// EnqueuePhaseReset attributes submission to the propagated actor when available.
+func (a *Activities) EnqueuePhaseReset(ctx context.Context, args EnqueuePhaseResetArgs) (*PhaseResetRequest, error) {
+	args.RequestedBy = resolveResetCreatedBy(ctx, args.RequestedBy)
+	result, err := EnqueuePhaseReset(ctx, a.pool, args)
+	if errors.Is(err, ErrResetValidation) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
+	}
+	return result, err
+}
+
+// GetPhaseResetRequest gives the same response for absent and cross-tenant IDs.
+func (a *Activities) GetPhaseResetRequest(ctx context.Context, id uuid.UUID) (*PhaseResetRequest, error) {
+	result, err := GetPhaseResetRequest(ctx, a.pool, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, temporal.NewNonRetryableApplicationError("unknown phase reset request", "InvalidArgument", nil)
+	}
+	return result, err
 }

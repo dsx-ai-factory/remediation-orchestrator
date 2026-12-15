@@ -941,6 +941,8 @@ type Module struct {
 	recordSniffTickSummaryFn                   temporalutil.ExecuteActivityFunc[sniff.RecordTickSummaryArgs, sniff.RecordTickSummaryResult]
 
 	// pipeline store activities
+	enqueuePhaseResetFn                         temporalutil.ExecuteActivityFunc[pipeline.EnqueuePhaseResetArgs, pipeline.PhaseResetRequest]
+	getPhaseResetRequestFn                      temporalutil.ExecuteActivityFunc[uuid.UUID, pipeline.PhaseResetRequest]
 	phaseResetDomainsFn                         temporalutil.ExecuteActivityFunc[[]string, phaseResetMembership]
 	processPendingPhaseResetsFn                 temporalutil.ExecuteActivityFunc[pipeline.ProcessPendingPhaseResetsArgs, pipeline.ProcessPendingPhaseResetsResult]
 	getOrCreatePipelineRunFn                    temporalutil.ExecuteActivityFunc[pipeline.GetOrCreatePipelineRunActivityArgs, pipeline.GetOrCreatePipelineRunResult]
@@ -1711,6 +1713,8 @@ func NewModule(
 	// register pipeline store activities
 	resetTimeout := temporalutil.DefaultSlowTimeout
 	resetTimeout.HeartbeatTimeout = time.Minute
+	hm.enqueuePhaseResetFn = temporalutil.RegisterActivity(w, "screentest", "enqueue_phase_reset", pipelineActivities.EnqueuePhaseReset, temporalutil.DefaultFastTimeout)
+	hm.getPhaseResetRequestFn = temporalutil.RegisterActivity(w, "screentest", "get_phase_reset_request", pipelineActivities.GetPhaseResetRequest, temporalutil.DefaultFastTimeout)
 	hm.phaseResetDomainsFn = temporalutil.RegisterActivity(w, "screentest", "phase_reset_domains", ha.phaseResetDomains, temporalutil.DefaultFastTimeout)
 	hm.processPendingPhaseResetsFn = temporalutil.RegisterActivity(w, "screentest", "process_pending_phase_resets", pipelineActivities.ProcessPendingPhaseResets, resetTimeout)
 	hm.getOrCreatePipelineRunFn = temporalutil.RegisterActivity(w, "screentest", "get_or_create_pipeline_run",
@@ -2462,6 +2466,25 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					return m.getStatusByHostnameV2Compact(ctx, scriptName, workflowName, nodes, tags, lookbackDuration, applyResets, pipelineScriptName, pipelineEntrypointName, verdictEventTypes, phaseName)
 				}
 			},
+		),
+		"pipeline_request_reset_from_phase": scriptrt.MakeStarFn(
+			"Queue a reset for selected nodes from a phase through its pass successors. The next live tick processes pending requests before planning. "+
+				"Submission does not start a tick. Paused pipelines keep requests pending. Running tests continue and results at or after requested_at count. "+
+				"Example: r = screentest.pipeline_request_reset_from_phase(pipeline='example', phase='MNST', node_list='node[01-04],node09')",
+			[]scriptrt.Param{
+				{Name: "pipeline", Doc: "Registered pipeline name from screentest.list_pipelines()."},
+				{Name: "phase", Doc: "Starting phase, excluding NONE. The processing tick checks it against its running spec."},
+				{Name: "node_list", Doc: "Exact case-sensitive hostnames or bracket ranges, up to 8,000 expanded names. Partial selections can span domains. Every host must resolve to hardware and a domain."},
+			},
+			[]scriptrt.Return{{Name: "request", Doc: phaseResetRequestDoc}},
+			m.requestResetFromPhase,
+		),
+		"pipeline_get_reset_from_phase_request": scriptrt.MakeStarFn(
+			"Read one reset request in the current tenant. A rejection affects the whole selection. Submit a new request after resolving the cause, such as an outstanding breakfix handoff. "+
+				"Example: result = screentest.pipeline_get_reset_from_phase_request(request_id=r['request_id'])",
+			[]scriptrt.Param{{Name: "request_id", Doc: "UUID returned by pipeline_request_reset_from_phase."}},
+			[]scriptrt.Return{{Name: "request", Doc: phaseResetRequestDoc}},
+			m.getResetFromPhaseRequest,
 		),
 		"pipeline_reset_domain": scriptrt.MakeStarFn(
 			"Records a reset timestamp for every node in the topology domain containing the given hostname, scoped to the (pipeline_script_name, pipeline_entrypoint_name) pipeline. Subsequent calls to get_status for the same pipeline with apply_resets=True will only consider screentest events that occurred after the most recent reset per node. The reset also closes the domain's threshold override and the overrides of the racks its nodes sit in.",

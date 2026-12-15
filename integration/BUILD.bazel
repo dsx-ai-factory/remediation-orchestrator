@@ -718,6 +718,7 @@ go_test(
         "//modules/screentest/pipeline",
         "//modules/screentest/tracker",
         "//sdk/core",
+        "//sdk/identity",
         "//sdk/store",
         "//sdk/tenant",
         "//sdk/tenantcontext",

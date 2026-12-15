@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -62,3 +65,81 @@ func (m *Module) phaseResetSelection(ctx workflow.Context, nodeList string) ([]p
 	}
 	return targets, membership.Domains, nil
 }
+
+func (m *Module) requestResetFromPhase(ctx workflow.Context, name, phase, nodeList string) (map[string]any, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("pipeline name is required")
+	}
+	target := pipeline.NormalizePhaseToken(phase)
+	if !target.Valid() || target == pipeline.PhaseNone {
+		return nil, fmt.Errorf("invalid reset phase %q", phase)
+	}
+
+	// Only the running tick can determine membership and successors. The registry
+	// gives us the stable scope that should consume this request after a rename.
+	registered, err := m.listPipelinesFn(ctx, pipeline.ListPipelinesArgs{}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve pipeline: %w", err)
+	}
+	index := slices.IndexFunc(registered.Pipelines, func(p pipeline.PipelineRegistration) bool { return p.Name == name })
+	if index < 0 {
+		return nil, fmt.Errorf("unknown pipeline %q", name)
+	}
+	targets, domains, err := m.phaseResetSelection(ctx, nodeList)
+	if err != nil {
+		return nil, err
+	}
+	var id uuid.UUID
+	if err = workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.New() }).Get(&id); err != nil {
+		return nil, fmt.Errorf("generate phase reset request ID: %w", err)
+	}
+	request, err := m.enqueuePhaseResetFn(ctx, pipeline.EnqueuePhaseResetArgs{
+		RequestID: id, Scope: registered.Pipelines[index].Scope, Pipeline: name, Phase: target,
+		Targets: targets, Domains: domains, RequestedBy: resolveResetCreatedBy(ctx),
+	}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("request phase reset: %w", err)
+	}
+	return phaseResetResult(request), nil
+}
+
+func (m *Module) getResetFromPhaseRequest(ctx workflow.Context, requestID string) (map[string]any, error) {
+	id, err := uuid.Parse(requestID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid phase reset request_id: %w", err)
+	}
+	request, err := m.getPhaseResetRequestFn(ctx, id).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get phase reset request: %w", err)
+	}
+	return phaseResetResult(request), nil
+}
+
+func phaseResetResult(r *pipeline.PhaseResetRequest) map[string]any {
+	hosts := make([]string, 0, len(r.Targets))
+	for _, target := range r.Targets {
+		hosts = append(hosts, target.Hostname)
+	}
+	domains := make([]map[string]any, 0, len(r.Domains))
+	for _, d := range r.Domains {
+		domains = append(domains, map[string]any{"name": d.Name, "selected": d.Selected, "total": d.Total})
+	}
+	result := map[string]any{
+		"request_id": r.RequestID.String(), "pipeline": r.Pipeline, "phase": string(r.Phase),
+		"reset_hostnames": hosts, "domains": domains, "status": r.Status,
+		"requested_at": r.RequestedAt.UTC().Format(time.RFC3339Nano), "processed_at": nil,
+		"phases": append([]string{}, r.Phases...), "rejection_reason": nil,
+	}
+	if r.ProcessedAt != nil {
+		result["processed_at"] = r.ProcessedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if r.RejectionReason != nil {
+		result["rejection_reason"] = *r.RejectionReason
+	}
+	return result
+}
+
+const phaseResetRequestDoc = "Dictionary with request_id, pipeline, phase, reset_hostnames, domains and status (pending, applied or rejected). " +
+	"Each domain reports name, selected and total at submission. requested_at and processed_at are UTC RFC 3339 timestamps. processed_at is None while pending. " +
+	"phases lists the applied phases in pass order and is empty otherwise. rejection_reason is None unless rejected."
