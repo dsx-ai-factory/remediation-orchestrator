@@ -288,9 +288,6 @@ navigation:
               - page: "archive.ArchiveReader"
                 slug: "archive.archivereader"
                 path: ./pages/reference/starlark/types/archive.archivereader.mdx
-              - page: "breakfix.RepairContext"
-                slug: "breakfix.repaircontext"
-                path: ./pages/reference/starlark/types/breakfix.repaircontext.mdx
               - page: "childworkflow.ChildWorkflowHandle"
                 slug: "childworkflow.childworkflowhandle"
                 path: ./pages/reference/starlark/types/childworkflow.childworkflowhandle.mdx

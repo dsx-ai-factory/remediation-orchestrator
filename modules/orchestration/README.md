@@ -360,7 +360,7 @@ def repair_drained_node(repair):
     """Process a drained Slurm node.
 
     Args:
-        repair: breakfix.RepairContext, The triggering provider observation.
+        repair: dict[string:any], The triggering provider observation.
     """
     repair = breakfix.accept(repair, reason="drained node selected for repair")
     # Perform diagnosis and repair after accepting the observation.

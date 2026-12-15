@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
+	"time"
 
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
@@ -22,7 +22,7 @@ import (
 // ModuleName is the namespace for repair admission bindings and workflows.
 const ModuleName = "breakfix"
 
-const repairContextType = ModuleName + ".RepairContext"
+const repairArgumentType = "dict[string:any]"
 
 // ModuleConfig sets the polling and admission time limits. Zero uses the shared
 // controller defaults; enabling the module requires an explicit configuration table.
@@ -62,24 +62,24 @@ func NewModule(config *ModuleConfig, w worker.Worker, runtime *orchestration.Con
 func (m *Module) Doc() string { return "Admit physical-asset facts to repair workflows." }
 
 func (m *Module) StarTypes() []scriptrt.StarType {
-	return []scriptrt.StarType{scriptrt.MakeStarType("The provider observation supplied to a repair workflow.", &RepairContext{})}
+	return nil
 }
 
 func (m *Module) ToStarDict(s *scriptrt.Session, logger *slog.Logger) scriptrt.StarDict {
 	bindings := maps.Clone(m.Controller.ToStarDict(s, logger))
 	bindings["accept"] = scriptrt.MakeStarFn(
 		"Accept this repair admission.",
-		[]scriptrt.Param{{Name: "repair", Doc: "Repair context supplied to this workflow."}, {Name: "reason", Doc: "Why this asset is eligible for repair.", Optional: true, Default: "accepted by workflow"}},
-		[]scriptrt.Return{{Name: "repair", Doc: "Original repair context after acceptance commits."}},
-		func(ctx workflow.Context, repair *RepairContext, reason string) (*RepairContext, error) {
+		[]scriptrt.Param{{Name: "repair", Doc: "Provider observation dictionary supplied to this workflow."}, {Name: "reason", Doc: "Why this asset is eligible for repair.", Optional: true, Default: "accepted by workflow"}},
+		[]scriptrt.Return{{Name: "repair", Doc: "Original repair dictionary after acceptance commits."}},
+		func(ctx workflow.Context, repair map[string]any, reason string) (map[string]any, error) {
 			return m.decide(ctx, repair, orchestration.Accepted, reason)
 		},
 	)
 	bindings["skip"] = scriptrt.MakeStarFn(
 		"Skip this repair admission.",
-		[]scriptrt.Param{{Name: "repair", Doc: "Repair context supplied to this workflow."}, {Name: "reason", Doc: "Why this asset will not enter repair."}},
-		[]scriptrt.Return{{Name: "repair", Doc: "Original repair context after skipping commits."}},
-		func(ctx workflow.Context, repair *RepairContext, reason string) (*RepairContext, error) {
+		[]scriptrt.Param{{Name: "repair", Doc: "Provider observation dictionary supplied to this workflow."}, {Name: "reason", Doc: "Why this asset will not enter repair."}},
+		[]scriptrt.Return{{Name: "repair", Doc: "Original repair dictionary after skipping commits."}},
+		func(ctx workflow.Context, repair map[string]any, reason string) (map[string]any, error) {
 			return m.decide(ctx, repair, orchestration.Skipped, reason)
 		},
 	)
@@ -89,7 +89,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, logger *slog.Logger) scriptrt.S
 // ValidateRegistration catches incompatible inputs before a fact can claim a run.
 // Break-Fix supplies only repair, as the first positional argument, so repair must
 // be the first positional parameter, documented exactly once under Args as
-// breakfix.RepairContext. Additional parameters must have defaults.
+// dict[string:any]. Additional parameters must have defaults.
 func (*Module) ValidateRegistration(s *scriptrt.Session, wf *scriptrt.Workflow) error {
 	fn := wf.MainFn
 	count := fn.NumParams()
@@ -100,7 +100,7 @@ func (*Module) ValidateRegistration(s *scriptrt.Session, wf *scriptrt.Workflow) 
 		count--
 	}
 	// The executor skips omitted optional positional arguments, so any parameter
-	// before repair would receive the repair context instead.
+	// before repair would receive the repair dictionary instead.
 	first := ""
 	if count-fn.NumKwonlyParams() > 0 {
 		first, _ = fn.Param(0)
@@ -115,22 +115,22 @@ func (*Module) ValidateRegistration(s *scriptrt.Session, wf *scriptrt.Workflow) 
 	}
 	argTypes, err := scriptrt.NewArgTypes(s.Runtime(), fn)
 	if err != nil {
-		return fmt.Errorf("workflow %q cannot accept the repair context: %w", fn.Name(), err)
+		return fmt.Errorf("workflow %q cannot accept the repair dictionary: %w", fn.Name(), err)
 	}
 	repairType := argTypes.Args["repair"]
-	if len(argTypes.PositionalArgsOrder) != 1 || argTypes.PositionalArgsOrder[0] != "repair" || !repairType.Positional || repairType.Type != repairContextType {
-		return fmt.Errorf("workflow %q cannot accept the repair context: document repair exactly once under Args as %s", fn.Name(), repairContextType)
+	if len(argTypes.PositionalArgsOrder) != 1 || argTypes.PositionalArgsOrder[0] != "repair" || !repairType.Positional || repairType.Type != repairArgumentType {
+		return fmt.Errorf("workflow %q cannot accept the repair dictionary: document repair exactly once under Args as %s", fn.Name(), repairArgumentType)
 	}
 	// Use the executor's argument validation for the remaining documented inputs.
-	if _, err := argTypes.NewArgsFromMap(s.Runtime(), map[string]any{"repair": &RepairContext{}}); err != nil {
-		return fmt.Errorf("workflow %q cannot accept the repair context: %w", fn.Name(), err)
+	if _, err := argTypes.NewArgsFromMap(s.Runtime(), map[string]any{"repair": map[string]any{}}); err != nil {
+		return fmt.Errorf("workflow %q cannot accept the repair dictionary: %w", fn.Name(), err)
 	}
 	return nil
 }
 
-func (m *Module) decide(ctx workflow.Context, repair *RepairContext, state orchestration.IngestionState, reason string) (*RepairContext, error) {
-	if repair == nil || repair.Fact == nil {
-		return nil, fmt.Errorf("repair context must contain a provider observation")
+func (m *Module) decide(ctx workflow.Context, repair map[string]any, state orchestration.IngestionState, reason string) (map[string]any, error) {
+	if len(repair) == 0 {
+		return nil, fmt.Errorf("repair dictionary must contain a provider observation")
 	}
 	if _, err := m.SetIngestionDecision(ctx, state, reason); err != nil {
 		return nil, err
@@ -141,9 +141,16 @@ func (m *Module) decide(ctx workflow.Context, repair *RepairContext, state orche
 // PrepareFactLaunch snapshots provider data so workflow input needs no run metadata
 // or database lookup. Ingestion decisions use the current Temporal execution.
 func (*Module) PrepareFactLaunch(_ context.Context, _ *scriptrt.Entrypoint, _ orchestration.Trigger, fact *knowledge.Fact, _ string) (*orchestration.PreparedLaunch, error) {
-	observation := *fact
-	observation.Properties = slices.Clone(fact.Properties)
-	repair := &RepairContext{Fact: &observation}
+	properties := make(map[string][]string)
+	for _, property := range fact.Properties {
+		properties[property.Type] = append(properties[property.Type], property.Value)
+	}
+	repair := map[string]any{
+		"source":      fact.System,
+		"system_key":  fact.SystemKey,
+		"observed_at": fact.ValidFrom.UTC().Format(time.RFC3339Nano),
+		"properties":  properties,
+	}
 	return &orchestration.PreparedLaunch{Args: map[string]any{"repair": repair}}, nil
 }
 

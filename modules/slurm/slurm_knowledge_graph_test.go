@@ -59,7 +59,7 @@ def repair_node(repair):
     """Admit a Slurm node.
 
     Args:
-        repair: breakfix.RepairContext, The repair admission.
+        repair: dict[string:any], The triggering provider observation.
     """
     pass
 

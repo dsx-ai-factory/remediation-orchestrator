@@ -8,7 +8,6 @@ go_library(
     name = "breakfix",
     srcs = [
         "breakfix.go",
-        "context.go",
         "init.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix",

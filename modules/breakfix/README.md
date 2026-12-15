@@ -3,7 +3,7 @@
 > **Experimental:** This module applies the shared orchestration controller to
 > repair admission. Its APIs may change as repair workflows adopt it.
 
-Break-Fix exposes `breakfix.on_fact()` and supplies a `breakfix.RepairContext`
+Break-Fix exposes `breakfix.on_fact()` and supplies a provider observation dictionary
 as the workflow argument named `repair`. The shared controller owns fact polling,
 workflow identity, launch, and ingestion reconciliation. The workflow owns repair
 eligibility and operations.
@@ -45,14 +45,14 @@ def repair_asset(repair):
     """Admit a resource for repair.
 
     Args:
-        repair: breakfix.RepairContext, The triggering provider observation.
+        repair: dict[string:any], The triggering provider observation.
     """
-    if "maintenance" in repair.properties.get("reservation", []):
+    if "maintenance" in repair["properties"].get("reservation", []):
         breakfix.skip(repair, reason="node reserved for maintenance")
         return
 
     repair = breakfix.accept(repair, reason="resource meets local repair policy")
-    print(repair.source, repair.system_key)
+    print(repair["source"], repair["system_key"])
     # Run diagnosis and remediation after acceptance.
 
 repair_workflow = register_workflow(repair_asset)
@@ -68,7 +68,7 @@ breakfix.on_fact(
 `breakfix.on_fact()` validates the workflow inputs during script loading.
 Break-Fix passes `repair` as the only positional argument, so the workflow must
 declare `repair` as its first positional parameter and document it exactly once
-under `Args` as `breakfix.RepairContext`. Additional parameters must have defaults and
+under `Args` as `dict[string:any]`. Additional parameters must have defaults and
 be documented under `Kwargs`; they keep their defaults when Break-Fix launches
 the workflow. Incompatible registrations fail before any orchestration run is
 created.
@@ -78,13 +78,12 @@ created.
 | `def f(repair)` | Accepted |
 | `def f(repair, region="local")` | Accepted |
 | `def f(repair, *, region="local")` | Accepted |
-| `def f(region="local", repair=None)` | Rejected: the repair context would bind to `region` |
+| `def f(region="local", repair=None)` | Rejected: the repair dictionary would bind to `region` |
 | `def f(*, repair)` | Rejected: `repair` is keyword-only |
 | `def f(repair, region)` | Rejected: Break-Fix cannot supply `region` |
 
 `repair` documented as `any`, under `Kwargs`, or more than once is also rejected.
-With `any`, the workflow would receive a plain dict after serialization instead
-of a `breakfix.RepairContext`.
+Declare the dictionary type explicitly to keep the workflow input contract clear.
 
 The controller launches the workflow for current Slurm facts containing `DRAIN`
 in their `state` properties. The workflow
@@ -107,12 +106,11 @@ identical retries of a committed decision still succeed after the deadline. The
 shared controller reconciles expired admissions. No additional database migration
 or Break-Fix storage is required.
 
-The repair context exposes only provider data: `source`, `system_key`,
+The repair dictionary contains only provider data: `source`, `system_key`,
 `observed_at`, and `properties`. Properties group the original fact entries into
-lists without discarding repeated values. The Go context retains the original
-`*knowledge.Fact`; treat it as read-only. Scripts retain any local values they
-need; `accept()` and `skip()` return the original repair context after recording
-the decision.
+lists without discarding repeated values. `observed_at` is a UTC RFC 3339 string
+with nanosecond precision. Scripts retain any local values they need; `accept()`
+and `skip()` return the original repair dictionary after recording the decision.
 
 Preparation snapshots the provider observation without reading the shared run.
 Launch hooks need no additional success or failure bookkeeping. The controller records start

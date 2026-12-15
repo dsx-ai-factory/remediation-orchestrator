@@ -86,15 +86,15 @@ def repair_asset(repair):
     """Admit one candidate.
 
     Args:
-        repair: breakfix.RepairContext, The triggering provider observation.
+        repair: dict[string:any], The triggering provider observation.
 
     Returns:
         string, The provider record key.
     """
-    if repair.source != "inventory" or repair.system_key != "health-001" or repair.properties["hostname"] != ["node-001"] or repair.properties["state"] != ["DOWN", "DRAIN"]:
-        fail("fact properties did not reach repair context")
+    if repair['source'] != "inventory" or repair['system_key'] != "health-001" or repair['properties']["hostname"] != ["node-001"] or repair['properties']["state"] != ["DOWN", "DRAIN"]:
+        fail("fact properties did not reach repair dictionary")
     repair = breakfix.` + tc.decision + `(repair, reason="local policy")
-    return repair.system_key
+    return repair['system_key']
 wf = register_workflow(repair_asset)
 breakfix.on_fact("repair_candidate", wf, "inventory", inventory.facts.asset_health, match={"state": "DRAIN"})
 `}
@@ -171,8 +171,8 @@ breakfix.on_fact("repair_candidate", wf, "inventory", inventory.facts.asset_heal
 			if starts != 1 {
 				t.Fatalf("starts=%d", starts)
 			}
-			repair, ok := request.Args["repair"].(*RepairContext)
-			if !ok || repair.Fact == nil {
+			repair, ok := request.Args["repair"].(map[string]any)
+			if !ok || len(repair) != 4 {
 				t.Fatalf("invalid repair input: %+v", request.Args)
 			}
 			// Exercise the same argument envelope that ExecuteWorkflow sends
@@ -201,15 +201,15 @@ breakfix.on_fact("repair_candidate", wf, "inventory", inventory.facts.asset_heal
 			if err := json.Unmarshal(repairJSON, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if len(payload) != 1 || payload["observation"] == nil {
+			if len(payload) != 4 || payload["source"] == nil || payload["system_key"] == nil || payload["observed_at"] == nil || payload["properties"] == nil {
 				t.Fatalf("repair input must contain only the provider observation: %s", repairJSON)
 			}
-			var restoredRepair RepairContext
+			var restoredRepair map[string]any
 			if err := json.Unmarshal(repairJSON, &restoredRepair); err != nil {
 				t.Fatal(err)
 			}
-			if restoredRepair.Fact == nil || restoredRepair.Fact.System != "inventory" || restoredRepair.Fact.SystemKey != "health-001" || !restoredRepair.Fact.ValidFrom.Equal(repair.Fact.ValidFrom) {
-				t.Fatalf("workflow input lost repair context: %+v", restoredRepair)
+			if restoredRepair["source"] != "inventory" || restoredRepair["system_key"] != "health-001" || restoredRepair["observed_at"] != repair["observed_at"] {
+				t.Fatalf("workflow input lost repair dictionary: %+v", restoredRepair)
 			}
 			env := suite.NewTestWorkflowEnvironment()
 			env.SetStartWorkflowOptions(client.StartWorkflowOptions{ID: request.WorkflowID})
@@ -333,21 +333,21 @@ func TestOnFactWorkflowParameters(t *testing.T) {
 	for _, tc := range []struct {
 		name, params, docs, want string
 	}{
-		{name: "repair", params: "repair", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation."},
-		{name: "renamed parameter", params: "node", docs: "Args:\n        node: breakfix.RepairContext, Triggering observation.", want: `must declare "repair" as its first positional parameter`},
+		{name: "repair", params: "repair", docs: "Args:\n        repair: dict[string:any], Triggering observation."},
+		{name: "renamed parameter", params: "node", docs: "Args:\n        node: dict[string:any], Triggering observation.", want: `must declare "repair" as its first positional parameter`},
 		{name: "missing parameter", want: `must declare "repair" as its first positional parameter`},
-		{name: "additional required parameter", params: "repair, region", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n        region: string, Region.", want: `requires parameter "region"`},
-		{name: "required keyword parameter", params: "repair, *, region", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Region.", want: `requires parameter "region"`},
-		{name: "incompatible type", params: "repair", docs: "Args:\n        repair: int, Invalid context type.", want: "cannot accept the repair context"},
-		{name: "optional parameter", params: `repair, region="local"`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Optional region."},
-		{name: "optional keyword-only parameter", params: `repair, *, region="local"`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Optional region."},
-		{name: "keyword repair", params: "*, repair", docs: "Kwargs:\n        repair: breakfix.RepairContext, Triggering observation.", want: `must declare "repair" as its first positional parameter`},
-		{name: "keyword repair documented under Args", params: "*, repair", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.", want: `must declare "repair" as its first positional parameter`},
-		{name: "optional parameter before repair", params: `region="local", repair=None`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        region: string, Optional region.", want: `must declare "repair" as its first positional parameter`},
-		{name: "duplicate repair documentation", params: `repair, region="local"`, docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n        repair: breakfix.RepairContext, Duplicate argument.\n    Kwargs:\n        region: string, Optional region.", want: "document repair exactly once under Args as breakfix.RepairContext"},
-		{name: "repair documented as both positional and keyword", params: "repair", docs: "Args:\n        repair: breakfix.RepairContext, Triggering observation.\n    Kwargs:\n        repair: breakfix.RepairContext, Duplicate argument.", want: "document repair exactly once under Args as breakfix.RepairContext"},
-		{name: "untyped repair", params: "repair", docs: "Args:\n        repair: any, Triggering observation.", want: "document repair exactly once under Args as breakfix.RepairContext"},
-		{name: "repair documented as keyword", params: "repair", docs: "Kwargs:\n        repair: breakfix.RepairContext, Triggering observation.", want: "document repair exactly once under Args as breakfix.RepairContext"},
+		{name: "additional required parameter", params: "repair, region", docs: "Args:\n        repair: dict[string:any], Triggering observation.\n        region: string, Region.", want: `requires parameter "region"`},
+		{name: "required keyword parameter", params: "repair, *, region", docs: "Args:\n        repair: dict[string:any], Triggering observation.\n    Kwargs:\n        region: string, Region.", want: `requires parameter "region"`},
+		{name: "incompatible type", params: "repair", docs: "Args:\n        repair: int, Invalid context type.", want: "cannot accept the repair dictionary"},
+		{name: "optional parameter", params: `repair, region="local"`, docs: "Args:\n        repair: dict[string:any], Triggering observation.\n    Kwargs:\n        region: string, Optional region."},
+		{name: "optional keyword-only parameter", params: `repair, *, region="local"`, docs: "Args:\n        repair: dict[string:any], Triggering observation.\n    Kwargs:\n        region: string, Optional region."},
+		{name: "keyword repair", params: "*, repair", docs: "Kwargs:\n        repair: dict[string:any], Triggering observation.", want: `must declare "repair" as its first positional parameter`},
+		{name: "keyword repair documented under Args", params: "*, repair", docs: "Args:\n        repair: dict[string:any], Triggering observation.", want: `must declare "repair" as its first positional parameter`},
+		{name: "optional parameter before repair", params: `region="local", repair=None`, docs: "Args:\n        repair: dict[string:any], Triggering observation.\n    Kwargs:\n        region: string, Optional region.", want: `must declare "repair" as its first positional parameter`},
+		{name: "duplicate repair documentation", params: `repair, region="local"`, docs: "Args:\n        repair: dict[string:any], Triggering observation.\n        repair: dict[string:any], Duplicate argument.\n    Kwargs:\n        region: string, Optional region.", want: "document repair exactly once under Args as dict[string:any]"},
+		{name: "repair documented as both positional and keyword", params: "repair", docs: "Args:\n        repair: dict[string:any], Triggering observation.\n    Kwargs:\n        repair: dict[string:any], Duplicate argument.", want: "document repair exactly once under Args as dict[string:any]"},
+		{name: "untyped repair", params: "repair", docs: "Args:\n        repair: any, Triggering observation.", want: "document repair exactly once under Args as dict[string:any]"},
+		{name: "repair documented as keyword", params: "repair", docs: "Kwargs:\n        repair: dict[string:any], Triggering observation.", want: "document repair exactly once under Args as dict[string:any]"},
 		{name: "variadic repair is not a named parameter", params: "*repair", want: `must declare "repair" as its first positional parameter`},
 	} {
 		for _, direct := range []bool{false, true} {
@@ -419,17 +419,17 @@ func TestRepairShapeAfterSerialization(t *testing.T) {
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
 		scriptrt.WithBuiltin(workflows.NewModule(nil)), scriptrt.WithModule("breakfix", m),
 	))
-	const repairDoc = "Args:\n        repair: breakfix.RepairContext, Triggering observation."
+	const repairDoc = "Args:\n        repair: dict[string:any], Triggering observation."
 	const regionDoc = "\n    Kwargs:\n        region: string, Optional region."
 	for _, tc := range []struct {
 		name, params, docs, check string
 		registers                 bool
 	}{
-		{name: "repair only", params: "repair", docs: repairDoc, check: "repair.system_key == 'health-001'", registers: true},
-		{name: "optional positional after repair", params: `repair, region="local"`, docs: repairDoc + regionDoc, check: "repair.system_key == 'health-001' and region == 'local'", registers: true},
-		{name: "optional keyword-only after repair", params: `repair, *, region="local"`, docs: repairDoc + regionDoc, check: "repair.system_key == 'health-001' and region == 'local'", registers: true},
-		{name: "duplicate documented argument", params: `repair, region="local"`, docs: repairDoc + "\n        repair: breakfix.RepairContext, Duplicate argument." + regionDoc, check: "repair.system_key == 'health-001' and region.system_key == 'health-001'"},
-		// The rejected shape misbinds: the repair context reaches region.
+		{name: "repair only", params: "repair", docs: repairDoc, check: "repair['system_key'] == 'health-001'", registers: true},
+		{name: "optional positional after repair", params: `repair, region="local"`, docs: repairDoc + regionDoc, check: "repair['system_key'] == 'health-001' and region == 'local'", registers: true},
+		{name: "optional keyword-only after repair", params: `repair, *, region="local"`, docs: repairDoc + regionDoc, check: "repair['system_key'] == 'health-001' and region == 'local'", registers: true},
+		{name: "duplicate documented argument", params: `repair, region="local"`, docs: repairDoc + "\n        repair: dict[string:any], Duplicate argument." + regionDoc, check: "repair['system_key'] == 'health-001' and region['system_key'] == 'health-001'"},
+		// The rejected shape misbinds: the repair dictionary reaches region.
 		{name: "optional parameter before repair", params: `region="local", repair=None`, docs: repairDoc + regionDoc, check: "repair == None and region != 'local'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

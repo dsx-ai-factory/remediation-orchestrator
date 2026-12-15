@@ -49,12 +49,12 @@ Admit physical-asset facts to repair workflows.
 Accept this repair admission.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="repair" type="breakfix.RepairContext">Repair context supplied to this workflow.</StarlarkParam>
+<StarlarkParam name="repair" type="dict[string:any]">Provider observation dictionary supplied to this workflow.</StarlarkParam>
 <StarlarkParam name="reason" type="string" optional>Why this asset is eligible for repair.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="repair" type="breakfix.RepairContext">Original repair context after acceptance commits.</StarlarkParam>
+<StarlarkParam name="repair" type="dict[string:any]">Original repair dictionary after acceptance commits.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -80,12 +80,12 @@ Register a workflow for a provider fact during top-level script loading.
 Skip this repair admission.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="repair" type="breakfix.RepairContext">Repair context supplied to this workflow.</StarlarkParam>
+<StarlarkParam name="repair" type="dict[string:any]">Provider observation dictionary supplied to this workflow.</StarlarkParam>
 <StarlarkParam name="reason" type="string">Why this asset will not enter repair.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="repair" type="breakfix.RepairContext">Original repair context after skipping commits.</StarlarkParam>
+<StarlarkParam name="repair" type="dict[string:any]">Original repair dictionary after skipping commits.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
