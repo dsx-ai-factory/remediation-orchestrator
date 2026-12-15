@@ -77,7 +77,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "root_ca_path",
 							Label:    "Root CA Path",
 							Type:     "text",
-							HelpText: "The path to the CA bundle that signs the broker's certificate. Required for TLS brokers. The file is read when the client is built, and automatic reconnects reuse it, so a rotated CA needs a restart.",
+							HelpText: "The path to the CA bundle that signs the broker's certificate. Required for TLS brokers. The file is read for each collector connection; a later activity attempt uses a rotated CA, while an existing connection keeps its current trust roots.",
 						},
 					}},
 				},

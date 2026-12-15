@@ -80,6 +80,16 @@ func waitForSignalsCleared(t *testing.T, ctx context.Context, env *TestEnvironme
 	}
 }
 
+func waitForCollectorCleanup(t *testing.T, env *TestEnvironment, sim *mqttsim.MQTTSimulator, runID, topic string) {
+	t.Helper()
+	// The collector drops subscriptions on its next discovery pass, after the
+	// workflow has finished. Do not spend that window waiting for delivery.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	waitForSignalsCleared(t, ctx, env, runID)
+	waitForNoSubscribers(t, ctx, sim, topic)
+}
+
 func assertPayloads(t *testing.T, got []interface{}, want []string) {
 	t.Helper()
 	gotStrs := make([]string, 0, len(got))
@@ -147,7 +157,7 @@ func TestMQTTSingleMessage(t *testing.T) {
 			workflowRun := env.RunWorkflow("integration_mqtt.star", "on_mqtt_single",
 				map[string]any{"topic": tc.subscribeTo})
 
-			cctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			cctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 			defer cancel()
 
 			waitForSubscription(t, cctx, sim, tc.subscribeTo)
@@ -178,8 +188,7 @@ func TestMQTTSingleMessage(t *testing.T) {
 				t.Fatalf("payload mismatch: got %q want %q", got, tc.payload)
 			}
 
-			waitForSignalsCleared(t, cctx, env, workflowRun.GetRunID())
-			waitForNoSubscribers(t, cctx, sim, tc.subscribeTo)
+			waitForCollectorCleanup(t, env, sim, workflowRun.GetRunID(), tc.subscribeTo)
 		})
 	}
 }
@@ -242,7 +251,7 @@ func TestMQTTCollectMessages(t *testing.T) {
 			workflowRun := env.RunWorkflow("integration_mqtt.star", "on_mqtt_collect",
 				map[string]any{"topic": tc.subscribeTo, "count": tc.count})
 
-			cctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			cctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			defer cancel()
 
 			waitForSubscription(t, cctx, sim, tc.subscribeTo)
@@ -273,8 +282,7 @@ func TestMQTTCollectMessages(t *testing.T) {
 			}
 
 			assertPayloads(t, result, tc.wantPayloads)
-			waitForSignalsCleared(t, cctx, env, workflowRun.GetRunID())
-			waitForNoSubscribers(t, cctx, sim, tc.subscribeTo)
+			waitForCollectorCleanup(t, env, sim, workflowRun.GetRunID(), tc.subscribeTo)
 		})
 	}
 }
@@ -320,6 +328,5 @@ func TestMQTTBurstNoLoss(t *testing.T) {
 	}
 
 	assertPayloads(t, result, want)
-	waitForSignalsCleared(t, cctx, env, run.GetRunID())
-	waitForNoSubscribers(t, cctx, sim, topic)
+	waitForCollectorCleanup(t, env, sim, run.GetRunID(), topic)
 }

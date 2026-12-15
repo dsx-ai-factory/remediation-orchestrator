@@ -27,6 +27,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//modules",
+        "//modules/mqtt",
         "//modules/temporal",
         "//sdk/auth/authz",
         "//sdk/core",
@@ -78,15 +79,24 @@ js_library(
 go_test(
     name = "moduleloader_test",
     srcs = [
+        "config_ref_probe_test.go",
         "dynamic_http_mux_cache_test.go",
+        "forwarder_registration_test.go",
         "runtime_cache_test.go",
     ],
     embed = [":moduleloader"],
     deps = [
         "//modules",
+        "//sdk/core",
         "//sdk/scriptrt",
         "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//sdk/worker/workertest",
         "//sdk/workflowexec",
         "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
     ],
 )

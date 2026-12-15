@@ -5,130 +5,107 @@ package mqtt
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
-	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
+	"go.opentelemetry.io/otel"
+	"go.temporal.io/sdk/testsuite"
+	sdkworker "go.temporal.io/sdk/worker"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func readCorrelationLogs(t *testing.T, data []byte) []map[string]any {
 	t.Helper()
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	var result []map[string]any
-	for decoder.More() {
+	for {
 		var record map[string]any
 		if err := decoder.Decode(&record); err != nil {
+			if err == io.EOF {
+				return result
+			}
 			t.Fatal(err)
 		}
 		result = append(result, record)
 	}
-	return result
 }
 
-func TestRegistryLogCorrelation(t *testing.T) {
+func TestCollectorRegistryLogCorrelation(t *testing.T) {
+	address := startCollectorBroker(t)
 	var output bytes.Buffer
 	logger := slogt.New(t, slogt.Factory(func(w io.Writer) slog.Handler {
-		return slog.NewJSONHandler(io.MultiWriter(w, &output), nil)
+		return slog.NewJSONHandler(io.MultiWriter(w, &output), &slog.HandlerOptions{Level: slog.LevelDebug})
 	}))
-	ctx := temporalutil.WithClient(t.Context(), &mockTemporalClient{})
-	var identities []string
-	for i := range 2 {
-		runtime := newRuntime(&ModuleConfig{BrokerURL: "tcp://broker.example:1883", MQTTClientID: "shared-client"}, &mockSignalstoreClient{}, logger)
-		client := newMockMQTTClient()
-		var onConnect pahomqtt.OnConnectHandler
-		runtime.connectFunc = func(_ *ModuleConfig, callback pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, connectionLogger *slog.Logger) (pahomqtt.Client, error) {
-			onConnect = callback
-			connectionLogger.Info("connection diagnostic")
-			return client, nil
-		}
-		start := output.Len()
-		if err := runtime.ensureConnected(ctx); err != nil {
-			t.Fatal(err)
-		}
-		for n := range 3 {
-			if err := runtime.register(ctx, fmt.Sprintf("events/%d/%d", i, n), "workflow", "run", fmt.Sprintf("signal-%d", n)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for range 2 {
-			onConnect(client)
-		}
-		var id string
-		counts := map[string]int{}
-		for _, record := range readCorrelationLogs(t, output.Bytes()[start:]) {
-			identity, ok := record["registry"].(string)
-			if !ok || uuid.Validate(identity) != nil {
-				t.Fatalf("missing opaque registry identity: %v", record)
-			}
-			if id == "" {
-				id = identity
-			}
-			if identity != id {
-				t.Fatalf("one runtime changed registry from %q to %q", id, identity)
-			}
-			counts[record["msg"].(string)]++
-		}
-		if counts["rebuilt MQTT subscriptions from signalstore"] != 1 || counts["connected to MQTT broker"] != 1 {
-			t.Fatalf("registrations/reconnects rebuilt the registry: %v", counts)
-		}
-		if counts["subscribed to MQTT topic"] != 3 || counts["resubscribed all MQTT topics after reconnect"] != 3 || counts["connection diagnostic"] != 1 {
-			t.Fatalf("missing subscription or reconnect control: %v", counts)
-		}
-		identities = append(identities, id)
+	counter, err := otel.GetMeterProvider().Meter("mqtt-registry-test").Int64Counter("mqtt_registry_test_completions")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if identities[0] == identities[1] {
-		t.Fatal("independent registries with identical connection settings share an identity")
+	ctx := tenant.WithConfigRefChangeProbe(temporalutil.WithClient(context.Background(), &mockTemporalClient{}), func(context.Context) (bool, error) {
+		return true, nil
+	})
+	attempts := []struct {
+		name    string
+		url     string
+		connect bool
+	}{
+		{name: "failed connection", url: "tcp://127.0.0.1:1"},
+		{name: "first activity", url: address, connect: true},
+		{name: "next activity", url: address, connect: true},
+	}
+	var identities []string
+	for _, attempt := range attempts {
+		t.Run(attempt.name, func(t *testing.T) {
+			module := &Module{runtime: newRuntime(&ModuleConfig{BrokerURL: attempt.url}, &mockSignalstoreClient{}, logger), consumerHealthChecks: counter}
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.SetTestTimeout(subscriptionRefreshInterval + connectTimeout + 5*time.Second)
+			env.SetWorkerOptions(sdkworker.Options{BackgroundActivityContext: ctx})
+			env.RegisterActivity(module.collectActivity)
+			start := output.Len()
+			_, err := env.ExecuteActivity(module.collectActivity, collectorState{})
+			if (err == nil) != attempt.connect {
+				t.Fatalf("collector activity error = %v, want connection success %v", err, attempt.connect)
+			}
+			counts := make(map[string]int)
+			var identity string
+			for _, row := range readCorrelationLogs(t, output.Bytes()[start:]) {
+				id, ok := row["registry"].(string)
+				if !ok || uuid.Validate(id) != nil {
+					t.Fatalf("missing opaque registry identity: %v", row)
+				}
+				if identity == "" {
+					identity = id
+				} else if id != identity {
+					t.Fatalf("one activity changed registry identity from %q to %q", identity, id)
+				}
+				counts[row["msg"].(string)]++
+			}
+			wantConnected := 0
+			if attempt.connect {
+				wantConnected = 1
+			}
+			if counts["rebuilt MQTT subscriptions from signalstore"] != 1 || counts["connected to MQTT broker"] != wantConnected {
+				t.Fatalf("collector registry log sequence = %v", counts)
+			}
+			for _, previous := range identities {
+				if identity == previous {
+					t.Fatal("separate activity attempts shared a registry identity")
+				}
+			}
+			identities = append(identities, identity)
+		})
 	}
 	logger.Info("unrelated component")
 	rows := readCorrelationLogs(t, output.Bytes())
 	if _, ok := rows[len(rows)-1]["registry"]; ok {
-		t.Fatal("registry attribute leaked onto the caller's logger")
-	}
-}
-
-func TestFailedConnectionGetsDistinctRegistryIdentity(t *testing.T) {
-	var output bytes.Buffer
-	logger := slogt.New(t, slogt.Factory(func(w io.Writer) slog.Handler {
-		return slog.NewJSONHandler(io.MultiWriter(w, &output), nil)
-	}))
-	runtime := newRuntime(&ModuleConfig{BrokerURL: "tcp://broker.example:1883"}, &mockSignalstoreClient{}, logger)
-	ctx := temporalutil.WithClient(t.Context(), &mockTemporalClient{})
-	attempts := 0
-	runtime.connectFunc = func(*ModuleConfig, pahomqtt.OnConnectHandler, pahomqtt.MessageHandler, *slog.Logger) (pahomqtt.Client, error) {
-		attempts++
-		if attempts == 1 {
-			return nil, fmt.Errorf("broker unavailable")
-		}
-		return newMockMQTTClient(), nil
-	}
-	if err := runtime.ensureConnected(ctx); err == nil {
-		t.Fatal("failed broker attempt succeeded")
-	}
-	if err := runtime.ensureConnected(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var rebuilt []string
-	var connected []string
-	for _, row := range readCorrelationLogs(t, output.Bytes()) {
-		id, ok := row["registry"].(string)
-		if !ok || uuid.Validate(id) != nil {
-			t.Fatalf("missing registry: %v", row)
-		}
-		switch row["msg"] {
-		case "rebuilt MQTT subscriptions from signalstore":
-			rebuilt = append(rebuilt, id)
-		case "connected to MQTT broker":
-			connected = append(connected, id)
-		}
-	}
-	if len(rebuilt) != 2 || rebuilt[0] == rebuilt[1] || len(connected) != 1 || connected[0] != rebuilt[1] {
-		t.Fatalf("failed and successful attempts were conflated: rebuilds=%v connects=%v", rebuilt, connected)
+		t.Fatal("registry identity leaked to caller logger")
 	}
 }

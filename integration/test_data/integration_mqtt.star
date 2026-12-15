@@ -37,7 +37,7 @@ def on_mqtt_collect(topic, count):
 
     patterns.select("mqtt collect", {
         mqtt.on_topic(topic): lambda p: handler(p),
-        patterns.deadline("15s"): lambda p: patterns.halt,
+        patterns.deadline("60s"): lambda p: patterns.halt,
     }, until = patterns.halt)
 
     return messages

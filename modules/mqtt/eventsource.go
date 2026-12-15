@@ -11,7 +11,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -20,8 +19,6 @@ const moduleName = "mqtt"
 // OnTopicEventSource fires when an MQTT message arrives on the configured topic.
 type OnTopicEventSource struct {
 	topic string
-
-	registerFn temporalutil.ExecuteActivityFunc[registerArgs, registerResult]
 
 	signalName      string
 	receivedPayload string
@@ -33,8 +30,6 @@ func executeCreateMQTTSignal(ctx workflow.Context, metadata map[string]any) (*si
 
 func (s *OnTopicEventSource) SourceEvents(ctx workflow.Context, _ *patterns.Precursor, sink *patterns.EventSink) {
 	if s.signalName == "" {
-		info := workflow.GetInfo(ctx)
-
 		result, err := executeCreateMQTTSignal(ctx, map[string]any{
 			"topic": s.topic,
 		})
@@ -45,15 +40,6 @@ func (s *OnTopicEventSource) SourceEvents(ctx workflow.Context, _ *patterns.Prec
 			panic("failed to create MQTT signal: nil result")
 		}
 		s.signalName = result.SignalName
-
-		if _, err := s.registerFn(ctx, registerArgs{
-			Topic:      s.topic,
-			WorkflowID: info.WorkflowExecution.ID,
-			RunID:      info.WorkflowExecution.RunID,
-			SignalName: s.signalName,
-		}).Get(ctx); err != nil {
-			panic(fmt.Sprintf("failed to register MQTT topic %q: %v", s.topic, err))
-		}
 	}
 
 	sink.AddReceiveNoDiscard(ctx, workflow.GetSignalChannel(ctx, s.signalName), func(c workflow.ReceiveChannel, _ bool) {

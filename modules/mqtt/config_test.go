@@ -6,7 +6,45 @@ package mqtt
 import (
 	"strings"
 	"testing"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
+
+func TestConnectionConfigSessionIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   string
+		cfg  ModuleConfig
+		want string
+	}{
+		{name: "default tenant generated", want: "maestro-mqtt"},
+		{name: "named tenant generated", id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", want: "maestro-mqtt-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+		{name: "named tenant explicit", id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", cfg: ModuleConfig{MQTTClientID: "operator-client"}, want: "operator-client"},
+		{name: "default tenant explicit", cfg: ModuleConfig{MQTTClientID: "operator-client"}, want: "operator-client"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			if tc.id != "" {
+				ctx = tenantcontext.WithTenantUUIDInContext(ctx, tc.id)
+			}
+			connected, err := tc.cfg.connectionConfig(ctx)
+			if err != nil || connected.MQTTClientID != tc.want {
+				t.Fatalf("client ID = %q, error = %v; want %q", connected.MQTTClientID, err, tc.want)
+			}
+			if tc.cfg.MQTTClientID != "" && tc.cfg.MQTTClientID != "operator-client" {
+				t.Fatalf("connection mutated operator configuration: %q", tc.cfg.MQTTClientID)
+			}
+		})
+	}
+}
+
+func TestConnectionConfigRejectsNonDefaultTenantWithoutUUID(t *testing.T) {
+	cfg := ModuleConfig{BrokerURL: "tcp://broker:1883"}
+	ctx := tenantcontext.WithTenantIDInContext(t.Context(), "another-tenant")
+	if _, err := cfg.connectionConfig(ctx); err == nil || !strings.Contains(err.Error(), "tenant UUID is required") {
+		t.Fatalf("non-default tenant without UUID: %v", err)
+	}
+}
 
 func TestModuleConfigValidate(t *testing.T) {
 	tests := []struct {
