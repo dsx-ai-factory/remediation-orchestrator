@@ -560,6 +560,10 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 		"empty phase name":         {map[string]any{"name": " ", "suite": "snst"}, `phase name "" must use only letters`},
 		"phase named NONE":         {map[string]any{"name": "none", "suite": "snst"}, `phase name "NONE"`},
 		"phase name with a hyphen": {map[string]any{"name": "fast-in-rack", "suite": "snst"}, `phase name "FAST-IN-RACK" must use only letters`},
+		"undeclared successor": {
+			map[string]any{"name": "SNST", "suite": "snst", "on_pass": map[string]any{"to": " mnst "}},
+			`phase "SNST" advances to "MNST", which the spec does not define`,
+		},
 	} {
 		name, tc := name, tc
 		t.Run(name, func(t *testing.T) {

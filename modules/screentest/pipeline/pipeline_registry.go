@@ -376,6 +376,7 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 		}
 	}
 	phases := make([]SpecPhase, 0, len(spec.Phases))
+	defined := make(map[PhaseType]bool, len(spec.Phases))
 	for _, raw := range spec.Phases {
 		name := NormalizePhaseToken(raw.Name)
 		if !name.Valid() || name == PhaseNone {
@@ -402,6 +403,13 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 			phase.ScopeLevel = ScopeLevelRack
 		}
 		phases = append(phases, phase)
+		defined[name] = true
+	}
+	// A pass edge can point to a phase declared later in the spec.
+	for _, phase := range phases {
+		if phase.Successor != "" && !defined[phase.Successor] {
+			return nil, fmt.Errorf("%w: phase %q advances to %q, which the spec does not define", ErrPipelineSpecShape, phase.Name, phase.Successor)
+		}
 	}
 	return phases, nil
 }
