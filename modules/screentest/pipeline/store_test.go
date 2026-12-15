@@ -3640,9 +3640,14 @@ func testSpec(t *testing.T, name string, phases []SpecPhase) []byte {
 		// the suite still carries the workflow every spec must name
 		workflow := phase.TestKind
 		if workflow == "" {
-			workflow = strings.ToLower(string(phase.Name))
+			workflow = string(phase.Name)
 		}
-		suite := map[string]any{"script_name": "screen.star", "workflow_name": workflow}
+		script := "test.star"
+		if phase.Validator.WorkflowName != "" {
+			workflow = phase.Validator.WorkflowName
+			script = phase.Validator.ScriptName
+		}
+		suite := map[string]any{"script_name": script, "workflow_name": workflow}
 		if phase.Dispatch {
 			suite["invocations"] = []any{map[string]any{"test_entry_point": map[string]any{"reference": string(phase.Name), "test_type": "smoke"}}}
 		}
@@ -3650,7 +3655,6 @@ func testSpec(t *testing.T, name string, phases []SpecPhase) []byte {
 		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": string(phase.Name)})
 	}
 	spec, err := EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
-
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -490,8 +490,8 @@ func TestActivitiesListAndGetPipeline(t *testing.T) {
 	burnIn := PipelineScope{ScriptName: "burn_in.star", EntrypointName: "burn_in"}
 	soak := PipelineScope{ScriptName: "soak.star", EntrypointName: "soak"}
 	burnInPhases := []SpecPhase{
-		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_FAST_IN_RACK"}},
-		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_WLST"}},
+		{Name: PhaseFastInRack, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_FAST_IN_RACK", Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_FAST_IN_RACK"}},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_WLST", Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_WLST"}},
 	}
 	tests := []struct {
 		name       string

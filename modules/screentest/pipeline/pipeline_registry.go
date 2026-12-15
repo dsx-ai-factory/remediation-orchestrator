@@ -273,9 +273,9 @@ type SpecPhase struct {
 	//
 	// TODO: delete once every pipeline is dispatch and no page reads a run
 	// recorded without a phase name; every run is then keyed by its phase
-	Dispatch bool
-	Successor  PhaseType `json:"-"`
-	Validator  Validator `json:"-"`
+	Dispatch  bool
+	Successor PhaseType `json:"-"`
+	Validator Validator `json:"-"`
 }
 
 // ReadRegisteredSpec is the spec scope ticks with, as EncodeSpec recorded it;
@@ -348,13 +348,13 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 		Phases []struct {
 			Name     string
 			Grouping struct{ Unit string }
-			Suite    string
+			Suite    json.RawMessage
 			OnPass   struct{ To string } `json:"on_pass"`
 		}
 		Suites map[string]struct {
 			ScriptName   string `json:"script_name"`
 			WorkflowName string `json:"workflow_name"`
-			Invocations  []json.RawMessage
+			Invocations  json.RawMessage
 		}
 	}
 	if err := json.Unmarshal(encoded, &spec); err != nil {
@@ -366,6 +366,16 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 	suiteNames := make(map[PhaseType]string, len(spec.Suites))
 	for name := range spec.Suites {
 		key := NormalizePhaseToken(name)
+		if key == "" {
+			return nil, fmt.Errorf("%w: spec declares a suite with an empty name", ErrPipelineSpecShape)
+		}
+		suite := spec.Suites[name]
+		if strings.TrimSpace(suite.WorkflowName) == "" {
+			return nil, fmt.Errorf("%w: suite %q carries a test without workflow_name", ErrPipelineSpecShape, key)
+		}
+		if _, err := suiteDispatches(suite.Invocations); err != nil {
+			return nil, fmt.Errorf("%w: suite %q %w", ErrPipelineSpecShape, key, err)
+		}
 		if _, exists := suiteNames[key]; exists {
 			return nil, fmt.Errorf("%w: spec declares suite %q twice", ErrPipelineSpecShape, key)
 		}
@@ -374,13 +384,17 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 	phases := make([]SpecPhase, 0, len(spec.Phases))
 	for _, phase := range spec.Phases {
 		id := NormalizePhaseToken(phase.Name)
-		key := NormalizePhaseToken(phase.Suite)
-		if key == "" {
-			return nil, fmt.Errorf("%w: phase %s names no suite", ErrPipelineSpecShape, id)
+		if !id.Valid() || id == PhaseNone {
+			return nil, fmt.Errorf("%w: phase name %q must use only letters, digits and '_', and not be %s", ErrPipelineSpecShape, id, PhaseNone)
 		}
+		reference, err := phaseSuiteReference(phase.Suite)
+		if err != nil {
+			return nil, fmt.Errorf("%w: phase %s %w", ErrPipelineSpecShape, id, err)
+		}
+		key := NormalizePhaseToken(reference)
 		suiteName, ok := suiteNames[key]
 		if !ok {
-			return nil, fmt.Errorf("%w: phase %s references unknown suite %q", ErrPipelineSpecShape, id, phase.Suite)
+			return nil, fmt.Errorf("%w: phase %s names suite %q, which the spec does not declare", ErrPipelineSpecShape, id, reference)
 		}
 		suite := spec.Suites[suiteName]
 		script, workflow := strings.TrimSpace(suite.ScriptName), strings.TrimSpace(suite.WorkflowName)
@@ -391,14 +405,17 @@ func DecodeSpecPhases(encoded []byte) ([]SpecPhase, error) {
 		if ScopeLevel(phase.Grouping.Unit) == ScopeLevelRack {
 			level = ScopeLevelRack
 		}
+		dispatch, _ := suiteDispatches(suite.Invocations)
 		phases = append(phases, SpecPhase{
 			Name:       id,
 			ScopeLevel: level,
+			TestKind:   testnames.NormalizeTestWorkflowName(workflow),
+			Dispatch:   dispatch,
 			Successor:  NormalizePhaseToken(phase.OnPass.To),
 			Validator: Validator{
 				ScriptName:   script,
 				WorkflowName: testnames.NormalizeTestWorkflowName(workflow),
-				PhaseName:    ValidatorPhaseName(id, len(suite.Invocations) != 0),
+				PhaseName:    ValidatorPhaseName(id, dispatch),
 			},
 		})
 	}

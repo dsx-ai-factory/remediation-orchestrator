@@ -56,7 +56,6 @@ func SeedRegisteredPipeline(t testing.TB, ctx context.Context, pool *pgxpool.Poo
 		rawPhases = append(rawPhases, map[string]any{"name": string(phase.Name), "grouping": map[string]any{"unit": string(phase.ScopeLevel)}, "suite": string(phase.Name)})
 	}
 	spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "suites": suites, "phases": rawPhases})
-
 	if err != nil {
 		t.Fatal(err)
 	}

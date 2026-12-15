@@ -390,8 +390,8 @@ func testSpecPhasesReadsTheActiveScriptsSpec(t *testing.T, f *registryFixture) {
 	f.activeTenant(t)
 	older := f.script(t, registryScope.ScriptName)
 	active := f.script(t, registryScope.ScriptName)
-	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_SNST"}}}
-	olderPhases := []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_MNST"}}}
+	activePhases := []SpecPhase{{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_SNST", Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_SNST"}}}
+	olderPhases := []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_MNST", Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_MNST"}}}
 	f.registerPhases(t, active, activePhases)
 	f.registerPhases(t, older, olderPhases)
 	// the older script's spec is the newer record, so the fallback below
@@ -505,9 +505,9 @@ func testThresholdOverrideDanglesAgainstTheActiveSpec(t *testing.T, f *registryF
 func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 	t.Parallel()
 	suites := map[string]any{
-		"snst": map[string]any{"workflow_name": "snst"},
-		"mnst": map[string]any{"workflow_name": "mnst"},
-		" Burn ": map[string]any{"workflow_name": "screen_test_dispatch", "invocations": []any{
+		"snst": map[string]any{"script_name": "test.star", "workflow_name": "snst"},
+		"mnst": map[string]any{"script_name": "test.star", "workflow_name": "mnst"},
+		" Burn ": map[string]any{"script_name": "test.star", "workflow_name": "screen_test_dispatch", "invocations": []any{
 			map[string]any{"test_entry_point": map[string]any{"reference": "diag:burn", "test_type": "smoke"}},
 		}},
 	}
@@ -536,6 +536,9 @@ func TestDecodeSpecPhasesReadsEachPhasesOneSuite(t *testing.T) {
 		{Name: PhaseSNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_snst"},
 		{Name: PhaseMNST, ScopeLevel: ScopeLevelRack, TestKind: "screen_test_mnst"},
 		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_dispatch", Dispatch: true},
+	}
+	for i := range want {
+		want[i].Validator = Validator{ScriptName: "test.star", WorkflowName: want[i].TestKind, PhaseName: ValidatorPhaseName(want[i].Name, want[i].Dispatch)}
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("phases = %+v, want %+v", got, want)
@@ -571,7 +574,7 @@ func TestDecodeSpecPhasesRefusesSuitesTheParserRefuses(t *testing.T) {
 		key   string
 		want  string
 	}{
-		"empty key":            {map[string]any{"workflow_name": "snst"}, " ", "spec declares a suite with an empty name"},
+		"empty key":            {map[string]any{"script_name": "test.star", "workflow_name": "snst"}, " ", "spec declares a suite with an empty name"},
 		"no workflow":          {map[string]any{"script_name": "screen.star"}, "snst", `suite "SNST" carries a test without workflow_name`},
 		"blank workflow":       {map[string]any{"workflow_name": " "}, "snst", `suite "SNST" carries a test without workflow_name`},
 		"empty invocations":    {map[string]any{"workflow_name": "snst", "invocations": []any{}}, "snst", `suite "SNST" declares an empty invocations list`},
@@ -740,8 +743,8 @@ func TestResetPhasesFromFollowsSuccessors(t *testing.T) {
 	}
 	got, err := resetPhasesFrom(phases, PhaseMNST)
 	want := []SpecPhase{
-		{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain, Successor: PhaseWLST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}},
-		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "WLST"}},
+		{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_dispatch", Dispatch: true, Successor: PhaseWLST, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "MNST"}},
+		{Name: PhaseWLST, ScopeLevel: ScopeLevelDomain, TestKind: "screen_test_dispatch", Dispatch: true, Validator: Validator{ScriptName: "test.star", WorkflowName: "screen_test_dispatch", PhaseName: "WLST"}},
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("reset from MNST = %+v, %v; want %+v", got, err, want)
