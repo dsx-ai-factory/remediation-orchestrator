@@ -15,6 +15,13 @@ import (
 
 const EOF = 0
 
+// Boolean operators recurse during evaluation, even in flat AND/OR chains.
+// Parentheses also grow the parser stack and can nest function calls.
+const (
+	maxBooleanOperators = 100
+	maxParenDepth       = 100
+)
+
 type token struct {
 	kind  int
 	value string
@@ -30,6 +37,8 @@ type lexer struct {
 	query             query
 	errors            []string
 	funcMap           map[string]any
+	booleanOperators  int
+	parenDepth        int
 }
 
 func newLexer(jql string) *lexer {
@@ -45,6 +54,20 @@ func (l *lexer) Lex(lval *yySymType) int {
 		select {
 		case tkn := <-l.tokens:
 			switch tkn.kind {
+			case opNOT, opAND, opOR:
+				l.booleanOperators++
+				if l.booleanOperators > maxBooleanOperators {
+					l.Error(fmt.Sprintf("JQL exceeds %d boolean operators", maxBooleanOperators))
+					return yyErrCode
+				}
+			case '(':
+				l.parenDepth++
+				if l.parenDepth > maxParenDepth {
+					l.Error(fmt.Sprintf("JQL exceeds %d nested parentheses", maxParenDepth))
+					return yyErrCode
+				}
+			case ')':
+				l.parenDepth--
 			case value:
 				lval.Value = tkn.value
 				lval.Object = tkn.value
