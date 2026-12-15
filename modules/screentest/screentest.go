@@ -1658,7 +1658,7 @@ func NewModule(
 	// The batch transition activity resolves hostnames with the same resolver history writes
 	// use, so transitions and history rows attribute a hostname to the same registry node.
 	pipelineActivities := pipeline.NewActivities(pool, mainStore, hm.resolveDatacenterNodeIDsForHistory)
-	hm.resetNodesFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_domain_from_phase", ha.resetNodesFromPhase, temporalutil.DefaultFastTimeout)
+	hm.resetNodesFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_nodes_from_phase", ha.resetNodesFromPhase, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineDomainFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain",
 		pipelineActivities.ResetPipelineDomain, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineTestsFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain_test",

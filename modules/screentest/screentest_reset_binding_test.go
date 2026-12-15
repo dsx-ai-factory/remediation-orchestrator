@@ -110,8 +110,8 @@ func runResetWithStore(t *testing.T, starBody string, pool *pgxpool.Pool, tenant
 	}
 	m.getNodeLocationsFn = temporalutil.NewExecuteActivityFunc("screentest", "locations", locations, temporalutil.DefaultFastTimeout)
 	env.RegisterActivityWithOptions(locations, activity.RegisterOptions{Name: "screentest/locations"})
-	m.resetNodesFromPhaseFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_domain_from_phase", write, temporalutil.DefaultFastTimeout)
-	env.RegisterActivityWithOptions(write, activity.RegisterOptions{Name: "screentest/reset_domain_from_phase"})
+	m.resetNodesFromPhaseFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_nodes_from_phase", write, temporalutil.DefaultFastTimeout)
+	env.RegisterActivityWithOptions(write, activity.RegisterOptions{Name: "screentest/reset_nodes_from_phase"})
 	m.getHostnamesInDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "get_hostnames_in_domain", readFn, temporalutil.DefaultFastTimeout)
 	m.resetPipelineDomainFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_pipeline_domain", resetDomainFn, temporalutil.DefaultFastTimeout)
 	m.resetPipelineTestsFn = temporalutil.NewExecuteActivityFunc("screentest", "reset_pipeline_domain_test", resetTestsFn, temporalutil.DefaultFastTimeout)
