@@ -19,7 +19,7 @@ type nodeRegistryReader interface {
 
 var nodeRegistryLookupTool = &mcp.Tool{
 	Name:        "node_registry_lookup",
-	Description: "Get the latest matching node registry record in the caller's tenant, including system identifiers and sync status. Supply exactly one of hostname or datacenter_node_id.",
+	Description: "Get the latest matching node registry record, including system identifiers and sync status. Supply exactly one of hostname or datacenter_node_id.",
 }
 
 type nodeRegistryLookupParams struct {
@@ -29,7 +29,7 @@ type nodeRegistryLookupParams struct {
 
 func handleNodeRegistryLookup(registry nodeRegistryReader) mcp.ToolHandlerFor[*nodeRegistryLookupParams, any] {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, params *nodeRegistryLookupParams) (*mcp.CallToolResult, any, error) {
-		// params is nil when the call sends null arguments.
+		// Handle nil params because a call can send null arguments.
 		if params == nil {
 			params = &nodeRegistryLookupParams{}
 		}
