@@ -57,13 +57,14 @@ func (h *ClusterCommandHandler) HandleCommandWithRendererSelector(nodeID, comman
 }
 
 func (h *ClusterCommandHandler) handleSingleWithRenderer(nodeID, command string, renderer mcs.RendererFunc, snapshotNodeIDs ...string) *CommandResult {
-	control := isDefaultBridgeNode(nodeID)
-	if control {
+	control := false
+	if resolvedNodeID, ok := h.cluster.ResolveNodeID(nodeID); ok {
+		nodeID = resolvedNodeID
+	} else if isDefaultBridgeNode(nodeID) {
+		control = true
 		if fallbackNodeID, ok := h.cluster.FirstNodeID(); ok {
 			nodeID = fallbackNodeID
 		}
-	} else if resolvedNodeID, ok := h.cluster.ResolveNodeID(nodeID); ok {
-		nodeID = resolvedNodeID
 	}
 	event := mcs.ClassifySSHCommand(nodeID, command)
 	event.Control = control

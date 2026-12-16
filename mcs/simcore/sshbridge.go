@@ -40,6 +40,8 @@ const (
 	managementParserBufferSize = 32 * 1024
 	// Simulated target nodes follow Remediation Orchestrator's Slurm identifier length limit.
 	maxTargetNodeBytes = 253
+	// Renderer environments are per-command input, never process-wide state.
+	maxCommandEnvironmentBytes = 1 << 20
 	// A Go-quoted byte may occupy four bytes, plus the surrounding quotes.
 	maxLegacyTargetValueBytes = 2 + 4*maxTargetNodeBytes
 
@@ -65,6 +67,13 @@ type CommandHandler interface {
 	HandleCommand(nodeID, command string) *CommandResult
 }
 
+// Environment-aware handlers opt into bounded capture. Ordinary handlers retain
+// the streaming parser that discards non-target environment values.
+type commandEnvironmentHandler interface {
+	NeedsCommandEnvironment() bool
+	HandleCommandWithEnvironment(nodeID, command string, environment map[string]string) *CommandResult
+}
+
 type userInvocation struct {
 	command    string
 	targetNode string
@@ -79,6 +88,7 @@ const (
 )
 
 type managementRequest struct {
+	environment map[string]string
 	phase       managementPhase
 	activityDir string
 	invocation  userInvocation
@@ -314,11 +324,25 @@ func (b *SSHBridge) handleSession(channel ssh.Channel, requests <-chan *ssh.Requ
 	// Direct commands run on the node named by a MAESTRO_TARGET_NODE env
 	// request, which clients such as ssh.execute send before exec.
 	targetNode := defaultTargetNode
+	environmentHandler, supportsEnvironment := b.handler.(commandEnvironmentHandler)
+	captureEnvironment := supportsEnvironment && environmentHandler.NeedsCommandEnvironment()
+	environment := map[string]string{}
+	environmentBytes := 0
 	for req := range requests {
 		if req.Type == "env" {
 			var env struct{ Name, Value string }
-			if ssh.Unmarshal(req.Payload, &env) == nil && env.Name == "MAESTRO_TARGET_NODE" {
-				targetNode = env.Value
+			if ssh.Unmarshal(req.Payload, &env) == nil {
+				if env.Name == "MAESTRO_TARGET_NODE" {
+					targetNode = env.Value
+				}
+				if captureEnvironment {
+					environmentBytes += len(env.Name) + len(env.Value)
+					if environmentBytes > maxCommandEnvironmentBytes {
+						b.sendExit(channel, 1)
+						return
+					}
+					environment[env.Name] = env.Value
+				}
 			}
 			if req.WantReply {
 				req.Reply(true, nil)
@@ -346,15 +370,31 @@ func (b *SSHBridge) handleSession(channel ssh.Channel, requests <-chan *ssh.Requ
 
 		var resp *CommandResult
 		if managementSession {
-			parsedRequest, err := readManagementRequestWithTimeout(channel, 10*time.Second)
+			parsedRequest, err := readManagementRequestWithTimeout(channel, 10*time.Second, captureEnvironment)
 			if err != nil {
 				b.logger.Warn("stdin read failed", "error", err)
 				b.sendExit(channel, 1)
 				return
 			}
+			if captureEnvironment && parsedRequest.phase == managementPhaseLaunch {
+				// Explicit exports override session values, as in a real shell.
+				for name, value := range environment {
+					if _, exists := parsedRequest.environment[name]; !exists {
+						parsedRequest.environment[name] = value
+					}
+				}
+				size := 0
+				for name, value := range parsedRequest.environment {
+					size += len(name) + len(value)
+				}
+				if size > maxCommandEnvironmentBytes {
+					b.sendExit(channel, 1)
+					return
+				}
+			}
 			resp = b.handleManagementRequest(parsedRequest)
 		} else {
-			resp = b.handleDirectCommand(targetNode, msg.Command)
+			resp = b.handleDirectCommand(targetNode, msg.Command, environment)
 		}
 		if resp.Disconnect {
 			return
@@ -396,7 +436,7 @@ func (b *SSHBridge) handlePhase1(request managementRequest) *CommandResult {
 
 	b.logger.Debug("phase 1", "node", request.invocation.targetNode, "command", request.invocation.command)
 
-	resp := b.handler.HandleCommand(request.invocation.targetNode, request.invocation.command)
+	resp := b.command(request.invocation.targetNode, request.invocation.command, request.environment)
 	if resp.Disconnect {
 		return resp
 	}
@@ -434,10 +474,21 @@ func (b *SSHBridge) handlePhase2(request managementRequest) *CommandResult {
 	}
 }
 
-func (b *SSHBridge) handleDirectCommand(targetNode, command string) *CommandResult {
+func (b *SSHBridge) command(target, command string, environment map[string]string) *CommandResult {
+	if handler, ok := b.handler.(commandEnvironmentHandler); ok {
+		return handler.HandleCommandWithEnvironment(target, command, environment)
+	}
+	return b.handler.HandleCommand(target, command)
+}
+
+func (b *SSHBridge) handleDirectCommand(targetNode, command string, environments ...map[string]string) *CommandResult {
+	var environment map[string]string
+	if len(environments) > 0 {
+		environment = environments[0]
+	}
 	command = strings.TrimSpace(command)
 	command, compressOutput := unwrapGzipPipeline(command)
-	resp := b.handler.HandleCommand(targetNode, command)
+	resp := b.command(targetNode, command, environment)
 	if !compressOutput || resp.Disconnect {
 		return resp
 	}
@@ -475,14 +526,14 @@ func unwrapGzipPipeline(command string) (string, bool) {
 	return strings.ReplaceAll(inner, `'\''`, "'"), true
 }
 
-func readManagementRequestWithTimeout(r io.Reader, timeout time.Duration) (managementRequest, error) {
+func readManagementRequestWithTimeout(r io.Reader, timeout time.Duration, captureEnvironment ...bool) (managementRequest, error) {
 	type result struct {
 		request managementRequest
 		err     error
 	}
 	ch := make(chan result, 1)
 	go func() {
-		request, err := parseManagementRequest(r)
+		request, err := parseManagementRequest(r, captureEnvironment...)
 		ch <- result{request: request, err: err}
 	}()
 	select {
@@ -514,7 +565,9 @@ const (
 var encodedEnvironmentExportPattern = regexp.MustCompile(`^export -- "([A-Za-z_][A-Za-z0-9_]*)=\$\{([1-9][0-9]*)\}"$`)
 
 type managementScriptParser struct {
-	reader *bufio.Reader
+	reader           *bufio.Reader
+	environment      map[string]string
+	environmentBytes int
 }
 
 type targetCandidate struct {
@@ -522,8 +575,11 @@ type targetCandidate struct {
 	oversized bool
 }
 
-func parseManagementRequest(r io.Reader) (managementRequest, error) {
+func parseManagementRequest(r io.Reader, captureEnvironment ...bool) (managementRequest, error) {
 	parser := managementScriptParser{reader: bufio.NewReaderSize(r, managementParserBufferSize)}
+	if len(captureEnvironment) > 0 && captureEnvironment[0] {
+		parser.environment = map[string]string{}
+	}
 	request := managementRequest{activityDir: "unknown_activity_dir"}
 
 	for {
@@ -569,6 +625,7 @@ func parseManagementRequest(r io.Reader) (managementRequest, error) {
 			return managementRequest{}, fmt.Errorf("draining management script: %w", err)
 		}
 		request.invocation = invocation
+		request.environment = parser.environment
 		return request, nil
 	}
 }
@@ -658,6 +715,20 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 			return userInvocation{}, fmt.Errorf("duplicate encoded environment export")
 		}
 		seenNames[match[1]] = struct{}{}
+		if p.environment != nil {
+			p.environmentBytes += len(match[1])
+			if p.environmentBytes > maxCommandEnvironmentBytes {
+				return userInvocation{}, fmt.Errorf("command environment exceeds %d bytes", maxCommandEnvironmentBytes)
+			}
+			if valueIndex > len(candidates) {
+				return userInvocation{}, fmt.Errorf("malformed encoded environment export index")
+			}
+			candidate := candidates[valueIndex-1]
+			if candidate.oversized {
+				return userInvocation{}, fmt.Errorf("command environment exceeds %d bytes", maxCommandEnvironmentBytes)
+			}
+			p.environment[match[1]] = string(candidate.value)
+		}
 		if match[1] == "MAESTRO_TARGET_NODE" {
 			targetValueIndex = valueIndex - 1
 		}
@@ -675,7 +746,7 @@ func (p *managementScriptParser) parseEncodedUserInvocation() (userInvocation, e
 	targetNode := unknownTargetNode
 	if targetValueIndex >= 0 {
 		candidate := candidates[targetValueIndex]
-		if candidate.oversized {
+		if candidate.oversized || len(candidate.value) > maxTargetNodeBytes {
 			return userInvocation{}, fmt.Errorf("encoded target node exceeds %d bytes", maxTargetNodeBytes)
 		}
 		if len(candidate.value) > 0 {
@@ -691,13 +762,22 @@ func (p *managementScriptParser) readEncodedEnvironmentValue() (targetCandidate,
 	}
 
 	token := &quotedTokenReader{reader: p.reader}
-	sink := targetCandidateSink{}
+	sink := targetCandidateSink{limit: maxTargetNodeBytes}
+	if p.environment != nil {
+		sink.limit = maxCommandEnvironmentBytes - p.environmentBytes
+	}
 	decoder := base64.NewDecoder(base64.StdEncoding, token)
 	if _, err := io.Copy(&sink, decoder); err != nil {
 		return targetCandidate{}, fmt.Errorf("malformed encoded environment value: %w", err)
 	}
 	if err := p.consumeExact(encodedEnvironmentDecoderEnd); err != nil {
 		return targetCandidate{}, fmt.Errorf("malformed encoded environment decoder: %w", err)
+	}
+	if p.environment != nil {
+		if sink.candidate.oversized {
+			return targetCandidate{}, fmt.Errorf("command environment exceeds %d bytes", maxCommandEnvironmentBytes)
+		}
+		p.environmentBytes += len(sink.candidate.value)
 	}
 	return sink.candidate, nil
 }
@@ -746,6 +826,7 @@ func (r *quotedTokenReader) Read(dst []byte) (int, error) {
 
 type targetCandidateSink struct {
 	candidate targetCandidate
+	limit     int
 }
 
 func (s *targetCandidateSink) Write(decoded []byte) (int, error) {
@@ -753,9 +834,9 @@ func (s *targetCandidateSink) Write(decoded []byte) (int, error) {
 		return 0, fmt.Errorf("encoded environment value contains NUL")
 	}
 	if !s.candidate.oversized {
-		retain := min(len(decoded), maxTargetNodeBytes+1-len(s.candidate.value))
+		retain := min(len(decoded), s.limit+1-len(s.candidate.value))
 		s.candidate.value = append(s.candidate.value, decoded[:retain]...)
-		if len(s.candidate.value) > maxTargetNodeBytes {
+		if len(s.candidate.value) > s.limit {
 			s.candidate.value = nil
 			s.candidate.oversized = true
 		}
@@ -791,6 +872,20 @@ func (p *managementScriptParser) parseLegacyUserInvocation() (userInvocation, er
 		if err != nil {
 			return userInvocation{}, err
 		}
+		if p.environment != nil {
+			if oversized {
+				return userInvocation{}, fmt.Errorf("command environment exceeds %d bytes", maxCommandEnvironmentBytes)
+			}
+			text := string(value)
+			if unquoted, err := strconv.Unquote(text); err == nil {
+				text = unquoted
+			}
+			p.environmentBytes += len(name) + len(text)
+			if p.environmentBytes > maxCommandEnvironmentBytes {
+				return userInvocation{}, fmt.Errorf("command environment exceeds %d bytes", maxCommandEnvironmentBytes)
+			}
+			p.environment[name] = text
+		}
 		if name != "MAESTRO_TARGET_NODE" {
 			continue
 		}
@@ -825,7 +920,7 @@ func (p *managementScriptParser) readLegacyExport() (string, []byte, bool, error
 		return "", nil, false, fmt.Errorf("malformed legacy environment export")
 	}
 
-	capture := string(name) == "MAESTRO_TARGET_NODE"
+	capture := p.environment != nil || string(name) == "MAESTRO_TARGET_NODE"
 	value, oversized, err := p.readLegacyValue(capture)
 	if err != nil {
 		return "", nil, false, err
@@ -835,12 +930,16 @@ func (p *managementScriptParser) readLegacyExport() (string, []byte, bool, error
 
 func (p *managementScriptParser) readLegacyValue(capture bool) ([]byte, bool, error) {
 	var retained []byte
+	limit := maxLegacyTargetValueBytes
+	if p.environment != nil {
+		limit = 4 * maxCommandEnvironmentBytes
+	}
 	oversized := false
 	for {
 		fragment, err := p.reader.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			if capture {
-				retained, oversized = retainBounded(retained, fragment, oversized, maxLegacyTargetValueBytes)
+				retained, oversized = retainBounded(retained, fragment, oversized, limit)
 			}
 			continue
 		}
@@ -850,7 +949,7 @@ func (p *managementScriptParser) readLegacyValue(capture bool) ([]byte, bool, er
 			return nil, false, err
 		}
 		if capture {
-			retained, oversized = retainBounded(retained, fragment, oversized, maxLegacyTargetValueBytes)
+			retained, oversized = retainBounded(retained, fragment, oversized, limit)
 		}
 		return retained, oversized, nil
 	}

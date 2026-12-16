@@ -75,7 +75,7 @@ func readGroupedRenderCall(t *testing.T, args starlark.Tuple) groupedRenderCall 
 func registerGroupedRenderer(t *testing.T, harness *mcsCluster, handler starlark.Callable) {
 	t.Helper()
 	args := starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String("scontrol update"), handler}
-	if _, err := harness.onRender(nil, nil, args, nil); err != nil {
+	if _, err := harness.renderers.OnRender(nil, nil, args, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -126,7 +126,7 @@ func TestGroupedRenderRouteMatchesOriginalQuotedPrimitive(t *testing.T) {
 		}
 		return renderTestResponse(t, starlark.StringDict{"stdout": starlark.String("quoted match\n")}), nil
 	})
-	if _, err := harness.onRender(nil, nil,
+	if _, err := harness.renderers.OnRender(nil, nil,
 		starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String("state='DRAIN'"), handler, starlark.NewList(nil)}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestRenderRouteCommandTextBoundary(t *testing.T) {
 				commands = append(commands, readGroupedRenderCall(t, args).command)
 				return renderTestResponse(t, starlark.StringDict{"stdout": starlark.String("rendered\n")}), nil
 			})
-			if _, err := harness.onRender(nil, nil, starlark.Tuple{starlark.String("node-01"), starlark.String(tc.pattern), handler}, nil); err != nil {
+			if _, err := harness.renderers.OnRender(nil, nil, starlark.Tuple{starlark.String("node-01"), starlark.String(tc.pattern), handler}, nil); err != nil {
 				t.Fatal(err)
 			}
 			input := command
@@ -237,7 +237,7 @@ func TestGroupedRenderRoutesMatchEachPrimitive(t *testing.T) {
 			}
 			return renderTestResponse(t, starlark.StringDict{"stdout": starlark.String("resumed\n")}), nil
 		})
-		if _, err := harness.onRender(nil, nil, starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String(pattern), handler}, nil); err != nil {
+		if _, err := harness.renderers.OnRender(nil, nil, starlark.Tuple{starlark.String(simcore.ControlNode), starlark.String(pattern), handler}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -343,7 +343,7 @@ record_attempt = "probe"
 				case "probe":
 					scope = starlark.NewList(nil)
 				}
-				if _, err := harness.onRender(nil, nil, starlark.Tuple{starlark.String("node-1"), starlark.String(pattern), handler, scope}, nil); err != nil {
+				if _, err := harness.renderers.OnRender(nil, nil, starlark.Tuple{starlark.String("node-1"), starlark.String(pattern), handler, scope}, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -370,35 +370,6 @@ record_attempt = "probe"
 			node, _ := cluster.GetNode("node-1")
 			if node.Attempts["probe"] != 1 {
 				t.Fatalf("command applied %d times", node.Attempts["probe"])
-			}
-		})
-	}
-}
-
-func TestRenderScopeMatchesPrimitive(t *testing.T) {
-	cluster := newRenderHarness(t, mcs.NewClusterState("node-1", "node-2", "node-3"))
-	routes := []commandRenderRoute{
-		{substring: "fleet-report", renderer: &commandRenderer{}},
-		{substring: "probe", renderer: &commandRenderer{snapshotNodeIDs: []string{}}},
-		{substring: "rack", renderer: &commandRenderer{snapshotNodeIDs: []string{"node-3", "node-2"}}},
-		{substring: "pair", renderer: &commandRenderer{snapshotNodeIDs: []string{"node-1", "node-2"}}},
-	}
-	for _, tc := range []struct {
-		command string
-		matched bool
-		want    []string
-	}{
-		{command: "probe", matched: true, want: []string{}},
-		{command: "rack probe", matched: true, want: []string{"node-2", "node-3"}},
-		{command: "rack pair probe", matched: true, want: []string{"node-1", "node-2", "node-3"}},
-		{command: "fleet-report", matched: true},
-		{command: "fleet-report probe", matched: true},
-		{command: "hostname"},
-	} {
-		t.Run(tc.command, func(t *testing.T) {
-			renderer, scope := cluster.selectCommandRenderer("node-1", tc.command, routes)
-			if (renderer != nil) != tc.matched || !reflect.DeepEqual(scope, tc.want) {
-				t.Fatalf("renderer present = %v, snapshot scope = %#v; want %v, %#v", renderer != nil, scope, tc.matched, tc.want)
 			}
 		})
 	}

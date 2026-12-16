@@ -218,6 +218,64 @@ func TestPrimitiveRendererOverridesDefault(t *testing.T) {
 	}
 }
 
+func TestRendererTargetPrefersRealNodesOverBridgeAliases(t *testing.T) {
+	for _, target := range []string{"default", "unknown", simcore.ControlNode} {
+		for _, match := range []string{"id", "serial", "bridge-alias"} {
+			t.Run(target+"/"+match, func(t *testing.T) {
+				nodeID := "node-01"
+				if match == "id" {
+					nodeID = target
+				}
+				cluster := mcs.NewClusterState("aaa", nodeID)
+				if match == "serial" {
+					if err := cluster.SetNodeSerial(nodeID, target); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, id := range []string{"aaa", nodeID} {
+					if err := cluster.InjectScenario(id, &mcs.Scenario{
+						ID: "observe-target", InitialState: "before",
+						Actions: []mcs.Action{{Name: "observe", Kind: mcs.ActionObservation, From: []mcs.StateID{"before"}, To: "after", RecordAttempt: "probe"}},
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				control := match == "bridge-alias"
+				wantNode, wantState := nodeID, mcs.StateID("after")
+				if control {
+					wantNode, wantState = "aaa", "before"
+				}
+				calls := 0
+				result := simcore.NewClusterCommandHandler(cluster).HandleCommandWithRendererSelector(target, "hostname", func(string) (mcs.RendererFunc, []string) {
+					return func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
+						calls++
+						if ctx.Node.ID != wantNode || ctx.Event.NodeID != wantNode || ctx.Event.Control != control {
+							t.Errorf("render target = %q, event = %+v; want node %q, control %v", ctx.Node.ID, ctx.Event, wantNode, control)
+						}
+						if ctx.Node.State != wantState || ctx.Action.Matched == control {
+							t.Errorf("render state = %q, action = %+v; want state %q, matched %v", ctx.Node.State, ctx.Action, wantState, !control)
+						}
+						return mcs.CommandResponse{Stdout: ctx.Node.ID + "\n"}, true, nil
+					}, []string{}
+				})
+				if result.ExitCode != 0 || result.Stdout != wantNode+"\n" || calls != 1 {
+					t.Fatalf("result = %+v, render calls = %d; want node %q once", result, calls, wantNode)
+				}
+				for _, id := range []string{"aaa", nodeID} {
+					node, _ := cluster.GetNode(id)
+					state, attempts := mcs.StateID("before"), 0
+					if id == wantNode && !control {
+						state, attempts = "after", 1
+					}
+					if node.State != state || node.Attempts["probe"] != attempts {
+						t.Errorf("node %q state = %q, attempts = %v; want state %q and %d attempts", id, node.State, node.Attempts, state, attempts)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestGroupedRendererFallbackKeepsCanonicalGoContext(t *testing.T) {
 	cluster, handler := rendererScriptCluster(t)
 	const original = "scontrol update state='DRAIN' nodename='node-01' reason='moving'"
