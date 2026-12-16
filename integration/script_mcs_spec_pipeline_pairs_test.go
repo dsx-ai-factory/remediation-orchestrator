@@ -355,6 +355,10 @@ func TestMCSSpecPipelinePairsLoneDomainWaitsForPartner(t *testing.T) {
 	}
 	all := specPairsUnion(nodes, partner)
 	specPairsRunTick(t, env, all, []string{"WLST:nvl72rack1", "WLST:nvl72rack2"}, nil)
+	// the dispatch row lands asynchronously with the tick, so wait for the
+	// launched pair's run to settle before reading it; this harness fails
+	// every MRST launch
+	awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
 	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}), [][]string{all})
 }
 
