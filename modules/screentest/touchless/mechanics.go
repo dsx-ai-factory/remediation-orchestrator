@@ -87,10 +87,6 @@ type placementFreshness int
 const (
 	placementRecent placementFreshness = iota
 	placementFresh
-	// placementFreshEveryRead only replays ticks recorded before change-driven
-	// sync, which waited on every read; delete it with the sync change's version
-	// gate once no such tick can replay
-	placementFreshEveryRead
 )
 
 // placementRead is one synced read of where nodes live: each requested role's
@@ -829,21 +825,6 @@ type executor struct {
 
 // Change IDs for workflow.GetVersion
 const (
-	// records ride together in one batched write
-	batchedTransitionRecordsChangeID = "touchless_batched_transition_records"
-	// a population read waits for a new Slurm snapshot only after an effect
-	changeDrivenSlurmSyncChangeID = "touchless_change_driven_slurm_sync"
-	// population reads carry only the node fields the engine judges, and the
-	// registry is asked once per hostname per tick
-	compactReadsChangeID = "touchless_compact_reads"
-	// a member under repair holds its group wherever it sits and is never routed
-	repairingHoldsChangeID = "touchless_repairing_holds"
-	// a live tick registers its pipeline and spec before any other effect,
-	// and every tick's runs carry the spec's name as their tag
-	pipelineRegistrationChangeID = "touchless_pipeline_registration"
-	// a phase's observation records and its receipts each ride one write
-	// across all groups instead of one write per group
-	phaseWideRecordsChangeID = "touchless_phase_wide_records"
 	// a phase's launches go out as one batch call, and every run's workflow ID
 	// names the pipeline
 	touchlessBatchLaunchChangeID = "touchless_batch_launch"

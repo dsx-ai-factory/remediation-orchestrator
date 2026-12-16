@@ -39,8 +39,6 @@ type fakeScreentest struct {
 	// errOnWrite fails the numbered activity call (1-based) instead of err
 	// failing every call
 	errOnWrite int
-	// perRecordWrites counts calls to the pre-batching activity, which also append to calls
-	perRecordWrites int
 
 	// launchable is the can-launch gate's verdict; nil echoes the request
 	launchable []string
@@ -285,18 +283,6 @@ func (f *fakeScreentest) ApplyTransitionRecords(_ workflow.Context, args pipelin
 		}
 	}
 	return &pipeline.ApplyTransitionRecordsResult{Records: results}, nil
-}
-
-func (f *fakeScreentest) BatchApplyNodeTransition(_ workflow.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error) {
-	f.perRecordWrites++
-	f.calls = append(f.calls, args)
-	if f.nilResults {
-		return nil, nil
-	}
-	if f.err != nil {
-		return nil, f.err
-	}
-	return &f.result, nil
 }
 
 func (f *fakeScreentest) SendPipelineNotifications(_ workflow.Context, channel string, scope pipeline.PipelineScope, pipelineRunID int64, notifications []pipeline.PipelineNotification) error {

@@ -82,9 +82,7 @@ func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([
 		}
 		rest[i] = batch.actions
 	}
-	if changeVersion(ctx, phaseWideRecordsChangeID) != workflow.DefaultVersion {
-		t.recordObservations(ctx, reports, errs, rest)
-	}
+	t.recordObservations(ctx, reports, errs, rest)
 	// after the observations, so a batch whose observation failed sends no launch
 	var launches []PlannedAction
 	var owners []int
@@ -294,11 +292,10 @@ func (t *tickRun) performBatches(ctx workflow.Context) error {
 	// one pacing state for the whole loop: the batch boundary isolates
 	// failures, not launch spacing
 	pacing := &launchPacing{}
-	phaseWide := changeVersion(ctx, phaseWideRecordsChangeID) != workflow.DefaultVersion
 	reports, runErrs := t.runBatchActions(ctx, pacing)
 	pending := t.collectExecutions(reports, runErrs)
 	receipts, receiptErrs := t.prepareReceipts(ctx, pending)
-	t.writeReceipts(ctx, pending, receipts, receiptErrs, phaseWide, pacing)
+	t.writeReceipts(ctx, pending, receipts, receiptErrs)
 	return nil
 }
 
@@ -374,35 +371,25 @@ func (t *tickRun) prepareReceipts(ctx workflow.Context, pending []pendingReceipt
 }
 
 // writeReceipts writes the prepared receipts and appends every batch's
-// execution to the outcome. Under the phase-wide change every batch's effects
-// already ran, so one write carries every receipt whose effect succeeded and a
-// batch whose receipt failed is the only one marked; before it, each batch
-// wrote its own receipts
-func (t *tickRun) writeReceipts(ctx workflow.Context, pending []pendingReceipts, finalReceipts [][]PlannedAction, receiptErrs []error, phaseWide bool, pacing *launchPacing) {
-	var writeErrs []error
-	if phaseWide {
-		landing := make([][]PlannedAction, len(pending))
-		for i := range pending {
-			if receiptErrs[i] == nil {
-				landing[i] = finalReceipts[i]
-			}
+// execution to the outcome. Every batch's effects already ran, so one write
+// carries every receipt whose effect succeeded and a batch whose receipt
+// failed is the only one marked
+func (t *tickRun) writeReceipts(ctx workflow.Context, pending []pendingReceipts, finalReceipts [][]PlannedAction, receiptErrs []error) {
+	landing := make([][]PlannedAction, len(pending))
+	for i := range pending {
+		if receiptErrs[i] == nil {
+			landing[i] = finalReceipts[i]
 		}
-		writeErrs = t.recordPerBatch(ctx, landing)
 	}
+	writeErrs := t.recordPerBatch(ctx, landing)
 	for i, p := range pending {
 		execution, receipts := p.execution, finalReceipts[i]
 		receiptErr := receiptErrs[i]
 		var receiptReport *runReport
-		if phaseWide {
-			if receiptErr == nil && writeErrs[i] != nil {
-				receiptErr = writeErrs[i]
-				receiptReport = &runReport{}
-				receiptReport.failRecords(receipts, receiptErr)
-			}
-		} else if receiptErr == nil && len(receipts) > 0 {
-			// receipts are records only, so the shared pacing passes through
-			// them untouched
-			receiptReport, receiptErr = t.tick.exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, receipts, pacing)
+		if receiptErr == nil && writeErrs[i] != nil {
+			receiptErr = writeErrs[i]
+			receiptReport = &runReport{}
+			receiptReport.failRecords(receipts, receiptErr)
 		}
 		if receiptErr != nil {
 			t.failReceipts(i, &execution, receipts, receiptReport, receiptErr)

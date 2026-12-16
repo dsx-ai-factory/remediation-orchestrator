@@ -50,8 +50,6 @@ type ScreenTestLaunchArgs struct {
 
 type screentestModule interface {
 	ApplyTransitionRecords(ctx workflow.Context, args pipeline.ApplyTransitionRecordsArgs) (*pipeline.ApplyTransitionRecordsResult, error)
-	// BatchApplyNodeTransition stays for replaying ticks recorded before batching
-	BatchApplyNodeTransition(ctx workflow.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error)
 
 	// ResolveScreenTest looks up a test's registered configuration; the
 	// lookup records the test's whole script in history, so a tick resolves

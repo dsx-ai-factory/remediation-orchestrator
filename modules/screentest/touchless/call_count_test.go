@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -185,30 +184,6 @@ func TestLookupNodeIDsMemoKeepsTheAmbiguityError(t *testing.T) {
 	tick := &TickContext{deps: Deps{Registry: registry}, memo: tickMemo{nodeIDs: readMemo[string, string]{}}}
 	if _, err := lookupNodeIDs(nil, tick, []string{"n1"}); err == nil || !strings.Contains(err.Error(), "n1") {
 		t.Errorf("ambiguous identity = %v, want a refusal naming the hostname", err)
-	}
-}
-
-// a tick recorded before the registry memo asked at every site
-func TestRegistryDefaultVersionAsksEveryCall(t *testing.T) {
-	t.Parallel()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(compactReadsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	cluster := newFakeCluster()
-	cluster.nodeIDs = map[string]string{"n1": "d-n1"}
-	tick := &TickContext{deps: cluster.deps(), memo: tickMemo{nodeIDs: readMemo[string, string]{}}}
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		for range 2 {
-			if _, err := lookupNodeIDs(ctx, tick, []string{"n1"}); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-	if len(cluster.lookupCalls) != 2 {
-		t.Errorf("registry calls = %v, want each lookup to ask", cluster.lookupCalls)
 	}
 }
 
@@ -518,22 +493,4 @@ func TestExecutorMoveGroupsMarksTheEffectOnce(t *testing.T) {
 	if exec.takeEffected() {
 		t.Fatal("takeEffected did not clear the mark")
 	}
-}
-
-// a tick recorded before change-driven sync waited on every population read
-func TestQuietTickDefaultVersionReadsFreshEveryPhase(t *testing.T) {
-	t.Parallel()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(changeDrivenSlurmSyncChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	scope := liveScope(t)
-	var got []placementFreshness
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		var err error
-		got, err = freshnessAround(ctx, scope, freshnessCluster(), func(*Module, *TickContext) {})
-		return err
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatal(err)
-	}
-	wantFreshness(t, got, placementFreshEveryRead, placementFreshEveryRead, placementFreshEveryRead)
 }

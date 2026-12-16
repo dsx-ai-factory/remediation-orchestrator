@@ -529,7 +529,6 @@ type specSimScript struct {
 // specSimNodeRegistry is the registry read the engine consumes, so a scenario
 // can substitute a failing registry for the loaded module
 type specSimNodeRegistry interface {
-	ListNodesWithFilters(ctx workflow.Context, args noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error)
 	ListNodeIDs(ctx workflow.Context, args noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error)
 }
 

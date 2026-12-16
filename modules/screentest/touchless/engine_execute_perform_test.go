@@ -1279,22 +1279,6 @@ func lockstepRun(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction)
 	return run
 }
 
-// performLockstepBeforeChange runs the perform stage the way a tick recorded
-// before the phase-wide writes replays it
-func performLockstepBeforeChange(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction) *tickRun {
-	t.Helper()
-	run := lockstepRun(t, cluster, batches...)
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.OnGetVersion(phaseWideRecordsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	// batch launch came after the phase-wide writes, so no such tick has it
-	env.OnGetVersion(touchlessBatchLaunchChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
-	env.ExecuteWorkflow(func(ctx workflow.Context) error { return run.performBatches(ctx) })
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("performBatches: %v", err)
-	}
-	return run
-}
-
 func moveBatch(host, role string) []PlannedAction {
 	node := []NodeRef{{DatacenterNodeID: "d-" + host, Hostname: host}}
 	return []PlannedAction{
@@ -1313,7 +1297,6 @@ func TestPerformBatchesSendsAllMovesInOneMoveGroupsCall(t *testing.T) {
 		want []string
 	}{
 		{"phase-wide records", performLockstep, []string{"record:2", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}},
-		{"before the change", performLockstepBeforeChange, []string{"record:1", "record:1", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}},
 	} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {

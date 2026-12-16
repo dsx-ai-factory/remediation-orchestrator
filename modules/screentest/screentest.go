@@ -5162,16 +5162,6 @@ func ptrToFloat64(f *float64) any {
 	return *f
 }
 
-// BatchApplyNodeTransition exposes the batch transition write to workflow
-// code; the star binding above and Go callers share one activity
-func (m *Module) BatchApplyNodeTransition(ctx workflow.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error) {
-	res, err := m.batchApplyNodeTransitionFn(ctx, args).Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("batch apply node transition activity: %w", err)
-	}
-	return res, nil
-}
-
 // ApplyTransitionRecords applies several batch records in list order through one activity call
 func (m *Module) ApplyTransitionRecords(ctx workflow.Context, args pipeline.ApplyTransitionRecordsArgs) (*pipeline.ApplyTransitionRecordsResult, error) {
 	res, err := m.applyTransitionRecordsFn(ctx, args).Get(ctx)
