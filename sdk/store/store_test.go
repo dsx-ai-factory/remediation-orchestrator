@@ -605,7 +605,7 @@ func scriptTests(t *testing.T, runTest storeTestRunner) {
 
 		// Test 4b: Cannot set latest to <100% when there's no stable (would leave traffic unaccounted)
 		err = s.UpdateVersionTrafficPercentage(ctx, script1.ID, store.ScriptVersionDesignationLatest, 50, "test-user")
-		if err == nil || !strings.Contains(err.Error(), "complement version not found") {
+		if !errors.Is(err, store.ErrTrafficPolicyConflict) || !strings.Contains(err.Error(), "complement version not found") {
 			t.Errorf("Expected error when setting latest <100%% with no stable, got: %v", err)
 		}
 

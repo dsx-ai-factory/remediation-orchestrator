@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -280,23 +281,46 @@ func TestWorkflowRunWithoutTenantAttributeIsNotVisibleToOtherTenant(t *testing.T
 	}
 }
 
-func TestWorkflowStatusMissingRunKeepsServerError(t *testing.T) {
+func TestWorkflowRunHandlersClassifyDescribeErrors(t *testing.T) {
 	for _, mode := range []workflowexec.Mode{workflowexec.ModeSingle, workflowexec.ModeMulti} {
-		t.Run(string(mode), func(t *testing.T) {
-			ss, _, mux := setupScriptServerTest(t)
-			ss.m.TenantWorkflowExecutor = workflowexec.NewTenantExecutor(mode)
-			fake := &tenantRunClient{describeErr: serviceerror.NewNotFound("missing")}
-			ctx := temporalutil.WithClient(t.Context(), fake)
-			if mode == workflowexec.ModeMulti {
-				ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")}, TenantID: "tenant-a"})
+		for _, test := range []struct {
+			name       string
+			err        error
+			wantStatus int
+		}{
+			{name: "missing", err: serviceerror.NewNotFound("missing"), wantStatus: http.StatusNotFound},
+			{name: "wrapped missing", err: fmt.Errorf("describe: %w", serviceerror.NewNotFound("missing")), wantStatus: http.StatusNotFound},
+			{name: "unavailable", err: serviceerror.NewUnavailable("unavailable"), wantStatus: http.StatusInternalServerError},
+			{name: "invalid argument", err: serviceerror.NewInvalidArgument("invalid run ID"), wantStatus: http.StatusInternalServerError},
+		} {
+			for _, endpoint := range []struct{ name, method, path string }{
+				{"status", http.MethodGet, "/api/v1/script/qa.star/workflow/status?workflow_id=missing"},
+				{"cancel", http.MethodPost, "/api/v1/workflow/cancel"},
+			} {
+				t.Run(string(mode)+"/"+test.name+"/"+endpoint.name, func(t *testing.T) {
+					ss, _, mux := setupScriptServerTest(t)
+					ss.m.TenantWorkflowExecutor = workflowexec.NewTenantExecutor(mode)
+					fake := &tenantRunClient{describeErr: test.err}
+					ctx := temporalutil.WithClient(t.Context(), fake)
+					if mode == workflowexec.ModeMulti {
+						ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")}, TenantID: "tenant-a"})
+					}
+					var body []byte
+					if endpoint.name == "cancel" {
+						body = workflowTenantForm(t, map[string]string{"workflow_id": "missing"})
+					}
+					req := httptest.NewRequestWithContext(ctx, endpoint.method, endpoint.path, bytes.NewReader(body))
+					if endpoint.name == "cancel" {
+						req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+					}
+					rec := httptest.NewRecorder()
+					mux.ServeHTTP(rec, req)
+					if rec.Code != test.wantStatus || fake.describeCalls != 1 || fake.cancelCalls != 0 {
+						t.Fatalf("status = %d, describe calls = %d: %s", rec.Code, fake.describeCalls, rec.Body.String())
+					}
+				})
 			}
-			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/script/qa.star/workflow/status?workflow_id=missing", nil)
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-			if rec.Code != http.StatusInternalServerError || fake.describeCalls != 1 {
-				t.Fatalf("status = %d, describe calls = %d: %s", rec.Code, fake.describeCalls, rec.Body.String())
-			}
-		})
+		}
 	}
 }
 

@@ -34,6 +34,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/sdk/client"
 )
@@ -735,6 +736,7 @@ func writeScriptMutationError(w http.ResponseWriter, err error) {
 // @Param run_id query string false "Run ID"
 // @Success 200 {object} WorkflowStatusResponse
 // @Failure 400 {string} string "Bad Request"
+// @Failure 404 {string} string "Not Found"
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/script/{name}/workflow/status [get]
 func (ss *ScriptServer) getWorkflowStatus(w http.ResponseWriter, r *http.Request) {
@@ -774,6 +776,7 @@ func (ss *ScriptServer) getWorkflowStatus(w http.ResponseWriter, r *http.Request
 // @Param run_id query string false "Run ID"
 // @Success 200 {object} WorkflowQueryResponse "OK"
 // @Failure 400 {string} string "Bad Request"
+// @Failure 404 {string} string "Not Found"
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/script/{name}/{function}/workflow/query [get]
 func (ss *ScriptServer) queryWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -823,7 +826,8 @@ func (ss *ScriptServer) describeWorkflowForTenant(w http.ResponseWriter, r *http
 	ctx := r.Context()
 	info, err := core.DescribeWorkflowForTenant(ctx, temporalutil.ClientFromContext(ctx), workflowID, runID)
 	if err != nil {
-		if errors.Is(err, core.ErrWorkflowNotInTenant) {
+		var notFound *serviceerror.NotFound
+		if errors.Is(err, core.ErrWorkflowNotInTenant) || errors.As(err, &notFound) {
 			http.Error(w, "workflow not found", http.StatusNotFound)
 		} else {
 			http.Error(w, fmt.Sprintf("Failed to describe workflow: %v", err), http.StatusInternalServerError)
@@ -1116,6 +1120,7 @@ func (ss *ScriptServer) sendWorkflowCommand(w http.ResponseWriter, r *http.Reque
 // @Param reason formData string false "Reason for cancellation"
 // @Success 200 {object} map[string]string "OK"
 // @Failure 400 {string} string "Bad Request"
+// @Failure 404 {string} string "Not Found"
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/workflow/cancel [post]
 func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) {
