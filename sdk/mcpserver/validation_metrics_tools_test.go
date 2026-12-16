@@ -87,13 +87,11 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 		metrics  results.MetricTrendResult
 		include  []string
 		wantKeys []string
-		wantText string
 	}{
 		{
 			name:     "default sections",
 			metrics:  full,
 			wantKeys: []string{"stats", "trend_buckets", "unit"},
-			wantText: `"unit":"GB/s"`,
 		},
 		{
 			name:     "all sections",
@@ -111,7 +109,6 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 			name:     "empty result gives empty sections",
 			include:  all,
 			wantKeys: allKeys,
-			wantText: `"trend_buckets":[],"hist_buckets":[],"box_buckets":[],"scatter_points_total":0,"scatter_points_truncated":false,"scatter_points":[]`,
 		},
 	}
 
@@ -124,6 +121,9 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 			keys, out := decodeMetricsData(t, text)
 			if got := sortedKeys(keys); !slices.Equal(got, tt.wantKeys) {
 				t.Errorf("keys = %v, want %v", got, tt.wantKeys)
+			}
+			if out.Unit != tt.metrics.Unit {
+				t.Errorf("unit = %q, want %q", out.Unit, tt.metrics.Unit)
 			}
 			if _, ok := keys["stats"]; ok && !reflect.DeepEqual(*out.Stats, tt.metrics.Stats) {
 				t.Errorf("stats = %+v, want %+v", *out.Stats, tt.metrics.Stats)
@@ -140,8 +140,40 @@ func TestValidationMetricsData_Sections(t *testing.T) {
 			if _, ok := keys["scatter_points"]; ok && !reflect.DeepEqual(out.ScatterPoints, nonNil(tt.metrics.ScatterPoints)) {
 				t.Errorf("scatter_points = %+v, want %+v", out.ScatterPoints, tt.metrics.ScatterPoints)
 			}
-			if !strings.Contains(text, tt.wantText) {
-				t.Errorf("result = %s, want it to contain %s", text, tt.wantText)
+			if _, ok := keys["scatter_points_total"]; ok && (*out.ScatterPointsTotal != len(tt.metrics.ScatterPoints) || *out.ScatterPointsTruncated) {
+				t.Errorf("total = %d, truncated = %v, want %d, false", *out.ScatterPointsTotal, *out.ScatterPointsTruncated, len(tt.metrics.ScatterPoints))
+			}
+		})
+	}
+}
+
+func TestValidationMetricsDataParams_SchemaLimits(t *testing.T) {
+	tests := []struct {
+		field string
+		want  []string
+	}{
+		{field: "NodeFilter", want: []string{
+			fmt.Sprintf("at most %d hosts", screentest.MaxNodeFilterHosts),
+			fmt.Sprintf("at most %d characters", screentest.MaxNodeFilterRegexLen),
+		}},
+		{field: "MaxScatterPoints", want: []string{
+			fmt.Sprintf("from 1 to %d.", validationMetricsMaxScatterPoints),
+			fmt.Sprintf("Default %d.", validationMetricsDefaultScatterPoints),
+		}},
+	}
+
+	params := reflect.TypeFor[ValidationMetricsDataParams]()
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			field, ok := params.FieldByName(tt.field)
+			if !ok {
+				t.Fatalf("ValidationMetricsDataParams has no field %s", tt.field)
+			}
+			description := field.Tag.Get("jsonschema")
+			for _, want := range tt.want {
+				if !strings.Contains(description, want) {
+					t.Errorf("%s description = %q, want it to contain %q", tt.field, description, want)
+				}
 			}
 		})
 	}
@@ -224,14 +256,52 @@ func TestValidationMetricsData_OverLimitWithoutScatter(t *testing.T) {
 	}
 }
 
-func TestValidationMetricsCatalog_OverLimit(t *testing.T) {
-	metrics := make(map[string][]string)
-	for i := range 2000 {
-		metrics[fmt.Sprintf("test_%04d", i)] = []string{strings.Repeat("m", 100)}
+func TestValidationMetricsCatalog_Size(t *testing.T) {
+	catalog := func(tests int, name string) screentest.TestMetricCatalog {
+		metrics := make(map[string][]string, tests)
+		for i := range tests {
+			metrics[fmt.Sprintf("%s_%05d", name, i)] = []string{strings.Repeat("m", 100)}
+		}
+		return screentest.TestMetricCatalog{TestMetrics: metrics}
 	}
-	reader := &mockValidationReader{catalog: screentest.TestMetricCatalog{TestMetrics: metrics}}
-	_, _, err := handleValidationMetricsCatalog(reader)(context.Background(), nil, &ValidationMetricsCatalogParams{})
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("The limit is %d KB", validationMetricsMaxBytes/1024)) {
-		t.Errorf("error = %v, want the size error", err)
+	sizeErr := fmt.Sprintf("The limit is %d KB", validationMetricsMaxBytes/1024)
+	hint := "Set names_only to get the test names"
+
+	tests := []struct {
+		name          string
+		catalog       screentest.TestMetricCatalog
+		params        ValidationMetricsCatalogParams
+		wantErr       bool
+		wantHint      bool
+		wantTestNames int
+	}{
+		{name: "large catalog", catalog: catalog(2000, "test"), wantErr: true, wantHint: true},
+		{name: "names_only of a large catalog", catalog: catalog(2000, "test"), params: ValidationMetricsCatalogParams{NamesOnly: true}, wantTestNames: 2000},
+		{name: "large names_only", catalog: catalog(5000, strings.Repeat("t", 30)), params: ValidationMetricsCatalogParams{NamesOnly: true}, wantErr: true},
+		{name: "names_only of an empty catalog", params: ValidationMetricsCatalogParams{NamesOnly: true}},
+		{name: "large test_name", catalog: screentest.TestMetricCatalog{TestMetrics: map[string][]string{"test": slices.Repeat([]string{strings.Repeat("m", 100)}, 2000)}}, params: ValidationMetricsCatalogParams{TestName: "test"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := &mockValidationReader{catalog: tt.catalog}
+			res, _, err := handleValidationMetricsCatalog(reader)(context.Background(), nil, &tt.params)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), sizeErr) || strings.Contains(err.Error(), hint) != tt.wantHint {
+					t.Errorf("error = %v, want the size error, with hint %v", err, tt.wantHint)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			var out ValidationMetricsCatalogNamesResult
+			if err := json.Unmarshal([]byte(toolResultText(t, res)), &out); err != nil {
+				t.Fatalf("decode result: %v", err)
+			}
+			if out.TestNames == nil || len(out.TestNames) != tt.wantTestNames {
+				t.Errorf("test_names has %d names (nil: %v), want %d", len(out.TestNames), out.TestNames == nil, tt.wantTestNames)
+			}
+		})
 	}
 }

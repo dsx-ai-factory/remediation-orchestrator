@@ -27,9 +27,13 @@ func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return textToolResult(text), nil, nil
+}
+
+func textToolResult(text []byte) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: string(text)}},
-	}, nil, nil
+	}
 }
 
 const (

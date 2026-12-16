@@ -6,7 +6,9 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
 
@@ -45,7 +48,8 @@ var validationMetricsCatalogTool = &mcp.Tool{
 		"The catalog has only the results that Remediation Orchestrator recorded in the last lookback_days days. "+
 		"This period starts when a result was recorded, not when the test ran. "+
 		"The catalog changes slowly. Get it one time for a task, not before each query. "+
-		"The JSON text of the result is at most %d KB.", validationMetricsMaxBytes/1024),
+		"The JSON text of the result is at most %d KB. If the catalog is larger, the tool returns an error. "+
+		"Then set names_only to get the test names. Then set test_name to get the metric names of one test.", validationMetricsMaxBytes/1024),
 }
 
 var validationMetricsDataTool = &mcp.Tool{
@@ -62,8 +66,20 @@ var validationMetricsDataTool = &mcp.Tool{
 		validationMetricsMaxBytes/1024, int(results.DailyBucketMaxWindow/(24*time.Hour))),
 }
 
-type ValidationMetricsCatalogParams struct{}
+// ValidationMetricsCatalogParams is the MCP request for the validation_metrics_catalog tool.
+type ValidationMetricsCatalogParams struct {
+	NamesOnly bool   `json:"names_only,omitempty" jsonschema:"If true, return only the test names, in test_names. Do not set test_name with this parameter."`
+	TestName  string `json:"test_name,omitempty" jsonschema:"Return only the metric names of this test. The name is case-sensitive. If the catalog does not have the test, test_metrics is empty. Do not set names_only with this parameter."`
+}
 
+// ValidationMetricsCatalogNamesResult is the result of
+// validation_metrics_catalog when names_only is true.
+type ValidationMetricsCatalogNamesResult struct {
+	TestNames    []string `json:"test_names"`
+	LookbackDays int      `json:"lookback_days"`
+}
+
+// ValidationMetricsDataParams is the MCP request for the validation_metrics_data tool.
 type ValidationMetricsDataParams struct {
 	TestName         string   `json:"test_name" jsonschema:"Test name from the metrics catalog. The name is case-sensitive. Required."`
 	MetricName       string   `json:"metric_name" jsonschema:"Metric name of the test, from the metrics catalog. The name is case-sensitive. Required."`
@@ -93,21 +109,47 @@ type ValidationMetricsDataResult struct {
 
 // handleValidationMetricsCatalog returns the MCP tool handler for
 // validation_metrics_catalog. It reads the same data as
-// GET /api/v1/screen-test/metrics/catalog.
+// GET /api/v1/screen-test/metrics/catalog, and returns all of the catalog,
+// only the test names, or only one test.
 func handleValidationMetricsCatalog(reader validationReader) func(context.Context, *mcp.CallToolRequest, *ValidationMetricsCatalogParams) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *ValidationMetricsCatalogParams) (*mcp.CallToolResult, any, error) {
+		if params.NamesOnly && params.TestName != "" {
+			return nil, nil, errors.New("names_only and test_name are set. Set only one of them")
+		}
 		catalog, err := reader.MetricsCatalog(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		text, err := json.Marshal(catalog)
+		text, err := json.Marshal(metricsCatalogResult(catalog, params))
 		if err != nil {
 			return nil, nil, err
 		}
 		if len(text) > validationMetricsMaxBytes {
-			return nil, nil, fmt.Errorf("the catalog is %d KB. The limit is %d KB", kilobytes(len(text)), validationMetricsMaxBytes/1024)
+			sizeErr := fmt.Errorf("the catalog is %d KB. The limit is %d KB", kilobytes(len(text)), validationMetricsMaxBytes/1024)
+			if params.NamesOnly || params.TestName != "" {
+				return nil, nil, sizeErr
+			}
+			return nil, nil, fmt.Errorf("%w. Set names_only to get the test names. Then set test_name to get the metric names of one test", sizeErr)
 		}
 		return textToolResult(text), nil, nil
+	}
+}
+
+func metricsCatalogResult(catalog screentest.TestMetricCatalog, params *ValidationMetricsCatalogParams) any {
+	switch {
+	case params.NamesOnly:
+		return ValidationMetricsCatalogNamesResult{
+			TestNames:    nonNil(slices.Sorted(maps.Keys(catalog.TestMetrics))),
+			LookbackDays: catalog.LookbackDays,
+		}
+	case params.TestName != "":
+		testMetrics := map[string][]string{}
+		if metrics, ok := catalog.TestMetrics[params.TestName]; ok {
+			testMetrics[params.TestName] = metrics
+		}
+		return screentest.TestMetricCatalog{TestMetrics: testMetrics, LookbackDays: catalog.LookbackDays}
+	default:
+		return catalog
 	}
 }
 
@@ -248,10 +290,4 @@ func nonNil[T any](s []T) []T {
 
 func kilobytes(n int) int {
 	return (n + 1023) / 1024
-}
-
-func textToolResult(text []byte) *mcp.CallToolResult {
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: string(text)}},
-	}
 }

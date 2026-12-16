@@ -182,7 +182,31 @@ func TestValidationTools(t *testing.T) {
 				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{})
 			},
 			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_metrics":{"hpl":["gflops"],"nccl_all_reduce":["busbw"]},"lookback_days":30}`,
+		},
+		{
+			name: "metrics catalog with names_only returns the test names",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{NamesOnly: true})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_names":["hpl","nccl_all_reduce"],"lookback_days":30}`,
+		},
+		{
+			name: "metrics catalog with test_name returns one test",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{TestName: "nccl_all_reduce"})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
 			wantText: `{"test_metrics":{"nccl_all_reduce":["busbw"]},"lookback_days":30}`,
+		},
+		{
+			name: "metrics catalog with an unknown test_name returns no tests",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{TestName: "NCCL_ALL_REDUCE"})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_metrics":{},"lookback_days":30}`,
 		},
 		{
 			name: "metrics data sends every filter",
@@ -266,6 +290,23 @@ func TestValidationTools(t *testing.T) {
 			wantErr: "max_scatter_points must be from 1 to 5000, got 5001",
 		},
 		{
+			name: "metrics data rejects max_scatter_points 0",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Include:          []string{"scatter_points"},
+					MaxScatterPoints: intPtr(0),
+				})
+			},
+			wantErr: "max_scatter_points must be from 1 to 5000, got 0",
+		},
+		{
+			name: "metrics catalog rejects names_only with test_name",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{NamesOnly: true, TestName: "hpl"})
+			},
+			wantErr: "names_only and test_name are set. Set only one of them",
+		},
+		{
 			name: "run summaries without workflow_id",
 			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 				return handleValidationRunSummaries(r)(context.Background(), nil, &ValidationRunPageParams{})
@@ -298,7 +339,7 @@ func TestValidationTools(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reader := &mockValidationReader{
-				catalog: screentest.TestMetricCatalog{TestMetrics: map[string][]string{"nccl_all_reduce": {"busbw"}}, LookbackDays: 30},
+				catalog: screentest.TestMetricCatalog{TestMetrics: map[string][]string{"nccl_all_reduce": {"busbw"}, "hpl": {"gflops"}}, LookbackDays: 30},
 				metrics: results.MetricTrendResult{Unit: "GB/s", Stats: results.MetricStats{Count: 2}},
 			}
 			res, _, err := tt.call(reader)

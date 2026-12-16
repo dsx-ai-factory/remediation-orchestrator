@@ -21,9 +21,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
+// MaxNodeFilterHosts and MaxNodeFilterRegexLen are the node_filter limits of
+// GET /api/v1/screen-test/metrics/data.
 const (
-	maxExpandedNodes = 10_000
-	maxRegexLen      = 200
+	MaxNodeFilterHosts    = 10_000
+	MaxNodeFilterRegexLen = 200
 )
 
 func (m *Module) handleMetricExplorer(w http.ResponseWriter, r *http.Request) {
@@ -95,8 +97,8 @@ func (m *Module) MetricsData(ctx context.Context, q url.Values) (*results.Metric
 			}
 			var hostnames []string
 			for h := range seq {
-				if len(hostnames) >= maxExpandedNodes {
-					return nil, badRequest(fmt.Errorf("node filter expands to more than %d nodes", maxExpandedNodes))
+				if len(hostnames) >= MaxNodeFilterHosts {
+					return nil, badRequest(fmt.Errorf("node filter expands to more than %d nodes", MaxNodeFilterHosts))
 				}
 				hostnames = append(hostnames, h)
 			}
@@ -105,8 +107,8 @@ func (m *Module) MetricsData(ctx context.Context, q url.Values) (*results.Metric
 			}
 			opts.ResolvedHostnames = hostnames
 		} else {
-			if len(nodeFilter) > maxRegexLen {
-				return nil, badRequest(fmt.Errorf("node filter regex must be %d characters or fewer", maxRegexLen))
+			if len(nodeFilter) > MaxNodeFilterRegexLen {
+				return nil, badRequest(fmt.Errorf("node filter regex must be %d characters or fewer", MaxNodeFilterRegexLen))
 			}
 			if _, regexErr := regexp.Compile(nodeFilter); regexErr != nil {
 				return nil, badRequest(fmt.Errorf("invalid node filter regex: %v", regexErr))
