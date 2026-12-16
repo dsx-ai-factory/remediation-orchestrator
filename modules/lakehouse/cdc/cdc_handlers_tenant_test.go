@@ -5,7 +5,9 @@ package cdc
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -149,5 +151,21 @@ func TestCDCPipelinePhysicalIDsSingleTenantUnchanged(t *testing.T) {
 		if ids[i] != want[i] {
 			t.Errorf("single-tenant pipeline id[%d] = %q, want raw %q", i, ids[i], want[i])
 		}
+	}
+}
+
+func TestPendingActivityLine(t *testing.T) {
+	hb := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	got := pendingActivityLine("cdc-applier", "lakehouse/cdc_applier_run", 42, "Scheduled", hb, "ingest change into t: stream\nclosed")
+	want := "cdc-applier.activity=lakehouse/cdc_applier_run attempt=42 state=Scheduled last_heartbeat=2026-01-02T03:04:05Z last_failure=ingest change into t: stream closed"
+	if got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+	if got := pendingActivityLine("cdc-stager", "x", 1, "Started", time.Time{}, ""); !strings.HasSuffix(got, "last_heartbeat=- last_failure=-") {
+		t.Fatalf("empty fields must render as -: %q", got)
+	}
+	long := strings.Repeat("e", pendingActivityFailureMax+10)
+	if got := pendingActivityLine("l", "x", 1, "s", time.Time{}, long); !strings.HasSuffix(got, strings.Repeat("e", pendingActivityFailureMax)+"...") {
+		t.Fatalf("failure text not capped: %d chars", len(got))
 	}
 }

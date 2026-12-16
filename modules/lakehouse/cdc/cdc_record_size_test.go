@@ -176,7 +176,7 @@ func TestDrainShrinksOversizedChange(t *testing.T) {
 		}},
 		openStream:     func(string) (ingestStream, error) { return sink, nil },
 		streams:        map[string]ingestStream{},
-		ensured:        map[string]bool{"script_workflow_events": true}, // sm is nil: the schema path must not run
+		sm:             noSchemaEnsure{}, // the schema path is not under test
 		maxRecordBytes: 2000,
 		logger:         slogt.New(t),
 	}
@@ -221,7 +221,7 @@ func TestDrainFailsClosedWhenKeyExceedsTheCap(t *testing.T) {
 		plans:          map[string]*tablePlan{"t": {srcTable: "t", deltaTable: "t", keyKind: keyPK, keyCols: []string{"k"}}},
 		openStream:     func(string) (ingestStream, error) { return sink, nil },
 		streams:        map[string]ingestStream{},
-		ensured:        map[string]bool{"t": true},
+		sm:             noSchemaEnsure{},
 		maxRecordBytes: 2000,
 		logger:         slogt.New(t),
 	}

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -242,5 +243,132 @@ func TestCoveredBySeedBoundary(t *testing.T) {
 	}
 	if cdcCoveredBySeed(101, 100) {
 		t.Fatal("commit after C must be applied")
+	}
+}
+
+// noSchemaEnsure is the schemaEnsurer for tests that do not exercise the
+// Delta schema path: every record's columns count as present.
+type noSchemaEnsure struct{}
+
+func (noSchemaEnsure) ensureTableAndColumns(context.Context, string, map[string]interface{}, map[string]string) (bool, error) {
+	return false, nil
+}
+
+// recordingEnsurer records the records ensureTableAndColumns is called with,
+// logs each call into a shared op log, and returns a scripted error.
+type recordingEnsurer struct {
+	ops   *[]string
+	calls []map[string]any
+	err   error
+}
+
+func (e *recordingEnsurer) ensureTableAndColumns(_ context.Context, table string, rec map[string]interface{}, _ map[string]string) (bool, error) {
+	e.calls = append(e.calls, rec)
+	*e.ops = append(*e.ops, "ensure:"+table)
+	return false, e.err
+}
+
+// opStream is an ingestStream that logs its calls into the shared op log.
+type opStream struct {
+	name     string
+	ops      *[]string
+	payloads []string
+}
+
+func (s *opStream) IngestRecordOffset(payload interface{}) (int64, error) {
+	s.payloads = append(s.payloads, payload.(string))
+	*s.ops = append(*s.ops, "ingest:"+s.name)
+	return int64(len(s.payloads)), nil
+}
+
+func (s *opStream) Flush() error { *s.ops = append(*s.ops, "flush:"+s.name); return nil }
+func (s *opStream) Close() error { *s.ops = append(*s.ops, "close:"+s.name); return nil }
+
+// newSchemaFixture builds an applier whose stream opens and schema checks land
+// in one op log, so their order can be asserted. Every open returns a new
+// stream, named s1, s2, ... in order.
+func newSchemaFixture(ens *recordingEnsurer) (*applier, *[]string, *[]*opStream) {
+	ops := &[]string{}
+	ens.ops = ops
+	streams := &[]*opStream{}
+	a := &applier{
+		plans:   map[string]*tablePlan{"t": {srcTable: "t", deltaTable: "t", keyKind: keyPK, keyCols: []string{"id"}}},
+		sm:      ens,
+		logger:  slog.Default(),
+		streams: map[string]ingestStream{},
+		openStream: func(table string) (ingestStream, error) {
+			*ops = append(*ops, "open:"+table)
+			s := &opStream{name: "s" + strconv.Itoa(len(*streams)+1), ops: ops}
+			*streams = append(*streams, s)
+			return s, nil
+		},
+	}
+	return a, ops, streams
+}
+
+// TestApplyChangesChecksColumnsBeforeOpeningTheStream: the Delta table is
+// made to hold the record's columns BEFORE the stream for it is opened — a
+// stream created against the old table rejects a column the check adds a
+// moment later.
+func TestApplyChangesChecksColumnsBeforeOpeningTheStream(t *testing.T) {
+	ens := &recordingEnsurer{}
+	a, ops, _ := newSchemaFixture(ens)
+	n, err := a.applyChanges(context.Background(), []decodedChange{
+		{Op: opInsert, Table: "t", CommitLSN: 10, New: map[string]any{"id": json.Number("1"), "v": "a"}},
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("applyChanges = %d, %v; want 1, nil", n, err)
+	}
+	if want := "ensure:t open:t ingest:s1"; strings.Join(*ops, " ") != want {
+		t.Fatalf("ops = %v; want %q", *ops, want)
+	}
+}
+
+// TestApplyChangesReopensTheStreamWhenALaterRecordAddsAColumn: a batch that
+// straddles a source schema migration — a delete tombstone (key columns only)
+// first, then rows carrying a new column. The second record runs the schema
+// check again with the wider record, and the stream opened against the old
+// table is flushed and closed so the next record opens a fresh one. A third
+// record with the same columns adds neither a check nor a stream.
+func TestApplyChangesReopensTheStreamWhenALaterRecordAddsAColumn(t *testing.T) {
+	ens := &recordingEnsurer{}
+	a, ops, streams := newSchemaFixture(ens)
+	n, err := a.applyChanges(context.Background(), []decodedChange{
+		{Op: opDelete, Table: "t", CommitLSN: 10, Key: map[string]any{"id": json.Number("1")}},
+		{Op: opInsert, Table: "t", CommitLSN: 11, New: map[string]any{"id": json.Number("2"), "v": "a", "added": "x"}},
+		{Op: opInsert, Table: "t", CommitLSN: 12, New: map[string]any{"id": json.Number("3"), "v": "b", "added": "y"}},
+	})
+	if err != nil || n != 3 {
+		t.Fatalf("applyChanges = %d, %v; want 3, nil", n, err)
+	}
+	want := "ensure:t open:t ingest:s1 ensure:t flush:s1 close:s1 open:t ingest:s2 ingest:s2"
+	if strings.Join(*ops, " ") != want {
+		t.Fatalf("ops = %v; want %q", *ops, want)
+	}
+	if len(ens.calls) != 2 || ens.calls[1]["added"] != "x" {
+		t.Fatalf("schema checks = %v; want two, the second with the new column", ens.calls)
+	}
+	if len(*streams) != 2 || len((*streams)[0].payloads) != 1 || len((*streams)[1].payloads) != 2 {
+		t.Fatalf("payload routing wrong: %d streams", len(*streams))
+	}
+	if a.streams["t"] != (*streams)[1] {
+		t.Fatalf("the applier must keep the new stream for the table")
+	}
+}
+
+// TestApplyChangesSchemaErrorOpensNoStream: a failed schema check fails the
+// segment before any stream is opened or any record ingested.
+func TestApplyChangesSchemaErrorOpensNoStream(t *testing.T) {
+	boom := errors.New("warehouse down")
+	ens := &recordingEnsurer{err: boom}
+	a, ops, _ := newSchemaFixture(ens)
+	_, err := a.applyChanges(context.Background(), []decodedChange{
+		{Op: opInsert, Table: "t", CommitLSN: 10, New: map[string]any{"id": json.Number("1")}},
+	})
+	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "ensure delta table t") {
+		t.Fatalf("err = %v; want the schema error, naming the table", err)
+	}
+	if strings.Join(*ops, " ") != "ensure:t" {
+		t.Fatalf("ops = %v; want only the schema check", *ops)
 	}
 }

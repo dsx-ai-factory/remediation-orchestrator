@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	enumspb "go.temporal.io/api/enums/v1"
@@ -45,6 +46,10 @@ const (
 	// re-POST resumes the teardown where it left off.
 	cdcStopWaitMax      = 120 * time.Second
 	cdcStopPollInterval = time.Second
+
+	// pendingActivityFailureMax caps the last-failure text of a pending
+	// activity on the status page (one line per activity).
+	pendingActivityFailureMax = 300
 )
 
 func (mod *Service) registerCDCRoutes(mux *authz.AuthorizedMux) {
@@ -336,21 +341,56 @@ func (mod *Service) handleCDCStatus(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var status string
+			var activities []string
 			resp, err := rt.Client.DescribeWorkflowExecution(r.Context(), id, "")
 			var notFound *serviceerror.NotFound
 			switch {
 			case err == nil:
 				status = resp.GetWorkflowExecutionInfo().GetStatus().String()
+				for _, pa := range resp.GetPendingActivities() {
+					var heartbeat time.Time
+					if ts := pa.GetLastHeartbeatTime(); ts != nil {
+						heartbeat = ts.AsTime()
+					}
+					activities = append(activities, pendingActivityLine(label, pa.GetActivityType().GetName(),
+						pa.GetAttempt(), pa.GetState().String(), heartbeat, pa.GetLastFailure().GetMessage()))
+				}
 			case errors.As(err, &notFound):
 				status = "NotFound"
 			default:
 				status = "Unknown(" + err.Error() + ")"
 			}
 			fmt.Fprintf(w, "%s=%s\n", label, status)
+			for _, line := range activities {
+				fmt.Fprintln(w, line)
+			}
 		}
 	}
 	if m, _ := mod.cdcManifest(r.Context()); m != nil {
 		fmt.Fprintf(w, "manifest: run_id=%s C=%s seed_complete=%v\n",
 			m.RunID, m.ConsistentLSN, m.SeedComplete)
 	}
+}
+
+// pendingActivityLine renders one pending activity of a CDC workflow for the
+// status page: `<label>.activity=<type> attempt=<n> state=<state>
+// last_heartbeat=<RFC3339|-> last_failure=<message|->`. A retrying activity
+// is how a stalled pipeline shows up (the applier re-running the same batch,
+// the stager unable to reach the source) and the last failure says why, so
+// an operator or a program reading this page sees it without Temporal
+// access. The failure text is flattened to one line and capped.
+func pendingActivityLine(label, activityType string, attempt int32, state string, lastHeartbeat time.Time, lastFailure string) string {
+	heartbeat := "-"
+	if !lastHeartbeat.IsZero() {
+		heartbeat = lastHeartbeat.UTC().Format(time.RFC3339)
+	}
+	failure := "-"
+	if lastFailure != "" {
+		failure = strings.Join(strings.Fields(lastFailure), " ")
+		if r := []rune(failure); len(r) > pendingActivityFailureMax {
+			failure = string(r[:pendingActivityFailureMax]) + "..."
+		}
+	}
+	return fmt.Sprintf("%s.activity=%s attempt=%d state=%s last_heartbeat=%s last_failure=%s",
+		label, activityType, attempt, state, heartbeat, failure)
 }
