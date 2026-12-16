@@ -36,6 +36,7 @@ func resetRequestFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUI
 }
 
 func TestPhaseResetRequestStorage(t *testing.T) {
+	t.Parallel()
 	ctx, pool, tenant, args := resetRequestFixture(t)
 	first, err := EnqueuePhaseReset(ctx, pool, args)
 	if err != nil {
@@ -92,6 +93,7 @@ func waitForResetLocks(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bl
 }
 
 func TestPhaseResetEnqueueOrder(t *testing.T) {
+	t.Parallel()
 	ctx, pool, tenant, args := resetRequestFixture(t)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -132,6 +134,7 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 }
 
 func TestPhaseResetRejectsForeignProcessingRun(t *testing.T) {
+	t.Parallel()
 	ctx, pool, tenant, args := resetRequestFixture(t)
 	request, err := EnqueuePhaseReset(ctx, pool, args)
 	if err != nil {
