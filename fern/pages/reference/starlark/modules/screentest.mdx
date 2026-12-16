@@ -898,13 +898,14 @@ Record the one tick-scoped TICK\_SUMMARY event for a sniff dispatcher tick. Flee
 
 ## release_nodes
 
-<StarlarkMember signature="screentest.release_nodes(instance_ids, data_hall, outcome)">
-Release screened NICo instances from the break-fix VPC: one screentest\_release\_node workflow per instance ID. Each workflow deletes the screening instance. With outcome screentest.RELEASE\_OUTCOME\_FAILED it then raises the request-repair health override on the machine, so break-fix takes it. Only instances with the screening claim label are released. Every step is safe to repeat, and an instance that is already gone counts as deleted. Workflow IDs are fixed per instance (screentest-release-&lt;instance\_id&gt;), so a second call for an instance whose release is still running does not start another release and reports that instance as failed. One instance's failure does not stop the others. Example: r = screentest.release\_nodes(\[n.instance\_id\], "example-hall", screentest.RELEASE\_OUTCOME\_FAILED)
+<StarlarkMember signature="screentest.release_nodes(instance_ids, data_hall, outcome, machine_ids?)">
+Release screened NICo instances from the break-fix VPC: one screentest\_release\_node workflow per instance ID. Each workflow deletes the screening instance. With outcome screentest.RELEASE\_OUTCOME\_FAILED it then raises the request-repair health override on the machine, so break-fix takes it. Only instances with the screening claim label are released. Every step is safe to repeat, and an instance that is already gone counts as deleted. To raise the repair request after the instance is gone, pass its machine in machine\_ids. Workflow IDs are fixed per instance (screentest-release-&lt;instance\_id&gt;), so a second call for an instance whose release is still running does not start another release and reports that instance as failed. One instance's failure does not stop the others. Example: r = screentest.release\_nodes(\[n.instance\_id\], "example-hall", screentest.RELEASE\_OUTCOME\_FAILED)
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="instance_ids" type="list[string]">NICo instance IDs to release, as screentest.list\_claimed\_nodes reports them; an instance may appear only once.</StarlarkParam>
 <StarlarkParam name="data_hall" type="string">Data hall the instances are in.</StarlarkParam>
 <StarlarkParam name="outcome" type="string">screentest.RELEASE\_OUTCOME\_PASSED or screentest.RELEASE\_OUTCOME\_FAILED.</StarlarkParam>
+<StarlarkParam name="machine_ids" type="dict[string:string]" optional>Optional NICo machine ID per instance ID. A failed release needs it once the instance is gone.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

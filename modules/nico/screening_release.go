@@ -9,9 +9,22 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// These are the Go entry points the screentest release workflow calls from
-// workflow code. Each one routes the data hall and runs the same registered
-// activity as its Starlark binding. The release rules stay in screentest.
+// Go entry points for workflow code. The Starlark bindings of the same names
+// call them. The release rules stay in screentest.
+
+// GetMachine fetches one NICo machine through the named data hall.
+func (m *Module) GetMachine(ctx workflow.Context, args GetMachineArgs) (*GetMachineResult, error) {
+	dataHall, err := m.routeDataHall(ctx, args.DataHall)
+	if err != nil {
+		return nil, err
+	}
+	args.DataHall = dataHall
+	result, err := m.getMachineActFn(ctx, args).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get_machine activity failed: %w", err)
+	}
+	return result, nil
+}
 
 // GetInstance fetches one NICo instance through the named data hall. A
 // missing instance comes back as a result with Success false, not an error.

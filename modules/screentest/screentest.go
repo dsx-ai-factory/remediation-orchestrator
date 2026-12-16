@@ -174,6 +174,7 @@ type NicoProvider interface {
 	// DataHallContexts describes the data halls a selection may scope to.
 	DataHallContexts() []*nico.DataHallContext
 	// The release workflow calls the entries below from workflow code.
+	GetMachine(ctx workflow.Context, args nico.GetMachineArgs) (*nico.GetMachineResult, error)
 	GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
 	ReleaseRepairInstance(ctx workflow.Context, args nico.ReleaseRepairInstanceArgs) (*nico.ReleaseRepairInstanceResult, error)
 	HealthOverrideAdd(ctx workflow.Context, args nico.HealthOverrideAddArgs) (*nico.HealthOverrideAddResult, error)
