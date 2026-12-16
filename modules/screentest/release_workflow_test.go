@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -23,14 +24,22 @@ import (
 type mockNicoReleaseCalls struct {
 	mu sync.Mutex
 	// instances is keyed by instance ID. A missing key is a deleted instance.
-	instances   map[string]*nico.Instance
+	instances map[string]*nico.Instance
+	// getDelay makes each instance read take this long in workflow time, so
+	// a test can hold a release open.
+	getDelay    time.Duration
 	deleteErr   error
 	overrideErr error
 	// calls lists each call as "<verb> <id>", for example "delete inst-1".
 	calls []string
 }
 
-func (m *mockNicoProvider) GetInstance(_ workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
+func (m *mockNicoProvider) GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
+	if m.release.getDelay > 0 {
+		if err := workflow.Sleep(ctx, m.release.getDelay); err != nil {
+			return nil, err
+		}
+	}
 	m.release.mu.Lock()
 	defer m.release.mu.Unlock()
 	instance, found := m.release.instances[args.InstanceID]
@@ -242,13 +251,54 @@ func TestReleaseNodeWorkflowRequiresTheNicoModule(t *testing.T) {
 	}
 }
 
-func runReleaseNodes(t *testing.T, provider *mockNicoProvider, instanceIDs []string, outcome string) (*ReleaseNodesResult, error) {
-	t.Helper()
-	m := &Module{
+// releaseModule builds a module that can start release children.
+func releaseModule(provider *mockNicoProvider) *Module {
+	return &Module{
 		nicoProvider:           provider,
 		tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
 		Worker:                 worker.NewMockWorker(),
 	}
+}
+
+// A second start while a release is running answers ErrReleaseOpen. Once the
+// release has closed, a new start is accepted.
+func TestStartNodeReleaseAllowsOneRunningReleasePerInstance(t *testing.T) {
+	provider := releaseProvider(screeningInstance("inst-1", "fm1"))
+	provider.release.getDelay = time.Minute
+	m := releaseModule(provider)
+	args := ReleaseNodeWorkflowArgs{DataHall: "dh1", InstanceID: "inst-1", MachineID: "fm1", Outcome: ReleaseOutcomePassed}
+
+	var whileRunning, afterClose error
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.RegisterWorkflowWithOptions(m.ReleaseNodeWorkflow, workflow.RegisterOptions{Name: ReleaseNodeWorkflowName})
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		if err := m.StartNodeRelease(ctx, args); err != nil {
+			return err
+		}
+		whileRunning = m.StartNodeRelease(ctx, args)
+		if err := workflow.Sleep(ctx, 2*time.Minute); err != nil {
+			return err
+		}
+		afterClose = m.StartNodeRelease(ctx, args)
+		return workflow.Sleep(ctx, 2*time.Minute)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("first start returned error: %v", err)
+	}
+	if !errors.Is(whileRunning, ErrReleaseOpen) {
+		t.Fatalf("start while running = %v, want ErrReleaseOpen", whileRunning)
+	}
+	if afterClose != nil {
+		t.Fatalf("start after close = %v, want none", afterClose)
+	}
+	if wantCalls := []string{"delete inst-1"}; !slices.Equal(provider.release.calls, wantCalls) {
+		t.Fatalf("calls = %v, want %v", provider.release.calls, wantCalls)
+	}
+}
+
+func runReleaseNodes(t *testing.T, provider *mockNicoProvider, instanceIDs []string, outcome string) (*ReleaseNodesResult, error) {
+	t.Helper()
+	m := releaseModule(provider)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterWorkflowWithOptions(m.ReleaseNodeWorkflow, workflow.RegisterOptions{Name: ReleaseNodeWorkflowName})
 	env.ExecuteWorkflow(m.releaseNodes, instanceIDs, "dh1", outcome)
