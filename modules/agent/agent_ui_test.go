@@ -555,3 +555,165 @@ func TestIterationsTimelineEscapesEventType(t *testing.T) {
 		t.Errorf("timeline event does not carry the escaped choice: %s", rendered)
 	}
 }
+
+func TestDashboardStatsRejectMalformedTimestamps(t *testing.T) {
+	mod := &Module{indexStore: NewAgentIndexStore(nil)}
+	for name, handler := range map[string]http.HandlerFunc{
+		"duration":          mod.getDurationStatsHandler,
+		"choices":           mod.getChoiceStatsHandler,
+		"choices over time": mod.getChoiceOverTimeStatsHandler,
+	} {
+		for _, tc := range []struct{ query, field string }{
+			{"interval=hour&start=invalid", "start"},
+			{"interval=hour&end=invalid", "end"},
+			{"start=2024-01-01T00:00:00Z&end=invalid", "end"},
+			{"start=2024-01-01", "start"},
+		} {
+			w := httptest.NewRecorder()
+			handler(w, httptest.NewRequest(http.MethodGet, "/stats?"+tc.query, nil))
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid "+tc.field) {
+				t.Errorf("%s %s: got %d %q, want 400 identifying %s", name, tc.query, w.Code, w.Body.String(), tc.field)
+			}
+		}
+	}
+}
+
+func TestTimeSeriesStatsBoundBuckets(t *testing.T) {
+	// Hour-only requests use the longest preset, including the next-day end.
+	synctest.Test(t, func(t *testing.T) {
+		const zero = "0001-01-01T00:00:00Z"
+		now := time.Now().UTC()
+		tomorrow := now.Add(24 * time.Hour)
+		for _, tc := range []struct {
+			query, interval string
+			start, end      time.Time
+		}{
+			{"interval=hour", "hour", now.AddDate(0, 0, -180), tomorrow},
+			{"interval=hour&start=" + zero + "&end=" + zero, "hour", now.AddDate(0, 0, -180), tomorrow},
+			{"start=" + zero + "&end=2024-01-01T00:00:00Z", "day", time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
+			{"start=" + now.Format(time.RFC3339) + "&end=" + zero, "day", now, tomorrow},
+		} {
+			start, end, interval, err := parseTimeSeriesParams(httptest.NewRequest(http.MethodGet, "/stats?"+tc.query, nil))
+			if err != nil || interval != tc.interval || !start.Equal(tc.start) || !end.Equal(tc.end) {
+				t.Errorf("%s: got %s..%s %s %v, want %s..%s %s", tc.query, start, end, interval, err, tc.start, tc.end, tc.interval)
+			}
+		}
+	})
+	mod := &Module{indexStore: NewAgentIndexStore(dbtest.NewMaestroTestDB(t))}
+	// Any storage access on a rejected request produces a 500 instead of a 400.
+	noDB := &Module{indexStore: NewAgentIndexStore(nil)}
+	check := func(query string, status int) {
+		t.Helper()
+		m := mod
+		if status == http.StatusBadRequest {
+			m = noDB
+		}
+		for name, handler := range map[string]http.HandlerFunc{
+			"duration": m.getDurationStatsHandler,
+			"choices":  m.getChoiceOverTimeStatsHandler,
+		} {
+			w := httptest.NewRecorder()
+			handler(w, httptest.NewRequest(http.MethodGet, "/stats?"+query, nil))
+			if w.Code != status {
+				t.Errorf("%s %s: got %d, want %d: %s", name, query, w.Code, status, w.Body.String())
+			}
+		}
+	}
+	for _, query := range []string{
+		"period=7d", "period=30d", "period=90d", "period=180d",
+		"period=7d&start=invalid", "period=7d&start=0001-01-02T00:00:00Z", "period=180d&interval=hour", "interval=hour",
+		"start=0001-01-01T00:00:00Z&end=2024-01-01T00:00:00Z",
+		"start=" + time.Now().UTC().Format(time.RFC3339) + "&end=0001-01-01T00:00:00Z",
+		"interval=hour&start=" + time.Now().UTC().AddDate(0, 0, -100).Format(time.RFC3339),
+	} {
+		check(query, http.StatusOK)
+	}
+	for _, query := range []string{
+		"interval=hour&end=2026-01-01T00:00:00Z",
+		"interval=hour&start=2024-01-01T10:30:00Z&end=2024-01-01T10:10:00Z",
+		"start=0001-01-02T00:00:00Z&end=2024-01-01T00:00:00Z",
+		"interval=month&start=0001-01-02T00:00:00Z&end=9999-12-31T23:59:59Z",
+	} {
+		check(query, http.StatusBadRequest)
+	}
+	// Starts sit mid-bucket so the limit counts from the aligned bucket, crossing leap days and month ends.
+	for _, b := range []struct {
+		interval     string
+		start, limit time.Time
+	}{
+		{"hour", time.Date(2024, 1, 1, 0, 30, 0, 0, time.UTC), time.Date(2024, 1, 1, maxTimeSeriesBuckets, 0, 0, 0, time.UTC)},
+		{"day", time.Date(2024, 2, 29, 23, 0, 0, 0, time.UTC), time.Date(2024, 2, 29+maxTimeSeriesBuckets, 0, 0, 0, 0, time.UTC)},
+		{"week", time.Date(2024, 1, 3, 0, 0, 0, 0, time.UTC), time.Date(2024, 1, 1+7*maxTimeSeriesBuckets, 0, 0, 0, 0, time.UTC)},
+		{"month", time.Date(2024, 1, 31, 12, 0, 0, 0, time.UTC), time.Date(2024, 1+maxTimeSeriesBuckets, 1, 0, 0, 0, 0, time.UTC)},
+	} {
+		query := "interval=" + b.interval + "&start=" + b.start.Format(time.RFC3339) + "&end="
+		end := b.limit.Add(-time.Second)
+		check(query+end.Format(time.RFC3339), http.StatusOK)
+		if got := len(generateTimeBuckets(b.start, end, b.interval)); got != maxTimeSeriesBuckets {
+			t.Errorf("%s: generated %d buckets, want %d", b.interval, got, maxTimeSeriesBuckets)
+		}
+		check(query+b.limit.Format(time.RFC3339), http.StatusBadRequest)
+	}
+	// The aggregate-only choice endpoint keeps its unbounded contract.
+	w := httptest.NewRecorder()
+	mod.getChoiceStatsHandler(w, httptest.NewRequest(http.MethodGet, "/stats?start=0001-01-02T00:00:00Z&end=9999-12-31T00:00:00Z", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("choice stats status = %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestTimeSeriesStatsZeroFillGaps(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	mod := &Module{indexStore: NewAgentIndexStore(pool), logger: slogt.New(t)}
+	startedAt := time.Date(2024, 1, 2, 5, 0, 0, 0, time.UTC)
+	completedAt := startedAt.Add(10 * time.Minute)
+	choice := "DONE"
+	insertAgentRun(t, pool, tenant.DefaultTenantUUID, AgentRunRow{
+		WorkflowID: "series", RunID: "run", AgentLabel: "series", InitialPrompt: "prompt",
+		Choices: []byte(`{"DONE":"done"}`), Tools: []byte("[]"), Status: "COMPLETED",
+		StartedAt: startedAt, CompletedAt: &completedAt, FinalChoice: &choice,
+		IndexedByVersion: AgentIndexerVersion, CreatedAt: startedAt,
+	})
+	for _, view := range []string{"agent_run_duration_stats_hourly", "agent_choice_stats_hourly"} {
+		if _, err := pool.Exec(t.Context(), "REFRESH MATERIALIZED VIEW "+view); err != nil {
+			t.Fatalf("refresh %s: %v", view, err)
+		}
+	}
+	path := "/stats?start=2024-01-02T03:15:00Z&end=2024-01-02T07:30:00Z&interval=hour"
+	var buckets []time.Time
+	for h := 3; h <= 7; h++ {
+		buckets = append(buckets, time.Date(2024, 1, 2, h, 0, 0, 0, time.UTC))
+	}
+	wantCounts := []int{0, 0, 1, 0, 0}
+
+	w := httptest.NewRecorder()
+	mod.getDurationStatsHandler(w, httptest.NewRequest(http.MethodGet, path, nil))
+	var duration DurationStatsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &duration); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("duration status = %d, err = %v: %s", w.Code, err, w.Body.String())
+	}
+	if len(duration.Timestamps) != len(buckets) || len(duration.RunCounts) != len(buckets) ||
+		len(duration.MeanMinutes) != len(buckets) || len(duration.P95Minutes) != len(buckets) || duration.TotalRuns != 1 {
+		t.Fatalf("duration response = %+v, want %d buckets and one run", duration, len(buckets))
+	}
+	for i, bucket := range buckets {
+		if !duration.Timestamps[i].Equal(bucket) || duration.RunCounts[i] != wantCounts[i] || duration.MeanMinutes[i] != float64(10*wantCounts[i]) {
+			t.Fatalf("duration bucket %d = %s/%d/%.0f, want %s/%d", i, duration.Timestamps[i], duration.RunCounts[i], duration.MeanMinutes[i], bucket, wantCounts[i])
+		}
+	}
+
+	w = httptest.NewRecorder()
+	mod.getChoiceOverTimeStatsHandler(w, httptest.NewRequest(http.MethodGet, path, nil))
+	var choices ChoiceOverTimeStatsResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &choices); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("choice status = %d, err = %v: %s", w.Code, err, w.Body.String())
+	}
+	if len(choices.Datasets) != 1 || choices.Datasets[0].Label != choice || len(choices.Datasets[0].Data) != len(buckets) {
+		t.Fatalf("choice response = %+v, want one %s dataset with %d buckets", choices, choice, len(buckets))
+	}
+	for i, point := range choices.Datasets[0].Data {
+		if !point.X.Equal(buckets[i]) || point.Y != wantCounts[i] {
+			t.Fatalf("choice bucket %d = %+v, want %s/%d", i, point, buckets[i], wantCounts[i])
+		}
+	}
+}

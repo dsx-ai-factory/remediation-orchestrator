@@ -9,6 +9,7 @@
 package touchless
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -23,7 +24,7 @@ import (
 
 var (
 	rootSpecKeys       = []string{"name", "suites", "phases", "hold_policy", "bindings"}
-	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations"}
+	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations", "framework_config"}
 	invocationKeys     = []string{"test_entry_point", "criteria"}
 	testEntryPointKeys = []string{"reference", "test_type"}
 	// metric and resolved_from stay out: a criterion going down in a dispatch
@@ -650,15 +651,33 @@ func parseSuite(spec, suiteName string, raw any) (suite, error) {
 	// per-test tags ride only this test's own launches, never the read
 	// filters: reads key on script/workflow identity and the pipeline's
 	// own tags, so a per-test tag cannot narrow evidence out from under it
-	tags, tagErr := stringSlice(dict, "tags", fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suiteName, script, wf))
-	if tagErr != nil {
-		return suite{}, tagErr
+	context := fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suiteName, script, wf)
+	tags, err := stringSlice(dict, "tags", context)
+	if err != nil {
+		return suite{}, err
 	}
-	invocations, invErr := parseInvocations(dict, fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suiteName, script, wf))
-	if invErr != nil {
-		return suite{}, invErr
+	invocations, err := parseInvocations(dict, context)
+	if err != nil {
+		return suite{}, err
 	}
-	return suite{ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations}, nil
+	config, hasConfig, err := optionalDict(dict, "framework_config", context)
+	if err != nil {
+		return suite{}, err
+	}
+	var frameworkConfig json.RawMessage
+	if hasConfig {
+		if len(invocations) == 0 {
+			return suite{}, fmt.Errorf("%s: framework_config requires invocations", context)
+		}
+		frameworkConfig, err = json.Marshal(config)
+		if err != nil {
+			return suite{}, fmt.Errorf("%s: encode framework_config: %w", context, err)
+		}
+	}
+	return suite{
+		ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory,
+		Tags: tags, Invocations: invocations, FrameworkConfig: frameworkConfig,
+	}, nil
 }
 
 // parseInvocations reads a suite test's optional invocations: the tests its

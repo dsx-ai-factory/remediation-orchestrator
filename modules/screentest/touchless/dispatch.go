@@ -25,13 +25,14 @@ func dispatchLaunchArgs(ctx workflow.Context, req LaunchRequest, launchableHostn
 		return nil, fmt.Errorf("dispatch launch for phase %s: %w", req.Phase, err)
 	}
 	contract, err := sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID:          workflow.GetInfo(ctx).WorkflowExecution.RunID,
-		LaunchSequence: launchSequence,
-		SentAt:         workflow.Now(ctx),
-		SuiteName:      string(req.Phase),
-		Sender:         dispatchSenderTouchless,
-		Nodes:          dispatchNodes(launchableNodes),
-		Invocations:    dispatchInvocations(req.Invocations),
+		RunID:           workflow.GetInfo(ctx).WorkflowExecution.RunID,
+		LaunchSequence:  launchSequence,
+		SentAt:          workflow.Now(ctx),
+		SuiteName:       string(req.Phase),
+		Sender:          dispatchSenderTouchless,
+		Nodes:           dispatchNodes(launchableNodes),
+		Invocations:     dispatchInvocations(req.Invocations),
+		FrameworkConfig: req.FrameworkConfig,
 	})
 	if err != nil {
 		return nil, err

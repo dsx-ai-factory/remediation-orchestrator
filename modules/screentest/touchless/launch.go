@@ -145,6 +145,7 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 	stagger := int(phase.Stagger / time.Second)
 	launch := newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
 		read.Test.ScriptName, read.Test.WorkflowName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations)
+	launch.FrameworkConfig = slices.Clone(read.Test.FrameworkConfig)
 	return actions, []PlannedAction{launch}, nil
 }
 

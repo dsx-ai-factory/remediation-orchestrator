@@ -45,7 +45,7 @@ bazel run //tools/format
 
 - Always use slogt.New(t) to get a testing compatible slog logger if needed
 - Never use testify/require or testify/assert
-- Use dbtest.SetupTestDB(t) to get a testcontainers backed pgxpool
+- Use dbtest.NewMaestroTestDB(t) for a migrated PostgreSQL pool backed by embedded PostgreSQL; the fixture handles cleanup automatically.
 - Before writing a new mock or stub for a dependency, check the dependency's own module for an existing exported mock (e.g. `noderegistry.MockNodeRegistry`). Prefer reusing or extending that mock over redeclaring an equivalent one in the consuming package.
 
 <a id="running-tests-in-maestro"></a>

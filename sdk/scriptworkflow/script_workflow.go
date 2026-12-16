@@ -55,8 +55,9 @@ type TenantRuntimeBuilder func(tenantID, configTOML string) (*scriptrt.Runtime, 
 type WorkflowRunner struct {
 	Runtime *scriptrt.Runtime
 
-	hook         scriptrt.FunctionHook
-	postCallHook scriptrt.FunctionReturnHook
+	traceFunctions bool
+	hook           scriptrt.FunctionHook
+	postCallHook   scriptrt.FunctionReturnHook
 
 	analysisLog *AnalysisLog
 
@@ -84,6 +85,12 @@ type WorkflowRunner struct {
 }
 
 type WorkflowRunnerOption func(*WorkflowRunner)
+
+// WithFunctionTracing enables observation-only function spans for recorded workflows.
+// It is opt-in because exporting a span per function can produce substantial volume.
+func WithFunctionTracing() WorkflowRunnerOption {
+	return func(wr *WorkflowRunner) { wr.traceFunctions = true }
+}
 
 func WithFunctionHooks(hook scriptrt.FunctionHook) WorkflowRunnerOption {
 	return func(wr *WorkflowRunner) {
@@ -586,6 +593,7 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 			if args.BoundHistory {
 				functionHooks = append(functionHooks, incidentHistoryGuard)
 			}
+
 			// Always collect a call-count metric per Starlark function invocation
 			functionHooks = append(functionHooks, CreateFunctionCallMetricHook())
 
@@ -623,6 +631,11 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 
 			if len(functionHooks) > 0 {
 				tm = append(tm, scriptrt.WithFunctionHooks(functionHooks...))
+			}
+			// A rejecting before-hook must not leave a span without a matching return.
+			if wr.traceFunctions {
+				traceCall, traceReturn := functionTracingHooks(ctx)
+				tm = append(tm, scriptrt.WithFunctionHooks(traceCall), scriptrt.WithFunctionReturnHooks(traceReturn))
 			}
 			// Always install error metric handler
 			tm = append(tm, scriptrt.WithFunctionReturnHooks(CreateFunctionErrorMetricHook()))

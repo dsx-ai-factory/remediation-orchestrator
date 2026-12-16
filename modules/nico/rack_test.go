@@ -59,7 +59,7 @@ func rackAPIClientWithTokenURL(t *testing.T, tokenURL string, handler http.Handl
 
 func rackActivities(t *testing.T, c *client) *activities {
 	t.Helper()
-	return &activities{halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", client: c}}}
+	return &activities{halls: []dataHallEntry{{cluster: "dh1", client: c}}}
 }
 
 func agentRackAPIClient(t *testing.T, handler http.HandlerFunc) *client {
@@ -945,7 +945,7 @@ func TestPowerControlRacksBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-a"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, powerControlRacksActFn: temporalutil.NewExecuteActivityFunc[PowerControlRacksArgs, PowerControlRacksResult](
 		"nico", "power_cycle_racks", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -973,7 +973,7 @@ func TestPowerControlRackBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-2"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, powerControlRackActFn: temporalutil.NewExecuteActivityFunc[PowerControlRackArgs, PowerControlRackResult](
 		"nico", "power_cycle_rack", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -995,7 +995,7 @@ func TestPowerControlRackBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{activities: a, powerControlRackActFn: temporalutil.NewExecuteActivityFunc[PowerControlRackArgs, PowerControlRackResult](
 				"nico", "power_cycle_rack", nil, temporalutil.DefaultFastTimeout,
 			)}
@@ -1025,7 +1025,7 @@ func TestFirmwareUpdateRacksBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-a","task-b"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, firmwareUpdateRacksActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateRacksArgs, FirmwareUpdateRacksResult](
 		"nico", "firmware_update_racks", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -1064,8 +1064,8 @@ func TestFirmwareUpdateRackBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"taskIds":["task-2"]}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	m := &Module{activities: a, firmwareUpdateRackActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateRackArgs, FirmwareUpdateRackResult](
 		"nico", "firmware_update_rack", nil, temporalutil.DefaultFastTimeout,
@@ -1090,7 +1090,7 @@ func TestFirmwareUpdateRackBindingRejectsInvalidIdentityWithoutIO(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{activities: a, firmwareUpdateRackActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateRackArgs, FirmwareUpdateRackResult](
 				"nico", "firmware_update_rack", nil, temporalutil.DefaultFastTimeout,
 			)}
@@ -1126,8 +1126,8 @@ func TestListRackTasksBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"task-new","status":"Running"},{"id":"task-old","status":"Succeeded"}]`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ListRackTasksActivity, activity.RegisterOptions{Name: "nico/list_rack_tasks"})
@@ -1163,8 +1163,8 @@ func TestGetTaskBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"id":"task-2","status":"Running","ruleId":"rule-2","report":{"version":1,"stages":[{"number":2,"status":"running","steps":[{"componentType":"Compute","status":"completed","totalComponents":8,"completedComponents":8,"startedAt":"start","finishedAt":"finish"}]}]}}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	m := &Module{activities: a, getTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, GetTaskResult](
 		"nico", "get_task", nil, temporalutil.DefaultFastTimeout,
@@ -1201,7 +1201,7 @@ func TestGetTaskBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{activities: a, getTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, GetTaskResult](
 				"nico", "get_task", nil, temporalutil.DefaultFastTimeout,
 			)}
@@ -1233,7 +1233,7 @@ func TestWaitForTaskBindingPollsByDataHall(t *testing.T) {
 		}
 		fmt.Fprintf(w, `{"id":"task-1","status":%q,"description":"native field"}`, status)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 	m := &Module{activities: a, waitForTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, WaitForTaskResult](
 		"nico", "wait_for_task", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -1278,7 +1278,7 @@ func TestWaitForTasksBindingPollsConcurrentlyAndPreservesOrder(t *testing.T) {
 		}
 	}
 	m := &Module{
-		activities: &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1"}}},
+		activities: &activities{halls: []dataHallEntry{{cluster: "hall-1"}}},
 		waitForTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, WaitForTaskResult](
 			"nico", "wait_for_task", nil, temporalutil.DefaultFastTimeout,
 		),
@@ -1306,7 +1306,7 @@ func TestWaitForTasksBindingPollsConcurrentlyAndPreservesOrder(t *testing.T) {
 
 func TestWaitForTasksBindingReturnsEmptyWithoutActivity(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1"}}}}
+	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "hall-1"}}}}
 	result, err := executeRackBinding(t, env, m,
 		"def main():\n    return nico.wait_for_tasks(\"hall-1\", [], \"site-1\")\n")
 	if err != nil {
@@ -1352,7 +1352,7 @@ func TestWaitForTaskBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{activities: a, waitForTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, WaitForTaskResult](
 				"nico", "wait_for_task", nil, temporalutil.DefaultFastTimeout,
 			)}
@@ -1420,8 +1420,8 @@ func TestListRacksBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"rack-2","name":"rack-b"}]`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ListRacksActivity, activity.RegisterOptions{Name: "nico/list_racks"})
@@ -1488,8 +1488,8 @@ func TestGetRackBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"id":"rack-2","name":"selected"}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.GetRackActivity, activity.RegisterOptions{Name: "nico/get_rack"})
@@ -1547,8 +1547,8 @@ func TestValidateRacksBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"totalDiffs":1,"mismatchCount":1}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ValidateRacksActivity, activity.RegisterOptions{Name: "nico/validate_racks"})
@@ -1583,8 +1583,8 @@ func TestValidateRackBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"totalDiffs":2,"missingCount":1}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ValidateRackActivity, activity.RegisterOptions{Name: "nico/validate_rack"})
@@ -1675,7 +1675,7 @@ func TestListRacksBindingRejectsRoutingBeforeScheduling(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls atomic.Int32
-			halls := []dataHallEntry{{cluster: "hall-1", siteID: "site-1"}, {cluster: "hall-3", siteID: "site-3"}}
+			halls := []dataHallEntry{{cluster: "hall-1"}, {cluster: "hall-3"}}
 			for i := range halls {
 				halls[i].client = rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			}
@@ -1715,8 +1715,8 @@ func TestListRacksBindingRoutesTwoNamedConnections(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"rack-2"}]`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: site1},
-		{cluster: "hall-2", siteID: "site-2", client: site2},
+		{cluster: "hall-1", client: site1},
+		{cluster: "hall-2", client: site2},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ListRacksActivity, activity.RegisterOptions{Name: "nico/list_racks"})
@@ -1746,8 +1746,8 @@ func TestListMachinesBindingRoutesToNamedDataHall(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"machine-explicit"}]`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-default", siteID: "site-1", client: defaultClient},
-		{cluster: "hall-explicit", siteID: "site-2", client: explicitClient},
+		{cluster: "hall-default", client: defaultClient},
+		{cluster: "hall-explicit", client: explicitClient},
 	}}
 	m := &Module{activities: a, listMachinesActFn: temporalutil.NewExecuteActivityFunc[ListMachinesArgs, ListMachinesResult](
 		"nico", "list_machines", nil, temporalutil.DefaultFastTimeout,
@@ -1779,7 +1779,7 @@ func TestListRacksBindingUsesAgentRelay(t *testing.T) {
 		}
 		fmt.Fprint(w, `[{"id":"rack-agent"}]`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", siteID: "site-agent", client: c}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", client: c}}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ListRacksActivity, activity.RegisterOptions{Name: "nico/list_racks"})
 	result, err := executeRackBinding(t, env, newRackReadBindingModule(a), "def main():\n    return nico.list_racks(\"hall-agent\", \"site-agent\")\n")
@@ -1806,7 +1806,7 @@ func TestFirmwareUpdateRackBindingUsesAgentRelay(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-agent"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", siteID: "site-agent", client: c}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", client: c}}}
 	m := &Module{activities: a, firmwareUpdateRackActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateRackArgs, FirmwareUpdateRackResult](
 		"nico", "firmware_update_rack", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -1832,7 +1832,7 @@ func TestGetTaskBindingUsesAgentRelay(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"id":"task-agent","status":"Succeeded"}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", siteID: "site-agent", client: c}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", client: c}}}
 	m := &Module{activities: a, getTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, GetTaskResult](
 		"nico", "get_task", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -1859,7 +1859,7 @@ func TestWaitForTaskBindingUsesAgentRelay(t *testing.T) {
 		}
 		fmt.Fprintf(w, `{"id":"task-agent","status":%q}`, status)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", siteID: "site-agent", client: c}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", client: c}}}
 	m := &Module{activities: a, waitForTaskActFn: temporalutil.NewExecuteActivityFunc[GetTaskArgs, WaitForTaskResult](
 		"nico", "wait_for_task", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -1883,7 +1883,7 @@ func TestBatchRackSubmitterBindingsConvertNICoNullToEmptyLists(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"taskIds":null}`) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{
 				activities:               a,
 				firmwareUpdateRacksActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateRacksArgs, FirmwareUpdateRacksResult]("nico", "firmware_update_racks", nil, temporalutil.DefaultFastTimeout),
@@ -2231,7 +2231,7 @@ func TestAgentConnectorFailureIsRetryableBeforeNICo(t *testing.T) {
 			return nil, errors.New("Agent connector unavailable")
 		},
 	}}
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", siteID: "site-agent", client: c}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", client: c}}}
 	_, err := executeTestActivity(t, a.FirmwareUpdateRackActivity, FirmwareUpdateRackArgs{
 		DataHall: "hall-agent",
 		RackID:   "rack-1", SiteID: "site-agent", Version: "24.11.0",
@@ -2260,7 +2260,7 @@ func TestAgentSubmissionAcceptedResponseIsUnconfirmed(t *testing.T) {
 			c := agentRackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprint(w, body)
 			})
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", siteID: "site-agent", client: c}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-agent", client: c}}}
 			_, err := executeTestActivity(t, a.FirmwareUpdateRackActivity, FirmwareUpdateRackArgs{
 				DataHall: "hall-agent",
 				RackID:   "rack-1", SiteID: "site-agent", Version: "24.11.0",

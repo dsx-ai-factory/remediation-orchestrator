@@ -144,8 +144,12 @@ loads.
   run-tag length limit.
 - `suites` (top level): each named suite is one validator test dict
   (`script_name`, `workflow_name`, and optionally `advisory_on_failure`,
-  `tags`, `invocations`). Every declared suite must be named by a phase, and
-  no suite runs at two phases.
+  `tags`, `invocations`, `framework_config`). Every declared suite must be
+  named by a phase, and no suite runs at two phases.
+- `framework_config` (on a suite): an optional dict of run-wide settings for
+  a suite with `invocations`. Touchless copies it to
+  `test_invocation.framework_config` in each Dispatch message for that suite.
+  The receiving framework interprets the settings.
 - `suite` (on a phase): the name of the one suite the phase runs, a
   non-empty string; a phase without `suite` is refused. Several tests
   on one validator are one dispatch suite's `invocations`, and different
@@ -366,13 +370,19 @@ mints the tick's run id (none on a dry run) and snapshots the tick: standing
 notices, threshold overrides, launch tags, run participation, and the nodes
 the routing record last sent to breakfix.
 
+All schedules running the same script version of a pipeline must agree on the
+phase chain and each phase's validator. Settings such as `min_nodes` can vary.
+Dispatch evidence is scoped to the phase name, so renaming a suite key preserves
+compatibility. A new script version can change the chain or its validators
+under the same pipeline name.
+
 The registered spec is the store's word on a pipeline's phases: the spec the
 tenant's active script ticks with, or the newest recorded spec until that
 script ticks (`specPhases`, ../pipeline/pipeline_registry.go). Threshold
 override and eligible-node filter writes refuse a scope no tick has
 registered. An override may name any phase of the spec and is filed at the
 rack level for a rack-grouped phase, at the domain level otherwise; reads
-mark it dangling once the spec drops its phase or moves its level. A
+mark it dangling if its phase is absent from the active spec or uses a different level. A
 registered scope's transitions are held to its spec's phases and its resets
 require a domain and hostnames; an unregistered scope's transitions are held
 only to the phase token form. A tick recorded before registration still

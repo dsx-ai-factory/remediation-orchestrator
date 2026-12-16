@@ -22,6 +22,7 @@ Modules that scripts call by name, such as `slurm.drain_node(...)`. Some modules
 - [time](./modules/time.mdx)
 - [agent](./modules/agent.mdx)
 - [archive](./modules/archive.mdx)
+- [breakfix](./modules/breakfix.mdx)
 - [childworkflow](./modules/childworkflow.mdx)
 - [command](./modules/command.mdx)
 - [cycletracker](./modules/cycletracker.mdx)
@@ -45,6 +46,7 @@ Modules that scripts call by name, such as `slurm.drain_node(...)`. Some modules
 - [runbooks](./modules/runbooks.mdx)
 - [screentest](./modules/screentest.mdx)
 - [screentest_results](./modules/screentest_results.mdx)
+- [screentestfact](./modules/screentestfact.mdx)
 - [signalstore](./modules/signalstore.mdx)
 - [slack](./modules/slack.mdx)
 - [slurm](./modules/slurm.mdx)
@@ -93,6 +95,7 @@ Types returned by Remediation Orchestrator globals and modules.
 - [jira.ServiceManagementNamespace](./types/jira.servicemanagementnamespace.mdx): Jira Service Management namespace.
 - [jira.Space](./types/jira.space.mdx): A Jira project handle. Exposes the standard issue API (workitem / workitems / work_type). For JSM portal operations (creating customer requests with proper request-type routing), use connection.service_desk(sd_id) instead.
 - [jira.SpaceInfo](./types/jira.spaceinfo.mdx): Project metadata returned by space.info() / service_desk.info(). Includes project type and service desk id (when JSM).
+- [jira.User](./types/jira.user.mdx): A Jira user returned by connection.find_user(email).
 - [jira.WorkItem](./types/jira.workitem.mdx): A Jira work item.
 - [jira.WorkItemCaseJQLEventSource](./types/jira.workitemcasejqleventsource.mdx): An event source that fires when a Jira work item matches given JQL. Use with patterns.select().
 - [jira.WorkTypeInfo](./types/jira.worktypeinfo.mdx): Issue type metadata returned by work_type.info().
@@ -184,13 +187,19 @@ Types returned by Remediation Orchestrator globals and modules.
 - [screentest.SetPipelineEligibleNodesFilterResult](./types/screentest.setpipelineeligiblenodesfilterresult.mdx): Pipeline eligible-node filter set result
 - [screentest.SieveConfig](./types/screentest.sieveconfig.mdx): Configuration for sieve-based node filtering
 - [screentest.Validator](./types/screentest.validator.mdx): A screen test validator
+- [screentestfact.Fact](./types/screentestfact.fact.mdx): A named Knowledge Graph selector.
+- [screentestfact.FactCatalog](./types/screentestfact.factcatalog.mdx): A provider's named Knowledge Graph selectors. Each provider supplies catalog members at runtime; see that module's facts attribute for available selector names. Runtime selectors are not listed in the generated Members section.
 - [signalstore.WorkflowSignal](./types/signalstore.workflowsignal.mdx): A tenant-scoped durable workflow waiter.
 - [slurm.BreakfixPoliciesConfig](./types/slurm.breakfixpoliciesconfig.mdx): Breakfix policy snapshot.
 - [slurm.BulkSetSlurmStateNodeResult](./types/slurm.bulksetslurmstatenoderesult.mdx): Per-node result for a bulk Slurm state update.
 - [slurm.BulkSetSlurmStateResult](./types/slurm.bulksetslurmstateresult.mdx): Bulk Slurm state update result.
 - [slurm.BulkSetSlurmStateSummary](./types/slurm.bulksetslurmstatesummary.mdx): Summary counts for a bulk Slurm state update.
+- [slurm.Fact](./types/slurm.fact.mdx): A named Knowledge Graph selector.
+- [slurm.FactCatalog](./types/slurm.factcatalog.mdx): A provider's named Knowledge Graph selectors. Each provider supplies catalog members at runtime; see that module's facts attribute for available selector names. Runtime selectors are not listed in the generated Members section.
+- [slurm.LocalWorkload](./types/slurm.localworkload.mdx): Observations from the target's Slurm cgroups.
 - [slurm.Node](./types/slurm.node.mdx): A slurm node object.
 - [slurm.ParsedDrainReason](./types/slurm.parseddrainreason.mdx): A parsed drain reason object containing tags and cleaned reason.
+- [slurm.WorkloadStep](./types/slurm.workloadstep.mdx): Process membership in a Slurm step on the target.
 - [ssh.ExecuteResult](./types/ssh.executeresult.mdx): Represents the result of an SSH command execution (stdout, stderr, exit_code).
 - [teleport.Node](./types/teleport.node.mdx): A Teleport node.
 - [temporal.Schedule](./types/temporal.schedule.mdx): A Temporal schedule spec.

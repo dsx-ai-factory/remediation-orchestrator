@@ -7,6 +7,7 @@
 package touchless
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -27,7 +28,8 @@ type suite struct {
 	Tags []string
 	// Dispatch launches select their phase name on phase-scoped evidence reads; otherwise
 	// another suite using the same validator could satisfy this test.
-	Invocations []specInvocation
+	Invocations     []specInvocation
+	FrameworkConfig json.RawMessage `json:",omitempty"`
 }
 
 // recordedPhaseName is the phase name a run of s at phase is recorded under,
@@ -36,10 +38,7 @@ type suite struct {
 // phase and dispatch suites sharing a validator read apart; a plain run
 // records none, so legacy reads stay unscoped
 func recordedPhaseName(phase pipeline.PhaseType, s suite) string {
-	if len(s.Invocations) == 0 {
-		return ""
-	}
-	return string(phase)
+	return pipeline.ValidatorPhaseName(phase, len(s.Invocations) != 0)
 }
 
 // specInvocation is the part of a 3.0.0 dispatch invocation a spec can

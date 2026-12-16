@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -706,7 +707,9 @@ func TestHandleTouchlessPipelineWithoutTouchlessConfigured(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
-	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, map[string]any{"name": "e2e_touchless_pipeline"})
+	spec := fourPhaseHoldingRoleSpec()
+	delete(spec, "bindings")
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, spec)
 	m := &Module{logger: slogt.New(t), pool: pool, nodeRegistryProvider: newMockNodeRegistryProvider()}
 
 	got := getTouchlessPipelineStateSummary(t, ctx, m)
@@ -5821,7 +5824,7 @@ func TestHandleSingleNodeTestReport_CSVExport(t *testing.T) {
 					{
 						ID:        1,
 						Hostname:  "node-001",
-						TestName:  "nccl_allreduce",
+						TestName:  "=1+1",
 						Status:    "PASSED",
 						StartTime: &now,
 						EndTime:   &end,
@@ -5857,26 +5860,17 @@ func TestHandleSingleNodeTestReport_CSVExport(t *testing.T) {
 		t.Fatalf("expected text/csv Content-Type, got %s", contentType)
 	}
 
-	body := w.Body.String()
-	lines := strings.Split(strings.TrimSpace(body), "\n")
-	if len(lines) < 3 {
-		t.Fatalf("expected at least 3 CSV lines (header + 2 rows), got %d", len(lines))
+	records, err := csv.NewReader(w.Body).ReadAll()
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	header := lines[0]
-	wantHeader := "#,Test Name,Test Status,Duration,Start Time,End Time"
-	if header != wantHeader {
-		t.Errorf("CSV header\n got: %s\nwant: %s", header, wantHeader)
+	want := [][]string{
+		{"#", "Test Name", "Test Status", "Duration", "Start Time", "End Time"},
+		{"1", "'=1+1", "PASSED", "30s", now.Format(time.RFC3339), end.Format(time.RFC3339)},
+		{"2", "gpu_burn", "FAILED", "N/A", "N/A", "N/A"},
 	}
-
-	if !strings.Contains(lines[1], "nccl_allreduce") {
-		t.Errorf("expected first data row to contain nccl_allreduce, got: %s", lines[1])
-	}
-	if !strings.Contains(lines[1], "PASSED") {
-		t.Errorf("expected first data row to contain PASSED, got: %s", lines[1])
-	}
-	if !strings.Contains(lines[2], "gpu_burn") {
-		t.Errorf("expected second data row to contain gpu_burn, got: %s", lines[2])
+	if !reflect.DeepEqual(records, want) {
+		t.Errorf("CSV records = %q, want %q", records, want)
 	}
 }
 

@@ -60,6 +60,10 @@ func (d MachineStateDetails) hasCause(want string) bool {
 
 // ParseMachineStateEvent decodes and validates a version 1 NICo machine-state event.
 func ParseMachineStateEvent(payload []byte) (MachineStateEvent, error) {
+	return parseMachineStateEvent(payload, false)
+}
+
+func parseMachineStateEvent(payload []byte, includeAssignedFailures bool) (MachineStateEvent, error) {
 	var event MachineStateEvent
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return MachineStateEvent{}, fmt.Errorf("decode NICo machine-state event: %w", err)
@@ -67,6 +71,17 @@ func ParseMachineStateEvent(payload []byte) (MachineStateEvent, error) {
 
 	event.HostMachineID = strings.TrimSpace(event.HostMachineID)
 	event.ManagedHostState.State = strings.TrimSpace(event.ManagedHostState.State)
+	statePath := "managed_host_state"
+	if includeAssignedFailures && event.ManagedHostState.State == "assigned" {
+		failure, err := assignedMachineStateFailure(payload)
+		if err != nil {
+			return MachineStateEvent{}, fmt.Errorf("decode NICo assigned instance state: %w", err)
+		}
+		if failure != nil {
+			event.ManagedHostState = *failure
+			statePath = "managed_host_state.instance_state"
+		}
+	}
 	event.ManagedHostState.ComponentMachineID = strings.TrimSpace(event.ManagedHostState.ComponentMachineID)
 
 	switch {
@@ -78,10 +93,42 @@ func ParseMachineStateEvent(payload []byte) (MachineStateEvent, error) {
 		return MachineStateEvent{}, fmt.Errorf("NICo machine-state event: managed_host_state.state is required")
 	// NICo includes the component machine ID only in failed states.
 	case event.ManagedHostState.State == MachineStateFailed && event.ManagedHostState.ComponentMachineID == "":
-		return MachineStateEvent{}, fmt.Errorf("NICo machine-state event: managed_host_state.machine_id is required")
+		return MachineStateEvent{}, fmt.Errorf("NICo machine-state event: %s.machine_id is required", statePath)
 	}
 
 	return event, nil
+}
+
+func assignedMachineStateFailure(payload []byte) (*ManagedHostState, error) {
+	var envelope struct {
+		ManagedHost struct {
+			InstanceState json.RawMessage `json:"instance_state"`
+		} `json:"managed_host_state"`
+	}
+	if err := json.Unmarshal(payload, &envelope); err != nil {
+		return nil, err
+	}
+	instanceState := envelope.ManagedHost.InstanceState
+	if len(instanceState) == 0 {
+		return nil, nil
+	}
+
+	var state struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(instanceState, &state); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(state.State) != MachineStateFailed {
+		return nil, nil
+	}
+
+	var failure ManagedHostState
+	if err := json.Unmarshal(instanceState, &failure); err != nil {
+		return nil, err
+	}
+	failure.State = MachineStateFailed
+	return &failure, nil
 }
 
 // FailureIncidentKey returns the stable deduplication key for a failed component.

@@ -586,13 +586,14 @@ func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestR
 		nodes[i] = sharedresultstore.DispatchNode{Hostname: hostname, DatacenterNodeID: nodeIDs[hostname]}
 	}
 	return sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID:          args.RunID,
-		LaunchSequence: req.Dispatch.LaunchSequence,
-		SentAt:         sentAt,
-		SuiteName:      req.PhaseName,
-		Sender:         args.DispatchSender,
-		Nodes:          nodes,
-		Invocations:    args.DispatchInvocations[req.Dispatch.InvocationsKey],
+		RunID:           args.RunID,
+		LaunchSequence:  req.Dispatch.LaunchSequence,
+		SentAt:          sentAt,
+		SuiteName:       req.PhaseName,
+		Sender:          args.DispatchSender,
+		Nodes:           nodes,
+		Invocations:     args.DispatchInvocations[req.Dispatch.InvocationsKey],
+		FrameworkConfig: req.Dispatch.FrameworkConfig,
 	})
 }
 

@@ -212,6 +212,7 @@ func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.Reso
 				LaunchSequence:    l.dispatchLaunchSequence,
 				DatacenterNodeIDs: idsOf(req.Nodes),
 				InvocationsKey:    string(req.Phase),
+				FrameworkConfig:   req.FrameworkConfig,
 			}
 			if call.DispatchInvocations == nil {
 				call.DispatchInvocations = map[string][]sharedresultstore.DispatchInvocation{}
@@ -281,8 +282,8 @@ func (l *screentestLauncher) ResetPhaseTest(ctx workflow.Context, scope pipeline
 	return l.screentest.ResetPipelineTests(ctx, pipeline.ResetPipelineTestsArgs{
 		Scope: scope.Scope(),
 		Phase: req.Phase,
-		Tests: []pipeline.ResetTest{{
-			ScriptName: req.Test.ScriptName, WorkflowName: req.Test.WorkflowName, SuiteName: recordedPhaseName(req.Phase, req.Test),
+		Tests: []pipeline.Validator{{
+			ScriptName: req.Test.ScriptName, WorkflowName: req.Test.WorkflowName, PhaseName: recordedPhaseName(req.Phase, req.Test),
 		}},
 		DomainName:              req.DomainName,
 		RackName:                req.RackName,

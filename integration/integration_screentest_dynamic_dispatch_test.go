@@ -47,14 +47,16 @@ func TestNativeEnvironmentRoutesBareScreentestWorkflow(t *testing.T) {
 	inner, err := testenv.New(context.Background(), slogt.New(t), testenv.Config{
 		TestName: t.Name(), PostgreSQL: postgres, TempDir: t.TempDir(), UseDynamicModuleLoading: true,
 	})
+	if inner != nil {
+		t.Cleanup(func() {
+			if closeErr := inner.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := inner.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	// Only adapt the existing tenant fixture; construction above bypasses the Go wrapper.
 	env := &TestEnvironment{T: t}
 	env.bind(inner)

@@ -790,6 +790,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		return fmt.Errorf("failed to generate module docs: %w", err)
 	}
 
+	workflowAnalyzer := scriptworkflow.NewWorkflowAnalyzer(logger, maestro.Runtime, uncachedRuntimeBuilder)
 	scriptServer, err := scriptserver.NewScriptServer(
 		logger,
 		modulesConfig.WorkflowLogsBaseURL,
@@ -845,7 +846,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// serves the static mux first for any path it knows.
 	var mcpServer *mcpserver.McpServer
 	if !maestroConfig.EnableDynamicModules {
-		mcpServer = mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromModules(staticModuleLoadResult.Modules))
+		mcpServer = mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromModules(staticModuleLoadResult.Modules), mcpserver.WithWorkflowAnalyzer(workflowAnalyzer))
 	}
 
 	statusServer := statusserver.New(logger, pgxStore.Pool(), c, statusserver.DefaultConfig())
@@ -1017,17 +1018,16 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	var tenantMuxResolver router.TenantMuxResolver
 	var dynamicSetterLookup moduleloader.DynamicMaintenanceModeSetterLookup
 	if maestroConfig.EnableDynamicModules {
-		var dynamicMuxBuilder moduleloader.DynamicHTTPMuxBuilder
-		dynamicMuxBuilder, dynamicSetterLookup = moduleloader.NewCachedDynamicHTTPMuxBuilder(logger, tenantManager, moduleloader.ModuleInfra{
+		tenantMuxResolver, dynamicSetterLookup = moduleloader.NewDynamicTenantRouting(logger, tenantManager, moduleloader.ModuleInfra{
 			Infra: modules.Infra{
 				Store:                  pgxStore,
 				Pool:                   pgxStore.Pool(),
 				Logger:                 logger,
 				TenantWorkflowExecutor: tenantWorkflowExecutor,
 			},
-			Authorizer: authorizer,
+			Authorizer:       authorizer,
+			MCPServerOptions: []mcpserver.ServerOption{mcpserver.WithWorkflowAnalyzer(workflowAnalyzer)},
 		})
-		tenantMuxResolver = moduleloader.NewTenantMuxResolver(dynamicMuxBuilder)
 	}
 
 	// maintenanceModeSetter is constructed here, after dynamicSetterLookup is fully assigned,

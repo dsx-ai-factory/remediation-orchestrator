@@ -12,7 +12,7 @@ import (
 // recidivistCheckBatchTool is the MCP tool descriptor for recidivist_check_batch.
 var recidivistCheckBatchTool = &mcp.Tool{
 	Name:        "recidivist_check_batch",
-	Description: "Check recidivist status for multiple nodes in one request. Request: identifiers (required), identifier_type (hostname|serial|auto), cluster_id, time_window (e.g. 72h, 7d), total_failure_threshold, repeat_failure_threshold. Response: results object keyed by identifier, each value is the same shape as recidivist_check. Requires recidivism module to be loaded.",
+	Description: "Check recidivist status for multiple nodes in one request. Request: identifiers (required), identifier_type (hostname|serial|auto), cluster_id, time_window (e.g. 72h, 168h), total_failure_threshold, repeat_failure_threshold. Response: results object keyed by identifier, each value is the same shape as recidivist_check. Requires recidivism module to be loaded.",
 }
 
 // RecidivistCheckBatchParams is the MCP request for the recidivist_check_batch tool.
@@ -23,8 +23,8 @@ type RecidivistCheckBatchParams struct {
 	IdentifierType string `json:"identifier_type,omitempty" jsonschema:"How to interpret identifiers: hostname, serial, or auto"`
 	// ClusterID defines the cluster scope. Required in multi-cluster deployments.
 	ClusterID string `json:"cluster_id,omitempty" jsonschema:"Cluster scope for multi-cluster deployments"`
-	// TimeWindow sets the lookback duration for recidivism (e.g. 72h, 7d). Uses module default if empty.
-	TimeWindow string `json:"time_window,omitempty" jsonschema:"Lookback duration (e.g. 72h, 7d)"`
+	// TimeWindow sets the lookback duration for recidivism (e.g. 72h, 168h). Uses module default if empty.
+	TimeWindow string `json:"time_window,omitempty" jsonschema:"Lookback duration (e.g. 72h, 168h)"`
 	// TotalFailureThreshold: if there are at least this many failures within TimeWindow, is_recidivist is true (real backend only).
 	TotalFailureThreshold *int `json:"total_failure_threshold,omitempty" jsonschema:"Threshold for total failures in time window"`
 	// RepeatFailureThreshold: if there are at least this many failures of the same triage class within TimeWindow, is_recidivist is true (real backend only).

@@ -35,6 +35,7 @@ var expectedMCPToolNames = []string{
 	"validation_run_summaries",
 	"validation_runs",
 	"validation_test_results",
+	"workflow_timeline",
 }
 
 // streamableHTTPInit sends an MCP initialize request and returns the session ID from the response.
@@ -91,6 +92,7 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 		WithNodeEventQuerier(&mockHistoryQueryProvider{}),
 		func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} },
 		WithValidationReader(&mockValidationReader{}),
+		WithWorkflowAnalyzer(&mockWorkflowAnalyzer{}),
 	)
 	sessionID := streamableHTTPInit(t, handler)
 

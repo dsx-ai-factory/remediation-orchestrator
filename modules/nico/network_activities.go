@@ -188,7 +188,7 @@ func resolveMachineNetworkContext(ctx context.Context, entry *dataHallEntry, mac
 		MachineID:  machine.ID,
 		Hostname:   machine.Hostname,
 		DataHall:   entry.cluster,
-		SiteID:     firstNonEmpty(machine.SiteID, entry.siteID),
+		SiteID:     machine.SiteID,
 		TenantID:   machine.TenantID,
 		InstanceID: machine.InstanceID,
 		Machine:    machine,
@@ -215,7 +215,7 @@ func resolveMachineNetworkContext(ctx context.Context, entry *dataHallEntry, mac
 		resolved.Subnet = subnet
 		resolved.SubnetID = subnet.ID
 		resolved.TargetVPCID = subnet.VPCID
-		resolved.SiteID = firstNonEmpty(firstNonEmpty(resolved.SiteID, subnet.SiteID), entry.siteID)
+		resolved.SiteID = firstNonEmpty(resolved.SiteID, subnet.SiteID)
 	}
 
 	if resolved.TargetVPCID == "" {
@@ -228,7 +228,7 @@ func resolveMachineNetworkContext(ctx context.Context, entry *dataHallEntry, mac
 			return nil, fmt.Errorf("get VPC %q for machine %q: %w", resolved.TargetVPCID, machine.ID, err)
 		}
 		resolved.TargetVPC = vpc
-		resolved.SiteID = firstNonEmpty(firstNonEmpty(resolved.SiteID, vpc.SiteID), entry.siteID)
+		resolved.SiteID = firstNonEmpty(resolved.SiteID, vpc.SiteID)
 		resolved.TenantID = firstNonEmpty(resolved.TenantID, vpc.TenantID)
 	}
 
@@ -417,22 +417,8 @@ func (a *activities) ListVPCsActivity(ctx context.Context, args ListVPCsArgs) (*
 	return &ListVPCsResult{Success: true, Cluster: entry.cluster, VPCs: vpcs, Count: len(vpcs)}, nil
 }
 
-func (a *activities) listInstancesActivity(ctx context.Context, args ListInstancesArgs) (*ListInstancesResult, error) {
-	entry, err := a.routeEntry(args.DataHall)
-	if err != nil {
-		return nil, err
-	}
-	instances, err := a.listInstances(ctx, entry.cluster, args.Status)
-	if err != nil {
-		return &ListInstancesResult{Success: false, Error: err.Error(), DataHall: entry.cluster}, classifyNICoActivityError(err)
-	}
-	activity.GetLogger(ctx).Info("nico.list_instances: ok",
-		"data_hall", entry.cluster, "site_id", entry.siteID, "status_filter", args.Status, "count", len(instances))
-	return &ListInstancesResult{Success: true, DataHall: entry.cluster, Instances: instances, Count: len(instances)}, nil
-}
-
-// listInstances is the activity's work as a plain function, so Go callers can
-// reach it without an activity context.
+// listInstances lists every instance on dataHall matching status, with each
+// instance's Machine relation expanded.
 func (a *activities) listInstances(ctx context.Context, dataHall, status string) ([]*Instance, error) {
 	if status != "" && !validInstanceStatus(status) {
 		return nil, nonRetryableNICoError(fmt.Errorf("unknown instance status %q", status))
@@ -441,25 +427,16 @@ func (a *activities) listInstances(ctx context.Context, dataHall, status string)
 	if err != nil {
 		return nil, err
 	}
-	if entry.siteID == "" {
-		return nil, nonRetryableNICoError(fmt.Errorf("site_id is not configured for data hall %q", entry.cluster))
-	}
-	vpcID, err := deriveTenantOperationsVPCID(entry.siteID)
-	if err != nil {
-		return nil, nonRetryableNICoError(fmt.Errorf("derive tenant operations VPC ID for data hall %q: %w", entry.cluster, err))
-	}
 	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
-	return listAllInstancesInVPC(ctx, client, InstanceFilter{VPCID: vpcID, Status: status})
+	return listAllInstances(ctx, client, InstanceFilter{Status: status})
 }
 
-// listAllInstancesInVPC pages through every instance matching filter with the
-// Machine relation expanded, until a short page signals the end. Callers set
-// the identifying fields (VPCID, SiteID, Status); the helper owns pagination
-// and the relation expansion.
-func listAllInstancesInVPC(ctx context.Context, c *client, filter InstanceFilter) ([]*Instance, error) {
+// listAllInstances pages through every instance matching filter with the
+// Machine relation expanded, until a short page signals the end.
+func listAllInstances(ctx context.Context, c *client, filter InstanceFilter) ([]*Instance, error) {
 	filter.IncludeRelations = []string{instanceMachineRelation}
 	filter.PageSize = defaultPageSize
 	var all []*Instance
@@ -467,7 +444,7 @@ func listAllInstancesInVPC(ctx context.Context, c *client, filter InstanceFilter
 		filter.PageNumber = pageNumber
 		instances, err := c.ListInstances(ctx, filter)
 		if err != nil {
-			return nil, fmt.Errorf("list instances for VPC %q page %d: %w", filter.VPCID, pageNumber, err)
+			return nil, fmt.Errorf("list instances page %d: %w", pageNumber, err)
 		}
 		all = append(all, instances...)
 		if len(instances) < defaultPageSize {

@@ -49,6 +49,10 @@ type launchHooks struct {
 	prepare                       func() (*PreparedLaunch, error)
 }
 
+func (*launchHooks) ValidateRegistration(*scriptrt.Session, *scriptrt.Workflow) error {
+	return nil
+}
+
 func (h *launchHooks) PrepareFactLaunch(_ context.Context, _ *scriptrt.Entrypoint, _ Trigger, _ *knowledge.Fact, id string) (*PreparedLaunch, error) {
 	h.prepares.Add(1)
 	if h.prepare != nil {
@@ -178,9 +182,7 @@ breakfix.on_fact("repair_drain", wf, "slurm", slurm.facts.node_state, match={"st
 		},
 	}
 	var err error
-	f.controller, err = NewController("breakfix", f.hooks, f.worker, ControllerConfig{
-		Runtime: runtime,
-	})
+	f.controller, err = NewController("breakfix", f.hooks, f.worker, ControllerConfig{}, runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +197,7 @@ breakfix.on_fact("repair_drain", wf, "slurm", slurm.facts.node_state, match={"st
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherController, err := NewController("other", f.hooks, workertest.NewRecordingWorker(), ControllerConfig{})
+	otherController, err := NewController("other", f.hooks, workertest.NewRecordingWorker(), ControllerConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +206,7 @@ breakfix.on_fact("repair_drain", wf, "slurm", slurm.facts.node_state, match={"st
 		scriptrt.WithModule("other", otherController),
 		scriptrt.WithModule("slurm", scriptrt.ModuleFunc("Slurm facts", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 			return scriptrt.StarDict{"facts": scriptrt.MakeStarValue("Facts", catalog)}
-		}))))
+		}, knowledgestar.StarTypes()...))))
 	session, err := rt.LoadScript(&script)
 	if err != nil {
 		t.Fatal(err)
@@ -407,9 +409,9 @@ func TestControllerBlockingAfterIngestionTimeout(t *testing.T) {
 			f := newControllerFixture(t, "")
 			f.executeErr = rejection.cause
 			f.controller.config.IngestionTimeout = time.Second
-			execute := f.controller.config.Runtime.ExecuteWorkflow
+			execute := f.controller.runtime.ExecuteWorkflow
 			var originalID uuid.UUID
-			f.controller.config.Runtime.ExecuteWorkflow = func(ctx context.Context, request core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+			f.controller.runtime.ExecuteWorkflow = func(ctx context.Context, request core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
 				execution, launchErr := execute(ctx, request)
 				if launchErr == nil {
 					return execution, nil
@@ -493,7 +495,7 @@ func TestControllerBlockedRetryAfterRestart(t *testing.T) {
 		t.Fatal("blocked run queried Temporal")
 		return nil, nil
 	}
-	restarted, err := NewController("breakfix", f.hooks, workertest.NewRecordingWorker(), f.controller.config)
+	restarted, err := NewController("breakfix", f.hooks, workertest.NewRecordingWorker(), f.controller.config, f.controller.runtime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,11 +654,13 @@ func TestControllerValidationAndIdentity(t *testing.T) {
 		{PollInterval: -time.Second},
 		{ActivityTimeout: -time.Second},
 		{IngestionTimeout: -time.Second},
-		{Runtime: &ControllerRuntime{}},
 	} {
-		if _, err := NewController("breakfix", f.hooks, f.worker, config); err == nil {
+		if _, err := NewController("breakfix", f.hooks, f.worker, config, nil); err == nil {
 			t.Fatalf("accepted invalid config: %+v", config)
 		}
+	}
+	if _, err := NewController("breakfix", f.hooks, f.worker, ControllerConfig{}, &ControllerRuntime{}); err == nil {
+		t.Fatal("accepted incomplete runtime")
 	}
 	if _, err := f.controller.queryFacts(t.Context(), f.trigger); err == nil {
 		t.Fatal("query accepted missing tenant")
@@ -730,7 +734,7 @@ func TestControllerPollRejectsUnpersistedEntrypoints(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newControllerFixture(t, "")
-			f.controller.config.Runtime.Store = &entrypointOverrideStore{
+			f.controller.runtime.Store = &entrypointOverrideStore{
 				MockStore:   f.store,
 				entrypoints: []*scriptrt.Entrypoint{tt.entrypoint, f.entrypoint},
 			}

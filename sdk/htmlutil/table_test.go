@@ -5,6 +5,7 @@ package htmlutil
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -29,6 +30,73 @@ type MockDataProvider struct {
 	Error      error
 	TotalItems int
 	CallCount  int
+}
+
+type csvStringer string
+
+func (s csvStringer) String() string { return "+" + string(s) }
+
+type csvErrorCode int
+
+func (csvErrorCode) Error() string { return "@error" }
+
+func TestTableExportCSVText(t *testing.T) {
+	type label string
+	type ratio float32
+	type count int
+	tests := []struct {
+		value any
+		want  string
+	}{
+		{"=1+1", "'=1+1"},
+		{[]string{"+first", "second"}, "'+first, second"},
+		{"-42", "'-42"},
+		{label("@label"), "'@label"},
+		{"\ttext", "'\ttext"},
+		{"\rtext", "'\rtext"},
+		{"\n=1+1", "'\n=1+1"},
+		{"＝1+1", "'＝1+1"},
+		{"＋7", "'＋7"},
+		{"－42", "'－42"},
+		{"＠label", "'＠label"},
+		{"温度＝20", "温度＝20"},
+		{`plain, "quoted"`, `plain, "quoted"`},
+		{"", ""},
+		{-42, "-42"},
+		{-1.5, "-1.5"},
+		{count(-7), "-7"},
+		{ratio(-0.1), "-0.1"},
+		{csvErrorCode(-1), "'@error"},
+		{csvStringer("label"), "'+label"},
+	}
+	provider := &MockDataProvider{}
+	for _, test := range tests {
+		provider.Data = append(provider.Data, map[string]any{"value": test.value, "copy": 7})
+	}
+	table, err := NewTable(TableOptions{
+		ID: "csv", BasePath: "/table",
+		Columns: []Column{
+			{ID: "value", Field: "value", Header: "=value"},
+			{ID: "copy", Field: "copy", Header: "Copy", CopyValue: func(v any) string { return fmt.Sprintf("+%v", v) }},
+		},
+	}, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	table.ExportCSV(rec, httptest.NewRequest(http.MethodGet, "/table", nil))
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1+len(tests) || !slices.Equal(records[0], []string{"'=value", "Copy"}) {
+		t.Fatalf("unexpected CSV records: %q", records)
+	}
+	for i, test := range tests {
+		if got := records[i+1]; !slices.Equal(got, []string{test.want, "'+7"}) {
+			t.Errorf("CSV row for %#v = %q, want [%q %q]", test.value, got, test.want, "'+7")
+		}
+	}
 }
 
 func TestTablePageErrors(t *testing.T) {
