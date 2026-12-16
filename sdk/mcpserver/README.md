@@ -105,7 +105,7 @@ Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"data
 
 The registry returns the latest matching record, including system identifiers and sync status.
 
-- **Node fields:** `tenant_uuid`, `datacenter_node_id`, `cluster_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
+- **Node fields:** `tenant_uuid`, `datacenter_node_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
 - **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
 - **sync:** `status` is `current`, `stale` or `unknown`. `last_synced_at` and `synced_by` are present only when they have a value.
 
