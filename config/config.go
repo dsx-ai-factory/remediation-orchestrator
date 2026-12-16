@@ -211,10 +211,13 @@ func NewConfigFromFlagSet(fs *flag.FlagSet) *Config {
 }
 
 // FinalizeConfigFromFlagsAndEnv applies environment variables after command-line flags are parsed,
-// rejects values outside an option's allowed set and loads site policy before commands can change
-// the database.
+// rejects values outside an option's allowed set or a Temporal task poller range whose minimum
+// exceeds its maximum, and loads site policy before commands can change the database.
 func FinalizeConfigFromFlagsAndEnv(c *Config, fs *flag.FlagSet) error {
 	if err := newConfigOptions(c).processEnvVars(fs); err != nil {
+		return err
+	}
+	if err := c.validateTemporalTaskPollerRange(); err != nil {
 		return err
 	}
 	if c.AuthorizationProvider == AuthorizationProviderRBAC && c.SiteConfigFile != "" {
@@ -865,8 +868,10 @@ func processEnvVars[T comparable](options []configOption[T], explicitFlags map[s
 				}
 				*dest = val
 			case *int:
-				var val int
-				fmt.Sscanf(envValue, "%d", &val)
+				val, err := strconv.Atoi(envValue)
+				if err != nil {
+					return fmt.Errorf("parse %s: %w", opt.envName, err)
+				}
 				*dest = val
 			case *float64:
 				val, err := strconv.ParseFloat(envValue, 64)
@@ -950,6 +955,28 @@ func validateKeys[T any](entries []T, key func(T) string, field string) error {
 			return fmt.Errorf("rbac.%s: duplicate mapping key %q", field, value)
 		}
 		seen[value] = true
+	}
+	return nil
+}
+
+// The Temporal SDK replaces a non-positive task poller minimum or maximum with these defaults.
+const (
+	sdkDefaultTaskPollerMinimum = 1
+	sdkDefaultTaskPollerMaximum = 100
+)
+
+// validateTemporalTaskPollerRange rejects a minimum above the maximum after the SDK defaults
+// replace non-positive values, because the SDK accepts that range without complaint.
+func (c *Config) validateTemporalTaskPollerRange() error {
+	minimum, maximum := c.TemporalTaskPollerMinimum, c.TemporalTaskPollerMaximum
+	if minimum <= 0 {
+		minimum = sdkDefaultTaskPollerMinimum
+	}
+	if maximum <= 0 {
+		maximum = sdkDefaultTaskPollerMaximum
+	}
+	if minimum > maximum {
+		return fmt.Errorf("-temporal-task-poller-min (MAESTRO_TEMPORAL_TASK_POLLER_MIN) is %d, above -temporal-task-poller-max (MAESTRO_TEMPORAL_TASK_POLLER_MAX) at %d", minimum, maximum)
 	}
 	return nil
 }
