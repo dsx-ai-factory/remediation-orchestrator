@@ -6,6 +6,7 @@
 
 /sdk/ @dsx-ai-factory/remediation-orchestrator-orchestration
 /sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-maintainers
+/sdk/mcpserver/ @dsx-ai-factory/remediation-orchestrator-orchestration @dsx-ai-factory/remediation-orchestrator-screen-test
 /modules/slurm/ @dsx-ai-factory/remediation-orchestrator-orchestration
 
 /modules/nautobot/ @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers

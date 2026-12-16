@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
 
 type validationReader interface {
@@ -23,6 +24,8 @@ type validationReader interface {
 	RunFailures(ctx context.Context, workflowID string, query url.Values) (screentest.RunFailuresPage, error)
 	RunNodeGroups(ctx context.Context, workflowID string, query url.Values) (screentest.RunNodeGroupsPage, error)
 	NodeGroupRun(ctx context.Context, runID string) (screentest.NodeGroupRunIDs, error)
+	MetricsCatalog(ctx context.Context) (screentest.TestMetricCatalog, error)
+	MetricsData(ctx context.Context, query url.Values) (*results.MetricTrendResult, error)
 }
 
 const validationPagingHint = " When has_more is true, increase page by 1 to get the next page."
