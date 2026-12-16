@@ -56,7 +56,9 @@ type Config struct {
 	TemporalTLSCAFile               string // Path to the CA bundle used to verify Temporal's server certificate
 	TemporalTLSServerName           string // Expected server name on Temporal's certificate (overrides SNI from host)
 	TemporalStickyWorkflowCacheSize int    // Positive values override the Temporal SDK default
-	TemporalTaskPollerCount         int    // Workflow and activity task pollers per worker
+	TemporalTaskPollerMinimum       int    // Fewest workflow and activity task pollers autoscaling keeps per worker
+	TemporalTaskPollerInitial       int    // Workflow and activity task pollers per worker before autoscaling adjusts them
+	TemporalTaskPollerMaximum       int    // Most workflow and activity task pollers autoscaling adds per worker
 	GoMemoryLimitRatio              float64
 	GoMemoryLimitRefreshInterval    time.Duration
 	DBConnectionString              string
@@ -674,11 +676,25 @@ func newConfigOptions(c *Config) configOptions {
 			envName:      "MAESTRO_TEMPORAL_STICKY_WORKFLOW_CACHE_SIZE",
 		},
 		{
-			destination:  &c.TemporalTaskPollerCount,
+			destination:  &c.TemporalTaskPollerMinimum,
+			defaultValue: 1,
+			description:  "fewest workflow and activity task pollers autoscaling keeps per worker; non-positive values use the SDK default",
+			flagName:     "temporal-task-poller-min",
+			envName:      "MAESTRO_TEMPORAL_TASK_POLLER_MIN",
+		},
+		{
+			destination:  &c.TemporalTaskPollerInitial,
 			defaultValue: 2,
-			description:  "maximum number of concurrent workflow and activity task pollers per worker",
-			flagName:     "temporal-task-poller-count",
-			envName:      "MAESTRO_TEMPORAL_TASK_POLLER_COUNT",
+			description:  "workflow and activity task pollers per worker before autoscaling adjusts them; non-positive values use the SDK default",
+			flagName:     "temporal-task-poller-initial",
+			envName:      "MAESTRO_TEMPORAL_TASK_POLLER_INITIAL",
+		},
+		{
+			destination:  &c.TemporalTaskPollerMaximum,
+			defaultValue: 5,
+			description:  "most workflow and activity task pollers autoscaling adds per worker; non-positive values use the SDK default",
+			flagName:     "temporal-task-poller-max",
+			envName:      "MAESTRO_TEMPORAL_TASK_POLLER_MAX",
 		},
 		{
 			destination:  &c.SlurmTestNodeCount,

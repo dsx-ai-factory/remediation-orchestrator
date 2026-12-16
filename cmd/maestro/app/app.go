@@ -588,7 +588,11 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 				tenantcontext.MetricAttributesFromContext),
 		),
 		worker.WithTuner(resourceBasedWorkerTuner),
-		worker.WithMaxConcurrentTaskPollers(maestroConfig.TemporalTaskPollerCount),
+		worker.WithTaskPollerAutoscaling(temporalworker.PollerBehaviorAutoscalingOptions{
+			MinimumNumberOfPollers: maestroConfig.TemporalTaskPollerMinimum,
+			InitialNumberOfPollers: maestroConfig.TemporalTaskPollerInitial,
+			MaximumNumberOfPollers: maestroConfig.TemporalTaskPollerMaximum,
+		}),
 		worker.WithEnableSessions(),
 		worker.WithBackgroundActivityContext(historyContext),
 	)
