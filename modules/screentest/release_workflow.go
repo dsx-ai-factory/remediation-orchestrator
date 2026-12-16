@@ -4,11 +4,13 @@
 package screentest
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	temporal_enums "go.temporal.io/api/enums/v1"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
@@ -31,6 +33,10 @@ const (
 	ReleaseOutcomePassed = "passed"
 	ReleaseOutcomeFailed = "failed"
 )
+
+// ErrReleaseOpen is the answer to a release start when a release for the same
+// instance is still running. The request is already being honored.
+var ErrReleaseOpen = errors.New("a release for this instance is already running")
 
 // What the release found when it went to delete the instance.
 const (
@@ -224,6 +230,50 @@ func (r *ReleaseNodesResult) Attrs() scriptrt.StarDict {
 	}
 }
 
+// startReleaseChild starts one release workflow as a child and waits only
+// until Temporal accepts the start. The workflow ID is fixed per instance, so
+// a start while a release for the instance is running fails with
+// ErrReleaseOpen.
+func (m *Module) startReleaseChild(ctx workflow.Context, args ReleaseNodeWorkflowArgs) (workflow.ChildWorkflowFuture, workflow.Execution, error) {
+	// A release that started must finish even when its caller is cancelled,
+	// or the instance is deleted with no repair request. The disconnected
+	// context keeps a caller's cancellation away from the child.
+	startCtx, _ := workflow.NewDisconnectedContext(ctx)
+	future, err := m.tenantWorkflowExecutor.ExecuteChild(startCtx, workflowexec.TenantChildRequest{
+		ID: workflowexec.LogicalID(releaseWorkflowIDPrefix + args.InstanceID),
+		Options: workflow.ChildWorkflowOptions{
+			TaskQueue:         m.Worker.TaskQueue(),
+			ParentClosePolicy: temporal_enums.PARENT_CLOSE_POLICY_ABANDON,
+		},
+	}, ReleaseNodeWorkflowName, args)
+	if err != nil {
+		return nil, workflow.Execution{}, err
+	}
+	var execution workflow.Execution
+	if err := future.GetChildWorkflowExecution().Get(startCtx, &execution); err != nil {
+		if temporal.IsWorkflowExecutionAlreadyStartedError(err) {
+			return nil, workflow.Execution{}, fmt.Errorf("release of instance %q: %w", args.InstanceID, ErrReleaseOpen)
+		}
+		return nil, workflow.Execution{}, err
+	}
+	return future, execution, nil
+}
+
+// StartNodeRelease starts the release workflow for one instance and returns
+// once it has started. It does not wait for the release to finish. It returns
+// ErrReleaseOpen when a release for the instance is already
+// running. Once that release has closed, a new start is accepted.
+func (m *Module) StartNodeRelease(ctx workflow.Context, args ReleaseNodeWorkflowArgs) error {
+	if err := args.validate(); err != nil {
+		return err
+	}
+	if m.nicoProvider == nil {
+		return fmt.Errorf("releasing nodes requires the nico module, which is not loaded in this deployment")
+	}
+	_, _, err := m.startReleaseChild(ctx, args)
+	return err
+}
+
 type releaseChildFuture struct {
 	outcome *ReleaseNodeOutcome
 	future  workflow.ChildWorkflowFuture
@@ -270,27 +320,8 @@ func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, dataHa
 		nodeOutcome := &ReleaseNodeOutcome{InstanceID: instanceID}
 		result.Nodes = append(result.Nodes, nodeOutcome)
 
-		future, err := m.tenantWorkflowExecutor.ExecuteChild(ctx, workflowexec.TenantChildRequest{
-			ID: workflowexec.LogicalID(releaseWorkflowIDPrefix + instanceID),
-			Options: workflow.ChildWorkflowOptions{
-				TaskQueue: m.Worker.TaskQueue(),
-				// A release that started must finish even when the script
-				// that launched it stops, or the instance is deleted with
-				// no repair request.
-				ParentClosePolicy: temporal_enums.PARENT_CLOSE_POLICY_ABANDON,
-			},
-		}, ReleaseNodeWorkflowName, ReleaseNodeWorkflowArgs{
-			DataHall:   dataHall,
-			InstanceID: instanceID,
-			Outcome:    outcome,
-		})
+		future, execution, err := m.startReleaseChild(ctx, ReleaseNodeWorkflowArgs{DataHall: dataHall, InstanceID: instanceID, Outcome: outcome})
 		if err != nil {
-			nodeOutcome.Status = "failed"
-			nodeOutcome.Error = err.Error()
-			continue
-		}
-		var execution workflow.Execution
-		if err := future.GetChildWorkflowExecution().Get(ctx, &execution); err != nil {
 			nodeOutcome.Status = "failed"
 			nodeOutcome.Error = err.Error()
 			continue
