@@ -18,8 +18,6 @@ from pathlib import Path
 
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{VERSION}(?:-rc\.([1-9][0-9]*))?\Z")
-BRANCH = re.compile(rf"release/{VERSION}\Z")
-SIGNING_TAGS = "rc-signing/"
 
 
 def parse_tag(tag):
@@ -106,11 +104,28 @@ def release_tags():
     return tags
 
 
-def validate_candidate(api, tag):
+def signed_candidate_sha(api, tag):
+    ref = api.ref_object("tags/" + tag)
+    if not ref:
+        raise ValueError(f"candidate tag {tag} does not exist")
+    if ref["type"] != "tag":
+        raise ValueError(f"candidate tag {tag} must be a signed annotated tag")
+    annotated = api.request("GET", "/git/tags/" + ref["sha"])
+    target = annotated["object"]
+    if annotated["tag"] != tag or target["type"] != "commit":
+        raise ValueError(f"candidate tag {tag} must have a matching name and point directly to a commit")
+    verification = annotated.get("verification") or {}
+    if verification.get("verified") is not True:
+        raise ValueError(f"GitHub could not verify the signature on {tag}: {verification.get('reason', 'unknown')}")
+    return target["sha"]
+
+
+def validate_candidate(api, tag, *, sha=None):
     version, rc = parse_tag(tag)
     if rc is None:
         raise ValueError("promotion requires an existing release-candidate tag")
-    sha = api.ref("tags/" + tag)
+    if sha is None:
+        sha = api.ref("tags/" + tag)
     branch_sha = api.ref("heads/release/" + version)
     first = api.ref(f"tags/v{version}-rc.1")
     if not sha or not branch_sha or not first:
@@ -122,21 +137,23 @@ def validate_candidate(api, tag):
 
 def prepare(api, tag):
     version, rc = parse_tag(tag)
-    sha = api.ref("tags/" + tag)
+    sha = api.ref("tags/" + tag) if rc is None else signed_candidate_sha(api, tag)
     if not sha:
         raise ValueError("the selected tag does not exist")
     if rc is not None:
         branch = "heads/release/" + version
         if api.ref(branch) is None:
             if rc != 1:
-                raise ValueError("the first release candidate must be rc.1")
+                raise ValueError(
+                    f"only v{version}-rc.1 can create release/{version}. See Retry and Recovery in RELEASE.md."
+                )
             if api.ref("tags/v" + version):
                 raise ValueError("cannot start a candidate branch for a stable version")
             main = api.ref("heads/main")
             if not main or not ancestor(sha, main):
                 raise ValueError("the first release candidate must belong to main")
             api.ensure_ref(branch, sha)
-        validate_candidate(api, tag)
+        validate_candidate(api, tag, sha=sha)
         return {"tag": tag, "version": version, "sha": sha}
     candidates = [
         name
@@ -157,22 +174,13 @@ def select_candidate(api, tag):
     return {"version": version, "sha": sha}
 
 
-def check_candidate(api, tag, *, verify_signed=False):
+def check_candidate(api, tag):
     version, rc = parse_tag(tag)
     if rc is None:
         raise ValueError("candidate checks require an RC tag")
     if api.ref("tags/v" + version):
         raise ValueError("stable release branches are closed")
-    signed_ref = api.ref_object("tags/" + SIGNING_TAGS + tag)
-    if signed_ref and not verify_signed:
-        request_signer(api, tag=tag)
-        return {}
-    signed_sha = verify_published_tag(api, tag, signed_ref) if verify_signed else None
     result = prepare(api, tag)
-    if signed_sha and result["sha"] != signed_sha:
-        raise ValueError("candidate changed after signature verification")
-    if signed_sha:
-        print(f"Verified candidate {tag} at {signed_sha}")
     if rc > 1:
         previous = api.ref(f"tags/v{version}-rc.{rc - 1}")
         if not previous or not ancestor(previous, result["sha"]):
@@ -271,122 +279,6 @@ def promote(api, tag, expected_sha):
     return result
 
 
-def request_signer(api, **inputs):
-    api.request("POST", "/actions/workflows/sign-candidate.yml/dispatches", {"ref": "main", "inputs": inputs})
-
-
-def sign_candidate_run(api, run_id):
-    if not re.fullmatch(r"[1-9][0-9]*", run_id):
-        raise ValueError("expected a release candidate workflow run ID")
-    run = api.request("GET", f"/actions/runs/{run_id}")
-    workflow = api.request("GET", "/actions/workflows/release-candidate.yml")
-    if (
-        run["workflow_id"] != workflow["id"]
-        or run["event"] not in {"push", "workflow_dispatch"}
-        or (run["head_repository"] or {}).get("full_name") != api.repo
-        or not BRANCH.fullmatch(run["head_branch"] or "")
-        or not re.fullmatch(r"[0-9a-f]{40}", run["head_sha"] or "")
-    ):
-        raise ValueError("expected a release-branch run of the release candidate workflow in this repository")
-    return candidate(api, run["head_branch"], run["head_sha"])
-
-
-def verify_signed_tag(tag, oid):
-    if git("cat-file", "-t", oid) != "tag":
-        raise ValueError("expected an annotated release candidate tag")
-    object_line, type_line, tag_line, *_ = git("cat-file", "tag", oid).splitlines()
-    if not object_line.startswith("object ") or type_line != "type commit" or tag_line != f"tag {tag}":
-        raise ValueError("expected a signed candidate tag with the requested name and a direct commit target")
-    allowed_signers = os.environ["RC_TAG_ALLOWED_SIGNERS"].strip()
-    if not allowed_signers:
-        raise ValueError("RC_TAG_ALLOWED_SIGNERS must be configured")
-    with tempfile.TemporaryDirectory() as directory:
-        allowed = Path(directory) / "allowed_signers"
-        allowed.write_text(allowed_signers + "\n")
-        # Allow only SSH signatures that match the configured trust list.
-        git(
-            "-c", "gpg.openpgp.program=false",
-            "-c", "gpg.x509.program=false",
-            "-c", f"gpg.ssh.allowedSignersFile={allowed}",
-            "verify-tag", oid,
-        )
-    return object_line.removeprefix("object ")
-
-
-def verify_published_tag(api, tag, signed_ref):
-    published = api.ref_object("tags/" + tag)
-    if not signed_ref or not published or signed_ref["type"] != "tag" or signed_ref["sha"] != published["sha"]:
-        raise ValueError("candidate tag is missing or differs from its signing record")
-    return verify_signed_tag(tag, signed_ref["sha"])
-
-
-def publish_candidate_tag(tag, sha):
-    ref = "refs/tags/" + tag
-    record = "refs/tags/" + SIGNING_TAGS + tag
-    key_text = os.environ["RC_TAG_SSH_KEY"].strip()
-    email = os.environ["RC_TAG_SIGNER_EMAIL"].strip()
-    if not key_text or not email:
-        raise ValueError("RC_TAG_SSH_KEY and RC_TAG_SIGNER_EMAIL must be configured")
-    with tempfile.TemporaryDirectory() as directory:
-        key = Path(directory) / "key"
-        key.touch(mode=0o600)
-        key.write_text(key_text + "\n")
-        git(
-            "-c", "gpg.format=ssh",
-            "-c", f"user.signingkey={key}",
-            "-c", "user.name=Release Candidate",
-            "-c", f"user.email={email}",
-            "tag", "-s", "-m", f"Release candidate {tag}", tag, sha,
-        )
-    if verify_signed_tag(tag, git("rev-parse", ref)) != sha:
-        raise ValueError("signed candidate tag points to the wrong commit")
-    # Publish the tag and its retry record together. Neither ref may be replaced.
-    subprocess.run([
-        "git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-        "push", "--atomic", "origin", f"{ref}:{ref}", f"{ref}:{record}",
-    ], check=True)
-
-
-def candidate(api, branch, sha):
-    if not BRANCH.fullmatch(branch):
-        raise ValueError("expected release/X.Y.Z branch")
-    version = branch.removeprefix("release/")
-    if api.ref("tags/v" + version):
-        return {}
-    first = api.ref(f"tags/v{version}-rc.1")
-    if not first or ancestor(sha, first):
-        return {}
-    tip = api.ref("heads/" + branch)
-    if not tip or not ancestor(first, sha) or not ancestor(sha, tip):
-        raise ValueError("branch must be initialized by its rc.1 tag")
-    records = {}
-    for line in git(
-        "for-each-ref", "--format=%(refname:strip=3) %(*objectname)", f"refs/tags/{SIGNING_TAGS}v{version}-rc.*"
-    ).splitlines():
-        name, _, target = line.partition(" ")
-        if TAG.fullmatch(name):
-            records[name] = target
-    for name, target in records.items():
-        if target == sha:
-            if verify_published_tag(api, name, api.ref_object("tags/" + SIGNING_TAGS + name)) != sha:
-                raise ValueError("signed candidate tag points to the wrong commit")
-            return {"tag": name}
-    tags = {name for name, base, number in release_tags() if base == version and number is not None} | records.keys()
-    targets = {name: api.ref("tags/" + name) for name in tags}
-    if sha in targets.values():
-        raise ValueError("candidate already has a tag without a matching signing record")
-    latest = max(tags, key=lambda name: parse_tag(name)[1])
-    previous_sha = targets[latest]
-    if not previous_sha:
-        raise ValueError("latest candidate tag is missing")
-    if not ancestor(previous_sha, sha):
-        return {}
-    number = parse_tag(latest)[1] + 1
-    tag = f"v{version}-rc.{number}"
-    publish_candidate_tag(tag, sha)
-    return {"tag": tag}
-
-
 def source_sbom(sha, tag, trivy, output):
     """Inventory only the approved Git tree, independent of the working tree."""
     version, _ = parse_tag(tag)
@@ -434,13 +326,12 @@ def source_sbom(sha, tag, trivy, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "sign", "sbom", "notes"])
-    parser.add_argument("--verify-signed", action="store_true")
+    parser.add_argument("command", choices=["check", "select", "promote", "sbom", "notes"])
     args = parser.parse_args()
     api = None if args.command == "sbom" else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
     if args.command == "check":
-        result = check_candidate(api, tag, verify_signed=args.verify_signed)
+        result = check_candidate(api, tag)
     elif args.command == "select":
         result = select_candidate(api, tag)
     elif args.command == "promote":
@@ -449,11 +340,6 @@ def main():
         result = release_notes(api, tag, os.environ.get("APPROVED_SHA", ""), os.environ["NOTES_OUTPUT"])
     elif args.command == "sbom":
         result = source_sbom(os.environ["APPROVED_SHA"], tag, os.environ["TRIVY_PATH"], os.environ["SBOM_OUTPUT"])
-    elif args.command == "sign":
-        result = sign_candidate_run(api, os.environ["CANDIDATE_RUN_ID"])
-    else:
-        request_signer(api, run_id=os.environ["GITHUB_RUN_ID"])
-        result = {}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in result.items():
             print(f"{key}={value}", file=output)
