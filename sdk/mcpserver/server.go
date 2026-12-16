@@ -157,40 +157,61 @@ func NewMcpServer(reg ModuleRegistry, opts ...ServerOption) *McpServer {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if reg != nil {
-		o.configureHistoryAndRecidivism(reg)
-		if mod, ok := reg.GetModule(moduleNameNodeRegistry); ok {
-			if registry, ok := mod.(*noderegistry.Module); ok && registry != nil {
-				o.nodeRegistry = registry
-			}
-		}
-		if mod, ok := reg.GetModule(moduleNameScreentest); ok {
-			if sMod, ok := mod.(*screentest.Module); ok {
-				o.validationReader = sMod
-			}
-		}
-	}
+	o.recidivismChecker = getRecidivismCheckerValue(reg, o.recidivismChecker)
+	o.nodeHistoryAdapter = getNodeHistoryAdapterValue(reg, o.nodeHistoryAdapter)
+	o.nodeRegistry = getNodeRegistryValue(reg, o.nodeRegistry)
+	o.nodeEventQuerier = getNodeEventQuerierValue(reg, o.nodeEventQuerier)
+	o.validationReader = getValidationReaderValue(reg, o.validationReader)
 	return &McpServer{handler: newStreamableHTTPHandler(o)}
 }
 
-func (o *serverOptions) configureHistoryAndRecidivism(reg ModuleRegistry) {
-	var recidivismMod *recidivism.Module
-	if mod, ok := reg.GetModule(moduleNameRecidivism); ok {
-		if rMod, ok := mod.(*recidivism.Module); ok {
-			recidivismMod = rMod
-			o.recidivismChecker = NewRecidivismChecker(rMod)
-		}
+func getRecidivismCheckerValue(reg ModuleRegistry, configured RecidivismChecker) RecidivismChecker {
+	if mod, ok := lookupModule(reg, moduleNameRecidivism).(*recidivism.Module); ok {
+		return NewRecidivismChecker(mod)
 	}
-	var historyMod *history.Module
-	if mod, ok := reg.GetModule(moduleNameHistory); ok {
-		if hMod, ok := mod.(*history.Module); ok {
-			historyMod = hMod
-		}
+	return configured
+}
+
+func getNodeHistoryAdapterValue(reg ModuleRegistry, configured nodeHistoryAdapter) nodeHistoryAdapter {
+	if reg == nil {
+		return configured
 	}
-	o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
-	if historyMod != nil {
-		o.nodeEventQuerier = historyMod
+	// With a registry, the selected tenant's modules determine whether history is available.
+	historyMod, _ := lookupModule(reg, moduleNameHistory).(*history.Module)
+	recidivismMod, _ := lookupModule(reg, moduleNameRecidivism).(*recidivism.Module)
+	return NewNodeHistoryAdapter(historyMod, recidivismMod)
+}
+
+func getNodeRegistryValue(reg ModuleRegistry, configured nodeRegistryReader) nodeRegistryReader {
+	if mod, ok := lookupModule(reg, moduleNameNodeRegistry).(*noderegistry.Module); ok && mod != nil {
+		return mod
 	}
+	return configured
+}
+
+func getNodeEventQuerierValue(reg ModuleRegistry, configured nodeEventQuerier) nodeEventQuerier {
+	if mod, ok := lookupModule(reg, moduleNameHistory).(*history.Module); ok && mod != nil {
+		return mod
+	}
+	return configured
+}
+
+func getValidationReaderValue(reg ModuleRegistry, configured validationReader) validationReader {
+	if mod, ok := lookupModule(reg, moduleNameScreentest).(*screentest.Module); ok {
+		return mod
+	}
+	return configured
+}
+
+func lookupModule(reg ModuleRegistry, name string) any {
+	if reg == nil {
+		return nil
+	}
+	mod, ok := reg.GetModule(name)
+	if !ok {
+		return nil
+	}
+	return mod
 }
 
 // RegisterRoutes registers the MCP handler at /api/v1/mcp and /api/v1/mcp/.
