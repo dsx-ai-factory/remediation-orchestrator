@@ -70,7 +70,7 @@ func (t *tickRun) partnerlessReason(waiting []launchUnit, batches []groupBatch) 
 	for _, waiter := range waiting {
 		labels = append(labels, waiter.label)
 	}
-	candidates, err := t.partnerCandidates(nil, t.members)
+	partners, err := t.unitMembers(nil, t.members)
 	if err != nil {
 		return "", err
 	}
@@ -87,33 +87,33 @@ func (t *tickRun) partnerlessReason(waiting []launchUnit, batches []groupBatch) 
 			// notice asks an operator to pull a passed unit back
 			return "", nil
 		}
-		if candidates, err = t.partnerCandidates(candidates, members); err != nil {
+		if partners, err = t.unitMembers(partners, members); err != nil {
 			return "", err
 		}
 	}
-	expected, err := partnerExpected(labels, candidates)
+	expected, err := partnerExpected(labels, partners)
 	if err != nil || expected {
 		return "", err
 	}
 	return noLaunchPartnerReason(t.phase, labels), nil
 }
 
-// partnerCandidates adds a phase's members as this phase's partner
-// candidates, each judged at its own phase and labelled at this phase's
-// launch unit, the label launchLabel derives
-func (t *tickRun) partnerCandidates(candidates []partnerCandidate, members *phaseMembers) ([]partnerCandidate, error) {
+// unitMembers appends a phase's members to into, each in the state its own
+// phase gave it and labelled at this phase's launch unit, the label
+// launchLabel derives
+func (t *tickRun) unitMembers(into []unitMember, members *phaseMembers) ([]unitMember, error) {
 	for _, hostname := range members.hostnames() {
 		verdict, err := members.verdict(t.tick.spec, hostname)
 		if err != nil {
 			return nil, err
 		}
-		candidates = append(candidates, partnerCandidate{
+		into = append(into, unitMember{
 			hostname: hostname,
 			label:    groupOf(members.refs[hostname], t.phase.LaunchUnit),
 			verdict:  verdict,
 		})
 	}
-	return candidates, nil
+	return into, nil
 }
 
 // launchLabel names the launch unit a due group dispatches under

@@ -1024,29 +1024,29 @@ func TestPartnerExpected(t *testing.T) {
 	t.Parallel()
 	waiting := []string{"rack1"}
 	tests := []struct {
-		name      string
-		candidate partnerCandidate
-		want      bool
+		name   string
+		member unitMember
+		want   bool
 	}{
-		{"coming elsewhere", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateComing, Coming: comingUpstream}}, true},
-		{"coming inside the waiting unit", partnerCandidate{label: "rack1", verdict: memberVerdict{State: stateComing, Coming: comingRunning}}, false},
-		{"coming with a blank label", partnerCandidate{verdict: memberVerdict{State: stateComing, Coming: comingRepairing}}, true},
-		{"due under another unit", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateDue}}, true},
-		{"due inside the waiting unit", partnerCandidate{label: "rack1", verdict: memberVerdict{State: stateDue}}, false},
-		{"held by others", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateHeldByOthers}}, true},
-		{"parked", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateParked, Parked: parkedCanceled}}, true},
-		{"parked inside the waiting unit", partnerCandidate{label: "rack1", verdict: memberVerdict{State: stateParked, Parked: parkedCanceled}}, false},
-		{"stranded", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateStranded}}, false},
-		{"settled", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateSettled}}, false},
-		{"moved on", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateMovedOn}}, false},
-		{"ignored", partnerCandidate{label: "rack2", verdict: memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff}}, false},
+		{"coming elsewhere", unitMember{label: "rack2", verdict: memberVerdict{State: stateComing, Coming: comingUpstream}}, true},
+		{"coming inside the waiting unit", unitMember{label: "rack1", verdict: memberVerdict{State: stateComing, Coming: comingRunning}}, false},
+		{"coming with a blank label", unitMember{verdict: memberVerdict{State: stateComing, Coming: comingRepairing}}, true},
+		{"due under another unit", unitMember{label: "rack2", verdict: memberVerdict{State: stateDue}}, true},
+		{"due inside the waiting unit", unitMember{label: "rack1", verdict: memberVerdict{State: stateDue}}, false},
+		{"held by others", unitMember{label: "rack2", verdict: memberVerdict{State: stateHeldByOthers}}, true},
+		{"parked", unitMember{label: "rack2", verdict: memberVerdict{State: stateParked, Parked: parkedCanceled}}, true},
+		{"parked inside the waiting unit", unitMember{label: "rack1", verdict: memberVerdict{State: stateParked, Parked: parkedCanceled}}, false},
+		{"stranded", unitMember{label: "rack2", verdict: memberVerdict{State: stateStranded}}, false},
+		{"settled", unitMember{label: "rack2", verdict: memberVerdict{State: stateSettled}}, false},
+		{"moved on", unitMember{label: "rack2", verdict: memberVerdict{State: stateMovedOn}}, false},
+		{"ignored", unitMember{label: "rack2", verdict: memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff}}, false},
 	}
 	for _, tt := range tests {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			tt.candidate.hostname = "n1"
-			got, err := partnerExpected(waiting, []partnerCandidate{tt.candidate})
+			tt.member.hostname = "n1"
+			got, err := partnerExpected(waiting, []unitMember{tt.member})
 			if err != nil || got != tt.want {
 				t.Errorf("partnerExpected = (%v, %v), want %v", got, err, tt.want)
 			}
@@ -1058,11 +1058,11 @@ func TestPartnerExpected(t *testing.T) {
 func TestPartnerExpectedIsTotal(t *testing.T) {
 	t.Parallel()
 	for _, state := range allMemberStates {
-		if _, err := partnerExpected([]string{"rack1"}, []partnerCandidate{{hostname: "n1", label: "rack2", verdict: memberVerdict{State: state}}}); err != nil {
+		if _, err := partnerExpected([]string{"rack1"}, []unitMember{{hostname: "n1", label: "rack2", verdict: memberVerdict{State: state}}}); err != nil {
 			t.Errorf("state %s: %v, want an arm", state, err)
 		}
 	}
-	_, err := partnerExpected([]string{"rack1"}, []partnerCandidate{{hostname: "n1", label: "rack2", verdict: memberVerdict{State: "invented"}}})
+	_, err := partnerExpected([]string{"rack1"}, []unitMember{{hostname: "n1", label: "rack2", verdict: memberVerdict{State: "invented"}}})
 	if err == nil || !strings.Contains(err.Error(), "the launch partner check") {
 		t.Errorf("unknown state error = %v, want the partner check's refusal", err)
 	}

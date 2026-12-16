@@ -270,9 +270,10 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 	return sets, waiting, nil
 }
 
-// partnerCandidate is one phase member as the partner check sees it: the
-// launch unit it would join under and its state here
-type partnerCandidate struct {
+// unitMember is one member of a launch unit as the partner check sees it:
+// label is the unit it would join at this phase, verdict its state at the
+// phase that judged it, and hostname names it in a refusal
+type unitMember struct {
 	hostname string
 	label    string
 	verdict  memberVerdict
@@ -280,17 +281,17 @@ type partnerCandidate struct {
 
 // partnerExpected reports whether a launch unit outside the waiting ones is
 // expected to reach the pairing table without a new operator action, so a
-// wait that will end by itself stays silent. Pure and total: a state with no
-// arm refuses rather than guess
-func partnerExpected(waiting []string, candidates []partnerCandidate) (bool, error) {
+// wait that will end by itself stays silent. Pure and total: a state this
+// switch does not handle is refused, not guessed
+func partnerExpected(waiting []string, members []unitMember) (bool, error) {
 	waits := make(map[string]bool, len(waiting))
 	for _, label := range waiting {
 		waits[label] = true
 	}
 	expected := false
-	for _, candidate := range candidates {
+	for _, member := range members {
 		counts := false
-		switch candidate.verdict.State {
+		switch member.verdict.State {
 		case stateComing:
 			// whatever brings it back, it arrives without anyone acting
 			counts = true
@@ -309,10 +310,10 @@ func partnerExpected(waiting []string, candidates []partnerCandidate) (bool, err
 			counts = true
 		case stateStranded, stateSettled, stateMovedOn, stateIgnored:
 		default:
-			return false, refuseState(candidate.hostname, candidate.verdict, "the launch partner check")
+			return false, refuseState(member.hostname, member.verdict, "the launch partner check")
 		}
 		// a blank label is never a waiting one, so missing data counts as expected
-		if counts && !waits[candidate.label] {
+		if counts && !waits[member.label] {
 			expected = true
 		}
 	}

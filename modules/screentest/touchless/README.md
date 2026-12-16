@@ -262,25 +262,20 @@ that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
 
-When no set forms and no other launch unit is on its way, each waiting group
-raises `no_launch_partner` on its due members (`partnerExpected`, launch.go).
-A partner is on its way when any member outside the waiting units is `coming`
-for any reason, `held_by_others`, `parked`, or `due` under another launch
-unit. A parked unit already raises its own review, and with no set formed a
-due member of another unit is withheld by its own gate, which ends by itself
-or already notifies. Such a member counts even with no launch-unit label, so a
-missing label never posts the notice. The notice clears by itself once the
-unit launches or a partner appears. The check reads the members this tick
-already judged at this phase and at every phase that passes into it, each in
-the state its own phase gave it and labelled at this phase's launch unit
-(`partnerlessReason`, engine_execute_pairs.go). A phase's members are its
-role's occupants, the nodes that have run any of the pipeline's tests, and the
-nodes in another testing role or routed out of every placement whose owed
-phase is that one, so a registered node that has never run anything is seen
-through the entry phase from any testing role. A node outside every testing
-role that has never run is not seen. When a phase that passes into this one
-was not judged earlier in the tick, as when it is declared after this phase,
-the check cannot rule a partner out and raises nothing.
+A launch unit that waits for partners follows three rules
+(`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
+
+1. A set formed this tick: the waiting unit is the rotation's leftover and
+   stays silent.
+2. A partner is on its way: it stays silent. That is any member outside the
+   waiting units, at this phase or a phase that passes into it, that is
+   `coming`, `due`, `held_by_others`, or `parked`.
+3. Otherwise each waiting group raises `no_launch_partner`, which clears once
+   the unit launches or a partner appears.
+
+The check does not see a never-run node outside every testing role, and it
+raises nothing when a phase that passes into this one was not judged earlier
+in the tick.
 
 ### Bindings
 
