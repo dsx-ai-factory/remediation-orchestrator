@@ -176,7 +176,6 @@ func getNodeHistoryAdapterValue(reg ModuleRegistry, configured nodeHistoryAdapte
 	if reg == nil {
 		return configured
 	}
-	// With a registry, the selected tenant's modules determine whether history is available.
 	historyMod, _ := lookupModule(reg, moduleNameHistory).(*history.Module)
 	recidivismMod, _ := lookupModule(reg, moduleNameRecidivism).(*recidivism.Module)
 	return NewNodeHistoryAdapter(historyMod, recidivismMod)
