@@ -158,8 +158,8 @@ Get breakfix and state history for multiple nodes in one request. Equivalent to 
 
 ### Response
 
-- **results:** The nodes that were found. Each result has `identifier`, `identifier_type` and `data`. `data` has the same shape as the `node_history` response.
-- **errors:** The identifiers that could not be resolved. Each error has `identifier` and `error`.
+- **results:** Array of `{ "identifier", "identifier_type", "data" }` where `data` is the same shape as single-node `node_history`.
+- **errors:** Array of `{ "identifier", "error" }` for identifiers that could not be resolved.
 
 Each identifier is evaluated using the selected tenant’s modules and history.
 
