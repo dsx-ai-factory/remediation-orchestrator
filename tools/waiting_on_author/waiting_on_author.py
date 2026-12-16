@@ -84,11 +84,7 @@ def is_label(e: dict) -> bool:
 
 def label_applied_at(events: Sequence[dict]) -> datetime | None:
     """When the label was last applied, which starts the reporter's 30 days."""
-    times = [
-        parse_time(e["created_at"])
-        for e in events
-        if e.get("event") == "labeled" and is_label(e)
-    ]
+    times = [parse_time(e["created_at"]) for e in events if e.get("event") == "labeled" and is_label(e)]
     return max(times, default=None)
 
 
@@ -96,11 +92,7 @@ def label_removed(events: Sequence[dict]) -> bool:
     """Whether the label's latest change took it off the issue."""
     # sorted() is stable, so changes in the same second keep the timeline's order.
     changes = sorted(
-        (
-            e
-            for e in events
-            if e.get("event") in ("labeled", "unlabeled") and is_label(e)
-        ),
+        (e for e in events if e.get("event") in ("labeled", "unlabeled") and is_label(e)),
         key=lambda e: parse_time(e["created_at"]),
     )
     return bool(changes) and changes[-1]["event"] == "unlabeled"
@@ -128,9 +120,7 @@ def wait_started(events: Sequence[dict], applied: datetime) -> datetime:
     gives the reporter a fresh 30 days instead of seeing it closed again the
     next morning.
     """
-    reopens = [
-        parse_time(e["created_at"]) for e in events if e.get("event") == "reopened"
-    ]
+    reopens = [parse_time(e["created_at"]) for e in events if e.get("event") == "reopened"]
     return max([applied, *reopens])
 
 
@@ -163,9 +153,7 @@ def decide(issue: dict, events: Sequence[dict], now: datetime) -> Decision:
 
 
 def timeline(client: Client, repo: str, number: int) -> list[dict]:
-    return list(
-        client.paginate(f"/repos/{repo}/issues/{number}/timeline", {"per_page": "100"})
-    )
+    return list(client.paginate(f"/repos/{repo}/issues/{number}/timeline", {"per_page": "100"}))
 
 
 def remove_label(client: Client, path: str) -> None:
@@ -188,9 +176,7 @@ def apply(client: Client, repo: str, d: Decision) -> None:
         remove_label(client, path)
 
 
-def recheck(
-    client: Client, repo: str, issue: dict, d: Decision, now: datetime
-) -> Decision:
+def recheck(client: Client, repo: str, issue: dict, d: Decision, now: datetime) -> Decision:
     """Reopen a just-closed issue if anything changed during the close.
 
     A reporter comment between the timeline read and the close lets the reply
@@ -261,9 +247,7 @@ def summary(decisions: Sequence[Decision], dry_run: bool) -> str:
     if not decisions:
         return "\n".join([*lines, "None."]) + "\n"
     lines += ["| Issue | Action | Reason |", "| --- | --- | --- |"]
-    lines += [
-        f"| #{d.number} | {action_text(d, dry_run)} | {d.reason} |" for d in decisions
-    ]
+    lines += [f"| #{d.number} | {action_text(d, dry_run)} | {d.reason} |" for d in decisions]
     return "\n".join(lines) + "\n"
 
 
@@ -280,9 +264,7 @@ class GitHubClient:
     def _open(self, request: urllib.request.Request) -> tuple[object, str]:
         with urllib.request.urlopen(request, timeout=30) as response:
             body = response.read()
-            return (json.loads(body) if body else None), response.headers.get(
-                "Link", ""
-            )
+            return (json.loads(body) if body else None), response.headers.get("Link", "")
 
     def paginate(self, path: str, params: dict[str, str]) -> Iterator[dict]:
         url: str | None = f"{self.api_url}{path}?{urllib.parse.urlencode(params)}"
@@ -298,11 +280,7 @@ class GitHubClient:
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
-        self._open(
-            urllib.request.Request(
-                f"{self.api_url}{path}", data=data, headers=headers, method=method
-            )
-        )
+        self._open(urllib.request.Request(f"{self.api_url}{path}", data=data, headers=headers, method=method))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -319,9 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     if not repo or not token:
         print("GITHUB_REPOSITORY and GITHUB_TOKEN must be set.", file=sys.stderr)
         return 2
-    client = GitHubClient(
-        os.environ.get("GITHUB_API_URL", "https://api.github.com"), token
-    )
+    client = GitHubClient(os.environ.get("GITHUB_API_URL", "https://api.github.com"), token)
     decisions = run(client, repo, datetime.now(timezone.utc), args.dry_run)
 
     text = summary(decisions, args.dry_run)

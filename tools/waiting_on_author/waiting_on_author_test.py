@@ -27,9 +27,7 @@ def workflow_text() -> str:
     # Create() returns None outside Bazel even when the package imports.
     r = runfiles.Create() if runfiles else None
     path = r.Rlocation(f"_main/{name}") if r else None
-    return Path(path or Path(__file__).resolve().parents[2] / name).read_text(
-        encoding="utf-8"
-    )
+    return Path(path or Path(__file__).resolve().parents[2] / name).read_text(encoding="utf-8")
 
 
 LABELED_AT = datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)
@@ -318,9 +316,7 @@ class DecideTest(unittest.TestCase):
         ]
         for events, now, item, reason in rows:
             with self.subTest(reason):
-                self.assertEqual(
-                    woa.decide(item, events, now), woa.Decision(7, mock.ANY, reason)
-                )
+                self.assertEqual(woa.decide(item, events, now), woa.Decision(7, mock.ANY, reason))
 
 
 class FakeClient:
@@ -617,8 +613,7 @@ class CloseRaceTest(unittest.TestCase):
         decisions, out = self.run_tool(SecondReadFails([issue(1)], {1: [labeled()]}))
         self.assertEqual([d.action for d in decisions], [woa.FAILED])
         self.assertIn(
-            "#1: Failed: closed, but checking for a late reply failed: "
-            "<urlopen error timed out>\n",
+            "#1: Failed: closed, but checking for a late reply failed: <urlopen error timed out>\n",
             out,
         )
 
@@ -699,8 +694,7 @@ class GitHubClientTest(unittest.TestCase):
         pages = [
             FakeResponse(
                 b'[{"number": 1}]',
-                '<https://api.example/next?page=2>; rel="next", '
-                '<https://api.example/next?page=3>; rel="last"',
+                '<https://api.example/next?page=2>; rel="next", <https://api.example/next?page=3>; rel="last"',
             ),
             FakeResponse(b'[{"number": 2}]', '<https://api.example/x>; rel="prev"'),
         ]
@@ -722,9 +716,7 @@ class GitHubClientTest(unittest.TestCase):
         self.assertEqual(op.call_args_list[0].kwargs["timeout"], 30)
 
     def test_paginate_reads_a_single_page_without_a_link_header(self):
-        with mock.patch.object(
-            woa.urllib.request, "urlopen", return_value=FakeResponse(b'[{"number": 1}]')
-        ) as op:
+        with mock.patch.object(woa.urllib.request, "urlopen", return_value=FakeResponse(b'[{"number": 1}]')) as op:
             got = list(self.client.paginate("/i", {"per_page": "100"}))
         self.assertEqual(got, [{"number": 1}])
         self.assertEqual(op.call_count, 1)
@@ -754,9 +746,7 @@ class GitHubClientTest(unittest.TestCase):
         )
 
     def test_send_with_a_body(self):
-        with mock.patch.object(
-            woa.urllib.request, "urlopen", return_value=FakeResponse(b"{}")
-        ) as op:
+        with mock.patch.object(woa.urllib.request, "urlopen", return_value=FakeResponse(b"{}")) as op:
             self.client.send("PATCH", "/repos/o/r/issues/1", {"state": "closed"})
         request = op.call_args.args[0]
         self.assertEqual(request.get_method(), "PATCH")
@@ -765,9 +755,7 @@ class GitHubClientTest(unittest.TestCase):
         self.assertEqual(request.get_header("Content-type"), "application/json")
 
     def test_send_without_a_body(self):
-        with mock.patch.object(
-            woa.urllib.request, "urlopen", return_value=FakeResponse(b"")
-        ) as op:
+        with mock.patch.object(woa.urllib.request, "urlopen", return_value=FakeResponse(b"")) as op:
             self.client.send("DELETE", "/repos/o/r/issues/1/labels/x")
         request = op.call_args.args[0]
         self.assertEqual(request.get_method(), "DELETE")
