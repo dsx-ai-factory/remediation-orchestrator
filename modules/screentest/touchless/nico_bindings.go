@@ -59,5 +59,5 @@ func parseNicoBindings(raw map[string]any, specName string, bound pipelineBindin
 // placement is unchecked: nico delivers only by release, so it leaves no
 // placement of the pipeline's own to check
 func (nicoBindings) placement(map[pipeline.PhaseType]string) pipeline.Placement {
-	return pipeline.Placement{}
+	return pipeline.Placement{Predicate: pipeline.AlwaysPlaced}
 }

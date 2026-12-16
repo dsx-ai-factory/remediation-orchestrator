@@ -62,7 +62,7 @@ func TestResolveRegisteredSpec(t *testing.T) {
 			{Name: "screening", Class: RoleClassTesting, Binding: "screentest"},
 		},
 		Placement: pipeline.Placement{
-			Check:         pipeline.PlacementSlurmReservation,
+			Predicate:     slurmReservationPlaced{},
 			PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screentest", "MRST": "screentest"},
 		},
 	}
@@ -127,12 +127,11 @@ func TestResolveRegisteredSpecStatesThePlatformsPlacement(t *testing.T) {
 			platform: PlatformKubernetes,
 			spec:     kubeSpecDict(),
 			want: pipeline.Placement{
-				Check:                   pipeline.PlacementKubernetesFence,
-				PhaseBindings:           map[pipeline.PhaseType]string{"SNST": "screening", "MNST": "screening"},
-				KubernetesFenceTaintKey: testKubeFenceKey,
+				Predicate:     kubernetesFencePlaced{fenceTaintKey: testKubeFenceKey},
+				PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screening", "MNST": "screening"},
 			},
 		},
-		{platform: PlatformNico, spec: nicoSpecDict(), want: pipeline.Placement{}},
+		{platform: PlatformNico, spec: nicoSpecDict(), want: pipeline.Placement{Predicate: pipeline.AlwaysPlaced}},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -150,5 +149,25 @@ func TestResolveRegisteredSpecStatesThePlatformsPlacement(t *testing.T) {
 				t.Fatalf("placement = %+v, want %+v", got.Placement, tt.want)
 			}
 		})
+	}
+}
+
+// A platform's placement check refuses what it cannot check instead of reading
+// every node as gone: slurm reads each phase's reservation, kubernetes its
+// fence taint key
+func TestPlatformPlacementChecksRefuseAMissingInput(t *testing.T) {
+	t.Parallel()
+	phaseBindings := map[pipeline.PhaseType]string{"SNST": "screentest"}
+	if err := (slurmReservationPlaced{}).Validate(nil); err == nil {
+		t.Error("slurm check accepted no phase bindings")
+	}
+	if err := (slurmReservationPlaced{}).Validate(phaseBindings); err != nil {
+		t.Errorf("slurm check refused phase bindings: %v", err)
+	}
+	if err := (kubernetesFencePlaced{}).Validate(phaseBindings); err == nil {
+		t.Error("kubernetes check accepted no fence taint key")
+	}
+	if err := (kubernetesFencePlaced{fenceTaintKey: testKubeFenceKey}).Validate(nil); err != nil {
+		t.Errorf("kubernetes check refused a fence taint key without phase bindings: %v", err)
 	}
 }

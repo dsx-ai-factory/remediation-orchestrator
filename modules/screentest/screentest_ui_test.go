@@ -29,6 +29,7 @@ import (
 	commonpb "go.temporal.io/api/common/v1"
 	"golang.org/x/net/html"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
@@ -6410,25 +6411,39 @@ func registerTouchlessSpecForUITest(t *testing.T, ctx context.Context, pool *pgx
 // touchless pipeline reads never filter on it, so any value satisfies the FK chain.
 const touchlessTestSlurmClusterID = "test-cluster"
 
-// placeTouchlessNodesInSlurmReservation seeds the slurm_nodes/slurm_reservations/
-// slurm_nodes_reservations rows GetPhaseActivityInfo's reservation-verified mode reads, via
-// slurm.SetSlurmDB -- the same writer the real slurm sync workflow uses, so this goes through
-// production code instead of hand-rolled SQL. SetSlurmDB is a full snapshot per cluster (it
-// prunes any slurm_nodes_reservations row not touched by the call), so every node placed in a
-// test must go through one call, not one call per node -- a second call would prune the first.
+// placeTouchlessNodesInSlurmReservation places hostnames in one active reservation; see
+// setTouchlessSlurmReservations
 func placeTouchlessNodesInSlurmReservation(t *testing.T, ctx context.Context, pool *pgxpool.Pool, reservationName string, hostnames ...string) {
 	t.Helper()
 	now := time.Now()
-	nodeRows := make([]slurm.NodeRowContent, len(hostnames))
-	for i, hostname := range hostnames {
-		nodeRows[i] = slurm.NodeRowContent{ClusterID: touchlessTestSlurmClusterID, NodeID: hostname, ScontrolState: []string{"IDLE"}, Reservations: []string{reservationName}}
+	members := make(map[string]string, len(hostnames))
+	for _, hostname := range hostnames {
+		members[hostname] = reservationName
+	}
+	setTouchlessSlurmReservations(t, ctx, pool, members, map[string][2]time.Time{reservationName: {now.Add(-time.Hour), now.Add(24 * time.Hour)}})
+}
+
+// setTouchlessSlurmReservations seeds the slurm_nodes/slurm_reservations/
+// slurm_nodes_reservations rows the slurm placement check reads, each hostname a member of the
+// reservation members maps it to and each reservation open over its window, via
+// slurm.SetSlurmDB -- the same writer the real slurm sync workflow uses, so this goes through
+// production code instead of hand-rolled SQL. SetSlurmDB is a full snapshot per cluster (it
+// prunes any slurm_nodes_reservations row not touched by the call), so every node placed in a
+// test must go through one call, not one call per node -- a second call would prune the first
+func setTouchlessSlurmReservations(t *testing.T, ctx context.Context, pool *pgxpool.Pool, members map[string]string, windows map[string][2]time.Time) {
+	t.Helper()
+	reservationRows := make([]slurm.ReservationRowContent, 0, len(windows))
+	for name, window := range windows {
+		reservationRows = append(reservationRows, slurm.ReservationRowContent{ClusterID: touchlessTestSlurmClusterID, Name: name, StartTime: window[0], EndTime: window[1]})
+	}
+	nodeRows := make([]slurm.NodeRowContent, 0, len(members))
+	for hostname, reservationName := range members {
+		nodeRows = append(nodeRows, slurm.NodeRowContent{ClusterID: touchlessTestSlurmClusterID, NodeID: hostname, ScontrolState: []string{"IDLE"}, Reservations: []string{reservationName}})
 	}
 	if err := slurm.SetSlurmDB(ctx, pool, slurm.SlurmDBRowsContent{
-		ClusterID: touchlessTestSlurmClusterID,
-		ReservationRows: []slurm.ReservationRowContent{
-			{ClusterID: touchlessTestSlurmClusterID, Name: reservationName, StartTime: now.Add(-time.Hour), EndTime: now.Add(24 * time.Hour)},
-		},
-		NodeRows: nodeRows,
+		ClusterID:       touchlessTestSlurmClusterID,
+		ReservationRows: reservationRows,
+		NodeRows:        nodeRows,
 	}); err != nil {
 		t.Fatalf("SetSlurmDB: %v", err)
 	}
@@ -6441,9 +6456,9 @@ const touchlessTestFenceKey = "example.com/screentest"
 // carrying taintKeys, stored the way the sync marshals its Taint slice
 func fenceTouchlessNodeForUITest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tenantUUID uuid.UUID, hostname string, taintKeys ...string) {
 	t.Helper()
-	taints := make([]map[string]string, 0, len(taintKeys))
+	taints := make([]*kubernetes.Taint, 0, len(taintKeys))
 	for _, key := range taintKeys {
-		taints = append(taints, map[string]string{"key": key, "effect": "NoSchedule"})
+		taints = append(taints, &kubernetes.Taint{Key: key, Effect: "NoSchedule"})
 	}
 	encoded, err := json.Marshal(taints)
 	if err != nil {

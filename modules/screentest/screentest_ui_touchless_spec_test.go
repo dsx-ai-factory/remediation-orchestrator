@@ -355,7 +355,7 @@ func TestTouchlessHandoffReads(t *testing.T) {
 			{Name: "triage", Class: touchless.RoleClassAwaitedFailure, Binding: "triage_reservation"},
 		},
 	}
-	placement := pipeline.Placement{Check: pipeline.PlacementSlurmReservation, PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screening_reservation"}}
+	placement := pipeline.Placement{Predicate: pipeline.AlwaysPlaced}
 	got := touchlessHandoffReads(scope, shape, placement)
 	want := pipeline.GetHandoffStateInfoArgs{
 		Scope:              scope,
@@ -392,12 +392,13 @@ func TestTouchlessStateMetrics(t *testing.T) {
 	}
 	breakfix, unhealthy, healthy := pipeline.NodeTransitionRoutedToBreakfix, pipeline.NodeTransitionRoutedToUnhealthy, pipeline.NodeTransitionMovedToHealthy
 	tests := []struct {
-		name         string
-		phaseInfo    []pipeline.PhaseActivityInfo
-		handoffInfo  []pipeline.HandoffStateInfo
-		live         []string
-		wantPhases   []touchlessPhaseMetrics
-		wantHandoffs []touchlessHandoffMetrics
+		name          string
+		phaseInfo     []pipeline.PhaseActivityInfo
+		handoffInfo   []pipeline.HandoffStateInfo
+		live          []string
+		wantPhases    []touchlessPhaseMetrics
+		wantHandoffs  []touchlessHandoffMetrics
+		wantUnmatched []pipeline.HandoffStateInfo
 	}{
 		{
 			// written_off shares the binding but records another transition
@@ -425,6 +426,7 @@ func TestTouchlessStateMetrics(t *testing.T) {
 			wantHandoffs: []touchlessHandoffMetrics{
 				{HandoffID: "healthy", Count: 1, NodeIds: []string{"node-b"}},
 			},
+			wantUnmatched: []pipeline.HandoffStateInfo{row(breakfix, "other_failed", "node-a")},
 		},
 		{
 			name: "nodes gone from the inventory drop, leaving an empty box and no running average",
@@ -452,7 +454,7 @@ func TestTouchlessStateMetrics(t *testing.T) {
 			for _, hostname := range tt.live {
 				live[touchlessPipelineNodeRef{hostname: hostname, datacenterNodeID: "dcn-" + hostname}] = struct{}{}
 			}
-			phases, handoffs, err := touchlessStateMetrics(shape, tt.phaseInfo, tt.handoffInfo, live)
+			phases, handoffs, unmatched, err := touchlessStateMetrics(shape, tt.phaseInfo, tt.handoffInfo, live)
 			if err != nil {
 				t.Fatalf("touchlessStateMetrics: %v", err)
 			}
@@ -461,6 +463,9 @@ func TestTouchlessStateMetrics(t *testing.T) {
 			}
 			if !reflect.DeepEqual(handoffs, tt.wantHandoffs) {
 				t.Errorf("handoff metrics =\n%+v\nwant\n%+v", handoffs, tt.wantHandoffs)
+			}
+			if !reflect.DeepEqual(unmatched, tt.wantUnmatched) {
+				t.Errorf("unmatched rows =\n%+v\nwant\n%+v", unmatched, tt.wantUnmatched)
 			}
 		})
 	}

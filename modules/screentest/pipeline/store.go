@@ -2059,114 +2059,93 @@ var classifiedNodeStatePhaseCTE = `
 	)
 `
 
-// PlacementCheck is how a read confirms a node is still where the pipeline put
-// it, chosen by the platform whose sync keeps the rows the check reads
-type PlacementCheck string
+// PlacedPredicate is a platform's "still placed" check, which the reads embed
+// as SQL so the store never needs to know where a platform keeps its placement.
+//
+// PlacedSQL returns a boolean SQL expression over exactly hostnameExpr, the
+// node's hostname, and bindingExpr, the binding the node should be placed at
+// (SQL NULL when a read has no binding to check), true while the node is still
+// placed there. The expression must filter by tenant with the store's
+// @tenant_uuid argument, and the names Args returns must be unique to the
+// implementation, by a prefix, so they cannot collide with the store's own
+type PlacedPredicate interface {
+	PlacedSQL(hostnameExpr, bindingExpr string) string
+	// Args are the named arguments the expression reads besides @tenant_uuid
+	Args() map[string]any
+	// Validate refuses a placement the expression cannot check, such as one
+	// that reads the binding but has no phase bindings to read it from, which
+	// would otherwise read every node as gone
+	Validate(phaseBindings map[PhaseType]string) error
+}
 
-const (
-	// PlacementUnchecked counts a node off its last record alone
-	PlacementUnchecked PlacementCheck = ""
-	// PlacementSlurmReservation requires the node to still be a member of the
-	// active slurm reservation its role binds
-	PlacementSlurmReservation PlacementCheck = "slurm_reservation"
-	// PlacementKubernetesFence requires the node to still carry the pipeline's
-	// fence taint. The engine fences every node it moves into a bound role and
-	// lifts the fence on release, so the fence spans every role: missing on
-	// kubernetes means the node left the pipeline, not that it left its role
-	PlacementKubernetesFence PlacementCheck = "kubernetes_fence"
-)
+// AlwaysPlaced is the predicate of a platform that leaves no placement of its
+// own to check: a node counts off its last record alone
+var AlwaysPlaced PlacedPredicate = alwaysPlaced{}
+
+type alwaysPlaced struct{}
+
+func (alwaysPlaced) PlacedSQL(string, string) string     { return "TRUE" }
+func (alwaysPlaced) Args() map[string]any                { return nil }
+func (alwaysPlaced) Validate(map[PhaseType]string) error { return nil }
+
+// ErrPlacementUnset refuses a placement with no predicate: an unset placement
+// must never quietly read as unchecked, so a platform with no check states
+// AlwaysPlaced
+var ErrPlacementUnset = errors.New("placement has no placed predicate; a platform with no check states pipeline.AlwaysPlaced")
 
 // Placement is the one "still placed" check every read applies, and what the
 // check needs
 type Placement struct {
-	Check PlacementCheck
+	Predicate PlacedPredicate
 	// PhaseBindings is each phase's role binding, for the phase reads; a phase
 	// absent from a non-empty map is dropped from them, since there is nothing
 	// to check it against. Empty, the phase reads take every phase
 	PhaseBindings map[PhaseType]string
-	// KubernetesFenceTaintKey is the spec's fence taint key
-	KubernetesFenceTaintKey string
 }
 
-// validate refuses a check missing what it reads, which would otherwise read
-// every node as gone
 func (p Placement) validate() error {
-	switch p.Check {
-	case PlacementUnchecked:
-		return nil
-	case PlacementSlurmReservation:
-		if len(p.PhaseBindings) == 0 {
-			return fmt.Errorf("slurm placement check has no phase bindings to check phases against")
-		}
-		return nil
-	case PlacementKubernetesFence:
-		if p.KubernetesFenceTaintKey == "" {
-			return fmt.Errorf("kubernetes placement check has no fence taint key")
-		}
-		return nil
-	default:
-		return fmt.Errorf("unknown placement check %q", p.Check)
+	if p.Predicate == nil {
+		return ErrPlacementUnset
 	}
+	return p.Predicate.Validate(p.PhaseBindings)
 }
 
-// placedPredicateSQL is SQL true while the node named by hostnameExpr is still
-// placed at the binding bindingExpr names. Slurm requires the reservation's
-// window to be open, matching the slurm module's own reader (slurm_activities.go's
-// getNodeByKey): membership in an expired reservation is exactly the stale
-// placement these reads exist to catch. Kubernetes reads the fence taint, which
-// spans every role, so bindingExpr goes unused there; the key is the
-// @fence_taint_key argument
-func placedPredicateSQL(placement Placement, hostnameExpr, bindingExpr string) (string, error) {
+// addPlacementArgs validates placement and adds its predicate's arguments to
+// args, which must already hold the read's own: a name both use would
+// silently rebind the read's argument
+func addPlacementArgs(placement Placement, args pgx.NamedArgs) error {
 	if err := placement.validate(); err != nil {
-		return "", err
+		return err
 	}
-	switch placement.Check {
-	case PlacementSlurmReservation:
-		return `EXISTS (
-				SELECT 1 FROM slurm_nodes_reservations AS snr
-				JOIN slurm_reservations AS r
-					ON r.tenant_uuid = snr.tenant_uuid
-					AND r.name = snr.reservation_name
-					AND now() >= r.start_time AND now() < r.end_time
-				WHERE snr.tenant_uuid = @tenant_uuid
-					AND snr.node_id = ` + hostnameExpr + `
-					AND snr.reservation_name = ` + bindingExpr + `
-			)`, nil
-	case PlacementKubernetesFence:
-		// the sync stores taints as its marshalled Taint slice, keyed "key"
-		return `EXISTS (
-				SELECT 1 FROM kubernetes_nodes AS kn
-				WHERE kn.tenant_uuid = @tenant_uuid
-					AND kn.name = ` + hostnameExpr + `
-					AND kn.taints @> jsonb_build_array(jsonb_build_object('key', @fence_taint_key::text))
-			)`, nil
-	default:
-		return "TRUE", nil
+	for name, value := range placement.Predicate.Args() {
+		if _, taken := args[name]; taken {
+			return fmt.Errorf("placement argument %q collides with the read's own", name)
+		}
+		args[name] = value
 	}
+	return nil
 }
 
-// verifiedNodeStateCTE extends classified with placed per row from
-// placedPredicateSQL, checked at the binding of the row's effective phase, and
-// adds the arguments it reads to args
+// verifiedNodeStateCTE extends classified with placed per row from the
+// placement's predicate, checked at the binding of the row's effective phase,
+// and adds the arguments it reads to args
 func verifiedNodeStateCTE(placement Placement, args pgx.NamedArgs) (string, error) {
-	args["fence_taint_key"] = placement.KubernetesFenceTaintKey
 	if len(placement.PhaseBindings) == 0 {
-		placed, err := placedPredicateSQL(placement, "c.hostname", "NULL")
-		if err != nil {
+		if err := addPlacementArgs(placement, args); err != nil {
 			return "", err
 		}
 		return `,
 		verified AS (
-			SELECT c.*, ` + placed + ` AS placed
+			SELECT c.*, ` + placement.Predicate.PlacedSQL("c.hostname", "NULL") + ` AS placed
 			FROM classified AS c
 		)
 	`, nil
 	}
-	placed, err := placedPredicateSQL(placement, "c.hostname", "pb.binding")
-	if err != nil {
+	args["phases"], args["phase_bindings"] = phaseBindingArgs(placement.PhaseBindings)
+	if err := addPlacementArgs(placement, args); err != nil {
 		return "", err
 	}
-	args["phases"], args["phase_bindings"] = phaseBindingArgs(placement.PhaseBindings)
+	placed := placement.Predicate.PlacedSQL("c.hostname", "pb.binding")
 	return `,
 		phase_bindings AS (
 			SELECT
@@ -2544,21 +2523,28 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 	if validateErr := args.Scope.Validate(); validateErr != nil {
 		return nil, fmt.Errorf("get handoff state info: %w", validateErr)
 	}
-	placedAtRecorded, err := placedPredicateSQL(args.Placement, "ns.hostname", "t.to_reservation")
-	if err != nil {
-		return nil, fmt.Errorf("get handoff state info: %w", err)
+	releaseTransitions := make([]string, 0, len(args.ReleaseTransitions))
+	for _, transition := range args.ReleaseTransitions {
+		releaseTransitions = append(releaseTransitions, string(transition))
 	}
-	placedAtFailure, err := placedPredicateSQL(args.Placement, "ns.hostname", "fb.binding")
-	if err != nil {
+	queryArgs := pgx.NamedArgs{
+		"tenant_uuid":         tenantUUID,
+		"script_name":         args.Scope.ScriptName,
+		"entrypoint_name":     args.Scope.EntrypointName,
+		"bindings":            args.Bindings,
+		"release_transitions": releaseTransitions,
+		"failure_bindings":    args.FailureBindings,
+		"t_breakfix":          NodeTransitionRoutedToBreakfix,
+		"t_unhealthy":         NodeTransitionRoutedToUnhealthy,
+	}
+	if err = addPlacementArgs(args.Placement, queryArgs); err != nil {
 		return nil, fmt.Errorf("get handoff state info: %w", err)
 	}
 	if len(args.Bindings) == 0 && len(args.ReleaseTransitions) == 0 {
 		return []HandoffStateInfo{}, nil
 	}
-	releaseTransitions := make([]string, 0, len(args.ReleaseTransitions))
-	for _, transition := range args.ReleaseTransitions {
-		releaseTransitions = append(releaseTransitions, string(transition))
-	}
+	placedAtRecorded := args.Placement.Predicate.PlacedSQL("ns.hostname", "t.to_reservation")
+	placedAtFailure := args.Placement.Predicate.PlacedSQL("ns.hostname", "fb.binding")
 	query := `
 		SELECT
 			t.transition_type::text AS transition_type,
@@ -2589,17 +2575,7 @@ func GetHandoffStateInfo(ctx context.Context, db pgConn, args GetHandoffStateInf
 		GROUP BY 1, 2
 		ORDER BY 1, 2
 	`
-	rows, err := db.Query(ctx, query, pgx.NamedArgs{
-		"tenant_uuid":         tenantUUID,
-		"script_name":         args.Scope.ScriptName,
-		"entrypoint_name":     args.Scope.EntrypointName,
-		"bindings":            args.Bindings,
-		"release_transitions": releaseTransitions,
-		"failure_bindings":    args.FailureBindings,
-		"t_breakfix":          NodeTransitionRoutedToBreakfix,
-		"t_unhealthy":         NodeTransitionRoutedToUnhealthy,
-		"fence_taint_key":     args.Placement.KubernetesFenceTaintKey,
-	})
+	rows, err := db.Query(ctx, query, queryArgs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get handoff state info: %w", err)
 	}

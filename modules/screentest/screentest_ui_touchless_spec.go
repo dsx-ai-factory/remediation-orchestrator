@@ -97,6 +97,21 @@ func touchlessTopologyOf(shape touchless.SpecShape) touchlessTopology {
 	return topology
 }
 
+// touchlessDelivery is what a delivery to a role records: its transition and
+// the role's binding, which is empty on a release role since the spec parser
+// refuses a release role that also binds
+type touchlessDelivery struct {
+	transition pipeline.NodeTransitionType
+	binding    string
+}
+
+// touchlessDeliveryTo is the delivery a role's nodes are recorded with, and
+// false for a role no transition delivers to
+func touchlessDeliveryTo(class, binding string) (touchlessDelivery, bool) {
+	transition, delivers := touchless.DeliveryTransition(class)
+	return touchlessDelivery{transition: transition, binding: binding}, delivers
+}
+
 // touchlessHandoffNodes is the boxes the page draws for the drawn roles, in the
 // order the phases first reach them. A box is a placement: a delivery records
 // its transition and binding but no role, so destination roles that one
@@ -105,17 +120,12 @@ func touchlessTopologyOf(shape touchless.SpecShape) touchlessTopology {
 // release role is never grouped
 func touchlessHandoffNodes(shape touchless.SpecShape) []touchlessHandoffNode {
 	_, sources := touchlessRouteSources(shape)
-	type delivery struct {
-		transition pipeline.NodeTransitionType
-		binding    string
-	}
 	var nodes []touchlessHandoffNode
 	var firstRoles []touchless.SpecShapeRole
-	boxByDelivery := map[delivery]int{}
+	boxByDelivery := map[touchlessDelivery]int{}
 	for _, role := range touchlessDrawnRoles(shape) {
-		transition, delivers := touchless.DeliveryTransition(role.Class)
-		groupable := delivers && !role.Release && role.Binding != ""
-		key := delivery{transition, role.Binding}
+		key, delivers := touchlessDeliveryTo(role.Class, role.Binding)
+		groupable := delivers && !role.Release
 		box, grouped := boxByDelivery[key]
 		if !groupable || !grouped {
 			if groupable {

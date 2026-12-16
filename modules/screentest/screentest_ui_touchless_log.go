@@ -415,7 +415,7 @@ func touchlessLogSQL(ctx context.Context, req htmlutil.TableRequest, module *Mod
 	// The placement is the touchless pipeline's own. Checked against it, a node
 	// of another pipeline would read as missing from a placement it was never
 	// meant to have, so another pipeline's nodes are never missing here
-	var placement pipeline.Placement
+	placement := pipeline.Placement{Predicate: pipeline.AlwaysPlaced}
 	if scope == pipeline.TouchlessPipelineScope() {
 		// is_missing checks placement only once a spec names the phases' bindings
 		shape, registered, err := module.touchlessSpecShape(ctx)

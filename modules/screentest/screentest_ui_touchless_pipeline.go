@@ -214,11 +214,15 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 		http.Error(w, "failed to fetch live inventory", http.StatusInternalServerError)
 		return
 	}
-	phaseMetrics, handoffMetrics, err := touchlessStateMetrics(shape, phaseInfo, handoffInfo, liveNodeRefs)
+	phaseMetrics, handoffMetrics, unmatched, err := touchlessStateMetrics(shape, phaseInfo, handoffInfo, liveNodeRefs)
 	if err != nil {
 		m.logger.Error("attribute touchless pipeline nodes", "err", err)
 		http.Error(w, "failed to fetch pipeline metrics", http.StatusInternalServerError)
 		return
+	}
+	// these nodes show nowhere on the page, so the log is their only trace
+	for _, info := range unmatched {
+		m.logger.Warn("touchless handoff row matches no drawn box", "transition", info.TransitionType, "binding", info.ToReservation, "nodes", len(info.Hostnames))
 	}
 
 	writeTouchlessPipelineStateSummary(w, m, touchlessPipelineStateSummaryResponse{
@@ -269,8 +273,9 @@ func touchlessHandoffReads(scope pipeline.PipelineScope, shape touchless.SpecSha
 // binding its nodes were delivered to, or for a release role only the
 // transition. Roles sharing a binding and a transition share one box, so a row
 // counts there once; release roles sharing a transition each show the same
-// nodes, and a row no drawn box matches counts nowhere
-func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo, live map[touchlessPipelineNodeRef]struct{}) ([]touchlessPhaseMetrics, []touchlessHandoffMetrics, error) {
+// nodes. A row no drawn box matches counts nowhere, so it is returned for the
+// caller to report
+func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo, live map[touchlessPipelineNodeRef]struct{}) ([]touchlessPhaseMetrics, []touchlessHandoffMetrics, []pipeline.HandoffStateInfo, error) {
 	phaseMetrics := make([]touchlessPhaseMetrics, 0, len(phaseInfo))
 	for _, c := range phaseInfo {
 		metrics := touchlessPhaseMetrics{PhaseID: string(c.Phase)}
@@ -286,7 +291,7 @@ func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.Phase
 		} {
 			filtered, err := filterTouchlessHostnamesByLiveInventory(bucket.hostnames, bucket.datacenterNodeIDs, live)
 			if err != nil {
-				return nil, nil, fmt.Errorf("phase %s: %w", c.Phase, err)
+				return nil, nil, nil, fmt.Errorf("phase %s: %w", c.Phase, err)
 			}
 			*bucket.into = filtered
 		}
@@ -298,26 +303,22 @@ func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.Phase
 
 	handoffs := touchlessHandoffNodes(shape)
 	hostnamesByHandoff := map[string][]string{}
+	var unmatched []pipeline.HandoffStateInfo
 	for _, info := range handoffInfo {
+		recorded := touchlessDelivery{transition: info.TransitionType, binding: info.ToReservation}
 		var matched []string
 		for _, handoff := range handoffs {
-			transition, delivers := touchless.DeliveryTransition(handoff.Class)
-			// a release delivery records no binding, whatever the role also binds
-			recorded := handoff.Binding
-			if handoff.Release {
-				recorded = ""
+			if delivery, delivers := touchlessDeliveryTo(handoff.Class, handoff.Binding); delivers && delivery == recorded {
+				matched = append(matched, handoff.ID)
 			}
-			if !delivers || transition != info.TransitionType || recorded != info.ToReservation {
-				continue
-			}
-			matched = append(matched, handoff.ID)
 		}
 		if len(matched) == 0 {
+			unmatched = append(unmatched, info)
 			continue
 		}
 		hostnames, err := filterTouchlessHostnamesByLiveInventory(info.Hostnames, info.DatacenterNodeIDs, live)
 		if err != nil {
-			return nil, nil, fmt.Errorf("handoff %s: %w", matched[0], err)
+			return nil, nil, nil, fmt.Errorf("handoff %s: %w", matched[0], err)
 		}
 		for _, handoffID := range matched {
 			// a handoff whose every node left the inventory still reports an
@@ -334,7 +335,7 @@ func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.Phase
 		slices.Sort(hostnames)
 		handoffMetrics = append(handoffMetrics, touchlessHandoffMetrics{HandoffID: handoffID, Count: int64(len(hostnames)), NodeIds: hostnames})
 	}
-	return phaseMetrics, handoffMetrics, nil
+	return phaseMetrics, handoffMetrics, unmatched, nil
 }
 
 func collectTouchlessPipelineNodeRefs(phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo) ([]touchlessPipelineNodeRef, error) {
