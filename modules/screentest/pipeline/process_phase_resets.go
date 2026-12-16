@@ -12,8 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var errPhaseResetRunSuperseded = errors.New("pipeline run no longer owns phase reset processing")
-
 func pendingPhaseResetIDs(ctx context.Context, db pgConn, scope PipelineScope) ([]uuid.UUID, error) {
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
@@ -49,19 +47,6 @@ func processPhaseReset(ctx context.Context, db txBeginner, args ProcessPendingPh
 	}
 	if r.Status != "pending" {
 		return nil
-	}
-
-	// Check in a separate statement so a run committed during the lock wait is visible.
-	var current int64
-	err = tx.QueryRow(ctx, `
-		SELECT id FROM screentest_pipeline_runs
-		WHERE tenant_uuid=@tenant_uuid AND script_name=@script_name AND entrypoint_name=@entrypoint_name
-		ORDER BY id DESC LIMIT 1`, params).Scan(&current)
-	if err != nil {
-		return fmt.Errorf("read current pipeline run: %w", err)
-	}
-	if current != args.RunID {
-		return errPhaseResetRunSuperseded
 	}
 
 	phases, err := resetNodesFromPhase(ctx, tx, r.resetArgs(), args.Scope, spec)

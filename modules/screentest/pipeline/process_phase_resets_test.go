@@ -247,13 +247,8 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	tx, done := q.block(t, pending)
-	createPipelineRunWithIdentity(t, q.ctx, q.pool, q.tenant, "newer", q.tick.Scope.ScriptName, q.tick.Scope.EntrypointName)
-	if err = tx.Commit(q.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err = <-done; err == nil || q.get(t, pending).Status != "pending" {
-		t.Fatalf("superseded worker: %v", err)
+	if got := q.get(t, pending); got.Status != "pending" {
+		t.Fatal(got)
 	}
 	q.checkEffects(t, pending, 0, 0)
 }

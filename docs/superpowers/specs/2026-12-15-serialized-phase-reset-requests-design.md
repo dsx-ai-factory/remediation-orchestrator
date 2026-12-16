@@ -85,7 +85,7 @@ Select the IDs of all committed pending requests for the tick's tenant, script a
 
 For example, tick 42 reads requests 101 and 102. Request 103 arrives while they are being processed. If both commits succeed but the activity acknowledgement is lost, the retry reads only 103 and processes it before tick 42 plans work. If the first attempt returns successfully, 103 waits for the next live tick.
 
-For each ID in order, lock the tenant- and scope-matched request row in a fresh transaction and recheck its status. Skip terminal requests. Duplicate attempts must acquire rows in the same order and must not skip locked predecessors. Check the supplied run against existing pipeline runs for that tenant and scope before applying a pending request. Stop a superseded attempt if a newer tick has taken over. Honor cancellation and activity deadlines before querying, between requests and before committing. Use activity heartbeats for long lists. A committed request stands even if its tick later fails.
+Ticks run serially per pipeline. For each ID in order, lock the tenant- and scope-matched request row in a fresh transaction and recheck its status. Skip terminal requests. Duplicate attempts must acquire rows in the same order and must not skip locked predecessors. Use the activity's run ID to record which tick processed the request. Check the activity context before querying, between requests and before committing. A committed request stands even if its tick later fails.
 
 | Outcome | Transaction and tick behavior |
 | --- | --- |
@@ -100,7 +100,7 @@ Reuse the store helper's validation, pass traversal, evidence cutoffs, transitio
 - Exercise submission and lookup through Starlark, including hostlist limits, partial misses, replacement hardware, name reuse, tenant isolation and enqueue retries.
 - Submit as one actor and process as another. Verify the original requester on the request, cutoffs and reset markers, including after retries. Check attribution on rejected requests and the default user when no identity is available.
 - Submit a partial selection spanning domains with duplicate hosts and multiple blocks per domain. Check sorted counts, placeholder exclusion and unchanged results after topology changes. Verify that only selected nodes receive reset markers.
-- Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback, duplicate attempts and superseded attempts. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
+- Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback and duplicate attempts. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
 - Test request-time evidence before, at and after the cutoff. Preserve earlier passes and newer node transitions. Cover changed successors, a removed target and an outstanding handoff affecting only one selected node.
 - Verify live tick ordering, dry runs, pre-change replay, processing failure before planning and the next tick's ability to recover. Exercise both shared tick entry paths.
 - Regenerate the Starlark reference and module catalog, run the relevant Bazel tests and build docs. Keep the existing synchronous reset APIs and task schedules unchanged.

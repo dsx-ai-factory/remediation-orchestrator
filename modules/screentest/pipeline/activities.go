@@ -509,9 +509,6 @@ func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args Process
 			return nil, err
 		}
 		if err = processPhaseReset(ctx, a.pool, args, spec, id); err != nil {
-			if errors.Is(err, errPhaseResetRunSuperseded) {
-				return nil, temporal.NewNonRetryableApplicationError(err.Error(), "SupersededPipelineRun", err)
-			}
 			return nil, fmt.Errorf("process phase reset %s: %w", id, err)
 		}
 	}
