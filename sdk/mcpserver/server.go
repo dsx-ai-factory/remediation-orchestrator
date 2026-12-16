@@ -158,23 +158,7 @@ func NewMcpServer(reg ModuleRegistry, opts ...ServerOption) *McpServer {
 		opt(&o)
 	}
 	if reg != nil {
-		var recidivismMod *recidivism.Module
-		if mod, ok := reg.GetModule(moduleNameRecidivism); ok {
-			if rMod, ok := mod.(*recidivism.Module); ok {
-				recidivismMod = rMod
-				o.recidivismChecker = NewRecidivismChecker(rMod)
-			}
-		}
-		var historyMod *history.Module
-		if mod, ok := reg.GetModule(moduleNameHistory); ok {
-			if hMod, ok := mod.(*history.Module); ok {
-				historyMod = hMod
-			}
-		}
-		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
-		if historyMod != nil {
-			o.nodeEventQuerier = historyMod
-		}
+		o.configureHistoryAndRecidivism(reg)
 		if mod, ok := reg.GetModule(moduleNameNodeRegistry); ok {
 			if registry, ok := mod.(*noderegistry.Module); ok && registry != nil {
 				o.nodeRegistry = registry
@@ -187,6 +171,26 @@ func NewMcpServer(reg ModuleRegistry, opts ...ServerOption) *McpServer {
 		}
 	}
 	return &McpServer{handler: newStreamableHTTPHandler(o)}
+}
+
+func (o *serverOptions) configureHistoryAndRecidivism(reg ModuleRegistry) {
+	var recidivismMod *recidivism.Module
+	if mod, ok := reg.GetModule(moduleNameRecidivism); ok {
+		if rMod, ok := mod.(*recidivism.Module); ok {
+			recidivismMod = rMod
+			o.recidivismChecker = NewRecidivismChecker(rMod)
+		}
+	}
+	var historyMod *history.Module
+	if mod, ok := reg.GetModule(moduleNameHistory); ok {
+		if hMod, ok := mod.(*history.Module); ok {
+			historyMod = hMod
+		}
+	}
+	o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
+	if historyMod != nil {
+		o.nodeEventQuerier = historyMod
+	}
 }
 
 // RegisterRoutes registers the MCP handler at /api/v1/mcp and /api/v1/mcp/.
