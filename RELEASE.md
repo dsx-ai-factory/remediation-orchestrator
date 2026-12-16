@@ -109,8 +109,8 @@ published release goes through external approval.
 
 ### Patch Releases
 
-Start each patch from the tag of the previous published stable release in the
-same minor series. For example, after publishing `v0.11.0`:
+Start each patch from the latest lower stable Git tag in the same minor series.
+For example, to follow `v0.11.0`:
 
 1. Create branch `release/0.11.1` from tag `v0.11.0`.
 2. Apply the selected fixes, normally through reviewed PRs with passing CI.
@@ -203,13 +203,12 @@ merges into `main`. The RC commit must include that workflow because GitHub
 loads the trigger from the tagged commit.
 
 The tag push starts **Stable release tag**. Its successful completion starts
-**Release** from `main`. A different NVIDIA maintainer approves the
-`release-signing` job before publication.
+**Release** from `main` and begins draft preparation in `release-signing`.
 
 **Release** verifies the stable tag's signature, name, and commit. The commit
 must match a candidate in the release branch. For patch releases, the first
-candidate must descend from the tag of the previous published stable release in
-the same minor series.
+candidate must descend from the latest lower stable Git tag in the same minor
+series.
 
 The workflow uses helpers from `main` to prepare the source archive, CycloneDX
 source dependency SBOM, provenance, and release notes. The body includes an
@@ -218,10 +217,15 @@ tag, source SHA, and promotion-run URL. See
 [SECURITY.md](SECURITY.md#release-dependency-sbom) for the SBOM's coverage.
 
 The workflow signs the checksum manifest for the source archive, SBOM, and
-provenance. It uses the built-in `GITHUB_TOKEN` with `contents: write` to upload
-the draft and publish it after verifying the downloaded attachments and the
-remote stable tag. The promotion-run URL identifies the attempt that publishes
-the release.
+provenance. Open the draft from the workflow run summary to review its notes
+and attachments. If `release-publish` has required reviewers, a reviewer opens
+**Review deployments** in the run and approves the publish job. With no
+required reviewers, the job proceeds automatically.
+
+The publish job compares the draft notes and downloaded attachments with what
+the preparation job produced. It also rechecks the manifest signature and
+remote stable tag. Both jobs use the built-in `GITHUB_TOKEN` with
+`contents: write` to upload the draft and publish the verified release.
 
 The candidate must contain a regular `MODULES.md` file for the first publication
 attempt. For an existing draft whose candidate lacks that file, the catalog link
@@ -280,7 +284,7 @@ to the same lines.
 
 Before pushing the first signed stable tag, a maintainer publishes the manifest
 signing public key and its SHA-256 fingerprint here on `main`. The public key
-must match `RELEASE_SIGNING_PUBLIC_KEY` in the protected environment.
+must match `RELEASE_SIGNING_PUBLIC_KEY` in both release environments.
 
 ## Which Version Should I Use?
 
@@ -340,33 +344,33 @@ releases must continue from pre-conversion revisions with their original terms.
   stable tag needs repository **Write** access and permission under the tag
   ruleset. Keep RC tag creation available to the candidate workflow and
   maintainers.
-- A repository administrator creates the `release-signing` environment for
-  `main` only. Set the NVIDIA maintainer team as required reviewers, enable
-  **Prevent self-review**, and disable admin bypass.
+- A repository administrator creates `release-signing` and `release-publish`.
+  Restrict both environments to the `main` branch. Keep draft preparation in
+  `release-signing` automatic. Configure required reviewers on
+  `release-publish` when a human check is needed. Choose maintainers with
+  repository **Write** access so they can inspect drafts.
 - A repository administrator manages immutable releases in repository settings.
   Publication runs with either setting. If enabled, confirm GitHub marks the
   staging release **Immutable**.
 - In `release-signing`, store the manifest signing private key as
   the `RELEASE_SIGNING_KEY` environment secret. Set the
-  `RELEASE_SIGNING_PUBLIC_KEY` environment variable to its public key. Set the
   `RELEASE_TAG_ALLOWED_SIGNERS` environment variable to the published maintainer
-  signer list.
-- Before production, apply equivalent release settings to the staging
-  repository and point the staging **Release** workflow at that repository.
-  Confirm a maintainer's signed stable tag starts **Release** from `main`.
-  Verify GitHub blocks the tag pusher from approving the job and allows a
-  different maintainer to approve it. Verify that the RC workflow can create
-  RC tags and is denied stable tag creation. Test rejection of an
-  untrusted tag signature and altered draft assets, then verify a staged
-  public release with both public key sources.
+  signer list. In both environments, set `RELEASE_SIGNING_PUBLIC_KEY` to the
+  matching public key.
+- Configure the release environments in staging and point **Release** at that
+  repository. Push a signed stable tag for an existing RC. Check that publication
+  waits for required reviewers and proceeds automatically without them. Verify the
+  published release and confirm that untrusted tags and changed drafts block
+  publication.
 
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
 
 ### Retry and Recovery
 
-Candidate preparation, automatic RC creation, and promotion share a queue that
-allows one job at a time. Dispatched CI runs execute outside that queue.
+Candidate preparation, automatic RC creation, and stable draft preparation
+share a job queue. Stable release runs also queue through publication. RC checks
+can continue while a stable draft waits for review.
 
 - Run **Release** from the default branch with an existing RC `tag` to
   retry preparation and check dispatches. Matching refs are
@@ -375,14 +379,12 @@ allows one job at a time. Dispatched CI runs execute outside that queue.
 - Rerun **Release candidate** on its release branch to recover tag creation or
   check dispatches. An existing RC tag at that commit is reused. Stale events
   cannot number a candidate behind the latest RC.
-- Rerun the **Release** run started by the stable tag push to retry an
-  incomplete publication. Leave the draft to the workflow while it runs. A
-  maintainer with repository **Write** access removes any unexpected draft
-  attachments between runs. The stable tag closes the candidate cycle. The
-  workflow verifies the tag again and replaces the draft body, including any
-  manual edits.
-  For wording-only corrections, finish the retry and then edit the published
-  GitHub release notes. If the workflow reports a failure after publication,
-  verify the published release. Correct its source or attachments in a new version.
+- Rerun the failed publish job for a transient failure on an intact draft. If
+  the draft changed, rerun all jobs from the same stable tag to prepare it again.
+  A maintainer with repository **Write** access removes unexpected attachments
+  between runs. Leave the draft to the workflow during preparation and review.
+  For wording-only corrections, edit the GitHub release notes after publication.
+  If the workflow reports a failure after publication, verify the published
+  release. Correct its source or attachments in a new version.
 - Promotion stops if the stable tag is unsigned, signed by an untrusted key,
   or points to a different commit. Resolve the version choice with a maintainer.

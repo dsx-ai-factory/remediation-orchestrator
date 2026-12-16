@@ -323,24 +323,22 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_patch_must_descend_from_the_previous_stable_tag(self):
         previous = self.commit({"README.md": "Previous stable release"})
         release.git("tag", "v1.2.0", previous)
-        self.api.releases.append({"tag_name": "v1.2.0", "draft": False, "prerelease": False})
         release.git("checkout", "--orphan", "wrong-base")
         tag, sha = self.stable_release("1.2.1")
-        with self.assertRaisesRegex(ValueError, "descend from the previous stable release"):
+        with self.assertRaisesRegex(ValueError, "descend from the previous stable tag v1\\.2\\.0"):
             self.body(tag, sha)
         self.assertEqual(self.api.requests, [])
 
-    def test_patch_base_ignores_an_unpublished_stable_tag(self):
-        previous = self.commit({"README.md": "Previous stable release"})
-        release.git("tag", "v1.2.0", previous)
-        self.api.releases.append({"tag_name": "v1.2.0", "draft": False, "prerelease": False})
-        release.git("checkout", "--orphan", "unpublished")
-        unpublished = self.commit({"README.md": "Unpublished release"})
-        release.git("tag", "v1.2.1", unpublished)
-        self.api.releases.append({"tag_name": "v1.2.1", "draft": True, "prerelease": False})
-        release.git("checkout", "main")
-        tag, sha = self.stable_release("1.2.2")
-        self.assertIn("Matching release candidate: `v1.2.2-rc.1`", self.body(tag, sha))
+    def test_patch_uses_latest_lower_stable_tag_without_a_github_release(self):
+        older = self.commit({"README.md": "Older stable release"})
+        release.git("tag", "v1.2.0", older)
+        release.git("tag", "v1.2.3-rc.1", older)
+        release.git("tag", "v1.2.5", older)
+        release.git("checkout", "--orphan", "patch-base")
+        previous = self.commit({"README.md": "Previous stable tag"})
+        release.git("tag", "v1.2.2", previous)
+        tag, sha = self.stable_release("1.2.4")
+        self.assertIn("Matching release candidate: `v1.2.4-rc.1`", self.body(tag, sha))
 
     def test_retry_reuses_stable_tag_and_replaces_body_without_duplicates(self):
         tag, sha = self.stable_release()
@@ -385,8 +383,32 @@ class ReleaseNotesTest(unittest.TestCase):
         oid = release.stable_tag_object(self.api, tag)
         assets = self.setup_signing()
         release.sign_manifest(assets)
-        self.api.releases.append({"tag_name": "v1.2.0", "draft": True, "prerelease": True, "body": "edited"})
+        draft = {"tag_name": tag, "name": f"Release {tag}", "draft": True, "prerelease": False, "body": notes}
+        self.api.releases.append(draft)
         self.api.uploads = {name: assets / name for name in release.ASSETS}
+        manifest_sha256 = release.digest(assets / release.CHECKSUMS)
+        notes_sha256 = release.digest(Path("body.md"))
+        publish_args = (self.api, tag, oid, 1, manifest_sha256, notes_sha256)
+        for field, replacement, expected_error in (
+            ("body", "edited during review", "release notes differ"),
+            ("name", "edited title", "release title or prerelease status differs"),
+            ("prerelease", True, "release title or prerelease status differs"),
+        ):
+            with self.subTest(field=field), patch.dict(draft, {field: replacement}):
+                with self.assertRaisesRegex(ValueError, expected_error):
+                    release.publish(*publish_args)
+                self.assertEqual(self.api.requests, [])
+
+        replacement = self.scratch / "replacement"
+        shutil.copytree(assets, replacement)
+        (replacement / release.PROVENANCE).write_text("A different set of signed assets\n")
+        (replacement / release.CHECKSUMS).write_text(release.checksums(replacement))
+        release.sign_manifest(replacement)
+        with patch.dict(self.api.uploads, {name: replacement / name for name in release.ASSETS}):
+            with self.assertRaisesRegex(ValueError, "uploaded assets differ from the signed release files"):
+                release.publish(*publish_args)
+            self.assertEqual(self.api.requests, [])
+
         altered = Path("altered")
         altered.write_text("Altered upload\n")
         for name, error in (
@@ -396,17 +418,17 @@ class ReleaseNotesTest(unittest.TestCase):
             with self.subTest(asset=name):
                 self.api.uploads[name] = altered
                 with self.assertRaises(error):
-                    release.publish(self.api, tag, oid, 1, assets, Path("body.md"))
+                    release.publish(*publish_args)
                 self.assertEqual(self.api.requests, [])
                 self.api.uploads[name] = assets / name
         signature = self.api.uploads.pop(release.SIGNATURE)
         with self.assertRaisesRegex(ValueError, "expected uploaded assets"):
-            release.publish(self.api, tag, oid, 1, assets, Path("body.md"))
+            release.publish(*publish_args)
         self.api.uploads[release.SIGNATURE] = signature
         with self.assertRaisesRegex(ValueError, "stable tag v1.2.0 changed before publication"):
-            release.publish(self.api, tag, "0" * 40, 1, assets, Path("body.md"))
+            release.publish(self.api, tag, "0" * 40, 1, manifest_sha256, notes_sha256)
         self.assertEqual(self.api.requests, [])
-        release.publish(self.api, tag, oid, 1, assets, Path("body.md"))
+        release.publish(*publish_args)
         self.assertEqual(self.api.requests, [("PATCH", "/releases/1", {
             "tag_name": "v1.2.0",
             "name": "Release v1.2.0",
@@ -419,7 +441,7 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_publish_rejects_a_response_without_draft_state(self):
         with patch.object(self.api, "request", return_value={"tag_name": "v1.2.0"}) as request:
             with self.assertRaisesRegex(ValueError, "expected a draft release"):
-                release.publish(self.api, "v1.2.0", "0" * 40, 1, Path("assets"), Path("notes.md"))
+                release.publish(self.api, "v1.2.0", "0" * 40, 1, "0" * 64, "0" * 64)
         request.assert_called_once_with("GET", "/releases/1")
 
     def test_provenance_and_sbom_describe_archived_candidate(self):
@@ -470,6 +492,7 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_workflow_uploads_to_a_draft_before_verification_and_publication(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         trigger = (ROOT / ".github/workflows/stable-release-tag.yml").read_text()
+        prepare, publish = workflow.split("\n  publish:\n")
         positions = [
             workflow.index(text)
             for text in (
@@ -485,7 +508,14 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("append_body: false", workflow)
         self.assertIn("generate_release_notes: false", workflow)
         self.assertIn("draft: true", workflow)
-        self.assertIn("DRAFT_ID: ${{ steps.draft.outputs.id }}", workflow)
+        self.assertIn("environment: release-signing", prepare)
+        self.assertIn("needs: prepare", publish)
+        self.assertIn("environment: release-publish", publish)
+        self.assertIn("DRAFT_ID: ${{ needs.prepare.outputs.draft_id }}", publish)
+        self.assertIn("NOTES_SHA256: ${{ needs.prepare.outputs.notes_sha256 }}", publish)
+        self.assertIn("MANIFEST_SHA256: ${{ needs.prepare.outputs.manifest_sha256 }}", publish)
+        self.assertNotIn("RELEASE_SIGNING_KEY:", publish)
+        self.assertNotIn("release.py publish", prepare)
         self.assertIn("fail_on_unmatched_files: true", workflow)
         self.assertIn("name: Stable release tag", trigger)
         self.assertIn('tags: ["v[0-9]+.[0-9]+.[0-9]+"]', trigger)

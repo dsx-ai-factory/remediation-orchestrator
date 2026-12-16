@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'workflow_run' && 'stable-release-publication' || github.run_id }}
+  cancel-in-progress: false
+  queue: max
+
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
@@ -48,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/release.py check
 
-  promote:
+  prepare:
     if: >-
       github.repository == 'dsx-ai-factory/remediation-orchestrator' &&
       github.ref == 'refs/heads/main' &&
@@ -66,6 +71,11 @@ jobs:
       queue: max
     permissions:
       contents: write
+    outputs:
+      draft_id: ${{ steps.draft.outputs.id }}
+      tag_object: ${{ steps.notes.outputs.tag_object }}
+      notes_sha256: ${{ steps.notes.outputs.notes_sha256 }}
+      manifest_sha256: ${{ steps.sign.outputs.manifest_sha256 }}
     env:
       RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
       SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -92,6 +102,7 @@ jobs:
           TRIVY_PATH: ${{ runner.temp }}/trivy
         run: python3 .github/scripts/release.py assets
       - name: Sign the release checksum manifest
+        id: sign
         env:
           ASSET_DIR: ${{ runner.temp }}/release-assets
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -110,12 +121,31 @@ jobs:
           body_path: ${{ steps.notes.outputs.body_path }}
           append_body: false
           generate_release_notes: false
+      - name: Link the draft for review
+        env:
+          DRAFT_URL: ${{ steps.draft.outputs.url }}
+        run: printf '[Review the draft release](%s)\n' "$DRAFT_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release-publish
+    permissions:
+      contents: write
+    steps:
+      - name: Check out trusted workflow helpers
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
       - name: Verify uploaded files and publish the draft
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET_DIR: ${{ runner.temp }}/release-assets
-          NOTES_OUTPUT: ${{ steps.notes.outputs.body_path }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
           RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
-          DRAFT_ID: ${{ steps.draft.outputs.id }}
-          VERIFIED_TAG_OBJECT: ${{ steps.notes.outputs.tag_object }}
+          DRAFT_ID: ${{ needs.prepare.outputs.draft_id }}
+          VERIFIED_TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
+          NOTES_SHA256: ${{ needs.prepare.outputs.notes_sha256 }}
+          MANIFEST_SHA256: ${{ needs.prepare.outputs.manifest_sha256 }}
         run: python3 .github/scripts/release.py publish

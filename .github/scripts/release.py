@@ -196,22 +196,23 @@ def prepare(api, tag):
     return {"tag": tag, "version": version, "sha": sha, "candidate": candidates[0]}
 
 
-def validate_patch_base(api, version, releases):
+def validate_patch_base(api, version):
     major, minor, patch = map(int, version.split("."))
     if patch == 0:
         return
     previous_stable = []
-    for release in releases:
-        if release.get("draft") is not False or release.get("prerelease") is not False:
-            continue
-        name = release["tag_name"]
-        match = TAG.fullmatch(name)
-        if match and match[4] is None and name.startswith(f"v{major}.{minor}.") and int(match[3]) < patch:
-            previous_stable.append((int(match[3]), name))
-    previous_sha = api.ref("tags/" + max(previous_stable)[1]) if previous_stable else None
+    for tag, base, rc in release_tags():
+        if rc is None and base.startswith(f"{major}.{minor}."):
+            previous_patch = int(base.rsplit(".", 1)[1])
+            if previous_patch < patch:
+                previous_stable.append((previous_patch, tag))
+    if not previous_stable:
+        raise ValueError(f"patch release v{version} requires an earlier stable tag in {major}.{minor}")
+    previous_tag = max(previous_stable)[1]
+    previous_sha = api.ref("tags/" + previous_tag)
     first_candidate = api.ref(f"tags/v{version}-rc.1")
     if not previous_sha or not first_candidate or not ancestor(previous_sha, first_candidate):
-        raise ValueError("patch candidate must descend from the previous stable release")
+        raise ValueError(f"patch candidate must descend from the previous stable tag {previous_tag}")
 
 
 def select_release(api, tag, expected_sha):
@@ -235,7 +236,7 @@ def select_release(api, tag, expected_sha):
     current = [release for release in releases if release["tag_name"] == tag]
     if any(release.get("draft") is not True for release in current):
         raise ValueError("this version has already been published")
-    validate_patch_base(api, version, releases)
+    validate_patch_base(api, version)
     return {**result, "tag_object": oid, "retry": bool(current)}
 
 
@@ -329,8 +330,13 @@ def release_notes(api, tag, expected_sha, output):
     if len(body.encode("utf-16-le")) // 2 > 124999:
         raise ValueError("release notes exceed the publication action's 124999-character limit")
     output = Path(output).resolve()
-    output.write_text(body)
-    return {"body_path": str(output), "candidate": selected["candidate"], "tag_object": selected["tag_object"]}
+    output.write_text(body, encoding="utf-8")
+    return {
+        "body_path": str(output),
+        "candidate": selected["candidate"],
+        "tag_object": selected["tag_object"],
+        "notes_sha256": digest(output),
+    }
 
 
 def write_manifest_signer(path, public_key):
@@ -409,11 +415,21 @@ def release_asset_ids(api, release_id):
     return ids
 
 
-def publish(api, tag, verified_tag_object, release_id, assets, notes):
+def verified_release_body(release, tag, notes_sha256):
+    if release.get("name") != f"Release {tag}" or release.get("prerelease") is not False:
+        raise ValueError("release title or prerelease status differs from the prepared draft")
+    body = release.get("body")
+    if not isinstance(body, str) or hashlib.sha256(body.encode("utf-8")).hexdigest() != notes_sha256:
+        raise ValueError("release notes differ from the prepared draft")
+    return body
+
+
+def publish(api, tag, verified_tag_object, release_id, manifest_sha256, notes_sha256):
     path = f"/releases/{release_id}"
     draft = api.request("GET", path)
     if draft.get("draft") is not True or draft.get("tag_name") != tag:
         raise ValueError("expected a draft release for the selected stable tag")
+    body = verified_release_body(draft, tag, notes_sha256)
     ids = release_asset_ids(api, release_id)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -423,7 +439,7 @@ def publish(api, tag, verified_tag_object, release_id, assets, notes):
             api.download_asset(asset_id, root / name)
         verify_manifest_signature(root, signers)
         manifest = (root / CHECKSUMS).read_text()
-        if manifest != (assets / CHECKSUMS).read_text() or manifest != checksums(root):
+        if digest(root / CHECKSUMS) != manifest_sha256 or manifest != checksums(root):
             raise ValueError("uploaded assets differ from the signed release files")
     if release_asset_ids(api, release_id) != ids:
         raise ValueError("release assets changed during verification")
@@ -432,7 +448,7 @@ def publish(api, tag, verified_tag_object, release_id, assets, notes):
     published = api.request("PATCH", path, {
         "tag_name": tag,
         "name": f"Release {tag}",
-        "body": notes.read_bytes().decode("utf-8"),
+        "body": body,
         "draft": False,
         "prerelease": False,
         "make_latest": "legacy",
@@ -441,6 +457,7 @@ def publish(api, tag, verified_tag_object, release_id, assets, notes):
         raise ValueError(f"GitHub did not confirm publication of release {release_id}")
     if published.get("tag_name") != tag:
         raise ValueError(f"published release {release_id} has tag {published.get('tag_name')!r}, expected {tag}")
+    verified_release_body(published, tag, notes_sha256)
     if release_asset_ids(api, release_id) != ids:
         raise ValueError(f"published release {release_id} has different asset IDs than the verified draft")
     if stable_tag_object(api, tag) != verified_tag_object:
@@ -559,12 +576,13 @@ def main():
             os.environ["TRIVY_PATH"], Path(os.environ["ASSET_DIR"]),
         )
     elif args.command == "sign-assets":
-        sign_manifest(Path(os.environ["ASSET_DIR"]))
-        result = {}
+        assets = Path(os.environ["ASSET_DIR"])
+        sign_manifest(assets)
+        result = {"manifest_sha256": digest(assets / CHECKSUMS)}
     elif args.command == "publish":
         publish(
             api, tag, os.environ["VERIFIED_TAG_OBJECT"], int(os.environ["DRAFT_ID"]),
-            Path(os.environ["ASSET_DIR"]), Path(os.environ["NOTES_OUTPUT"]),
+            os.environ["MANIFEST_SHA256"], os.environ["NOTES_SHA256"],
         )
         result = {}
     else:
