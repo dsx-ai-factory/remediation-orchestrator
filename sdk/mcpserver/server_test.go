@@ -168,23 +168,39 @@ func TestStreamableHTTPHandler_ToolsList_NodeRegistryBackend(t *testing.T) {
 		opt          ServerOption
 		want, absent string
 	}{
-		{"registry only", func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} }, `"node_registry_lookup"`, `"node_history"`},
-		{"history only", WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}), `"node_history"`, `"node_registry_lookup"`},
+		{"registry only", func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} }, "node_registry_lookup", "node_history"},
+		{"history only", WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}), "node_history", "node_registry_lookup"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			handler := NewStreamableHTTPHandlerWithOptions(tt.opt)
 			sessionID := streamableHTTPInit(t, handler)
 
 			body := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "application/json, text/event-stream")
-			req.Header.Set(mcpSessionIDHeader, sessionID)
 			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			tools := rec.Body.String()
-			if rec.Code != http.StatusOK || !strings.Contains(tools, tt.want) || strings.Contains(tools, tt.absent) {
-				t.Errorf("tools/list: status = %d, body = %s, want %s without %s", rec.Code, tools, tt.want, tt.absent)
+			handler.ServeHTTP(rec, mcpRequestAs(t, "", body, sessionID))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("tools/list: status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			data, err := parseStreamableHTTPResponse(rec.Body.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var response struct {
+				Result struct {
+					Tools []struct {
+						Name string `json:"name"`
+					} `json:"tools"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(data, &response); err != nil {
+				t.Fatalf("decode tools/list: %v", err)
+			}
+			names := make(map[string]bool)
+			for _, tool := range response.Result.Tools {
+				names[tool.Name] = true
+			}
+			if !names[tt.want] || names[tt.absent] {
+				t.Errorf("tools/list names = %v, want %q present and %q absent", names, tt.want, tt.absent)
 			}
 		})
 	}
