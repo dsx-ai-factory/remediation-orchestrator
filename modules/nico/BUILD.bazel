@@ -43,6 +43,7 @@ go_library(
         "screening_os_create.go",
         "screening_os_manifest.go",
         "screening_os_reconciler.go",
+        "screening_release.go",
         "ssh_activities.go",
         "ssh_module.go",
         "ssh_tunnel.go",
