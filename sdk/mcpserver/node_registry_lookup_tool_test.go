@@ -10,7 +10,9 @@ import (
 	"net/netip"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -42,14 +44,20 @@ func (r *recordingNodeRegistry) GetNodeByHostnameCtx(ctx context.Context, scope,
 func TestNodeRegistryLookup(t *testing.T) {
 	const tenantID = "00000000-0000-4000-8000-000000000017"
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantID)
+	syncedAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	want := &noderegistry.DatacenterNode{
+		TenantUUID:       uuid.MustParse(tenantID),
 		DatacenterNodeID: "serial-17",
 		Hostname:         "worker-17",
 		IP:               netip.MustParseAddr("192.0.2.17"),
+		UpdatedAt:        syncedAt,
 		Identifiers: map[string]*noderegistry.SystemNodeIdentifier{
-			"slurm": {SystemName: "slurm", SystemNodeID: "worker-17"},
+			"slurm": {DatacenterNodeID: "serial-17", SystemName: "slurm", SystemNodeID: "worker-17", UpdatedAt: syncedAt, Version: 2},
 		},
-		Sync: noderegistry.SyncInfo{Status: noderegistry.SyncStatusStale},
+		Version:    3,
+		Tags:       []string{"gpu"},
+		Categories: []string{"compute"},
+		Sync:       noderegistry.SyncInfo{Status: noderegistry.SyncStatusStale, LastSyncedAt: &syncedAt, SyncedBy: "syncnoderegistry"},
 	}
 
 	for _, params := range []nodeRegistryLookupParams{
@@ -85,6 +93,7 @@ func TestNodeRegistryLookup(t *testing.T) {
 }
 
 func TestNodeRegistryLookupRejectsInvalidSelectors(t *testing.T) {
+	const want = "provide exactly one of hostname or datacenter_node_id"
 	for _, params := range []*nodeRegistryLookupParams{
 		nil,
 		{},
@@ -92,8 +101,8 @@ func TestNodeRegistryLookupRejectsInvalidSelectors(t *testing.T) {
 	} {
 		registry := &recordingNodeRegistry{}
 		_, _, err := handleNodeRegistryLookup(registry)(t.Context(), nil, params)
-		if err == nil || len(registry.calls) != 0 {
-			t.Fatalf("input %+v: error = %v, backend calls = %+v", params, err, registry.calls)
+		if err == nil || err.Error() != want || len(registry.calls) != 0 {
+			t.Fatalf("input %+v: error = %v, want %q, backend calls = %+v", params, err, want, registry.calls)
 		}
 	}
 }
