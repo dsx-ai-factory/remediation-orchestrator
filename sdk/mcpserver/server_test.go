@@ -159,6 +159,37 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	}
 }
 
+// TestStreamableHTTPHandler_ToolsList_NodeRegistryBackend verifies that
+// node_registry_lookup is advertised when its own backend is set, and not when
+// only another tool's backend is.
+func TestStreamableHTTPHandler_ToolsList_NodeRegistryBackend(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		opt          ServerOption
+		want, absent string
+	}{
+		{"registry only", func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} }, `"node_registry_lookup"`, `"node_history"`},
+		{"history only", WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}), `"node_history"`, `"node_registry_lookup"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := NewStreamableHTTPHandlerWithOptions(tt.opt)
+			sessionID := streamableHTTPInit(t, handler)
+
+			body := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set(mcpSessionIDHeader, sessionID)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			tools := rec.Body.String()
+			if rec.Code != http.StatusOK || !strings.Contains(tools, tt.want) || strings.Contains(tools, tt.absent) {
+				t.Errorf("tools/list: status = %d, body = %s, want %s without %s", rec.Code, tools, tt.want, tt.absent)
+			}
+		})
+	}
+}
+
 // TestNewMcpServer_WithNilRegistry_RegisterRoutes verifies that NewMcpServer(nil) and RegisterRoutes produce a server that serves MCP, and that with no module registry the tool list is empty: tools register only when their backend exists.
 func TestNewMcpServer_WithNilRegistry_RegisterRoutes(t *testing.T) {
 	httpMux := http.NewServeMux()
