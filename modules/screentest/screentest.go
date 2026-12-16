@@ -175,6 +175,7 @@ type NicoProvider interface {
 	DataHallContexts() []*nico.DataHallContext
 	// The workflow-side entries below back the claim workflow, which owns the
 	// claim semantics while nico stays a raw instance source.
+	GetMachine(ctx workflow.Context, args nico.GetMachineArgs) (*nico.GetMachineResult, error)
 	EnsureTenantOperationsVPC(ctx workflow.Context, args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error)
 	ResolveScreeningOperatingSystem(ctx workflow.Context, dataHall string) (*nico.OperatingSystem, error)
 	CreateRepairInstance(ctx workflow.Context, args nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)

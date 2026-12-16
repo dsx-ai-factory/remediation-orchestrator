@@ -77,8 +77,8 @@ type ClaimNodeWorkflowResult struct {
 	DataHall  string `json:"data_hall"`
 }
 
-// ClaimNodeWorkflow provisions one machine for screening. Steps: resolve the
-// hall's site, ensure the deterministic break-fix VPC (its TenantID is the
+// ClaimNodeWorkflow provisions one machine for screening. Steps: read the
+// machine's site, ensure the deterministic break-fix VPC (its TenantID is the
 // NICo tenant, which lives in no config), resolve the current screening OS,
 // create the labeled targeted instance, and wait for it to reach Ready. On a
 // failed wait the instance is left in place for the operator; the release
@@ -91,7 +91,7 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		return nil, fmt.Errorf("claiming nodes requires the nico module, which is not loaded in this deployment")
 	}
 
-	siteID, err := m.claimSiteID(ctx, args.DataHall)
+	siteID, err := m.claimSiteID(ctx, args.DataHall, args.MachineID)
 	if err != nil {
 		return nil, err
 	}
@@ -160,34 +160,30 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 	return result, nil
 }
 
-// claimSiteID resolves the hall's configured NICo site through a side effect,
-// so a replay keeps the site the original run resolved even if config changed.
-func (m *Module) claimSiteID(ctx workflow.Context, dataHall string) (string, error) {
-	var siteID string
-	err := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
-		for _, hall := range m.nicoProvider.DataHallContexts() {
-			if hall.Name == dataHall {
-				return hall.SiteID
-			}
-		}
-		return ""
-	}).Get(&siteID)
+// claimSiteID reads the machine's NICo site from its machine record. The
+// break-fix VPC is per site, and the site is not in module config.
+func (m *Module) claimSiteID(ctx workflow.Context, dataHall, machineID string) (string, error) {
+	result, err := m.nicoProvider.GetMachine(ctx, nico.GetMachineArgs{MachineID: machineID, DataHall: dataHall})
 	if err != nil {
-		return "", fmt.Errorf("decode site for data hall %q: %w", dataHall, err)
+		return "", err
 	}
-	if siteID == "" {
-		return "", fmt.Errorf("data hall %q is not configured with a site_id", dataHall)
+	if !result.Success || result.Machine == nil {
+		return "", fmt.Errorf("get machine %q in data hall %q: %s", machineID, dataHall, result.Error)
 	}
-	return siteID, nil
+	if result.Machine.SiteID == "" {
+		return "", fmt.Errorf("machine %q in data hall %q has no site ID", machineID, dataHall)
+	}
+	return result.Machine.SiteID, nil
 }
 
 // waitForClaimInstanceReady polls the instance until Ready, failing on the
 // terminal Error status or when no observable progress happens for the
 // inactivity timeout. Progress is a status change, the same rule the nico
-// module's VPC readiness wait uses.
+// module's VPC readiness wait uses. The timeout covers both the sleep and the
+// status read, so a slow read cannot push the stall report past the deadline.
 func (m *Module) waitForClaimInstanceReady(ctx workflow.Context, dataHall string, instance *nico.Instance) (*nico.Instance, error) {
 	current := instance
-	lastProgressAt := workflow.Now(ctx)
+	deadline := workflow.Now(ctx).Add(claimInstanceReadyInactivityTimeout)
 	for {
 		if current == nil || current.ID == "" {
 			return nil, fmt.Errorf("instance lookup returned an empty instance")
@@ -198,14 +194,23 @@ func (m *Module) waitForClaimInstanceReady(ctx workflow.Context, dataHall string
 		case nico.InstanceStatusError:
 			return nil, fmt.Errorf("instance %q entered status Error while provisioning; it is left in place for the operator", current.ID)
 		}
-		if workflow.Now(ctx).Sub(lastProgressAt) >= claimInstanceReadyInactivityTimeout {
-			return nil, fmt.Errorf("instance %q made no observable progress for %s (last status %q); it is left in place for the operator",
-				current.ID, claimInstanceReadyInactivityTimeout, current.Status)
+		stalled := fmt.Errorf("instance %q made no observable progress for %s (last status %q); it is left in place for the operator",
+			current.ID, claimInstanceReadyInactivityTimeout, current.Status)
+		remaining := deadline.Sub(workflow.Now(ctx))
+		if remaining <= 0 {
+			return nil, stalled
 		}
-		if err := workflow.Sleep(ctx, claimInstanceReadyPollInterval); err != nil {
+		if err := workflow.Sleep(ctx, min(claimInstanceReadyPollInterval, remaining)); err != nil {
 			return nil, fmt.Errorf("wait to poll instance %q: %w", current.ID, err)
 		}
-		lookup, err := m.nicoProvider.GetInstance(ctx, nico.GetInstanceArgs{InstanceID: current.ID, DataHall: dataHall})
+		remaining = deadline.Sub(workflow.Now(ctx))
+		if remaining <= 0 {
+			return nil, stalled
+		}
+		lookup, expired, err := m.getClaimInstanceWithin(ctx, dataHall, current.ID, remaining)
+		if expired {
+			return nil, stalled
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -213,10 +218,37 @@ func (m *Module) waitForClaimInstanceReady(ctx workflow.Context, dataHall string
 			return nil, fmt.Errorf("get instance %q: %s", current.ID, lookup.Error)
 		}
 		if lookup.Instance.Status != current.Status {
-			lastProgressAt = workflow.Now(ctx)
+			deadline = workflow.Now(ctx).Add(claimInstanceReadyInactivityTimeout)
 		}
 		current = lookup.Instance
 	}
+}
+
+// getClaimInstanceWithin reads the instance, but gives up when the read takes
+// longer than the limit. It reports expired=true in that case and cancels the
+// pending read.
+func (m *Module) getClaimInstanceWithin(ctx workflow.Context, dataHall, instanceID string, limit time.Duration) (*nico.GetInstanceResult, bool, error) {
+	readCtx, cancel := workflow.WithCancel(ctx)
+	defer cancel()
+
+	var lookup *nico.GetInstanceResult
+	var readErr error
+	read, settleRead := workflow.NewFuture(ctx)
+	workflow.Go(readCtx, func(goCtx workflow.Context) {
+		result, err := m.nicoProvider.GetInstance(goCtx, nico.GetInstanceArgs{InstanceID: instanceID, DataHall: dataHall})
+		lookup, readErr = result, err
+		settleRead.Set(nil, nil)
+	})
+
+	expired := false
+	selector := workflow.NewSelector(ctx)
+	selector.AddFuture(read, func(workflow.Future) {})
+	selector.AddFuture(workflow.NewTimer(readCtx, limit), func(workflow.Future) { expired = true })
+	selector.Select(ctx)
+	if expired {
+		return nil, true, nil
+	}
+	return lookup, false, readErr
 }
 
 // ClaimNodeOutcome is one machine's row in the bulk claim result.
@@ -387,7 +419,8 @@ func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 		"Claim NICo machines for screening: one screentest_claim_node workflow per machine ID, "+
 			"each creating a targeted instance in the hall's break-fix VPC booting the current "+
 			"screening OS, labeled so screentest.list_claimed_nodes picks the node up once its "+
-			"registry row exists. Workflow IDs are deterministic (screentest-claim-<machine_id>), "+
+			"registry row exists. Listing claimed nodes also requires claim_scoped_selection_enabled "+
+			"in the screentest module config. Workflow IDs are deterministic (screentest-claim-<machine_id>), "+
 			"so a second call for a machine whose claim is still running does not start another "+
 			"claim and reports that machine as failed. Fail-forward: per-machine "+
 			"failures come back in the result while successes stand, with no rollback. "+

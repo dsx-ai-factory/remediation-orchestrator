@@ -26,7 +26,6 @@ func resolverModule(t *testing.T) *Module {
 		DataHalls: []DataHallConfig{{
 			Cluster:     "dh1",
 			RESTBaseURL: "https://nico.example.com",
-			SiteID:      "site-1",
 		}},
 	}
 	acts, err := newActivities(cfg)

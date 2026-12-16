@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
@@ -23,7 +24,10 @@ type claimFakeNico struct {
 	mu          sync.Mutex
 	statuses    []string
 	getCalls    int
+	getDelay    time.Duration
 	gotCreate   *nico.CreateRepairInstanceArgs
+	machineErr  string
+	siteID      string
 	vpcErr      string
 	tenantID    string
 	osErr       error
@@ -37,6 +41,7 @@ type claimFakeNico struct {
 func newClaimFakeNico() *claimFakeNico {
 	return &claimFakeNico{
 		statuses:    []string{nico.InstanceStatusProvisioning, nico.InstanceStatusReady},
+		siteID:      "72771e6a-6f5e-4de4-a5b9-1266c4197811",
 		tenantID:    "tenant-1",
 		instanceID:  "inst-1",
 		overlayAddr: "10.0.0.5",
@@ -45,8 +50,19 @@ func newClaimFakeNico() *claimFakeNico {
 
 func (f *claimFakeNico) provider() *mockNicoProvider {
 	return &mockNicoProvider{
-		halls: []*nico.DataHallContext{{Name: "dh1", SiteID: "72771e6a-6f5e-4de4-a5b9-1266c4197811"}},
+		halls: []*nico.DataHallContext{{Name: "dh1"}},
 		claim: mockNicoClaimCalls{
+			getDelay: f.getDelay,
+			getMachine: func(args nico.GetMachineArgs) (*nico.GetMachineResult, error) {
+				if f.machineErr != "" {
+					return &nico.GetMachineResult{Error: f.machineErr, Cluster: args.DataHall}, nil
+				}
+				return &nico.GetMachineResult{
+					Success: true,
+					Cluster: args.DataHall,
+					Machine: &nico.Machine{ID: args.MachineID, SiteID: f.siteID},
+				}, nil
+			},
 			ensureVPC: func(args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error) {
 				if f.vpcErr != "" {
 					return &nico.EnsureTenantOperationsVPCResult{Error: f.vpcErr}, nil
@@ -201,11 +217,19 @@ func TestClaimNodeWorkflowValidatesArgs(t *testing.T) {
 	}
 }
 
-func TestClaimNodeWorkflowRejectsAnUnknownHall(t *testing.T) {
-	args := claimArgs()
-	args.DataHall = "no-such-hall"
-	if _, err := runClaimWorkflow(t, newClaimFakeNico(), args); err == nil || !strings.Contains(err.Error(), "not configured with a site_id") {
-		t.Fatalf("claim error = %v, want the unconfigured-hall refusal", err)
+func TestClaimNodeWorkflowFailsWhenTheMachineIsNotFound(t *testing.T) {
+	fake := newClaimFakeNico()
+	fake.machineErr = "machine not found"
+	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "machine not found") {
+		t.Fatalf("claim error = %v, want the machine lookup failure", err)
+	}
+}
+
+func TestClaimNodeWorkflowFailsWhenTheMachineHasNoSite(t *testing.T) {
+	fake := newClaimFakeNico()
+	fake.siteID = ""
+	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "has no site ID") {
+		t.Fatalf("claim error = %v, want the missing site refusal", err)
 	}
 }
 
@@ -220,6 +244,16 @@ func TestClaimNodeWorkflowFailsOnInstanceError(t *testing.T) {
 func TestClaimNodeWorkflowFailsWhenProvisioningStalls(t *testing.T) {
 	fake := newClaimFakeNico()
 	fake.statuses = []string{nico.InstanceStatusProvisioning}
+	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "no observable progress") {
+		t.Fatalf("claim error = %v, want the inactivity report", err)
+	}
+}
+
+// A status read that outlasts the inactivity timeout must not delay the stall
+// report, and a status change it returns after the deadline must not count.
+func TestClaimNodeWorkflowFailsWhenAStatusReadOutlastsTheTimeout(t *testing.T) {
+	fake := newClaimFakeNico()
+	fake.getDelay = claimInstanceReadyInactivityTimeout + time.Minute
 	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "no observable progress") {
 		t.Fatalf("claim error = %v, want the inactivity report", err)
 	}

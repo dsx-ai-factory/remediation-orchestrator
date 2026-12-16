@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/workflow"
@@ -46,10 +47,17 @@ func (m *mockNicoProvider) ListInstancesCtx(_ context.Context, dataHall, status 
 // The claim-workflow entries are per-test overridable so claim tests can
 // script NICo behavior; tests that never claim leave them nil.
 type mockNicoClaimCalls struct {
-	ensureVPC func(nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error)
-	resolveOS func(string) (*nico.OperatingSystem, error)
-	create    func(nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
-	get       func(nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
+	getMachine func(nico.GetMachineArgs) (*nico.GetMachineResult, error)
+	ensureVPC  func(nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error)
+	resolveOS  func(string) (*nico.OperatingSystem, error)
+	create     func(nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
+	get        func(nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
+	// getDelay makes every instance read take this long in workflow time.
+	getDelay time.Duration
+}
+
+func (m *mockNicoProvider) GetMachine(_ workflow.Context, args nico.GetMachineArgs) (*nico.GetMachineResult, error) {
+	return m.claim.getMachine(args)
 }
 
 func (m *mockNicoProvider) EnsureTenantOperationsVPC(_ workflow.Context, args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error) {
@@ -64,7 +72,12 @@ func (m *mockNicoProvider) CreateRepairInstance(_ workflow.Context, args nico.Cr
 	return m.claim.create(args)
 }
 
-func (m *mockNicoProvider) GetInstance(_ workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
+func (m *mockNicoProvider) GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
+	if m.claim.getDelay > 0 {
+		if err := workflow.Sleep(ctx, m.claim.getDelay); err != nil {
+			return nil, err
+		}
+	}
 	return m.claim.get(args)
 }
 

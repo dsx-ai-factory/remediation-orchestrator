@@ -33,6 +33,21 @@ func (m *Module) CreateRepairInstance(ctx workflow.Context, args CreateRepairIns
 	return result, nil
 }
 
+// GetMachine fetches one NICo machine through the named data hall. The
+// machine record carries its site, which is not in module config.
+func (m *Module) GetMachine(ctx workflow.Context, args GetMachineArgs) (*GetMachineResult, error) {
+	dataHall, err := m.routeDataHall(ctx, args.DataHall)
+	if err != nil {
+		return nil, err
+	}
+	args.DataHall = dataHall
+	result, err := m.getMachineActFn(ctx, args).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get_machine activity failed: %w", err)
+	}
+	return result, nil
+}
+
 // GetInstance fetches one NICo instance through the named data hall.
 func (m *Module) GetInstance(ctx workflow.Context, args GetInstanceArgs) (*GetInstanceResult, error) {
 	dataHall, err := m.routeDataHall(ctx, args.DataHall)
