@@ -38,6 +38,9 @@ func (t objectstorePublicationTransport) Publish(ctx context.Context, config Res
 	if metadata.Kind != "dispatch" && metadata.Kind != "result" {
 		return temporal.NewNonRetryableApplicationError("objectstore publication kind must be dispatch or result", "InvalidInput", nil)
 	}
+	if document.Size > maxPublicationDocumentBytes {
+		return objectstoreDocumentTooLarge()
+	}
 	// Buffer the source once inside this activity so hashing and upload
 	// preparation use the same original bytes without adding them to workflow history.
 	reader, err := document.Open(ctx)
@@ -46,8 +49,13 @@ func (t objectstorePublicationTransport) Publish(ctx context.Context, config Res
 	}
 	var buffer bytes.Buffer
 	hash := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(&buffer, hash), reader)
+	// The declared size can be missing or stale. Read one extra byte to
+	// distinguish an exact fit from an oversized document.
+	n, copyErr := io.Copy(io.MultiWriter(&buffer, hash), io.LimitReader(reader, maxPublicationDocumentBytes+1))
 	closeErr := reader.Close()
+	if n > maxPublicationDocumentBytes {
+		return objectstoreDocumentTooLarge()
+	}
 	if copyErr != nil {
 		return copyErr
 	}
@@ -68,6 +76,12 @@ func (t objectstorePublicationTransport) Publish(ctx context.Context, config Res
 	// Successful storage means the upload completed. It does not mean an ETL
 	// job or central result store has ingested the document.
 	return t.store.UploadFileInActivity(ctx, buffered, key)
+}
+
+func objectstoreDocumentTooLarge() error {
+	return temporal.NewNonRetryableApplicationError(
+		fmt.Sprintf("objectstore publication document exceeds the %d-byte input limit", maxPublicationDocumentBytes),
+		"InvalidExportDocument", nil)
 }
 
 type bufferedPublicationFileSource struct {

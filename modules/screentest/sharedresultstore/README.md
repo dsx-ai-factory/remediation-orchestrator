@@ -57,11 +57,15 @@ The resulting object key is:
 
 The hash is calculated from the original bytes, before optional envelope
 wrapping. It is separate from the document's canonical JSON `content_hash`.
-Identical source bytes and publication kind reuse the same key on retries;
-different documents or kinds use different keys. The source is buffered in memory
-inside the publishing activity, then uploaded from that buffer. Each concurrent
-publication holds its complete source document in memory. Workflow history
-carries the original file reference and the destination settings.
+Retries reuse the same key for the same source bytes and publication kind.
+Workflow history carries the original file reference and the destination settings.
+
+The objectstore activity buffers each document in memory so it can hash and
+upload the same bytes. For both `raw` and `envelope`, inputs over 20,000,000 bytes
+fail without upload or retry. ScreenTest checks dispatch and result documents
+against a separate 16 MiB limit before publication. The encoded envelope must
+fit within 4,000,000 bytes. When sizing workers, allow for concurrent buffers
+and the extra memory used during encoding.
 
 `raw` writes the original document unchanged. `envelope` writes the same metadata
 envelope used by HTTP publication, including an activity-time publication
@@ -90,3 +94,18 @@ with `status: "Created"`. HTTP acceptance does not establish downstream storage.
 
 A configured publisher must select exactly one transport, with the settings for
 its URI scheme.
+
+## Compatibility and rollback
+
+HTTP configurations using `base_url` and optional `auth_profile` remain valid.
+Do not mix these fields with `publish_uri` or `http_auth_profile`. When replaying
+older Temporal histories, the publisher defaults a missing transport to HTTP
+and a missing format to `raw`. Keep the HTTP module and any referenced auth
+profiles available until pending HTTP publications finish.
+
+Upgrade all workers handling these workflows and activities before enabling
+objectstore publication. Older workers cannot process recorded objectstore
+destinations. Before rolling back, pause new runs and keep the publisher and
+its selected module configured until in-flight runs finish on upgraded workers.
+Then restore the legacy HTTP configuration or remove the publisher section
+before deploying older workers.

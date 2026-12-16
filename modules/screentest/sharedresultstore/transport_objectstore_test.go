@@ -27,6 +27,7 @@ import (
 
 type fakePublicationObjectStore struct {
 	keys, bodies []string
+	uploads      int
 	err          error
 	failOnce     bool
 	destination  objectstore.Destination
@@ -40,6 +41,7 @@ func (s *fakePublicationObjectStore) Destination() objectstore.Destination {
 }
 
 func (s *fakePublicationObjectStore) UploadFileInActivity(ctx context.Context, document *scriptrt.File, key string) error {
+	s.uploads++
 	reader, err := document.Open(ctx)
 	if err != nil {
 		return err
@@ -246,6 +248,65 @@ func TestObjectstoreVerifiedDispatchAndPermanentFailures(t *testing.T) {
 	err = p.PublishVerifiedDispatchInActivity(context.Background(), recorded, body, identity)
 	if !errors.As(err, &app) || !app.NonRetryable() {
 		t.Fatalf("missing recorded module=%v", err)
+	}
+}
+
+type publicationSizeSource struct {
+	*strings.Reader
+	opened, closed bool
+}
+
+func (s *publicationSizeSource) OpenFile(context.Context, string, string) (io.ReadCloser, error) {
+	s.opened = true
+	return s, nil
+}
+
+func (s *publicationSizeSource) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestObjectstorePublicationInputLimit(t *testing.T) {
+	const limit = maxPublicationDocumentBytes
+	const record = `{"record_id":"record-1","correlation_id":"run-1","schema_version":"3.0.0"}`
+	body := record + strings.Repeat(" ", limit+2-len(record))
+	for _, tc := range []struct {
+		name, format string
+		size         int
+		declaredSize int64
+		wantRead     int
+	}{
+		{"at limit", "raw", limit, limit, limit},
+		{"known oversize", "raw", limit + 1, limit + 1, 0},
+		{"unknown size", "raw", limit + 1, 0, limit + 1},
+		{"underreported size", "envelope", limit + 2, 1, limit + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := &publicationSizeSource{Reader: strings.NewReader(body[:tc.size])}
+			registry := scriptrt.NewFileSourceRegistry()
+			registry.Register("source", source)
+			ctx := scriptrt.WithFileSourceRegistry(t.Context(), registry)
+			document := scriptrt.NewFileWithSize("result.json", "source", "result.json", tc.declaredSize)
+			store := &fakePublicationObjectStore{}
+			cfg := objectstoreConfig()
+			cfg.Format = tc.format
+			p, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(testObjectstoreModule, store))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = p.publishActivity(ctx, publicationArgs(*p.config, "result", "record_id", document, nil))
+			if read := tc.size - source.Len(); read != tc.wantRead || source.opened != (tc.wantRead > 0) || source.closed != source.opened {
+				t.Fatalf("read %d bytes, opened=%t, closed=%t, want %d bytes", read, source.opened, source.closed, tc.wantRead)
+			}
+			if tc.size > limit {
+				var app *temporal.ApplicationError
+				if !errors.As(err, &app) || !app.NonRetryable() || app.Type() != "InvalidExportDocument" || store.uploads != 0 {
+					t.Fatalf("error=%v, uploads=%d, want non-retryable InvalidExportDocument before upload", err, store.uploads)
+				}
+			} else if err != nil || store.uploads != 1 || len(store.bodies) != 1 || store.bodies[0] != body[:tc.size] {
+				t.Fatalf("error=%v, uploads=%d, want one unchanged document", err, store.uploads)
+			}
+		})
 	}
 }
 
