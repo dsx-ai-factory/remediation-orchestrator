@@ -206,7 +206,7 @@ subject is the domain, named by its label as a `NAME`, with every node the
 phase knows in it as a member: the nodes moving now, the ones that left
 earlier, and the ones that failed or are away in repair. Each member is named
 by its durable `REGISTRY_ID` alone, never its hostname, since a hostname can
-be reassigned to other hardware (`domainFitnessSubject`, fitness.go). The
+be reassigned to other hardware (`domainFitnessSubject`, domain_fitness.go). The
 pipeline's dispatches carry the same id, so the store maps a dispatched run's
 results to the member. A domain whose nodes move over several ticks gets a
 decision on each.
@@ -218,9 +218,76 @@ happens once the whole domain has left. A spec naming a policy refuses at
 `begin_tick` unless the screentest module has a `shared_result_store_publisher`
 configured, so a missing store stops the tick instead of losing every decision.
 The store keeps a record per request, so a request retried after its answer
-was lost keeps a second decision, and the outcome holds the last. The policy
-must judge a `DOMAIN`; loading refuses the key on a phase that is not terminal,
-not domain-grouped, or finishes in place, since nothing moves out of one.
+was lost keeps a second decision, and the outcome holds the last.
+
+When the `shared_result_store_publisher` of the screentest module uses the
+`envelope` format, the posting URL is a publication destination. It is not the
+store. Thus the pipeline cannot ask the store for a decision. The pipeline
+publishes an event to the destination (`publishSubjectEvent`,
+sharedresultstore/subject_event.go). The kind of the document is
+`subject_event`. The payload is as follows:
+
+```json
+{
+  "schema_version": "subject-event/1",
+  "message_id": "<UUIDv5 of the original workflow run, the send time, the message, the status, the policies and the subject target>",
+  "sent_at": "2026-11-05T09:00:00.123456789Z",
+  "sender": {
+    "t4": "NRO",
+    "t3": "Screentest Touchless Pipeline e2e_touchless_pipeline",
+    "script_name": "e2e_touchless_pipeline.star",
+    "entrypoint_name": "pipeline_main_live"
+  },
+  "status": "COMPLETED",
+  "message": "SNST finished",
+  "fitness_policies": [
+    {"fitness_policy_schema_policy_id": "domain.snst", "fitness_policy_schema_policy_version": "v1"}
+  ],
+  "subject": {"target": {...}, "members": [...]}
+}
+```
+
+The event shows the status of a subject and identifies the sender. The fields
+have these functions:
+
+- `sender` identifies the source of the event. `t4` is `NRO`. `t3` is
+  `Screentest Touchless Pipeline` and the name of the pipeline. `script_name`
+  and `entrypoint_name` identify the registered pipeline.
+- `status` is the status of the subject in the pipeline. The pipeline sends
+  only `COMPLETED`. A phase with a fitness policy is a terminal phase, and the
+  pipeline publishes the event after that phase moves one or more nodes of the
+  domain out. Thus `COMPLETED` does not show that all members have left the
+  pipeline.
+- `message` is free text for the store. The pipeline sets it to the name of
+  the phase and the word `finished`.
+- `fitness_policies` is optional. The pipeline puts the policy of the phase in
+  this list.
+- `subject` identifies the domain and all its member nodes. The `message_id`
+  uses only the target of the subject. A change of the members does not change
+  the `message_id`.
+
+A reader of the destination sends one request to the fitness decisions
+endpoint of the store for each policy in `fitness_policies`. Each request
+contains a `policy_ref` and the `subject`. The reader makes the `policy_ref`
+from the two fields of the policy. If an event contains no policy, the event
+shows only the status.
+
+For an event, the `fitness_decisions` entry of the outcome for the domain
+contains only a `message_id`. The entry has no `record_id` key and no
+`verdict` key. A script must examine the keys before it reads a verdict.
+
+There is one exception. If the history of an execution contains a direct
+request to the store, a replay of that execution uses the recorded request
+and does not publish an event. The entry for that request contains a
+`record_id` and a `verdict`, and it has no `message_id`.
+
+The tick shows only that the publication was successful. If the reader does
+not make a decision, the tick does not show an error. If the store does not
+accept the policy or the subject, the tick does not show an error.
+
+The store makes sure that the `subject` agrees with a target definition. The
+store uses the target definition in the schema version of the policy. Thus
+the event has no schema of its own.
 
 ### Roles
 

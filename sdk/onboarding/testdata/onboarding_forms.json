@@ -3211,7 +3211,7 @@
                 "Label": "Posting URL",
                 "Type": "text",
                 "Placeholder": "e.g. https://ingest.example.com/documents",
-                "HelpText": "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy.",
+                "HelpText": "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. With the envelope format, a touchless on_pass fitness_policy publishes subject_event documents here for a reader to decide.",
                 "Required": false
               }
             ]

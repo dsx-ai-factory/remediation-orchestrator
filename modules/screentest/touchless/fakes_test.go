@@ -112,22 +112,29 @@ type fakeScreentest struct {
 
 	sharedStoreConfigured bool
 	fitnessRequests       []fitnessRequest
-	fitnessErr            error
+	// fitnessMessageID, when set, answers as an envelope destination does:
+	// with the published event's id and no decision
+	fitnessMessageID string
+	fitnessErr       error
 }
 
 type fitnessRequest struct {
-	policyID, policyVersion string
-	subject                 sharedresultstore.FitnessSubject
+	sender                           sharedresultstore.EventSender
+	message, policyID, policyVersion string
+	subject                          sharedresultstore.FitnessSubject
 }
 
 func (f *fakeScreentest) SharedResultStoreConfigured(workflow.Context) (bool, error) {
 	return f.sharedStoreConfigured, nil
 }
 
-func (f *fakeScreentest) DecideSharedResultStoreFitness(_ workflow.Context, policyID, policyVersion string, subject sharedresultstore.FitnessSubject) (sharedresultstore.FitnessDecision, error) {
-	f.fitnessRequests = append(f.fitnessRequests, fitnessRequest{policyID: policyID, policyVersion: policyVersion, subject: subject})
+func (f *fakeScreentest) DecideSharedResultStoreFitness(_ workflow.Context, sender sharedresultstore.EventSender, message, policyID, policyVersion string, subject sharedresultstore.FitnessSubject) (sharedresultstore.FitnessDecision, error) {
+	f.fitnessRequests = append(f.fitnessRequests, fitnessRequest{sender: sender, message: message, policyID: policyID, policyVersion: policyVersion, subject: subject})
 	if f.fitnessErr != nil {
 		return sharedresultstore.FitnessDecision{}, f.fitnessErr
+	}
+	if f.fitnessMessageID != "" {
+		return sharedresultstore.FitnessDecision{MessageID: f.fitnessMessageID}, nil
 	}
 	return sharedresultstore.FitnessDecision{RecordID: fmt.Sprintf("fdr-%d", len(f.fitnessRequests)), Verdict: v3.FitnessVerdictFit}, nil
 }
@@ -597,10 +604,14 @@ type fakeCluster struct {
 
 	fitnessCalls        []fitnessCall
 	fitnessStoreMissing bool
-	fitnessErr          error
+	// fitnessMessageID, when set, answers with a published event's id
+	fitnessMessageID string
+	fitnessErr       error
 }
 
 type fitnessCall struct {
+	scope   pipeline.PipelineScope
+	phase   pipeline.PhaseType
 	policy  fitnessPolicyRef
 	subject fitnessSubject
 }
@@ -611,13 +622,16 @@ func (f *fakeCluster) FitnessStoreConfigured(workflow.Context) (bool, error) {
 
 // DecideFitness joins the mutation log after the moves it records, so a test
 // can pin that a decision follows the move that landed
-func (f *fakeCluster) DecideFitness(_ workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (string, string, error) {
-	f.fitnessCalls = append(f.fitnessCalls, fitnessCall{policy: policy, subject: subject})
+func (f *fakeCluster) DecideFitness(_ workflow.Context, scope pipeline.ResolvedScope, phase pipeline.PhaseType, policy fitnessPolicyRef, subject fitnessSubject) (DomainFitness, error) {
+	f.fitnessCalls = append(f.fitnessCalls, fitnessCall{scope: scope.Scope(), phase: phase, policy: policy, subject: subject})
 	f.log("decide_fitness:" + subject.Target.TargetIdentifiers[0].TargetID)
 	if f.fitnessErr != nil {
-		return "", "", f.fitnessErr
+		return DomainFitness{}, f.fitnessErr
 	}
-	return fmt.Sprintf("fdr-%d", len(f.fitnessCalls)), v3.FitnessVerdictFit, nil
+	if f.fitnessMessageID != "" {
+		return DomainFitness{MessageID: f.fitnessMessageID}, nil
+	}
+	return DomainFitness{RecordID: fmt.Sprintf("fdr-%d", len(f.fitnessCalls)), Verdict: v3.FitnessVerdictFit}, nil
 }
 
 type metricCall struct {

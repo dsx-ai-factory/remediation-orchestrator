@@ -123,6 +123,9 @@ type publishActivityArgs struct {
 	Document    *scriptrt.File    `json:"document"`
 	Identity    *DocumentIdentity `json:"identity,omitempty"`
 	Format      string            `json:"format,omitempty"`
+	// Inline is a small document built in workflow code, since a file source
+	// registered in the workflow does not reach the activity.
+	Inline string `json:"inline,omitempty"`
 }
 
 func publicationArgs(config Config, kind, idField string, document *scriptrt.File, identity *DocumentIdentity) publishActivityArgs {
@@ -226,19 +229,17 @@ func (p *Publisher) PublishVerifiedDispatchInActivity(ctx context.Context, confi
 		return temporal.NewNonRetryableApplicationError(err.Error(), "ResultStoreInvalidConfiguration", nil)
 	}
 	args := publicationArgs(config, "dispatch", "", nil, &identity)
-	registry := scriptrt.NewFileSourceRegistry()
-	registry.Register("dispatch-publication", dispatchFileSource{contract: contract})
-	args.Document = scriptrt.NewFile("dispatch.json", "dispatch-publication", "dispatch")
-	_, err := p.publishActivity(scriptrt.WithFileSourceRegistry(ctx, registry), args)
+	args.Inline = contract
+	_, err := p.publishActivity(ctx, args)
 	return err
 }
 
-type dispatchFileSource struct {
-	contract string
+type inlineFileSource struct {
+	document string
 }
 
-func (s dispatchFileSource) OpenFile(context.Context, string, string) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader(s.contract)), nil
+func (s inlineFileSource) OpenFile(context.Context, string, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(s.document)), nil
 }
 
 // PublishVerifiedRecordTo uses the destination recorded before test execution,
@@ -302,6 +303,12 @@ func (p *Publisher) publishActivity(ctx context.Context, args publishActivityArg
 	}
 	if args.AuthProfile != "" && !p.client.HasAuthProfile(args.AuthProfile) {
 		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("shared result-store auth_profile %q is not configured in the HTTP module", args.AuthProfile), "ResultStoreInvalidConfiguration", nil)
+	}
+	if args.Document == nil && args.Inline != "" {
+		registry := scriptrt.NewFileSourceRegistry()
+		registry.Register("inline-publication", inlineFileSource{document: args.Inline})
+		ctx = scriptrt.WithFileSourceRegistry(ctx, registry)
+		args.Document = scriptrt.NewFile(args.Kind+".json", "inline-publication", args.Kind)
 	}
 	if args.Document == nil {
 		return nil, temporal.NewNonRetryableApplicationError("result-store document is required", "InvalidInput", nil)
