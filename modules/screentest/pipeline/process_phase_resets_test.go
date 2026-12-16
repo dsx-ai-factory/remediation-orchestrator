@@ -253,6 +253,20 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 	q.checkEffects(t, pending, 0, 0)
 }
 
+func TestPhaseResetRejectsEmptySelection(t *testing.T) {
+	t.Parallel()
+	q := newRequestQueue(t)
+	q.submit.Domains[0].Targets = []PhaseResetTarget{}
+	request := q.enqueue(t, PhaseMNST)
+	if err := q.process(); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.get(t, request); got.Status != "rejected" {
+		t.Fatal(got)
+	}
+	q.checkEffects(t, request, 0, 0)
+}
+
 func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
 	q := newRequestQueue(t)
 	q.submit.Domains = append(q.submit.Domains, PhaseResetDomain{

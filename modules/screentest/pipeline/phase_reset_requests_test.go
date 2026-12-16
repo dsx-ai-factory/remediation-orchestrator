@@ -122,7 +122,6 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 		"requested_at=@at": "23505", "requested_by=' '": "23514",
 		"status='applied'": "23514", "status='rejected'": "23514", "status='other'": "23514",
 		"domains='[]'": "23514",
-		`domains='[{"name":"d","total":2,"targets":[]}]'`: "23514",
 	} {
 		params := pgx.NamedArgs{"at": first.RequestedAt, "tenant": tenant, "id": args.RequestID}
 		_, err = pool.Exec(ctx, "UPDATE screentest_pipeline_phase_reset_requests SET "+set+" WHERE tenant_uuid=@tenant AND request_id=@id", params)
