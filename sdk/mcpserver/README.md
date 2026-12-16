@@ -90,7 +90,24 @@ The example is abridged: every value carries all `recidivist_check` fields.
 
 ## Tool: `node_registry_lookup`
 
-Look up one node in the caller’s tenant. Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`. The registry returns the latest matching record, including system identifiers and sync status.
+Look up one node in the caller’s tenant.
+
+### Request (MCP arguments)
+
+| Parameter            | Type   | Description                    | Default |
+|----------------------|--------|--------------------------------|---------|
+| `hostname`           | string | Hostname to look up.           | —       |
+| `datacenter_node_id` | string | Datacenter node ID to look up. | —       |
+
+Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`.
+
+### Response
+
+The registry returns the latest matching record, including system identifiers and sync status.
+
+- **Node fields:** `tenant_uuid`, `datacenter_node_id`, `cluster_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
+- **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
+- **sync:** `status` is `current`, `stale` or `unknown`. `last_synced_at` and `synced_by` are present only when they have a value.
 
 ## Tool: `node_history`
 
@@ -141,8 +158,8 @@ Get breakfix and state history for multiple nodes in one request. Equivalent to 
 
 ### Response
 
-- **results:** Array of `{ "identifier", "identifier_type", "data" }` where `data` is the same shape as single-node `node_history`.
-- **errors:** Array of `{ "identifier", "error" }` for identifiers that could not be resolved.
+- **results:** The nodes that were found. Each result has `identifier`, `identifier_type` and `data`. `data` has the same shape as the `node_history` response.
+- **errors:** The identifiers that could not be resolved. Each error has `identifier` and `error`.
 
 Each identifier is evaluated using the selected tenant’s modules and history.
 
