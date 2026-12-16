@@ -171,14 +171,14 @@ func NewMcpServer(reg ModuleRegistry, opts ...ServerOption) *McpServer {
 				historyMod = hMod
 			}
 		}
+		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
+		if historyMod != nil {
+			o.nodeEventQuerier = historyMod
+		}
 		if mod, ok := reg.GetModule(moduleNameNodeRegistry); ok {
 			if registry, ok := mod.(*noderegistry.Module); ok && registry != nil {
 				o.nodeRegistry = registry
 			}
-		}
-		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
-		if historyMod != nil {
-			o.nodeEventQuerier = historyMod
 		}
 		if mod, ok := reg.GetModule(moduleNameScreentest); ok {
 			if sMod, ok := mod.(*screentest.Module); ok {
