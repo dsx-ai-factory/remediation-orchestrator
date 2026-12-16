@@ -56,11 +56,12 @@ func parseDownIBInterfaces(output string) ([]string, error) {
 }
 
 func ibNetworkDeviceDiscoveryArgs(root string) []string {
-	// Start at net directories to avoid traversing sysfs backlink cycles.
+	// Some adapters have no net directory. Follow only existing net directories
+	// and stop before interface backlinks can lead back into the sysfs tree.
+	script := `for device do net="$device/device/net"; if [ -d "$net" ]; then find -H "$net" -mindepth 1 -maxdepth 1 -print || exit "$?"; fi; done`
 	return []string{
-		"-H", quoteSSHArgument(root) + "/mlx*/device/net",
-		"-mindepth", "1", "-maxdepth", "1",
-		"-print",
+		quoteSSHArgument(root), "-mindepth", "1", "-maxdepth", "1", "-name", "'mlx*'",
+		"-exec", "sh", "-c", quoteSSHArgument(script), "sh", "{}", "+",
 	}
 }
 

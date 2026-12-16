@@ -50,34 +50,77 @@ func TestParseDownIBInterfaces(t *testing.T) {
 func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 	t.Parallel()
 
-	base := t.TempDir()
-	root := filepath.Join(base, "class", "infiniband")
-	pci := filepath.Join(base, "devices", "0000:65:00.0")
-	hca := filepath.Join(pci, "infiniband", "mlx5_1")
-	iface := filepath.Join(pci, "net", "ibp27s0")
-	for _, directory := range []string{root, hca, iface} {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for link, target := range map[string]string{
-		filepath.Join(root, "mlx5_1"):  hca,
-		filepath.Join(hca, "device"):   pci,
-		filepath.Join(iface, "device"): pci,
+	for _, tt := range []struct {
+		name          string
+		withInterface bool
+		withoutNet    bool
+		missingRoot   bool
+	}{
+		{name: "follows sysfs links without following backlinks", withInterface: true},
+		{name: "skips adapters without net directories", withInterface: true, withoutNet: true},
+		{name: "no adapters"},
+		{name: "only adapters without net directories", withoutNet: true},
+		{name: "missing root remains an error", missingRoot: true},
 	} {
-		if err := os.Symlink(target, link); err != nil {
-			t.Fatal(err)
-		}
-	}
+		t.Run(tt.name, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "class with 'quotes'", "infiniband")
+			if !tt.missingRoot {
+				if err := os.MkdirAll(root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var want string
+			for _, adapter := range []struct {
+				name string
+				add  bool
+				net  bool
+			}{
+				{name: "mlx5_0", add: tt.withoutNet},
+				{name: "mlx5_1", add: tt.withInterface, net: true},
+			} {
+				if !adapter.add {
+					continue
+				}
+				pci := filepath.Join(base, "devices", adapter.name)
+				hca := filepath.Join(pci, "infiniband", adapter.name)
+				if err := os.MkdirAll(hca, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				links := map[string]string{
+					filepath.Join(root, adapter.name): hca,
+					filepath.Join(hca, "device"):      pci,
+				}
+				if adapter.net {
+					iface := filepath.Join(pci, "net", "ibp27s0")
+					if err := os.MkdirAll(iface, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					links[filepath.Join(iface, "device")] = pci
+					want = filepath.Join(root, adapter.name, "device", "net", "ibp27s0")
+				}
+				for link, target := range links {
+					if err := os.Symlink(target, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 
-	command := exec.Command("bash", "-c", "find "+strings.Join(ibNetworkDeviceDiscoveryArgs(root), " "))
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("discovery failed: %v: %s", err, output)
-	}
-	want := filepath.Join(root, "mlx5_1", "device", "net", "ibp27s0")
-	if got := strings.TrimSpace(string(output)); got != want {
-		t.Fatalf("discovered paths = %q, want %q", got, want)
+			command := exec.Command("sh", "-c", "find "+strings.Join(ibNetworkDeviceDiscoveryArgs(root), " "))
+			output, err := command.CombinedOutput()
+			if tt.missingRoot {
+				if err == nil {
+					t.Fatal("discovery succeeded with a missing root")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("discovery failed: %v: %s", err, output)
+			}
+			if got := strings.TrimSpace(string(output)); got != want {
+				t.Fatalf("discovered paths = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
