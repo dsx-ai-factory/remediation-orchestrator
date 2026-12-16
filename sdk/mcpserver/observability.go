@@ -5,8 +5,10 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ const (
 	toolCallsMetricName        = "remediation_orchestrator_mcp_tool_calls_total"
 	toolCallDurationMetricName = "remediation_orchestrator_mcp_tool_call_duration_seconds"
 	toolCallLogMessage         = "mcp tool call"
+	toolCallPanicLogMessage    = "mcp tool call panic"
 
 	methodToolsCall = "tools/call"
 
@@ -82,10 +85,31 @@ func (o *toolCallObserver) middleware(next mcp.MethodHandler) mcp.MethodHandler 
 		}
 		tool, requested := o.toolLabel(req)
 		start := time.Now()
-		res, err := next(ctx, method, req)
+		res, err := o.callTool(ctx, next, tool, req)
 		o.record(ctx, tool, requested, toolCallOutcome(res, err), time.Since(start))
 		return res, err
 	}
+}
+
+// The SDK runs tool handlers in its own goroutine and does not recover panics,
+// so a panic in one handler would stop the server for all tenants.
+func (o *toolCallObserver) callTool(ctx context.Context, next mcp.MethodHandler, tool string, req mcp.Request) (res mcp.Result, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			o.log().ErrorContext(ctx, toolCallPanicLogMessage, "tool", tool, "panic", r, "stack", string(debug.Stack()))
+			result := &mcp.CallToolResult{}
+			result.SetError(errors.New("internal error"))
+			res, err = result, nil
+		}
+	}()
+	return next(ctx, methodToolsCall, req)
+}
+
+func (o *toolCallObserver) log() *slog.Logger {
+	if o.logger == nil {
+		return slog.Default()
+	}
+	return o.logger
 }
 
 func (o *toolCallObserver) toolLabel(req mcp.Request) (tool, requested string) {
@@ -116,10 +140,7 @@ func (o *toolCallObserver) record(ctx context.Context, tool, requested, outcome 
 	o.calls.Add(ctx, 1, attrs)
 	o.duration.Record(ctx, elapsed.Seconds(), attrs)
 
-	logger := o.logger
-	if logger == nil {
-		logger = slog.Default()
-	}
+	logger := o.log()
 	level := slog.LevelInfo
 	if outcome == outcomeError {
 		level = slog.LevelWarn
