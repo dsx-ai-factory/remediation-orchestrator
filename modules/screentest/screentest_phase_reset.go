@@ -5,7 +5,6 @@ package screentest
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,17 +14,11 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 )
 
-// The shared range parser skips empty items. A reset must reject a partial list.
-// Match strings.TrimSpace, including Unicode separators and the next-line character.
-var emptyPhaseResetItem = regexp.MustCompile(`(^|,|\[)[[:space:]\p{Z}\x{85}]*(,|\]|$)`)
-
 func phaseResetHostnames(nodeList string) ([]string, error) {
-	if emptyPhaseResetItem.MatchString(nodeList) {
-		return nil, fmt.Errorf("node_list must contain hostnames without empty elements")
-	}
-	hosts, _, err := pipeline.ExpandPipelineEligibleNodeFilter(nodeList)
+	hosts, _, err := pipeline.ExpandPipelineEligibleNodeFilter(nodeList, slurmutil.RejectEmptyItems)
 	if err != nil {
 		return nil, fmt.Errorf("invalid node_list: %w", err)
 	}

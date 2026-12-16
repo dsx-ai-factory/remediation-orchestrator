@@ -4,10 +4,27 @@
 package slurmutil
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestEnumerateNodeListEmptyItems(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{",n12", "n12,", "n12,,", "n12,\u00a0,", "n[,12]", "n[12,]", "n[12,,]", "n[12,\u0085]", "n[1,][2]"} {
+		seq, err := EnumerateNodeList(input)
+		if err != nil {
+			t.Fatalf("default parsing %q: %v", input, err)
+		}
+		if got := slices.Collect(seq); !slices.Equal(got, []string{"n12"}) {
+			t.Errorf("default parsing %q = %v, want [n12]", input, got)
+		}
+		if _, err := EnumerateNodeList(input, RejectEmptyItems); err == nil {
+			t.Errorf("accepted empty item in %q", input)
+		}
+	}
+}
 
 func TestEnumerateNodelist(t *testing.T) {
 	type testCase struct {

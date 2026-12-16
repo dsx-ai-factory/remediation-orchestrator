@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"iter"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -234,17 +235,20 @@ func checkBracketBalance(nodelist string) error {
 	return nil
 }
 
+type NodeListOption int
+
+// RejectEmptyItems rejects blank entries both between hostnames and inside ranges.
+const RejectEmptyItems NodeListOption = 1
+
 // EnumerateNodeList enumerates the nodes in a "node list" as specified using the slurm.conf node list syntax
 // The quirks of this format are documented in the upstream docs: https://slurm.schedmd.com/slurm.conf.html#SECTION_NODE-CONFIGURATION
-func EnumerateNodeList(nodeList string) (iter.Seq[string], error) {
-	nodeList = strings.TrimSpace(nodeList)
-	if nodeList == "" {
-		// empty block emits an empty sequence
-		return func(yield func(string) bool) {}, nil
-	}
+func EnumerateNodeList(nodeList string, opts ...NodeListOption) (iter.Seq[string], error) {
+	return enumerateNodeList(nodeList, slices.Contains(opts, RejectEmptyItems))
+}
 
+func enumerateNodeList(nodeList string, rejectEmpty bool) (iter.Seq[string], error) {
 	// split the nodelist on commas if they are not inside square brackets
-	parts, err := splitOnCommasOutsideBrackets(nodeList)
+	parts, err := splitOnCommasOutsideBrackets(strings.TrimSpace(nodeList), rejectEmpty)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +256,7 @@ func EnumerateNodeList(nodeList string) (iter.Seq[string], error) {
 	// enumerate the elements
 	subSeqs := make([]iter.Seq[string], 0, len(parts))
 	for _, part := range parts {
-		subIter, err := enumerateNodeListElement(part)
+		subIter, err := enumerateNodeListElement(part, rejectEmpty)
 		if err != nil {
 			return nil, err
 		}
@@ -273,32 +277,25 @@ func EnumerateNodeList(nodeList string) (iter.Seq[string], error) {
 
 // splitOnCommasOutsideBrackets splits a string on commas that are not inside square brackets
 // e.g. "node0,node1,node[10,12]" -> ["node0", "node1", "node[10,12]"]
-func splitOnCommasOutsideBrackets(s string) ([]string, error) {
+func splitOnCommasOutsideBrackets(s string, rejectEmpty bool) ([]string, error) {
 	var result []string
-	var current strings.Builder
-	var bracketDepth int
-
-	for _, r := range s {
-		switch r {
+	var start, bracketDepth int
+	for i := 0; i <= len(s); i++ {
+		if i == len(s) || (s[i] == ',' && bracketDepth == 0) {
+			part := strings.TrimSpace(s[start:i])
+			if part != "" {
+				result = append(result, part)
+			} else if rejectEmpty {
+				return nil, fmt.Errorf("empty node list item")
+			}
+			start = i + 1
+			continue
+		}
+		switch s[i] {
 		case '[':
 			bracketDepth++
-			current.WriteRune(r)
 		case ']':
 			bracketDepth--
-			current.WriteRune(r)
-		case ',':
-			if bracketDepth == 0 {
-				// Comma outside brackets - split here
-				if current.Len() > 0 {
-					result = append(result, current.String())
-					current.Reset()
-				}
-			} else {
-				// Comma inside brackets - keep it
-				current.WriteRune(r)
-			}
-		default:
-			current.WriteRune(r)
 		}
 		if bracketDepth < 0 {
 			return nil, fmt.Errorf("more closing brackets than opening brackets: %s", s)
@@ -308,23 +305,12 @@ func splitOnCommasOutsideBrackets(s string) ([]string, error) {
 		return nil, fmt.Errorf("more opening brackets than closing brackets: %s", s)
 	}
 
-	// Add the last part
-	if current.Len() > 0 {
-		result = append(result, current.String())
-	}
-
 	return result, nil
 }
 
-// enumerateNodeListItem enumerates the nodes in a single item of a node list
+// enumerateNodeListElement enumerates the nodes in a single item of a node list
 // The quirks of this format are documented in the upstream docs: https://slurm.schedmd.com/slurm.conf.html#SECTION_NODE-CONFIGURATION
-func enumerateNodeListElement(elem string) (iter.Seq[string], error) {
-	elem = strings.TrimSpace(elem)
-	if elem == "" {
-		// emit an empty sequence
-		return func(yield func(string) bool) {}, nil
-	}
-
+func enumerateNodeListElement(elem string, rejectEmpty bool) (iter.Seq[string], error) {
 	// make sure the square brackets all have buddies
 	if err := checkBracketBalance(elem); err != nil {
 		return nil, err
@@ -350,7 +336,7 @@ func enumerateNodeListElement(elem string) (iter.Seq[string], error) {
 	rangePart := elem[lastOpen+1 : lastClose]
 
 	// Parse the range part
-	numbers, err := expandRangeExpr(rangePart)
+	numbers, err := expandRangeExpr(rangePart, rejectEmpty)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse range part '%s': %w", rangePart, err)
 	}
@@ -362,7 +348,7 @@ func enumerateNodeListElement(elem string) (iter.Seq[string], error) {
 		// so the range values pass through as-is.
 		prefixes = func(yield func(string) bool) { yield("") }
 	} else {
-		prefixes, err = EnumerateNodeList(prefix)
+		prefixes, err = enumerateNodeList(prefix, rejectEmpty)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse prefix '%s': %w", prefix, err)
 		}
@@ -382,7 +368,7 @@ func enumerateNodeListElement(elem string) (iter.Seq[string], error) {
 }
 
 // expandRangeExpr parses a range expression like "0-64,128" or "15,18,32-33"
-func expandRangeExpr(rangePart string) (iter.Seq[string], error) {
+func expandRangeExpr(rangePart string, rejectEmpty bool) (iter.Seq[string], error) {
 	// Split by comma
 	parts := strings.Split(rangePart, ",")
 
@@ -391,6 +377,9 @@ func expandRangeExpr(rangePart string) (iter.Seq[string], error) {
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
+			if rejectEmpty {
+				return nil, fmt.Errorf("empty range item")
+			}
 			continue
 		}
 
