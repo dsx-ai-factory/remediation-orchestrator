@@ -137,6 +137,14 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 			if !ok || len(props) != 2 || props["hostname"] == nil || props["datacenter_node_id"] == nil {
 				t.Errorf("registry lookup properties = %v, want hostname and datacenter_node_id only", props)
 			}
+			for name, want := range map[string]string{
+				"hostname":           "Hostname to look up. Supply exactly one identifier.",
+				"datacenter_node_id": "Datacenter node ID to look up. Supply exactly one identifier.",
+			} {
+				if prop, _ := props[name].(map[string]any); prop["description"] != want {
+					t.Errorf("registry lookup %s description = %v, want %q", name, prop["description"], want)
+				}
+			}
 		}
 	}
 	for _, name := range expectedMCPToolNames {
