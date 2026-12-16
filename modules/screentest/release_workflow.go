@@ -6,6 +6,7 @@ package screentest
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -112,6 +113,11 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 	// error. An earlier run of this release deleted it.
 	if !lookup.Success || lookup.Instance == nil {
 		result.InstanceState = releaseInstanceAlreadyAbsent
+		if args.Outcome == ReleaseOutcomeFailed {
+			if err = m.checkMachineOfGoneInstance(ctx, args); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		result.MachineID, result.InstanceState, err = m.deleteScreeningInstance(ctx, lookup.Instance, args)
 		if err != nil {
@@ -121,9 +127,6 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 
 	if args.Outcome != ReleaseOutcomeFailed {
 		return result, nil
-	}
-	if result.MachineID == "" {
-		return nil, fmt.Errorf("instance %q is gone and no machine_id was given, so the repair request cannot be raised; pass machine_id", args.InstanceID)
 	}
 	override, err := m.nicoProvider.HealthOverrideAdd(ctx, nico.HealthOverrideAddArgs{
 		MachineID: result.MachineID,
@@ -138,6 +141,23 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 	}
 	result.RepairRequested = true
 	return result, nil
+}
+
+// checkMachineOfGoneInstance guards the repair request when the instance is
+// gone. Nothing ties the given machine to the instance any more, so a machine
+// that now runs another instance is refused.
+func (m *Module) checkMachineOfGoneInstance(ctx workflow.Context, args ReleaseNodeWorkflowArgs) error {
+	if args.MachineID == "" {
+		return fmt.Errorf("instance %q is gone and no machine_id was given, so the repair request cannot be raised; pass machine_id", args.InstanceID)
+	}
+	lookup, err := m.nicoProvider.GetMachine(ctx, nico.GetMachineArgs{MachineID: args.MachineID, DataHall: args.DataHall})
+	if err != nil {
+		return err
+	}
+	if other := lookup.Machine.InstanceID; other != "" && other != args.InstanceID {
+		return fmt.Errorf("instance %q is gone and machine %q now runs instance %q; the repair request is not raised", args.InstanceID, args.MachineID, other)
+	}
+	return nil
 }
 
 // deleteScreeningInstance deletes an instance that still exists. It returns
@@ -281,7 +301,7 @@ type releaseChildFuture struct {
 
 // releaseNodes starts one ReleaseNodeWorkflow child per instance ID and waits
 // for all of them. It runs a bounded number at once.
-func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, dataHall, outcome string) (*ReleaseNodesResult, error) {
+func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, dataHall, outcome string, machineIDs map[string]string) (*ReleaseNodesResult, error) {
 	if m.nicoProvider == nil {
 		return nil, fmt.Errorf("release_nodes requires the nico module, which is not loaded in this deployment")
 	}
@@ -290,6 +310,11 @@ func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, dataHa
 	}
 	if len(slices.Compact(slices.Sorted(slices.Values(instanceIDs)))) != len(instanceIDs) {
 		return nil, fmt.Errorf("instance_ids must not contain duplicates")
+	}
+	for _, instanceID := range slices.Sorted(maps.Keys(machineIDs)) {
+		if !slices.Contains(instanceIDs, instanceID) {
+			return nil, fmt.Errorf("machine_ids names instance %q, which is not in instance_ids", instanceID)
+		}
 	}
 	for _, instanceID := range instanceIDs {
 		if err := (ReleaseNodeWorkflowArgs{DataHall: dataHall, InstanceID: instanceID, Outcome: outcome}).validate(); err != nil {
@@ -320,7 +345,9 @@ func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, dataHa
 		nodeOutcome := &ReleaseNodeOutcome{InstanceID: instanceID}
 		result.Nodes = append(result.Nodes, nodeOutcome)
 
-		future, execution, err := m.startReleaseChild(ctx, ReleaseNodeWorkflowArgs{DataHall: dataHall, InstanceID: instanceID, Outcome: outcome})
+		future, execution, err := m.startReleaseChild(ctx, ReleaseNodeWorkflowArgs{
+			DataHall: dataHall, InstanceID: instanceID, MachineID: machineIDs[instanceID], Outcome: outcome,
+		})
 		if err != nil {
 			nodeOutcome.Status = "failed"
 			nodeOutcome.Error = err.Error()
@@ -358,6 +385,7 @@ func (m *Module) addReleaseBindings(dict scriptrt.StarDict) {
 			"screentest.RELEASE_OUTCOME_FAILED it then raises the request-repair health override on the "+
 			"machine, so break-fix takes it. Only instances with the screening claim label are released. "+
 			"Every step is safe to repeat, and an instance that is already gone counts as deleted. "+
+			"To raise the repair request after the instance is gone, pass its machine in machine_ids. "+
 			"Workflow IDs are fixed per instance (screentest-release-<instance_id>), so a second call for "+
 			"an instance whose release is still running does not start another release and reports that "+
 			"instance as failed. One instance's failure does not stop the others. "+
@@ -366,6 +394,7 @@ func (m *Module) addReleaseBindings(dict scriptrt.StarDict) {
 			{Name: "instance_ids", Doc: "NICo instance IDs to release, as screentest.list_claimed_nodes reports them; an instance may appear only once."},
 			{Name: "data_hall", Doc: "Data hall the instances are in."},
 			{Name: "outcome", Doc: "screentest.RELEASE_OUTCOME_PASSED or screentest.RELEASE_OUTCOME_FAILED."},
+			{Name: "machine_ids", Doc: "Optional NICo machine ID per instance ID. A failed release needs it once the instance is gone.", Optional: true, Default: map[string]string{}},
 		},
 		[]scriptrt.Return{{Name: "result", Doc: "ReleaseNodesResult with per-instance outcomes and counts."}},
 		m.releaseNodes,
