@@ -36,6 +36,9 @@ type RepairInstanceCreateRequest struct {
 type RepairInstanceInterface struct {
 	SubnetID    string `json:"subnetId,omitempty"`
 	VPCPrefixID string `json:"vpcPrefixId,omitempty"`
+	// VPCID and IPFamilies together ask NICo to pick a prefix from the VPC.
+	VPCID      string   `json:"vpcId,omitempty"`
+	IPFamilies []string `json:"ipFamilies,omitempty"`
 }
 
 // MachineLabelsUpdateRequest is the NICo REST payload for replacing machine labels.
@@ -55,13 +58,16 @@ type CreateRepairInstanceArgs struct {
 	// Name overrides the instance name. Empty keeps the repair default of
 	// "maestro-repair-<machine_id>"; the screening claim workflow passes its
 	// own prefix so claims and repairs stay tellable apart in NICo.
-	Name              string            `json:"name,omitempty"`
-	OperatingSystemID string            `json:"operating_system_id,omitempty"`
-	IPXEScript        string            `json:"ipxe_script,omitempty"`
-	SubnetID          string            `json:"subnet_id,omitempty"`
-	VPCPrefixID       string            `json:"vpc_prefix_id,omitempty"`
-	Labels            map[string]string `json:"labels,omitempty"`
-	DataHall          string            `json:"data_hall,omitempty"`
+	Name              string `json:"name,omitempty"`
+	OperatingSystemID string `json:"operating_system_id,omitempty"`
+	IPXEScript        string `json:"ipxe_script,omitempty"`
+	SubnetID          string `json:"subnet_id,omitempty"`
+	VPCPrefixID       string `json:"vpc_prefix_id,omitempty"`
+	// IPFamilies asks NICo to pick a prefix from the VPC for these address
+	// families ("IPv4", "IPv6"). Set it in place of SubnetID and VPCPrefixID.
+	IPFamilies []string          `json:"ip_families,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	DataHall   string            `json:"data_hall,omitempty"`
 }
 
 type CreateRepairInstanceResult struct {
@@ -146,7 +152,7 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 		MachineID:             args.MachineID,
 		OperatingSystemID:     args.OperatingSystemID,
 		IPXEScript:            args.IPXEScript,
-		Interfaces:            []RepairInstanceInterface{{SubnetID: args.SubnetID, VPCPrefixID: args.VPCPrefixID}},
+		Interfaces:            []RepairInstanceInterface{repairInstanceInterface(args)},
 		Labels:                args.Labels,
 		AllowUnhealthyMachine: true,
 	}
@@ -186,6 +192,15 @@ func repairInstanceName(args CreateRepairInstanceArgs) string {
 	return "maestro-repair-" + args.MachineID
 }
 
+// repairInstanceInterface builds the one network interface of the create
+// request. With IPFamilies set, NICo picks the prefix from the VPC.
+func repairInstanceInterface(args CreateRepairInstanceArgs) RepairInstanceInterface {
+	if len(args.IPFamilies) > 0 {
+		return RepairInstanceInterface{VPCID: args.VPCID, IPFamilies: args.IPFamilies}
+	}
+	return RepairInstanceInterface{SubnetID: args.SubnetID, VPCPrefixID: args.VPCPrefixID}
+}
+
 // matchingRepairInstance returns the machine's current instance when it is the
 // one this request would create. The machine reply carries only a summary of
 // its instance, without the tenant, VPC, operating system or interfaces, so
@@ -209,6 +224,13 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 	}
 	for _, existingInterface := range instance.Interfaces {
 		for _, requestedInterface := range request.Interfaces {
+			if requestedInterface.VPCID != "" {
+				// NICo picked the prefix, so only the VPC can be compared.
+				if existingInterface.VPCID == requestedInterface.VPCID {
+					return instance, nil
+				}
+				continue
+			}
 			if existingInterface.SubnetID == requestedInterface.SubnetID && existingInterface.VPCPrefixID == requestedInterface.VPCPrefixID {
 				return instance, nil
 			}
@@ -238,8 +260,14 @@ func validateCreateRepairInstanceArgs(args CreateRepairInstanceArgs) error {
 	if (args.OperatingSystemID == "") == (args.IPXEScript == "") {
 		return errors.New("exactly one of operating_system_id or ipxe_script is required")
 	}
-	if (args.SubnetID == "") == (args.VPCPrefixID == "") {
-		return errors.New("exactly one of subnet_id or vpc_prefix_id is required")
+	selectors := 0
+	for _, set := range []bool{args.SubnetID != "", args.VPCPrefixID != "", len(args.IPFamilies) > 0} {
+		if set {
+			selectors++
+		}
+	}
+	if selectors != 1 {
+		return errors.New("exactly one of subnet_id, vpc_prefix_id, or ip_families is required")
 	}
 	return nil
 }

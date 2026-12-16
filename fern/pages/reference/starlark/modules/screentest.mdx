@@ -226,14 +226,12 @@ Record one pipeline node transition and state projection across a cohort of node
 
 ## claim_nodes
 
-<StarlarkMember signature="screentest.claim_nodes(machine_ids, data_hall, subnet_id?, vpc_prefix_id?, wait?)">
-Claim NICo machines for screening: one screentest\_claim\_node workflow per machine ID, each creating a targeted instance in the hall's break-fix VPC booting the current screening OS, labeled so screentest.list\_claimed\_nodes picks the node up once its registry row exists. Listing claimed nodes also requires claim\_scoped\_selection\_enabled in the screentest module config. Workflow IDs are deterministic (screentest-claim-&lt;machine\_id&gt;), so a second call for a machine whose claim is still running does not start another claim and reports that machine as failed. Fail-forward: per-machine failures come back in the result while successes stand, with no rollback. Example: r = screentest.claim\_nodes(\["fm100..."\], "example-hall", vpc\_prefix\_id="...")
+<StarlarkMember signature="screentest.claim_nodes(machine_ids, vpc_id, wait?)">
+Claim NICo machines for screening: one screentest\_claim\_node workflow per machine ID, each creating an instance on that machine in the given VPC, booting the current screening OS, and labeling it so screentest.list\_claimed\_nodes returns the node once the node registry has it. The call finds the data hall that holds the VPC and lets NICo pick the network inside the VPC. Listing claimed nodes also requires claim\_scoped\_selection\_enabled in the screentest module config. Workflow IDs are deterministic (screentest-claim-&lt;machine\_id&gt;), so a second call for a machine whose claim is still running does not start another claim and reports that machine as failed. Fail-forward: per-machine failures come back in the result while successes stand, with no rollback. Example: r = screentest.claim\_nodes(\["fm100..."\], "&lt;vpc-id&gt;")
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="machine_ids" type="list[string]">NICo machine IDs to claim; a machine may appear only once.</StarlarkParam>
-<StarlarkParam name="data_hall" type="string">Data hall whose break-fix VPC the machines are claimed into.</StarlarkParam>
-<StarlarkParam name="subnet_id" type="string" optional>Subnet inside the break-fix VPC. Pass exactly one of subnet\_id or vpc\_prefix\_id.</StarlarkParam>
-<StarlarkParam name="vpc_prefix_id" type="string" optional>VPC prefix inside the break-fix VPC. Pass exactly one of subnet\_id or vpc\_prefix\_id.</StarlarkParam>
+<StarlarkParam name="vpc_id" type="string">NICo VPC the instances are created in.</StarlarkParam>
 <StarlarkParam name="wait" type="bool" optional>Wait for every instance to reach Ready. False returns after launch with workflow IDs; the claims keep running detached.</StarlarkParam>
 </StarlarkParams>
 

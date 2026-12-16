@@ -33,21 +33,6 @@ func (m *Module) CreateRepairInstance(ctx workflow.Context, args CreateRepairIns
 	return result, nil
 }
 
-// GetMachine fetches one NICo machine through the named data hall. The
-// machine record carries its site, which is not in module config.
-func (m *Module) GetMachine(ctx workflow.Context, args GetMachineArgs) (*GetMachineResult, error) {
-	dataHall, err := m.routeDataHall(ctx, args.DataHall)
-	if err != nil {
-		return nil, err
-	}
-	args.DataHall = dataHall
-	result, err := m.getMachineActFn(ctx, args).Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get_machine activity failed: %w", err)
-	}
-	return result, nil
-}
-
 // GetInstance fetches one NICo instance through the named data hall.
 func (m *Module) GetInstance(ctx workflow.Context, args GetInstanceArgs) (*GetInstanceResult, error) {
 	dataHall, err := m.routeDataHall(ctx, args.DataHall)
@@ -62,18 +47,17 @@ func (m *Module) GetInstance(ctx workflow.Context, args GetInstanceArgs) (*GetIn
 	return result, nil
 }
 
-// EnsureTenantOperationsVPC ensures the deterministic break-fix VPC for a
-// site exists. The returned VPC carries the NICo tenant ID, which is not in
-// module config, so callers read it off this result.
-func (m *Module) EnsureTenantOperationsVPC(ctx workflow.Context, args EnsureTenantOperationsVPCArgs) (*EnsureTenantOperationsVPCResult, error) {
+// GetVPC fetches one NICo VPC through the named data hall. The VPC carries
+// the NICo tenant ID, which is not in module config.
+func (m *Module) GetVPC(ctx workflow.Context, args GetVPCArgs) (*GetVPCResult, error) {
 	dataHall, err := m.routeDataHall(ctx, args.DataHall)
 	if err != nil {
 		return nil, err
 	}
 	args.DataHall = dataHall
-	result, err := m.ensureTenantOperationsVPCActFn(ctx, args).Get(ctx)
+	result, err := m.getVPCActFn(ctx, args).Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("ensure_tenant_operations_vpc activity failed: %w", err)
+		return nil, fmt.Errorf("get_vpc activity failed: %w", err)
 	}
 	return result, nil
 }

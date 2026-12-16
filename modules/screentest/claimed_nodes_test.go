@@ -47,21 +47,16 @@ func (m *mockNicoProvider) ListInstancesCtx(_ context.Context, dataHall, status 
 // The claim-workflow entries are per-test overridable so claim tests can
 // script NICo behavior; tests that never claim leave them nil.
 type mockNicoClaimCalls struct {
-	getMachine func(nico.GetMachineArgs) (*nico.GetMachineResult, error)
-	ensureVPC  func(nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error)
-	resolveOS  func(string) (*nico.OperatingSystem, error)
-	create     func(nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
-	get        func(nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
+	getVPC    func(nico.GetVPCArgs) (*nico.GetVPCResult, error)
+	resolveOS func(string) (*nico.OperatingSystem, error)
+	create    func(nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
+	get       func(nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
 	// getDelay makes every instance read take this long in workflow time.
 	getDelay time.Duration
 }
 
-func (m *mockNicoProvider) GetMachine(_ workflow.Context, args nico.GetMachineArgs) (*nico.GetMachineResult, error) {
-	return m.claim.getMachine(args)
-}
-
-func (m *mockNicoProvider) EnsureTenantOperationsVPC(_ workflow.Context, args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error) {
-	return m.claim.ensureVPC(args)
+func (m *mockNicoProvider) GetVPC(_ workflow.Context, args nico.GetVPCArgs) (*nico.GetVPCResult, error) {
+	return m.claim.getVPC(args)
 }
 
 func (m *mockNicoProvider) ResolveScreeningOperatingSystem(_ workflow.Context, dataHall string) (*nico.OperatingSystem, error) {

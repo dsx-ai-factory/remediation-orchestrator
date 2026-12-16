@@ -6,6 +6,7 @@ package screentest
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,17 +40,17 @@ const (
 	claimInstanceReadyInactivityTimeout = 30 * time.Minute
 )
 
-// ClaimNodeWorkflowArgs claims one NICo machine for screening: a targeted
-// instance in the hall's break-fix VPC booting the screening OS, labeled so
-// the claimed-node projection picks it up.
+// claimInstanceIPFamilies is the address family NICo picks a prefix for when
+// it attaches the claim instance to the VPC.
+var claimInstanceIPFamilies = []string{"IPv4"}
+
+// ClaimNodeWorkflowArgs claims one NICo machine for screening: an instance in
+// the given VPC that boots the screening OS, labeled so the claimed-node
+// listing picks it up. NICo picks the network inside the VPC.
 type ClaimNodeWorkflowArgs struct {
 	DataHall  string `json:"data_hall"`
 	MachineID string `json:"machine_id"`
-	// Exactly one of SubnetID and VPCPrefixID selects the instance's network
-	// inside the break-fix VPC; nothing resolves one automatically, so the
-	// caller supplies it.
-	SubnetID    string `json:"subnet_id,omitempty"`
-	VPCPrefixID string `json:"vpc_prefix_id,omitempty"`
+	VPCID     string `json:"vpc_id"`
 }
 
 func (a ClaimNodeWorkflowArgs) validate() error {
@@ -59,8 +60,8 @@ func (a ClaimNodeWorkflowArgs) validate() error {
 	if a.MachineID == "" {
 		return fmt.Errorf("machine_id is required")
 	}
-	if (a.SubnetID == "") == (a.VPCPrefixID == "") {
-		return fmt.Errorf("exactly one of subnet_id or vpc_prefix_id is required")
+	if a.VPCID == "" {
+		return fmt.Errorf("vpc_id is required")
 	}
 	return nil
 }
@@ -78,11 +79,10 @@ type ClaimNodeWorkflowResult struct {
 }
 
 // ClaimNodeWorkflow provisions one machine for screening. Steps: read the
-// machine's site, ensure the deterministic break-fix VPC (its TenantID is the
-// NICo tenant, which lives in no config), resolve the current screening OS,
-// create the labeled targeted instance, and wait for it to reach Ready. On a
-// failed wait the instance is left in place for the operator; the release
-// contract is not wired yet, so nothing can safely hand the claim back.
+// VPC (its TenantID is the NICo tenant, which lives in no config), resolve the
+// current screening OS, create the labeled instance, and wait for it to reach
+// Ready. On a failed wait the instance is left in place for the operator; the
+// release contract is not wired yet, so nothing can safely hand the claim back.
 func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowArgs) (*ClaimNodeWorkflowResult, error) {
 	if err := args.validate(); err != nil {
 		return nil, err
@@ -91,20 +91,15 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		return nil, fmt.Errorf("claiming nodes requires the nico module, which is not loaded in this deployment")
 	}
 
-	siteID, err := m.claimSiteID(ctx, args.DataHall, args.MachineID)
-	if err != nil {
-		return nil, err
-	}
-
-	vpcResult, err := m.nicoProvider.EnsureTenantOperationsVPC(ctx, nico.EnsureTenantOperationsVPCArgs{SiteID: siteID, DataHall: args.DataHall})
+	vpcResult, err := m.nicoProvider.GetVPC(ctx, nico.GetVPCArgs{VPCID: args.VPCID, DataHall: args.DataHall})
 	if err != nil {
 		return nil, err
 	}
 	if !vpcResult.Success || vpcResult.VPC == nil {
-		return nil, fmt.Errorf("ensure break-fix VPC for site %q: %s", siteID, vpcResult.Error)
+		return nil, fmt.Errorf("get VPC %q in data hall %q: %s", args.VPCID, args.DataHall, vpcResult.Error)
 	}
 	if vpcResult.VPC.TenantID == "" {
-		return nil, fmt.Errorf("break-fix VPC %q carries no tenant ID; cannot target the create", vpcResult.VPC.ID)
+		return nil, fmt.Errorf("VPC %q carries no tenant ID; cannot target the create", vpcResult.VPC.ID)
 	}
 
 	operatingSystem, err := m.nicoProvider.ResolveScreeningOperatingSystem(ctx, args.DataHall)
@@ -122,8 +117,7 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		VPCID:             vpcResult.VPC.ID,
 		Name:              claimInstanceNamePrefix + args.MachineID,
 		OperatingSystemID: operatingSystem.ID,
-		SubnetID:          args.SubnetID,
-		VPCPrefixID:       args.VPCPrefixID,
+		IPFamilies:        claimInstanceIPFamilies,
 		Labels:            map[string]string{ClaimLabelScreeningClaimID: newClaimID},
 		DataHall:          args.DataHall,
 	})
@@ -158,22 +152,6 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		result.OverlayIP = overlayIP.String()
 	}
 	return result, nil
-}
-
-// claimSiteID reads the machine's NICo site from its machine record. The
-// break-fix VPC is per site, and the site is not in module config.
-func (m *Module) claimSiteID(ctx workflow.Context, dataHall, machineID string) (string, error) {
-	result, err := m.nicoProvider.GetMachine(ctx, nico.GetMachineArgs{MachineID: machineID, DataHall: dataHall})
-	if err != nil {
-		return "", err
-	}
-	if !result.Success || result.Machine == nil {
-		return "", fmt.Errorf("get machine %q in data hall %q: %s", machineID, dataHall, result.Error)
-	}
-	if result.Machine.SiteID == "" {
-		return "", fmt.Errorf("machine %q in data hall %q has no site ID", machineID, dataHall)
-	}
-	return result.Machine.SiteID, nil
 }
 
 // waitForClaimInstanceReady polls the instance until Ready, failing on the
@@ -307,8 +285,9 @@ type claimChildFuture struct {
 
 // claimNodes launches one ClaimNodeWorkflow child per machine ID with bounded
 // FIFO concurrency, deterministic per-machine workflow IDs, and fail-forward
-// per-machine outcomes.
-func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall, subnetID, vpcPrefixID string, wait bool) (*ClaimNodesResult, error) {
+// per-machine outcomes. It finds the data hall from the VPC, so the caller
+// does not pass one.
+func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, vpcID string, wait bool) (*ClaimNodesResult, error) {
 	if m.nicoProvider == nil {
 		return nil, fmt.Errorf("claim_nodes requires the nico module, which is not loaded in this deployment")
 	}
@@ -318,8 +297,13 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 	if len(slices.Compact(slices.Sorted(slices.Values(machineIDs)))) != len(machineIDs) {
 		return nil, fmt.Errorf("machine_ids must not contain duplicates")
 	}
-	if (subnetID == "") == (vpcPrefixID == "") {
-		return nil, fmt.Errorf("exactly one of subnet_id or vpc_prefix_id is required")
+	if vpcID == "" {
+		return nil, fmt.Errorf("vpc_id is required")
+	}
+
+	dataHall, err := m.claimDataHall(ctx, vpcID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Children outlive the launching REPL cell when not awaited: the script
@@ -360,10 +344,9 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 				ParentClosePolicy: temporal_enums.PARENT_CLOSE_POLICY_ABANDON,
 			},
 		}, ClaimNodeWorkflowName, ClaimNodeWorkflowArgs{
-			DataHall:    dataHall,
-			MachineID:   machineID,
-			SubnetID:    subnetID,
-			VPCPrefixID: vpcPrefixID,
+			DataHall:  dataHall,
+			MachineID: machineID,
+			VPCID:     vpcID,
 		})
 		if err != nil {
 			outcome.Status = "failed"
@@ -400,6 +383,38 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 	return result, nil
 }
 
+// claimDataHall finds the data hall whose NICo holds the VPC. It asks each
+// configured hall in config order and returns the first hall that has it.
+func (m *Module) claimDataHall(ctx workflow.Context, vpcID string) (string, error) {
+	var halls []string
+	if err := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
+		var names []string
+		for _, hall := range m.nicoProvider.DataHallContexts() {
+			if hall.RESTEnabled {
+				names = append(names, hall.Name)
+			}
+		}
+		return names
+	}).Get(&halls); err != nil {
+		return "", fmt.Errorf("decode the configured data halls: %w", err)
+	}
+	if len(halls) == 0 {
+		return "", fmt.Errorf("the nico module has no data hall with the REST API enabled")
+	}
+	var misses []string
+	for _, hall := range halls {
+		lookup, err := m.nicoProvider.GetVPC(ctx, nico.GetVPCArgs{VPCID: vpcID, DataHall: hall})
+		if err != nil {
+			return "", err
+		}
+		if lookup.Success && lookup.VPC != nil {
+			return hall, nil
+		}
+		misses = append(misses, fmt.Sprintf("%s: %s", hall, lookup.Error))
+	}
+	return "", fmt.Errorf("no configured data hall has VPC %q (%s)", vpcID, strings.Join(misses, "; "))
+}
+
 // mintClaimID makes a new claim ID through a side effect so a replay keeps
 // the recorded value.
 func mintClaimID(ctx workflow.Context) (string, error) {
@@ -417,19 +432,19 @@ func mintClaimID(ctx workflow.Context) (string, error) {
 func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 	dict["claim_nodes"] = scriptrt.MakeStarFn(
 		"Claim NICo machines for screening: one screentest_claim_node workflow per machine ID, "+
-			"each creating a targeted instance in the hall's break-fix VPC booting the current "+
-			"screening OS, labeled so screentest.list_claimed_nodes picks the node up once its "+
-			"registry row exists. Listing claimed nodes also requires claim_scoped_selection_enabled "+
-			"in the screentest module config. Workflow IDs are deterministic (screentest-claim-<machine_id>), "+
-			"so a second call for a machine whose claim is still running does not start another "+
-			"claim and reports that machine as failed. Fail-forward: per-machine "+
-			"failures come back in the result while successes stand, with no rollback. "+
-			"Example: r = screentest.claim_nodes([\"fm100...\"], \"example-hall\", vpc_prefix_id=\"...\")",
+			"each creating an instance on that machine in the given VPC, booting the current "+
+			"screening OS, and labeling it so screentest.list_claimed_nodes returns the node once "+
+			"the node registry has it. The call finds the data hall that holds the VPC and lets "+
+			"NICo pick the network inside the VPC. Listing claimed nodes also requires "+
+			"claim_scoped_selection_enabled in the screentest module config. Workflow IDs are "+
+			"deterministic (screentest-claim-<machine_id>), so a second call for a machine whose "+
+			"claim is still running does not start another claim and reports that machine as "+
+			"failed. Fail-forward: per-machine failures come back in the result while successes "+
+			"stand, with no rollback. "+
+			"Example: r = screentest.claim_nodes([\"fm100...\"], \"<vpc-id>\")",
 		[]scriptrt.Param{
 			{Name: "machine_ids", Doc: "NICo machine IDs to claim; a machine may appear only once."},
-			{Name: "data_hall", Doc: "Data hall whose break-fix VPC the machines are claimed into."},
-			{Name: "subnet_id", Doc: "Subnet inside the break-fix VPC. Pass exactly one of subnet_id or vpc_prefix_id.", Optional: true, Default: ""},
-			{Name: "vpc_prefix_id", Doc: "VPC prefix inside the break-fix VPC. Pass exactly one of subnet_id or vpc_prefix_id.", Optional: true, Default: ""},
+			{Name: "vpc_id", Doc: "NICo VPC the instances are created in."},
 			{Name: "wait", Doc: "Wait for every instance to reach Ready. False returns after launch with workflow IDs; the claims keep running detached.", Optional: true, Default: true},
 		},
 		[]scriptrt.Return{{Name: "result", Doc: "ClaimNodesResult with per-machine outcomes and counts."}},

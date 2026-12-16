@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,14 +22,14 @@ import (
 // instance progresses through the scripted statuses on successive GetInstance
 // calls, the last repeating.
 type claimFakeNico struct {
-	mu          sync.Mutex
-	statuses    []string
-	getCalls    int
-	getDelay    time.Duration
-	gotCreate   *nico.CreateRepairInstanceArgs
-	machineErr  string
-	siteID      string
-	vpcErr      string
+	mu        sync.Mutex
+	statuses  []string
+	getCalls  int
+	getDelay  time.Duration
+	gotCreate *nico.CreateRepairInstanceArgs
+	vpcErr    string
+	// vpcHall is the only data hall whose NICo holds the VPC.
+	vpcHall     string
 	tenantID    string
 	osErr       error
 	createErr   string
@@ -41,7 +42,7 @@ type claimFakeNico struct {
 func newClaimFakeNico() *claimFakeNico {
 	return &claimFakeNico{
 		statuses:    []string{nico.InstanceStatusProvisioning, nico.InstanceStatusReady},
-		siteID:      "72771e6a-6f5e-4de4-a5b9-1266c4197811",
+		vpcHall:     "dh1",
 		tenantID:    "tenant-1",
 		instanceID:  "inst-1",
 		overlayAddr: "10.0.0.5",
@@ -50,27 +51,20 @@ func newClaimFakeNico() *claimFakeNico {
 
 func (f *claimFakeNico) provider() *mockNicoProvider {
 	return &mockNicoProvider{
-		halls: []*nico.DataHallContext{{Name: "dh1"}},
+		halls: []*nico.DataHallContext{{Name: "dh0", RESTEnabled: true}, {Name: "dh1", RESTEnabled: true}},
 		claim: mockNicoClaimCalls{
 			getDelay: f.getDelay,
-			getMachine: func(args nico.GetMachineArgs) (*nico.GetMachineResult, error) {
-				if f.machineErr != "" {
-					return &nico.GetMachineResult{Error: f.machineErr, Cluster: args.DataHall}, nil
-				}
-				return &nico.GetMachineResult{
-					Success: true,
-					Cluster: args.DataHall,
-					Machine: &nico.Machine{ID: args.MachineID, SiteID: f.siteID},
-				}, nil
-			},
-			ensureVPC: func(args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error) {
+			getVPC: func(args nico.GetVPCArgs) (*nico.GetVPCResult, error) {
 				if f.vpcErr != "" {
-					return &nico.EnsureTenantOperationsVPCResult{Error: f.vpcErr}, nil
+					return &nico.GetVPCResult{Error: f.vpcErr, Cluster: args.DataHall}, nil
 				}
-				return &nico.EnsureTenantOperationsVPCResult{
+				if args.DataHall != f.vpcHall {
+					return &nico.GetVPCResult{Error: "vpc not found", Cluster: args.DataHall}, nil
+				}
+				return &nico.GetVPCResult{
 					Success: true,
 					Cluster: args.DataHall,
-					VPC:     &nico.VPC{ID: "vpc-1", SiteID: args.SiteID, TenantID: f.tenantID, Status: "Ready"},
+					VPC:     &nico.VPC{ID: args.VPCID, TenantID: f.tenantID, Status: "Ready"},
 				}, nil
 			},
 			resolveOS: func(string) (*nico.OperatingSystem, error) {
@@ -121,9 +115,9 @@ func (f *claimFakeNico) instance(status string) *nico.Instance {
 
 func claimArgs() ClaimNodeWorkflowArgs {
 	return ClaimNodeWorkflowArgs{
-		DataHall:    "dh1",
-		MachineID:   "fm1",
-		VPCPrefixID: "prefix-1",
+		DataHall:  "dh1",
+		MachineID: "fm1",
+		VPCID:     "vpc-1",
 	}
 }
 
@@ -162,8 +156,11 @@ func TestClaimNodeWorkflowClaimsAMachine(t *testing.T) {
 	if create.Name != "maestro-screening-fm1" {
 		t.Fatalf("instance name = %q, want maestro-screening-fm1", create.Name)
 	}
-	if create.TenantID != "tenant-1" || create.VPCID != "vpc-1" || create.OperatingSystemID != "os-1" || create.VPCPrefixID != "prefix-1" {
-		t.Fatalf("create args = %+v, want the resolved tenant, VPC, OS and prefix", create)
+	if create.TenantID != "tenant-1" || create.VPCID != "vpc-1" || create.OperatingSystemID != "os-1" || create.DataHall != "dh1" {
+		t.Fatalf("create args = %+v, want the VPC's tenant, the VPC, the OS and the hall", create)
+	}
+	if !slices.Equal(create.IPFamilies, []string{"IPv4"}) || create.SubnetID != "" || create.VPCPrefixID != "" {
+		t.Fatalf("create network = %+v, want NICo to pick an IPv4 prefix from the VPC", create)
 	}
 	claimID := create.Labels[ClaimLabelScreeningClaimID]
 	if claimID == "" || len(create.Labels) != 1 {
@@ -203,8 +200,7 @@ func TestClaimNodeWorkflowValidatesArgs(t *testing.T) {
 	}{
 		{name: "no machine", mutate: func(a *ClaimNodeWorkflowArgs) { a.MachineID = "" }, want: "machine_id is required"},
 		{name: "no hall", mutate: func(a *ClaimNodeWorkflowArgs) { a.DataHall = "" }, want: "data_hall is required"},
-		{name: "no interface", mutate: func(a *ClaimNodeWorkflowArgs) { a.VPCPrefixID = "" }, want: "exactly one of subnet_id or vpc_prefix_id"},
-		{name: "both interfaces", mutate: func(a *ClaimNodeWorkflowArgs) { a.SubnetID = "subnet-1" }, want: "exactly one of subnet_id or vpc_prefix_id"},
+		{name: "no VPC", mutate: func(a *ClaimNodeWorkflowArgs) { a.VPCID = "" }, want: "vpc_id is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -214,22 +210,6 @@ func TestClaimNodeWorkflowValidatesArgs(t *testing.T) {
 				t.Fatalf("claim error = %v, want it to contain %q", err, tt.want)
 			}
 		})
-	}
-}
-
-func TestClaimNodeWorkflowFailsWhenTheMachineIsNotFound(t *testing.T) {
-	fake := newClaimFakeNico()
-	fake.machineErr = "machine not found"
-	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "machine not found") {
-		t.Fatalf("claim error = %v, want the machine lookup failure", err)
-	}
-}
-
-func TestClaimNodeWorkflowFailsWhenTheMachineHasNoSite(t *testing.T) {
-	fake := newClaimFakeNico()
-	fake.siteID = ""
-	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "has no site ID") {
-		t.Fatalf("claim error = %v, want the missing site refusal", err)
 	}
 }
 
@@ -259,11 +239,11 @@ func TestClaimNodeWorkflowFailsWhenAStatusReadOutlastsTheTimeout(t *testing.T) {
 	}
 }
 
-func TestClaimNodeWorkflowReportsAFailedVPCEnsure(t *testing.T) {
+func TestClaimNodeWorkflowReportsAFailedVPCRead(t *testing.T) {
 	fake := newClaimFakeNico()
-	fake.vpcErr = "boom"
-	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "ensure break-fix VPC") {
-		t.Fatalf("claim error = %v, want the VPC ensure failure", err)
+	fake.vpcErr = "vpc lookup refused"
+	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "vpc lookup refused") {
+		t.Fatalf("claim error = %v, want the VPC read failure", err)
 	}
 }
 
@@ -285,11 +265,11 @@ func claimModule(fake *claimFakeNico) *Module {
 	}
 }
 
-func runClaimNodes(t *testing.T, m *Module, machineIDs []string, subnetID, vpcPrefixID string, wait bool) (*ClaimNodesResult, error) {
+func runClaimNodes(t *testing.T, m *Module, machineIDs []string, vpcID string, wait bool) (*ClaimNodesResult, error) {
 	t.Helper()
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterWorkflowWithOptions(m.ClaimNodeWorkflow, workflow.RegisterOptions{Name: ClaimNodeWorkflowName})
-	env.ExecuteWorkflow(m.claimNodes, machineIDs, "dh1", subnetID, vpcPrefixID, wait)
+	env.ExecuteWorkflow(m.claimNodes, machineIDs, vpcID, wait)
 	if !env.IsWorkflowCompleted() {
 		t.Fatal("workflow did not complete")
 	}
@@ -305,7 +285,7 @@ func runClaimNodes(t *testing.T, m *Module, machineIDs []string, subnetID, vpcPr
 
 func TestClaimNodesClaimsEveryMachine(t *testing.T) {
 	fake := newClaimFakeNico()
-	result, err := runClaimNodes(t, claimModule(fake), []string{"fm1", "fm2"}, "", "prefix-1", true)
+	result, err := runClaimNodes(t, claimModule(fake), []string{"fm1", "fm2"}, "vpc-1", true)
 	if err != nil {
 		t.Fatalf("claim_nodes returned error: %v", err)
 	}
@@ -321,12 +301,25 @@ func TestClaimNodesClaimsEveryMachine(t *testing.T) {
 			t.Fatalf("outcome[%d].workflow_id = %q, want the deterministic %q", i, outcome.WorkflowID, claimWorkflowIDPrefix+machineID)
 		}
 	}
+	// The VPC lives in dh1 only, so the call must have skipped dh0.
+	if fake.gotCreate == nil || fake.gotCreate.DataHall != "dh1" || fake.gotCreate.VPCID != "vpc-1" {
+		t.Fatalf("create args = %+v, want the hall that holds the VPC", fake.gotCreate)
+	}
+}
+
+func TestClaimNodesFailsWhenNoHallHasTheVPC(t *testing.T) {
+	fake := newClaimFakeNico()
+	fake.vpcHall = "elsewhere"
+	_, err := runClaimNodes(t, claimModule(fake), []string{"fm1"}, "vpc-1", true)
+	if err == nil || !strings.Contains(err.Error(), "no configured data hall has VPC") {
+		t.Fatalf("claim_nodes error = %v, want the missing VPC refusal", err)
+	}
 }
 
 func TestClaimNodesFailsForwardPerMachine(t *testing.T) {
 	fake := newClaimFakeNico()
 	fake.createErr = "machine is not Ready"
-	result, err := runClaimNodes(t, claimModule(fake), []string{"fm1"}, "", "prefix-1", true)
+	result, err := runClaimNodes(t, claimModule(fake), []string{"fm1"}, "vpc-1", true)
 	if err != nil {
 		t.Fatalf("claim_nodes returned error: %v", err)
 	}
@@ -340,7 +333,7 @@ func TestClaimNodesFailsForwardPerMachine(t *testing.T) {
 
 func TestClaimNodesLaunchesDetachedWithoutWaiting(t *testing.T) {
 	fake := newClaimFakeNico()
-	result, err := runClaimNodes(t, claimModule(fake), []string{"fm1"}, "", "prefix-1", false)
+	result, err := runClaimNodes(t, claimModule(fake), []string{"fm1"}, "vpc-1", false)
 	if err != nil {
 		t.Fatalf("claim_nodes returned error: %v", err)
 	}
@@ -353,20 +346,18 @@ func TestClaimNodesLaunchesDetachedWithoutWaiting(t *testing.T) {
 func TestClaimNodesValidatesInput(t *testing.T) {
 	fake := newClaimFakeNico()
 	tests := []struct {
-		name        string
-		machineIDs  []string
-		subnetID    string
-		vpcPrefixID string
-		want        string
+		name       string
+		machineIDs []string
+		vpcID      string
+		want       string
 	}{
-		{name: "empty list", machineIDs: nil, vpcPrefixID: "prefix-1", want: "must not be empty"},
-		{name: "duplicates", machineIDs: []string{"fm1", "fm1"}, vpcPrefixID: "prefix-1", want: "must not contain duplicates"},
-		{name: "no interface", machineIDs: []string{"fm1"}, want: "exactly one of subnet_id or vpc_prefix_id"},
-		{name: "both interfaces", machineIDs: []string{"fm1"}, subnetID: "subnet-1", vpcPrefixID: "prefix-1", want: "exactly one of subnet_id or vpc_prefix_id"},
+		{name: "empty list", machineIDs: nil, vpcID: "vpc-1", want: "must not be empty"},
+		{name: "duplicates", machineIDs: []string{"fm1", "fm1"}, vpcID: "vpc-1", want: "must not contain duplicates"},
+		{name: "no VPC", machineIDs: []string{"fm1"}, want: "vpc_id is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := runClaimNodes(t, claimModule(fake), tt.machineIDs, tt.subnetID, tt.vpcPrefixID, true)
+			_, err := runClaimNodes(t, claimModule(fake), tt.machineIDs, tt.vpcID, true)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("claim_nodes error = %v, want it to contain %q", err, tt.want)
 			}
@@ -377,7 +368,7 @@ func TestClaimNodesValidatesInput(t *testing.T) {
 func TestClaimNodesRequiresTheNicoModule(t *testing.T) {
 	m := &Module{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle), Worker: worker.NewMockWorker()}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.ExecuteWorkflow(m.claimNodes, []string{"fm1"}, "dh1", "", "prefix-1", true)
+	env.ExecuteWorkflow(m.claimNodes, []string{"fm1"}, "vpc-1", true)
 	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "requires the nico module") {
 		t.Fatalf("claim_nodes error = %v, want the missing-nico refusal", err)
 	}
