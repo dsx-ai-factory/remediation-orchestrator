@@ -1711,12 +1711,10 @@ func NewModule(
 		ha.MarkNodeState, temporalutil.DefaultFastTimeout)
 
 	// register pipeline store activities
-	resetTimeout := temporalutil.DefaultSlowTimeout
-	resetTimeout.HeartbeatTimeout = time.Minute
 	hm.enqueuePhaseResetFn = temporalutil.RegisterActivity(w, "screentest", "enqueue_phase_reset", pipelineActivities.EnqueuePhaseReset, temporalutil.DefaultFastTimeout)
 	hm.getPhaseResetRequestFn = temporalutil.RegisterActivity(w, "screentest", "get_phase_reset_request", pipelineActivities.GetPhaseResetRequest, temporalutil.DefaultFastTimeout)
 	hm.phaseResetDomainsFn = temporalutil.RegisterActivity(w, "screentest", "phase_reset_domains", ha.phaseResetDomains, temporalutil.DefaultFastTimeout)
-	hm.processPendingPhaseResetsFn = temporalutil.RegisterActivity(w, "screentest", "process_pending_phase_resets", pipelineActivities.ProcessPendingPhaseResets, resetTimeout)
+	hm.processPendingPhaseResetsFn = temporalutil.RegisterActivity(w, "screentest", "process_pending_phase_resets", pipelineActivities.ProcessPendingPhaseResets, temporalutil.DefaultSlowTimeout)
 	hm.getOrCreatePipelineRunFn = temporalutil.RegisterActivity(w, "screentest", "get_or_create_pipeline_run",
 		pipelineActivities.GetOrCreatePipelineRun, temporalutil.DefaultFastTimeout)
 	hm.registerPipelineFn = temporalutil.RegisterActivity(w, "screentest", "register_pipeline",

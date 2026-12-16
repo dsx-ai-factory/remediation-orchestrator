@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -493,24 +492,6 @@ type ProcessPendingPhaseResetsResult struct{}
 func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args ProcessPendingPhaseResetsArgs) (*ProcessPendingPhaseResetsResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	// A single request can wait on a previous attempt's transaction. Keep receiving
-	// cancellation even when the queue has made no progress.
-	if activity.IsActivity(ctx) {
-		heartbeatCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go func() {
-			ticker := time.NewTicker(15 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-heartbeatCtx.Done():
-					return
-				case <-ticker.C:
-					activity.RecordHeartbeat(heartbeatCtx)
-				}
-			}
-		}()
 	}
 	ids, err := pendingPhaseResetIDs(ctx, a.pool, args.Scope)
 	if err != nil {
