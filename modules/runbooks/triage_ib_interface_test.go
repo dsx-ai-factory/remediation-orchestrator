@@ -6,6 +6,9 @@ package runbooks
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,6 +45,40 @@ func TestParseDownIBInterfaces(t *testing.T) {
 		{name: "rejects nonempty malformed output", input: "unexpected status text", wantErr: true},
 	}
 	runParserTests(t, tests, parseDownIBInterfaces)
+}
+
+func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	root := filepath.Join(base, "class", "infiniband")
+	pci := filepath.Join(base, "devices", "0000:65:00.0")
+	hca := filepath.Join(pci, "infiniband", "mlx5_1")
+	iface := filepath.Join(pci, "net", "ibp27s0")
+	for _, directory := range []string{root, hca, iface} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		filepath.Join(root, "mlx5_1"):  hca,
+		filepath.Join(hca, "device"):   pci,
+		filepath.Join(iface, "device"): pci,
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	command := exec.Command("bash", "-c", "find "+strings.Join(ibNetworkDeviceDiscoveryArgs(root), " "))
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("discovery failed: %v: %s", err, output)
+	}
+	want := filepath.Join(root, "mlx5_1", "device", "net", "ibp27s0")
+	if got := strings.TrimSpace(string(output)); got != want {
+		t.Fatalf("discovered paths = %q, want %q", got, want)
+	}
 }
 
 func TestParseIBNetworkDevices(t *testing.T) {
@@ -178,7 +215,7 @@ func directIBCommandMapping(nodeID string) map[commandtest.MockExecuteCommandArg
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "sudo", "ip", "link", "set", "ibp27s0", "up")): {
 			ibResponse(""),
 		},
-		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", "/sys/class/infiniband", "-path", "'/sys/class/infiniband/mlx*/device/net/*'", "-print")): {
+		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", ibNetworkDeviceDiscoveryArgs("/sys/class/infiniband")...)): {
 			ibResponse("/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n/sys/class/infiniband/mlx5_4/device/net/enp90s0f0np0"),
 		},
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "readlink", "-f", "/sys/class/infiniband/mlx5_1/device/net/ibp27s0/device")): {
@@ -269,7 +306,7 @@ func TestTriageIbInterfaceDirectReturnsFalseForMultipleNonzeroCounters(t *testin
 	const nodeID = "node-1"
 	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "ibdev2netdev")): {ibResponse("mlx5_1 port 1 ==> ibp27s0 (Up)")},
-		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", "/sys/class/infiniband", "-path", "'/sys/class/infiniband/mlx*/device/net/*'", "-print")): {
+		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", ibNetworkDeviceDiscoveryArgs("/sys/class/infiniband")...)): {
 			ibResponse("/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n/sys/class/infiniband/mlx5_2/device/net/ibp28s0"),
 		},
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "readlink", "-f", "/sys/class/infiniband/mlx5_1/device/net/ibp27s0/device")): {ibResponse("/sys/devices/pci0000:00/0000:65:00.0")},

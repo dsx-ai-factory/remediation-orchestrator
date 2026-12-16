@@ -55,6 +55,15 @@ func parseDownIBInterfaces(output string) ([]string, error) {
 	return down, nil
 }
 
+func ibNetworkDeviceDiscoveryArgs(root string) []string {
+	// Start at net directories to avoid traversing sysfs backlink cycles.
+	return []string{
+		"-H", quoteSSHArgument(root) + "/mlx*/device/net",
+		"-mindepth", "1", "-maxdepth", "1",
+		"-print",
+	}
+}
+
 func parseIBNetworkDevices(output string) ([]ibNetworkDevice, error) {
 	if strings.TrimSpace(output) == "" {
 		return nil, fmt.Errorf("InfiniBand network device paths not found")
@@ -280,10 +289,7 @@ func triageIbInterfaceDirect(
 	netDevicesResult, err := run(
 		"enumerate InfiniBand network devices",
 		"find",
-		"/sys/class/infiniband",
-		"-path",
-		quoteSSHArgument("/sys/class/infiniband/mlx*/device/net/*"),
-		"-print",
+		ibNetworkDeviceDiscoveryArgs("/sys/class/infiniband")...,
 	)
 	if err != nil {
 		return nil, err
