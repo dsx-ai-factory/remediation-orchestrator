@@ -193,6 +193,24 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
         self.assertEqual(len(self.api.requests), 8)
 
+    def test_legacy_candidate_skips_github_and_workflow_output(self):
+        output = Path("github-output")
+        output.touch()
+        env = {
+            "GITHUB_OUTPUT": str(output),
+            "GH_TOKEN": "unused",
+            "RELEASE_BRANCH": "release/1.2.0",
+            "SOURCE_SHA": "0" * 40,
+        }
+        with (
+            patch("sys.argv", ["release.py", "candidate"]),
+            patch.dict(os.environ, env, clear=True),
+            patch.object(release, "GitHub") as github,
+        ):
+            release.main()
+        github.assert_not_called()
+        self.assertEqual(output.read_text(), "")
+
     def test_candidate_checks_reject_invalid_notes_before_dispatch(self):
         tag, _ = self.candidate(notes=" \n\t", verified=True)
         with self.assertRaisesRegex(ValueError, "must not be empty"):

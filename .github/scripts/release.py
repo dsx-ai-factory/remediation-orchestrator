@@ -326,8 +326,11 @@ def source_sbom(sha, tag, trivy, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "select", "promote", "sbom", "notes"])
+    parser.add_argument("command", choices=["check", "select", "promote", "sbom", "notes", "candidate"])
     args = parser.parse_args()
+    if args.command == "candidate":
+        # Old copies of release-candidate.yml skip candidate checks without a tag output.
+        return
     api = None if args.command == "sbom" else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
     if args.command == "check":
