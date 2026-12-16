@@ -3,7 +3,11 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 */}}
 {{- define "remediation-orchestrator-relay-agent.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- $name := .Chart.Name -}}
+{{- if eq $name "remediation-orchestrator-relay-agent-chart" -}}
+{{- $name = "remediation-orchestrator-relay-agent" -}}
+{{- end -}}
+{{- default $name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{- define "remediation-orchestrator-relay-agent.validateNicoGRPC" -}}

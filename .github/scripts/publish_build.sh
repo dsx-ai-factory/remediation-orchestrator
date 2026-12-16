@@ -54,10 +54,13 @@ git archive --format=tar "$SOURCE_SHA" |
 			mkdir -p "$HOME" /tmp/source
 			cd /tmp/source
 			tar -xf -
+			# The numeric build UID may have no passwd entry; tools still need a home.
 			bazelisk --batch --output_user_root=/tmp/bazel --nosystem_rc --nohome_rc \
 				test --nobuild_tests_only --config=download-retries --lockfile_mode=error \
 				--remote_cache= --remote_executor= --bes_backend= --noremote_upload_local_results \
+				--action_env=HOME=/tmp/home \
 				--stamp --workspace_status_command=/usr/local/bin/status \
-				//cmd/maestro:maestro_image_test //:flat_registry_bundle
-			cp -RL out/bin/flat_registry_bundle{,.digest,.provenance.json} /output/
+				//cmd/maestro:maestro_image_test //cmd/agent:agent_image_test \
+				//:flat_registry_bundle //:relay_agent_flat_registry_bundle
+			cp -RL out/bin/{flat_registry_bundle,relay_agent_flat_registry_bundle}{,.digest,.provenance.json} /output/
 		'

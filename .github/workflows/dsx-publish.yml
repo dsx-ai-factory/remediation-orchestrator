@@ -63,7 +63,7 @@ jobs:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Build one isolated bundle without credentials
+      - name: Build isolated bundles without credentials
         run: bash .github/scripts/publish_build.sh
       - name: Install pinned tools from main
         run: |
@@ -82,12 +82,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/scripts/publish_source.py
-      - name: Verify bundle and publish immutable references
+      - name: Verify bundles and publish immutable references
         env:
           NGC_API_KEY: ${{ secrets.NGC_API_KEY }}
           NVCR_REGISTRY: ${{ secrets.NVCR_REGISTRY }}
         run: |
           python3 -B .github/scripts/publish_bundle.py \
             --bundle "$RUNNER_TEMP/bundle/flat_registry_bundle" \
+            --agent-bundle "$RUNNER_TEMP/bundle/relay_agent_flat_registry_bundle" \
             --sha "$SOURCE_SHA" --version "$VERSION" \
             --oras "$RUNNER_TEMP/oras" --yq "$RUNNER_TEMP/yq"

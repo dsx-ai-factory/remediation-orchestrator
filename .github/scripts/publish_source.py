@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read-only source selection for publishing a single image and chart version."""
+"""Read-only source selection for publishing one version of the images and charts."""
 
 import os
 import re
@@ -80,8 +80,9 @@ def require_flat_bundle(sha):
     # Detect pre-migration refs without evaluating candidate build code.
     # The build and the separate OCI verifier enforce the actual package contract.
     build = git("show", f"{sha}:BUILD.bazel")
-    if not re.search(r"""(?m)^\s*name\s*=\s*["']flat_registry_bundle["']\s*,""", build):
-        raise ValueError("source lacks //:flat_registry_bundle; backport packaging before cutting a new candidate")
+    for target in ("flat_registry_bundle", "relay_agent_flat_registry_bundle"):
+        if not re.search(r"(?m)^\s*name\s*=\s*[\"']" + target + r"[\"']\s*,", build):
+            raise ValueError("source lacks publication bundles; backport packaging before cutting a new candidate")
 
 
 def main():

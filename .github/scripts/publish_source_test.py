@@ -66,6 +66,9 @@ class SourceTest(unittest.TestCase):
                 publish_source.require_flat_bundle(BACKPORT)
             git.assert_called_once_with("show", f"{BACKPORT}:BUILD.bazel")
             git.return_value = '    name = "flat_registry_bundle",'
+            with self.assertRaisesRegex(ValueError, "backport packaging"):
+                publish_source.require_flat_bundle(BACKPORT)
+            git.return_value += '\n    name = "relay_agent_flat_registry_bundle",'
             publish_source.require_flat_bundle(BACKPORT)
 
     def test_invalid_events_and_inputs(self):

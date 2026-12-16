@@ -27,6 +27,8 @@ import publish
 from oci_spec import ROLE, SEMVER, TITLE, VERSION
 
 IMAGE = "remediation-orchestrator-image"
+AGENT_IMAGE = "remediation-orchestrator-relay-agent"
+AGENT_CHARTS = {"remediation-orchestrator-relay-agent-chart"}
 CHARTS = {"remediation-orchestrator-chart", "remediation-orchestrator-bootstrap"}
 REVISION = "org.opencontainers.image.revision"
 REGISTRY = re.compile(r"nvcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*")
@@ -82,7 +84,7 @@ def check_chart(path, yq, name, metadata, image_digest):
         raise ValueError("chart does not pin the bundled image")
 
 
-def verify(bundle, scratch, sha, version, yq):
+def verify(bundle, scratch, sha, version, yq, charts=CHARTS):
     if not re.fullmatch("[0-9a-f]{40}", sha) or not SEMVER.fullmatch(version):
         raise ValueError("invalid revision or version")
     check_files(bundle.parent)
@@ -90,9 +92,14 @@ def verify(bundle, scratch, sha, version, yq):
     root, index = attest.check_subject(statement, bundle, bundle.with_suffix(".digest"))
     children = index["manifests"]
     images = [d for d in children if d["annotations"][ROLE] == "image"]
+    expected_charts = charts
     charts = [d for d in children if d["annotations"][ROLE] == "chart"]
-    if len(children) != 3 or len(images) != 1 or {d["annotations"][TITLE] for d in charts} != CHARTS:
-        raise ValueError("expected one image and both server charts")
+    if (
+        len(children) != len(expected_charts) + 1
+        or len(images) != 1
+        or {d["annotations"][TITLE] for d in charts} != expected_charts
+    ):
+        raise ValueError("expected one image and its publication charts")
 
     # Rebuild the outer layout from the verified root. Never let the builder's
     # index.json choose what the authenticated ORAS process reads from disk.
@@ -163,7 +170,20 @@ def run(args):
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         try:
-            layout, statement, digest = verify(args.bundle, scratch, args.sha, args.version, args.yq)
+            verified = []
+            for bundle, image, charts, name in (
+                (args.bundle, IMAGE, CHARTS, "server"),
+                (args.agent_bundle, AGENT_IMAGE, AGENT_CHARTS, "agent"),
+            ):
+                layout, statement, digest = verify(bundle, scratch / name, args.sha, args.version, args.yq, charts)
+                root, index = attest.check_subject(statement, layout, digest)
+                options, _, _ = publish.parse_arguments(
+                    ["--image-repository", f"{registry}/{image}", "--chart-prefix", registry]
+                )
+                verified.append((layout, root, publish.plan(options, root, index), name))
+            references = [d.reference for _, _, destinations, _ in verified for d in destinations]
+            if len(references) != len(set(references)):
+                raise ValueError("publication destinations collide")
         except (
             OSError,
             ValueError,
@@ -183,39 +203,29 @@ def run(args):
         auth = base64.b64encode(("$oauthtoken:" + key).encode()).decode()
         config.touch(mode=0o600)
         config.write_text(json.dumps({"auths": {"nvcr.io": {"auth": auth}}}))
-        summary = scratch / "summary.json"
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                publish.publish_paths(
-                    oras=args.oras,
-                    cosign=None,
-                    statement=statement,
-                    layout=layout,
-                    digest=digest,
-                    arguments=[
-                        "--image-repository",
-                        f"{registry}/{IMAGE}",
-                        "--chart-prefix",
-                        registry,
-                        "--registry-config",
-                        str(config),
-                        "--summary-json",
-                        str(summary),
-                    ],
-                )
+                client = publish.Oras(args.oras, False, str(config))
+                # Resolve every destination before the first copy. A conflict in
+                # either independently deployed component blocks this release.
+                for layout, _, destinations, _ in verified:
+                    publish.preflight(client, layout, destinations, False)
+                for layout, _, destinations, _ in verified:
+                    publish.copy_all(client, layout, destinations)
         except (attest.Refused, OSError, ValueError):
             raise SystemExit(
                 "Publication failed. Check access, tag conflicts and partial copies before retrying."
             ) from None
-        result = json.loads(summary.read_bytes())
-        print(f"Source {args.sha} version {args.version} bundle {result['root']}")
-        for item in [result["image"], *result["charts"]]:
-            print(item.get("name", "image"), item["digest"], item["status"])
+        print(f"Source {args.sha} version {args.version}")
+        for _, root, destinations, name in verified:
+            print(name, "bundle", root)
+            for item in destinations:
+                print(item.name or name + " image", item.digest, item.status)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    for option in ("bundle", "oras", "yq"):
+    for option in ("bundle", "agent-bundle", "oras", "yq"):
         parser.add_argument("--" + option, required=True, type=Path)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--version", required=True)
