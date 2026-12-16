@@ -943,7 +943,7 @@ type Module struct {
 	// pipeline store activities
 	enqueuePhaseResetFn                         temporalutil.ExecuteActivityFunc[pipeline.EnqueuePhaseResetArgs, pipeline.PhaseResetRequest]
 	getPhaseResetRequestFn                      temporalutil.ExecuteActivityFunc[uuid.UUID, pipeline.PhaseResetRequest]
-	phaseResetDomainsFn                         temporalutil.ExecuteActivityFunc[[]string, phaseResetMembership]
+	phaseResetDomainsFn                         temporalutil.ExecuteActivityFunc[map[string]string, phaseResetMembership]
 	processPendingPhaseResetsFn                 temporalutil.ExecuteActivityFunc[pipeline.ProcessPendingPhaseResetsArgs, pipeline.ProcessPendingPhaseResetsResult]
 	getOrCreatePipelineRunFn                    temporalutil.ExecuteActivityFunc[pipeline.GetOrCreatePipelineRunActivityArgs, pipeline.GetOrCreatePipelineRunResult]
 	registerPipelineFn                          temporalutil.ExecuteActivityFunc[pipeline.RegisterPipelineArgs, pipeline.RegisterPipelineResult]

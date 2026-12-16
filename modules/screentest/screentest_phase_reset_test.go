@@ -64,14 +64,14 @@ func TestPhaseResetSelection(t *testing.T) {
 		AddNode("", "node01", "current").
 		AddNodeWithSync("", "node02", "stale-only", noderegistry.SyncStatusStale).
 		AddNode("", "node03", "a").AddNode("", "node03", "b").
-		AddNode("", "node04", "four").AddNode("", "node09", "nine").
+		AddNode("", "node04", "four").AddNode("", "node09", "nine").AddNode("", "node17", "seventeen").
 		AddNode("", "node05", "four").AddNode("", "outside", "outside")
 	registry.nodes["/node03/b"].UpdatedAt = time.Now()
 	m := &Module{topologyProvider: provider, nodeRegistryProvider: registry}
 	lookup := (&screentestActivities{module: m}).phaseResetDomains
 	m.phaseResetDomainsFn = temporalutil.RegisterActivity(worker.NewMockWorker(), "screentest", "phase_reset_domains", lookup, temporalutil.DefaultFastTimeout)
 	for _, tc := range []struct{ raw, reason string }{
-		{"node[01-04],node09,node01", ""},
+		{"node[01-03],node17,node09,node01", ""},
 		{"node01,node07", "node07"},
 		{"node01,outside", "outside"},
 		{"node04,node05", "four"},
@@ -79,26 +79,40 @@ func TestPhaseResetSelection(t *testing.T) {
 		t.Run(tc.raw, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			env.RegisterActivityWithOptions(lookup, activity.RegisterOptions{Name: "screentest/phase_reset_domains"})
-			var targets []pipeline.PhaseResetTarget
 			var domains []pipeline.PhaseResetDomain
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				var resolveErr error
-				targets, domains, resolveErr = m.phaseResetSelection(ctx, tc.raw)
+				domains, resolveErr = m.phaseResetSelection(ctx, tc.raw)
 				return resolveErr
 			})
 			workflowErr := env.GetWorkflowError()
 			if tc.reason != "" {
-				if workflowErr == nil || !strings.Contains(workflowErr.Error(), tc.reason) || len(targets) != 0 {
-					t.Fatalf("targets = %+v, err = %v", targets, workflowErr)
+				if workflowErr == nil || !strings.Contains(workflowErr.Error(), tc.reason) || len(domains) != 0 {
+					t.Fatalf("domains = %+v, err = %v", domains, workflowErr)
 				}
 				return
 			}
-			want := []pipeline.PhaseResetDomain{{Name: "domain01", Selected: 4, Total: 16}, {Name: "domain02", Selected: 1, Total: 8}}
-			if workflowErr != nil || provider.hierarchyCalls != 1 || len(targets) != 5 || !slices.Equal(domains, want) {
-				t.Fatal(targets, domains, workflowErr)
+			want := []pipeline.PhaseResetDomain{
+				{Name: "domain01", Total: 16, Targets: []pipeline.PhaseResetTarget{
+					{Hostname: "node01", DatacenterNodeID: "current"},
+					{Hostname: "node02", DatacenterNodeID: "stale-only"},
+					{Hostname: "node03", DatacenterNodeID: "b"},
+					{Hostname: "node17", DatacenterNodeID: "seventeen"},
+				}},
+				{Name: "domain02", Total: 8, Targets: []pipeline.PhaseResetTarget{{Hostname: "node09", DatacenterNodeID: "nine"}}},
 			}
-			if targets[0].DatacenterNodeID != "current" || targets[1].DatacenterNodeID != "stale-only" || targets[2].DatacenterNodeID != "b" || targets[4].Domain != "domain02" {
-				t.Fatal(targets)
+			if workflowErr != nil || provider.hierarchyCalls != 1 || !reflect.DeepEqual(domains, want) {
+				t.Fatal(domains, workflowErr)
+			}
+			result := phaseResetResult(&pipeline.PhaseResetRequest{EnqueuePhaseResetArgs: pipeline.EnqueuePhaseResetArgs{Domains: domains}})
+			if !reflect.DeepEqual(result["reset_hostnames"], []string{"node01", "node02", "node03", "node09", "node17"}) {
+				t.Fatal(result["reset_hostnames"])
+			}
+			if !reflect.DeepEqual(result["domains"], []map[string]any{
+				{"name": "domain01", "selected": 4, "total": 16},
+				{"name": "domain02", "selected": 1, "total": 8},
+			}) {
+				t.Fatal(result["domains"])
 			}
 		})
 	}

@@ -31,7 +31,7 @@ func resetRequestFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUI
 	}
 	return ctx, pool, tenant, EnqueuePhaseResetArgs{
 		RequestID: uuid.New(), Scope: PipelineScope{ScriptName: "reset.star", EntrypointName: "main"}, Pipeline: "example", Phase: PhaseMNST, RequestedBy: "operator",
-		Targets: []PhaseResetTarget{{Hostname: "node01", DatacenterNodeID: "one", Domain: "d"}}, Domains: []PhaseResetDomain{{Name: "d", Selected: 1, Total: 2}},
+		Domains: []PhaseResetDomain{{Name: "d", Total: 2, Targets: []PhaseResetTarget{{Hostname: "node01", DatacenterNodeID: "one"}}}},
 	}
 }
 
@@ -55,7 +55,7 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	args.RequestedBy = "someone else"
-	args.Targets[0].Hostname = "changed"
+	args.Domains[0].Targets[0].Hostname = "changed"
 	retry, err := EnqueuePhaseReset(ctx, pool, args)
 	if err != nil || !reflect.DeepEqual(first, retry) {
 		t.Fatalf("retry = %+v, %v, want %+v", retry, err, first)
@@ -116,7 +116,12 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 	if first.Sequence >= second.Sequence || !first.RequestedAt.Before(second.RequestedAt) {
 		t.Fatal(first, second)
 	}
-	for set, code := range map[string]string{"requested_at=@at": "23505", "requested_by=' '": "23514", "status='applied'": "23514", "status='rejected'": "23514", "status='other'": "23514"} {
+	for set, code := range map[string]string{
+		"requested_at=@at": "23505", "requested_by=' '": "23514",
+		"status='applied'": "23514", "status='rejected'": "23514", "status='other'": "23514",
+		"domains='[]'": "23514",
+		`domains='[{"name":"d","total":2,"targets":[]}]'`: "23514",
+	} {
 		params := pgx.NamedArgs{"at": first.RequestedAt, "tenant": tenant, "id": args.RequestID}
 		_, err = pool.Exec(ctx, "UPDATE screentest_pipeline_phase_reset_requests SET "+set+" WHERE tenant_uuid=@tenant AND request_id=@id", params)
 		var pgErr *pgconn.PgError

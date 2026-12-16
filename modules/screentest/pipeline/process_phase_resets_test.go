@@ -119,8 +119,8 @@ func TestPhaseResetRequestEvidence(t *testing.T) {
 		t.Fatalf("newer state: %+v %v", state, err)
 	}
 	q.checkEffects(t, r, 1, 3)
-	q.submit.Targets = append(q.submit.Targets, PhaseResetTarget{Hostname: "node02", DatacenterNodeID: "two", Domain: "d"})
-	q.submit.Domains[0].Selected = 2
+	domain := &q.submit.Domains[0]
+	domain.Targets = append(domain.Targets, PhaseResetTarget{Hostname: "node02", DatacenterNodeID: "two"})
 	applyTransitionForTest(t, q.ctx, q.pool, baseTransitionArgs(q.tick.RunID, "two", NodeTransitionRoutedToBreakfix, PhaseMNST), baseStateArgs("two", PhaseMNST, PhaseStatusFailed, PhaseNone))
 	for _, reason := range []string{"node02", "share evidence"} {
 		if reason == "share evidence" {
@@ -255,8 +255,9 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 
 func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
 	q := newRequestQueue(t)
-	q.submit.Targets = append(q.submit.Targets, PhaseResetTarget{Hostname: " ", DatacenterNodeID: "invalid", Domain: "z"})
-	q.submit.Domains = append(q.submit.Domains, PhaseResetDomain{Name: "z", Selected: 1, Total: 1})
+	q.submit.Domains = append(q.submit.Domains, PhaseResetDomain{
+		Name: "z", Total: 1, Targets: []PhaseResetTarget{{Hostname: " ", DatacenterNodeID: "invalid"}},
+	})
 	request := q.enqueue(t, PhaseMNST)
 	if err := q.process(); err != nil {
 		t.Fatal(err)

@@ -36,35 +36,30 @@ func phaseResetHostnames(nodeList string) ([]string, error) {
 	return slices.Compact(hosts), nil
 }
 
-func (m *Module) phaseResetSelection(ctx workflow.Context, nodeList string) ([]pipeline.PhaseResetTarget, []pipeline.PhaseResetDomain, error) {
+func (m *Module) phaseResetSelection(ctx workflow.Context, nodeList string) ([]pipeline.PhaseResetDomain, error) {
 	hosts, err := phaseResetHostnames(nodeList)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	ids, byID, missing, err := m.resolveResetTargets(ctx, hosts)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve reset targets: %w", err)
+		return nil, fmt.Errorf("resolve reset targets: %w", err)
 	}
 	if len(missing) > 0 {
-		return nil, nil, fmt.Errorf("hostnames missing from node registry: %s", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("hostnames missing from node registry: %s", strings.Join(missing, ", "))
 	}
 	if len(ids) != len(byID) {
 		for i, id := range ids {
 			if byID[id] != hosts[i] {
-				return nil, nil, fmt.Errorf("hostnames %q and %q resolve to the same node ID %q", hosts[i], byID[id], id)
+				return nil, fmt.Errorf("hostnames %q and %q resolve to the same node ID %q", hosts[i], byID[id], id)
 			}
 		}
 	}
-	membership, err := m.phaseResetDomainsFn(ctx, hosts).Get(ctx)
+	membership, err := m.phaseResetDomainsFn(ctx, byID).Get(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve reset domains: %w", err)
+		return nil, fmt.Errorf("resolve reset domains: %w", err)
 	}
-	targets := make([]pipeline.PhaseResetTarget, 0, len(ids))
-	for _, id := range ids {
-		host := byID[id]
-		targets = append(targets, pipeline.PhaseResetTarget{Hostname: host, DatacenterNodeID: id, Domain: membership.DomainByHostname[host]})
-	}
-	return targets, membership.Domains, nil
+	return membership.Domains, nil
 }
 
 func (m *Module) requestResetFromPhase(ctx workflow.Context, name, phase, nodeList string) (map[string]any, error) {
@@ -87,7 +82,7 @@ func (m *Module) requestResetFromPhase(ctx workflow.Context, name, phase, nodeLi
 	if index < 0 {
 		return nil, fmt.Errorf("unknown pipeline %q", name)
 	}
-	targets, domains, err := m.phaseResetSelection(ctx, nodeList)
+	domains, err := m.phaseResetSelection(ctx, nodeList)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +92,7 @@ func (m *Module) requestResetFromPhase(ctx workflow.Context, name, phase, nodeLi
 	}
 	request, err := m.enqueuePhaseResetFn(ctx, pipeline.EnqueuePhaseResetArgs{
 		RequestID: id, Scope: registered.Pipelines[index].Scope, Pipeline: name, Phase: target,
-		Targets: targets, Domains: domains, RequestedBy: resolveResetCreatedBy(ctx),
+		Domains: domains, RequestedBy: resolveResetCreatedBy(ctx),
 	}).Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("request phase reset: %w", err)
@@ -118,14 +113,15 @@ func (m *Module) getResetFromPhaseRequest(ctx workflow.Context, requestID string
 }
 
 func phaseResetResult(r *pipeline.PhaseResetRequest) map[string]any {
-	hosts := make([]string, 0, len(r.Targets))
-	for _, target := range r.Targets {
-		hosts = append(hosts, target.Hostname)
-	}
+	hosts := []string{}
 	domains := make([]map[string]any, 0, len(r.Domains))
 	for _, d := range r.Domains {
-		domains = append(domains, map[string]any{"name": d.Name, "selected": d.Selected, "total": d.Total})
+		domains = append(domains, map[string]any{"name": d.Name, "selected": len(d.Targets), "total": d.Total})
+		for _, target := range d.Targets {
+			hosts = append(hosts, target.Hostname)
+		}
 	}
+	slices.Sort(hosts)
 	result := map[string]any{
 		"request_id": r.RequestID.String(), "pipeline": r.Pipeline, "phase": string(r.Phase),
 		"reset_hostnames": hosts, "domains": domains, "status": r.Status,

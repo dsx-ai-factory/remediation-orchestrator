@@ -338,8 +338,7 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	}
 	request, err := pipeline.EnqueuePhaseReset(ctx, pool, pipeline.EnqueuePhaseResetArgs{
 		RequestID: uuid.New(), Scope: scope, Pipeline: "example", Phase: pipeline.PhaseMNST, RequestedBy: "operator",
-		Targets: []pipeline.PhaseResetTarget{{Hostname: "h1", DatacenterNodeID: "d1", Domain: "d"}},
-		Domains: []pipeline.PhaseResetDomain{{Name: "d", Selected: 1, Total: 2}},
+		Domains: []pipeline.PhaseResetDomain{{Name: "d", Total: 2, Targets: []pipeline.PhaseResetTarget{{Hostname: "h1", DatacenterNodeID: "d1"}}}},
 	})
 	if err != nil {
 		t.Fatal(err)

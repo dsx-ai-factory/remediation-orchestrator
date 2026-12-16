@@ -13,18 +13,17 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PhaseResetTarget pins the hardware and its domain even if the hostname moves.
+// PhaseResetTarget pins the hardware even if the hostname moves.
 type PhaseResetTarget struct {
 	Hostname         string `json:"hostname"`
 	DatacenterNodeID string `json:"datacenter_node_id"`
-	Domain           string `json:"domain"`
 }
 
-// PhaseResetDomain reports coverage against live membership at submission.
+// PhaseResetDomain preserves the selection and membership total at submission.
 type PhaseResetDomain struct {
-	Name     string `json:"name"`
-	Selected int    `json:"selected"`
-	Total    int    `json:"total"`
+	Name    string             `json:"name"`
+	Total   int                `json:"total"`
+	Targets []PhaseResetTarget `json:"targets"`
 }
 
 // EnqueuePhaseResetArgs is frozen across retries of the submitting activity.
@@ -33,7 +32,6 @@ type EnqueuePhaseResetArgs struct {
 	Scope       PipelineScope
 	Pipeline    string
 	Phase       PhaseType
-	Targets     []PhaseResetTarget
 	Domains     []PhaseResetDomain
 	RequestedBy string
 }
@@ -50,7 +48,7 @@ type PhaseResetRequest struct {
 	RejectionReason *string
 }
 
-const selectPhaseReset = `SELECT request_id, script_name, entrypoint_name, pipeline, phase, targets, domains,
+const selectPhaseReset = `SELECT request_id, script_name, entrypoint_name, pipeline, phase, domains,
  requested_by, sequence, requested_at, status, processed_at, processing_run_id, phases, rejection_reason
  FROM screentest_pipeline_phase_reset_requests WHERE tenant_uuid=@tenant_uuid AND request_id=@request_id`
 
@@ -61,7 +59,7 @@ func readPhaseReset(ctx context.Context, db pgConn, query string, params pgx.Nam
 	}
 	r, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (*PhaseResetRequest, error) {
 		var r PhaseResetRequest
-		scanErr := row.Scan(&r.RequestID, &r.Scope.ScriptName, &r.Scope.EntrypointName, &r.Pipeline, &r.Phase, &r.Targets, &r.Domains,
+		scanErr := row.Scan(&r.RequestID, &r.Scope.ScriptName, &r.Scope.EntrypointName, &r.Pipeline, &r.Phase, &r.Domains,
 			&r.RequestedBy, &r.Sequence, &r.RequestedAt, &r.Status, &r.ProcessedAt, &r.ProcessingRunID, &r.Phases, &r.RejectionReason)
 		return &r, scanErr
 	})
@@ -114,10 +112,10 @@ func EnqueuePhaseReset(ctx context.Context, db txBeginner, args EnqueuePhaseRese
 			return fmt.Errorf("%w: pipeline %q is no longer registered for this scope", ErrResetValidation, args.Pipeline)
 		}
 		params["pipeline"], params["phase"] = args.Pipeline, args.Phase
-		params["targets"], params["domains"], params["requested_by"] = args.Targets, args.Domains, args.RequestedBy
+		params["domains"], params["requested_by"] = args.Domains, args.RequestedBy
 		_, err = tx.Exec(ctx, `INSERT INTO screentest_pipeline_phase_reset_requests
-			(tenant_uuid, request_id, script_name, entrypoint_name, pipeline, phase, targets, domains, requested_by)
-			VALUES (@tenant_uuid,@request_id,@script_name,@entrypoint_name,@pipeline,@phase,@targets,@domains,@requested_by)
+			(tenant_uuid, request_id, script_name, entrypoint_name, pipeline, phase, domains, requested_by)
+			VALUES (@tenant_uuid,@request_id,@script_name,@entrypoint_name,@pipeline,@phase,@domains,@requested_by)
 			ON CONFLICT (tenant_uuid,request_id) DO NOTHING`, params)
 		if err != nil {
 			return fmt.Errorf("insert phase reset request: %w", err)

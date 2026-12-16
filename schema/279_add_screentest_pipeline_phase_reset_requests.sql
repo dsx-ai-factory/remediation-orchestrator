@@ -9,8 +9,10 @@ CREATE TABLE screentest_pipeline_phase_reset_requests (
     entrypoint_name TEXT NOT NULL,
     pipeline TEXT NOT NULL,
     phase TEXT NOT NULL,
-    targets JSONB NOT NULL CHECK (jsonb_array_length(targets) > 0),
-    domains JSONB NOT NULL CHECK (jsonb_array_length(domains) > 0),
+    domains JSONB NOT NULL CHECK (
+        jsonb_array_length(domains) > 0
+        AND NOT jsonb_path_exists(domains, '$[*] ? (!exists(@.targets[0].hostname))')
+    ),
     requested_by TEXT NOT NULL CHECK (btrim(requested_by) <> ''),
     requested_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'rejected')),

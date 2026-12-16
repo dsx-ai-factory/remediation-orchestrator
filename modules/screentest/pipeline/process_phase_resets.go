@@ -80,12 +80,14 @@ func processPhaseReset(ctx context.Context, db txBeginner, args ProcessPendingPh
 func (r *PhaseResetRequest) resetArgs() ResetNodesFromPhaseArgs {
 	args := ResetNodesFromPhaseArgs{
 		Phase: r.Phase, ResetAt: r.RequestedAt, CreatedBy: r.RequestedBy,
-		DatacenterNodeHostnames: make(map[string]string, len(r.Targets)), DomainByHostname: make(map[string]string, len(r.Targets)),
+		DatacenterNodeHostnames: make(map[string]string), DomainByHostname: make(map[string]string),
 	}
-	for _, target := range r.Targets {
-		args.DatacenterNodeIDs = append(args.DatacenterNodeIDs, target.DatacenterNodeID)
-		args.DatacenterNodeHostnames[target.DatacenterNodeID] = target.Hostname
-		args.DomainByHostname[target.Hostname] = target.Domain
+	for _, domain := range r.Domains {
+		for _, target := range domain.Targets {
+			args.DatacenterNodeIDs = append(args.DatacenterNodeIDs, target.DatacenterNodeID)
+			args.DatacenterNodeHostnames[target.DatacenterNodeID] = target.Hostname
+			args.DomainByHostname[target.Hostname] = domain.Name
+		}
 	}
 	return args
 }
