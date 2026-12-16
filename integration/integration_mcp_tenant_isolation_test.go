@@ -173,8 +173,7 @@ func TestMCPTenantIsolation(t *testing.T) {
 			})
 		}
 
-		for i, tenant := range tenants {
-			otherTenant := tenants[1-i].id
+		for _, tenant := range tenants {
 			if body := mcpToolsList(t, env, tenant.id); !strings.Contains(body, `"node_registry_lookup"`) {
 				t.Fatalf("tenant %s is missing node_registry_lookup: %s", tenant.id, body)
 			}
@@ -183,16 +182,17 @@ func TestMCPTenantIsolation(t *testing.T) {
 				t.Fatalf("initialize for %s: status %d, body %s", tenant.id, status, body)
 			}
 			for j, tc := range []struct {
-				key, value, want string
+				key, value, wantHostname, wantID string
 			}{
-				{"hostname", hostname, tenant.id + "-node"},
-				{"datacenter_node_id", sharedID, tenant.id + "-hostname"},
+				{"hostname", hostname, hostname, tenant.id + "-node"},
+				{"datacenter_node_id", sharedID, tenant.id + "-hostname", sharedID},
 			} {
 				request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"node_registry_lookup","arguments":{%q:%q}}}`, j+2, tc.key, tc.value)
 				status, _, body := mcpPost(t, env, tenant.id, "", session, request)
-				if status != http.StatusOK || !strings.Contains(body, tc.want) || strings.Contains(body, otherTenant) {
-					t.Errorf("%s lookup by %s: want %s for this tenant, got status %d and body %s", tenant.id, tc.key, tc.want, status, body)
+				if status != http.StatusOK {
+					t.Fatalf("%s lookup by %s: status %d, body %s", tenant.id, tc.key, status, body)
 				}
+				requireSeededRegistryRecord(t, body, tenant.uuid, tc.wantHostname, tc.wantID)
 			}
 		}
 	})
