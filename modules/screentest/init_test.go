@@ -6,6 +6,7 @@ package screentest
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,11 +123,15 @@ objectstore_module = "objectstore_results"
 key_prefix = "results/"
 `)
 	if err != nil {
-		return
+		t.Fatalf("parse publisher TOML: %v", err)
 	}
-	publisher := parsed.(*ModuleConfig).SharedResultStorePublisher
-	if publisher == nil || publisher.Validate() == nil {
-		t.Fatal("accepted split objectstore publisher configuration without publish_uri")
+	cfg, ok := parsed.(*ModuleConfig)
+	if !ok || cfg.SharedResultStorePublisher == nil {
+		t.Fatalf("publisher configuration was lost: %T", parsed)
+	}
+	// The decoder ignores the split fields, leaving no URI or legacy HTTP URL.
+	if err := cfg.SharedResultStorePublisher.Validate(); err == nil || !strings.Contains(err.Error(), "base_url") {
+		t.Fatalf("expected validation to reject the missing publisher destination, got %v", err)
 	}
 }
 

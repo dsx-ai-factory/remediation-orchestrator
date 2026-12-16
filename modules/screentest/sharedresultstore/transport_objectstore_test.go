@@ -249,6 +249,28 @@ func TestObjectstoreVerifiedDispatchAndPermanentFailures(t *testing.T) {
 	}
 }
 
+func TestObjectstorePublicationRejectsInvalidKind(t *testing.T) {
+	cfg := resolveTestConfig(t, objectstoreConfig())
+	store := &fakePublicationObjectStore{}
+	transport := objectstorePublicationTransport{store: store}
+	source := &observedFileSource{body: `{"record_id":"record-1"}`}
+	registry := scriptrt.NewFileSourceRegistry()
+	registry.Register("source", source)
+	ctx := scriptrt.WithFileSourceRegistry(t.Context(), registry)
+	document := scriptrt.NewFile("result.json", "source", "result.json")
+
+	for _, kind := range []string{"", "unknown", "../other"} {
+		err := transport.Publish(ctx, cfg, document, rawPublicationAdapter{}, publicationMetadata{Kind: kind})
+		var app *temporal.ApplicationError
+		if !errors.As(err, &app) || !app.NonRetryable() || app.Type() != "InvalidInput" || !strings.Contains(app.Message(), "kind") {
+			t.Fatalf("kind %q: expected a non-retryable InvalidInput for kind, got %v", kind, err)
+		}
+		if opens, writes := source.opens.Load(), len(store.keys); opens != 0 || writes != 0 {
+			t.Fatalf("kind %q: opened %d files and wrote %d objects, want no file access", kind, opens, writes)
+		}
+	}
+}
+
 func TestObjectstorePublicationRejectsInvalidConfiguration(t *testing.T) {
 	recorded := objectstore.Destination{Backend: "s3", Bucket: "reports"}
 	changedBucket := recorded

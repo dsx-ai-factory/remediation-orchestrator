@@ -85,6 +85,7 @@ func TestRejectInvalidPublicationURI(t *testing.T) {
 		"http://ingest.example.com/documents", "https://user:password@ingest.example.com/", "https://ingest.example.com/#fragment", "https://ingest.example.com/?bad=%zz",
 		"objectstore://objectstore_results/results/", "s3:reports/results/", "s3:///results/", "s3://reports:443/results/", "s3://user@reports/results/",
 		"s3://reports/results?query=value", "s3://reports/results?", "s3://reports/results#fragment", "s3://reports/results#",
+		"s3://reports/%20results/", "s3://reports/results%20",
 		"s3://reports//results/", "s3://reports/results/../other/", "s3://reports/%2e%2e/", "s3://reports/results%2fother/", "s3://reports/results%5cother/", "s3://reports/%00/", "s3://reports/%zz/",
 	} {
 		t.Run(uri, func(t *testing.T) {
