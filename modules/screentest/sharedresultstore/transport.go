@@ -6,7 +6,6 @@ package sharedresultstore
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -38,51 +37,16 @@ func WithObjectStore(name string, store ObjectStore) Option {
 // publicationTransport separates delivery from workflow scheduling and wire
 // format. Credentials remain in the HTTP or objectstore module.
 type publicationTransport interface {
-	Configured(Config) error
-	Validate(Config) error
-	Publish(context.Context, Config, *scriptrt.File, publicationAdapter, publicationMetadata) error
+	Configured(ResolvedConfig) error
+	Validate(ResolvedConfig) error
+	Publish(context.Context, ResolvedConfig, *scriptrt.File, publicationAdapter, publicationMetadata) error
 }
 
-// TransportType preserves HTTP as the default for existing configurations and
-// recorded activity payloads that predate transport selection.
-func (c Config) TransportType() string {
-	if c.Type == "" {
-		return "http"
-	}
-	return c.Type
-}
-
-func (c Config) validateObjectstore() error {
-	if c.BaseURL != "" || c.AuthProfile != "" {
-		return fmt.Errorf("objectstore publication cannot use base_url or auth_profile; configure credentials in the objectstore module")
-	}
-	name := c.ObjectstoreModule
-	if name != "objectstore" && (!strings.HasPrefix(name, "objectstore_") || len(name) == len("objectstore_")) {
-		return fmt.Errorf("publisher objectstore_module must name objectstore or an objectstore_* module")
-	}
-	for _, r := range name {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
-			return fmt.Errorf("publisher objectstore_module contains an invalid character")
-		}
-	}
-	if strings.TrimSpace(c.KeyPrefix) != c.KeyPrefix || strings.HasPrefix(c.KeyPrefix, "/") || strings.ContainsAny(c.KeyPrefix, "\\:\x00") {
-		return fmt.Errorf("publisher key_prefix must be a relative object-key prefix within the module's bucket")
-	}
-	if c.KeyPrefix != "" {
-		for _, part := range strings.Split(strings.TrimSuffix(c.KeyPrefix, "/"), "/") {
-			if part == "" || part == "." || part == ".." {
-				return fmt.Errorf("publisher key_prefix must not contain empty, dot or parent segments")
-			}
-		}
-	}
-	return nil
-}
-
-func (p *Publisher) transport(kind, module string) (publicationTransport, error) {
+func (p *Publisher) transport(kind TransportType, module string) (publicationTransport, error) {
 	switch kind {
-	case "http":
+	case TransportHTTP:
 		return httpPublicationTransport{client: p.client}, nil
-	case "objectstore":
+	case TransportObjectstore:
 		store := p.objectstores[module]
 		if store == nil {
 			return nil, fmt.Errorf("publisher objectstore module %q is not available", module)

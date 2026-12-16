@@ -51,7 +51,7 @@ func (p *Publisher) FitnessConfigured(ctx workflow.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return config.Enabled && config.Config.TransportType() == "http", nil
+	return config.Enabled && config.Config.TransportType() == TransportHTTP, nil
 }
 
 // DecideFitness asks the store to decide the subject's fitness under the kept
@@ -67,7 +67,7 @@ func (p *Publisher) DecideFitness(ctx workflow.Context, policyID, policyVersion 
 	if err != nil {
 		return FitnessDecision{}, err
 	}
-	if !config.Enabled || config.Config.TransportType() != "http" {
+	if !config.Enabled || config.Config.TransportType() != TransportHTTP {
 		return FitnessDecision{}, ErrNotConfigured
 	}
 	if p.client == nil {

@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"go.temporal.io/sdk/temporal"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 type httpPublicationTransport struct{ client filePoster }
 
-func (t httpPublicationTransport) Configured(config Config) error {
+func (t httpPublicationTransport) Configured(config ResolvedConfig) error {
 	if t.client == nil {
 		return fmt.Errorf("shared result-store publishing requires the HTTP module")
 	}
@@ -24,7 +25,7 @@ func (t httpPublicationTransport) Configured(config Config) error {
 	return nil
 }
 
-func (t httpPublicationTransport) Validate(config Config) error {
+func (t httpPublicationTransport) Validate(config ResolvedConfig) error {
 	if err := t.Configured(config); err != nil {
 		return err
 	}
@@ -36,7 +37,7 @@ func (t httpPublicationTransport) Validate(config Config) error {
 	return nil
 }
 
-func (t httpPublicationTransport) Publish(ctx context.Context, config Config, document *scriptrt.File, adapter publicationAdapter, metadata publicationMetadata) error {
+func (t httpPublicationTransport) Publish(ctx context.Context, config ResolvedConfig, document *scriptrt.File, adapter publicationAdapter, metadata publicationMetadata) error {
 	ctx, document = adapter.Prepare(ctx, document, metadata)
 	response, err := t.client.PostFile(ctx, config.BaseURL, document, nil, config.AuthProfile, "application/json")
 	if err != nil {

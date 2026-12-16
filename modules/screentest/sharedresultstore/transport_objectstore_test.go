@@ -12,7 +12,6 @@ import (
 	"io"
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
@@ -59,36 +58,38 @@ func (s *fakePublicationObjectStore) UploadFileInActivity(ctx context.Context, d
 	return err
 }
 
+const testObjectstoreModule = "objectstore_results"
+
 func objectstoreConfig() Config {
-	return Config{Type: "objectstore", ObjectstoreModule: "objectstore_results", KeyPrefix: "screen-tests/"}
+	return Config{PublishURI: "s3://reports/screen-tests/", S3ObjectstoreModule: testObjectstoreModule}
 }
 
 func TestObjectstorePublicationConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		change  func(*Config)
+		change  func(*ResolvedConfig)
 		invalid bool
 	}{
-		{"valid", func(*Config) {}, false},
-		{"default module", func(c *Config) { c.ObjectstoreModule = "objectstore" }, false},
-		{"empty prefix", func(c *Config) { c.KeyPrefix = "" }, false},
-		{"envelope", func(c *Config) { c.Format = "envelope" }, false},
-		{"missing module", func(c *Config) { c.ObjectstoreModule = "" }, true},
-		{"wrong module family", func(c *Config) { c.ObjectstoreModule = "http" }, true},
-		{"bare family", func(c *Config) { c.ObjectstoreModule = "objectstore_" }, true},
-		{"invalid module", func(c *Config) { c.ObjectstoreModule = "objectstore_ bad" }, true},
-		{"HTTP URL", func(c *Config) { c.BaseURL = "https://ingest.example.com" }, true},
-		{"HTTP credentials", func(c *Config) { c.AuthProfile = "uploader" }, true},
-		{"bucket override", func(c *Config) { c.KeyPrefix = "s3://other/results" }, true},
-		{"absolute prefix", func(c *Config) { c.KeyPrefix = "/results" }, true},
-		{"parent segment", func(c *Config) { c.KeyPrefix = "results/../other" }, true},
-		{"empty segment", func(c *Config) { c.KeyPrefix = "results//other" }, true},
-		{"backslash", func(c *Config) { c.KeyPrefix = "results\\other" }, true},
-		{"unknown type", func(c *Config) { c.Type = "unknown" }, true},
-		{"HTTP with object fields", func(c *Config) { c.Type = "http"; c.BaseURL = "https://ingest.example.com" }, true},
+		{"valid", func(*ResolvedConfig) {}, false},
+		{"default module", func(c *ResolvedConfig) { c.ObjectstoreModule = "objectstore" }, false},
+		{"empty prefix", func(c *ResolvedConfig) { c.KeyPrefix = "" }, false},
+		{"envelope", func(c *ResolvedConfig) { c.Format = "envelope" }, false},
+		{"missing module", func(c *ResolvedConfig) { c.ObjectstoreModule = "" }, true},
+		{"wrong module family", func(c *ResolvedConfig) { c.ObjectstoreModule = "http" }, true},
+		{"bare family", func(c *ResolvedConfig) { c.ObjectstoreModule = "objectstore_" }, true},
+		{"invalid module", func(c *ResolvedConfig) { c.ObjectstoreModule = "objectstore_ bad" }, true},
+		{"HTTP URL", func(c *ResolvedConfig) { c.BaseURL = "https://ingest.example.com" }, true},
+		{"HTTP credentials", func(c *ResolvedConfig) { c.AuthProfile = "uploader" }, true},
+		{"bucket override", func(c *ResolvedConfig) { c.KeyPrefix = "s3://other/results" }, true},
+		{"absolute prefix", func(c *ResolvedConfig) { c.KeyPrefix = "/results" }, true},
+		{"parent segment", func(c *ResolvedConfig) { c.KeyPrefix = "results/../other" }, true},
+		{"empty segment", func(c *ResolvedConfig) { c.KeyPrefix = "results//other" }, true},
+		{"backslash", func(c *ResolvedConfig) { c.KeyPrefix = "results\\other" }, true},
+		{"unknown type", func(c *ResolvedConfig) { c.Type = "unknown" }, true},
+		{"HTTP with object fields", func(c *ResolvedConfig) { c.Type = "http"; c.BaseURL = "https://ingest.example.com" }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := objectstoreConfig()
+			cfg := resolveTestConfig(t, objectstoreConfig())
 			tc.change(&cfg)
 			if err := cfg.Validate(); (err != nil) != tc.invalid {
 				t.Fatalf("Validate() = %v, invalid=%t", err, tc.invalid)
@@ -97,7 +98,7 @@ func TestObjectstorePublicationConfig(t *testing.T) {
 	}
 	var absent *objectstore.Module
 	cfg := objectstoreConfig()
-	if _, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(cfg.ObjectstoreModule, absent)); err == nil {
+	if _, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(testObjectstoreModule, absent)); err == nil {
 		t.Fatal("accepted missing objectstore")
 	}
 }
@@ -105,8 +106,8 @@ func TestObjectstorePublicationConfig(t *testing.T) {
 func TestObjectstorePublicationSnapshotOmitsEndpoint(t *testing.T) {
 	cfg := objectstoreConfig()
 	w := workertest.NewRecordingWorker()
-	store, err := objectstore.NewModule(cfg.ObjectstoreModule, &objectstore.ModuleConfig{
-		BucketName:      "results",
+	store, err := objectstore.NewModule(testObjectstoreModule, &objectstore.ModuleConfig{
+		BucketName:      "reports",
 		AccessKeyID:     "test-key",
 		SecretAccessKey: "test-secret",
 		BaseEndpoint:    "https://objects.example.com/storage?token=example-value",
@@ -114,7 +115,7 @@ func TestObjectstorePublicationSnapshotOmitsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct objectstore: %v", err)
 	}
-	publisher, err := New(&cfg, nil, w, WithObjectStore(cfg.ObjectstoreModule, store))
+	publisher, err := New(&cfg, nil, w, WithObjectStore(testObjectstoreModule, store))
 	if err != nil {
 		t.Fatalf("construct publisher: %v", err)
 	}
@@ -122,27 +123,33 @@ func TestObjectstorePublicationSnapshotOmitsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(destination) != `{"backend":"s3","bucket":"results"}` {
+	if string(destination) != `{"backend":"s3","bucket":"reports"}` {
 		t.Fatalf("destination snapshot = %s, want only backend and bucket", destination)
 	}
 }
 
 func TestObjectstorePublicationUsesRecordedDestinationAndFileReferences(t *testing.T) {
 	const body = `{"record_id":"record-1","message_id":"dispatch-1","correlation_id":"run-1","schema_version":"3.0.0"}`
-	for _, format := range []string{"raw", "envelope"} {
-		t.Run(format, func(t *testing.T) {
-			cfg := objectstoreConfig()
-			cfg.Format = format
+	for _, tc := range []struct{ format, kind string }{
+		{"raw", "dispatch"},
+		{"raw", "result"},
+		{"envelope", "dispatch"},
+		{"envelope", "result"},
+	} {
+		format, kind := tc.format, tc.kind
+		t.Run(format+"/"+kind, func(t *testing.T) {
+			input := objectstoreConfig()
+			input.Format = format
+			cfg := resolveTestConfig(t, input)
 			store := &fakePublicationObjectStore{err: errors.New("temporary upload failure"), failOnce: true}
 			recorded := store.Destination()
 			cfg.ObjectstoreDestination = &recorded
 			otherDestination := recorded
 			otherDestination.Bucket = "other-reports"
 			other := &fakePublicationObjectStore{destination: otherDestination}
-			current := cfg
-			current.ObjectstoreModule = "objectstore_other"
-			current.KeyPrefix = "new/"
-			publisher, err := New(&current, nil, workertest.NewRecordingWorker(), WithObjectStore(cfg.ObjectstoreModule, store), WithObjectStore(current.ObjectstoreModule, other))
+			const otherModule = "objectstore_other"
+			current := Config{PublishURI: "s3://other-reports/new/", S3ObjectstoreModule: otherModule, Format: format}
+			publisher, err := New(&current, nil, workertest.NewRecordingWorker(), WithObjectStore(testObjectstoreModule, store), WithObjectStore(otherModule, other))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +157,8 @@ func TestObjectstorePublicationUsesRecordedDestinationAndFileReferences(t *testi
 				t.Fatalf("new publisher destination = %+v, want %+v", got, otherDestination)
 			}
 			registry := scriptrt.NewFileSourceRegistry()
-			registry.Register("fixture", scriptrt.FileSourceFromFS(fstest.MapFS{"document.json": {Data: []byte(body)}}))
+			source := &observedFileSource{body: body}
+			registry.Register("fixture", source)
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(context.Background(), registry)})
 			env.RegisterActivityWithOptions(publisher.publishActivity, activity.RegisterOptions{Name: "screentest/publish_shared_result_store"})
@@ -162,8 +170,8 @@ func TestObjectstorePublicationUsesRecordedDestinationAndFileReferences(t *testi
 					return
 				}
 				encoded, _ := json.Marshal(payload)
-				if strings.Contains(string(encoded), "record_id") || payload.Document.FileSource != "fixture" {
-					t.Error("activity payload contains document content or a staged local file")
+				if strings.Contains(string(encoded), "correlation_id") || payload.Document.FileSource != "fixture" {
+					t.Error("activity payload contains document content or an activity-local buffer")
 				}
 				if payload.ObjectstoreModule != cfg.ObjectstoreModule || payload.KeyPrefix != cfg.KeyPrefix {
 					t.Error("activity did not retain recorded destination")
@@ -173,12 +181,19 @@ func TestObjectstorePublicationUsesRecordedDestinationAndFileReferences(t *testi
 				}
 			})
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				return publisher.PublishDispatch(ctx, scriptrt.NewFile("document.json", "fixture", "document.json"))
+				document := scriptrt.NewFile("document.json", "fixture", "document.json")
+				if kind == "dispatch" {
+					return publisher.PublishDispatch(ctx, document)
+				}
+				return publisher.PublishRecord(ctx, document)
 			})
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
 			}
-			wantKey := fmt.Sprintf("screen-tests/dispatch/%x.json", sha256.Sum256([]byte(body)))
+			if source.opens.Load() != 2 || source.closes.Load() != 2 {
+				t.Fatalf("source opens=%d closes=%d, want one read per publication attempt", source.opens.Load(), source.closes.Load())
+			}
+			wantKey := fmt.Sprintf("screen-tests/%s/%x.json", kind, sha256.Sum256([]byte(body)))
 			if len(store.keys) != 2 || store.keys[0] != wantKey || store.keys[1] != wantKey || len(other.keys) != 0 {
 				t.Fatalf("keys=%v other=%v", store.keys, other.keys)
 			}
@@ -192,7 +207,11 @@ func TestObjectstorePublicationUsesRecordedDestinationAndFileReferences(t *testi
 					if err := json.Unmarshal([]byte(got), &envelope); err != nil {
 						t.Fatal(err)
 					}
-					if envelope.DocumentID != "dispatch-1" || envelope.Kind != "dispatch" || envelope.Payload != body {
+					wantID := "dispatch-1"
+					if kind == "result" {
+						wantID = "record-1"
+					}
+					if envelope.DocumentID != wantID || envelope.Kind != kind || envelope.Payload != body {
 						t.Fatalf("envelope=%+v", envelope)
 					}
 				}
@@ -205,32 +224,32 @@ func TestObjectstoreVerifiedDispatchAndPermanentFailures(t *testing.T) {
 	const body = `{"message_id":"dispatch-1","correlation_id":"run-1","schema_version":"3.0.0"}`
 	cfg := objectstoreConfig()
 	store := &fakePublicationObjectStore{}
-	p, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(cfg.ObjectstoreModule, store))
+	p, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(testObjectstoreModule, store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg = *p.config
+	recorded := *p.config
 	identity := DocumentIdentity{ID: "dispatch-1", ContentHash: receiptContentHash}
-	if err = p.PublishVerifiedDispatchInActivity(context.Background(), cfg, body, identity); err != nil {
+	if err = p.PublishVerifiedDispatchInActivity(context.Background(), recorded, body, identity); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.bodies) != 1 || store.bodies[0] != body {
 		t.Fatalf("uploads=%v", store.bodies)
 	}
 	store.err = temporal.NewNonRetryableApplicationError("denied", "AccessDenied", nil)
-	err = p.PublishVerifiedDispatchInActivity(context.Background(), cfg, body, identity)
+	err = p.PublishVerifiedDispatchInActivity(context.Background(), recorded, body, identity)
 	var app *temporal.ApplicationError
 	if !errors.As(err, &app) || !app.NonRetryable() {
 		t.Fatalf("permanent failure=%v", err)
 	}
-	delete(p.objectstores, cfg.ObjectstoreModule)
-	err = p.PublishVerifiedDispatchInActivity(context.Background(), cfg, body, identity)
+	delete(p.objectstores, recorded.ObjectstoreModule)
+	err = p.PublishVerifiedDispatchInActivity(context.Background(), recorded, body, identity)
 	if !errors.As(err, &app) || !app.NonRetryable() {
 		t.Fatalf("missing recorded module=%v", err)
 	}
 }
 
-func TestObjectstorePublicationRejectsMissingOrChangedDestination(t *testing.T) {
+func TestObjectstorePublicationRejectsInvalidConfiguration(t *testing.T) {
 	recorded := objectstore.Destination{Backend: "s3", Bucket: "reports"}
 	changedBucket := recorded
 	changedBucket.Bucket = "other-reports"
@@ -240,21 +259,31 @@ func TestObjectstorePublicationRejectsMissingOrChangedDestination(t *testing.T) 
 		name        string
 		loaded      objectstore.Destination
 		recorded    *objectstore.Destination
+		keyPrefix   string
 		wantMessage string
 	}{
-		{"bucket changed", changedBucket, &recorded, "no longer matches the recorded"},
-		{"backend changed", changedBackend, &recorded, "no longer matches the recorded"},
-		{"missing recorded destination", recorded, nil, "requires a recorded destination"},
+		{"bucket changed", changedBucket, &recorded, "", "no longer matches the recorded"},
+		{"backend changed", changedBackend, &recorded, "", "no longer matches the recorded"},
+		{"missing recorded destination", recorded, nil, "", "requires a recorded destination"},
+		{"invalid key prefix", recorded, &recorded, "../escape/", "key_prefix"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := objectstoreConfig()
-			store := &fakePublicationObjectStore{destination: tc.loaded}
+			input := objectstoreConfig()
+			store := &fakePublicationObjectStore{destination: recorded}
 			w := workertest.NewRecordingWorker()
-			p, err := New(&cfg, nil, w, WithObjectStore(cfg.ObjectstoreModule, store))
+			p, err := New(&input, nil, w, WithObjectStore(testObjectstoreModule, store))
 			if err != nil {
 				t.Fatal(err)
 			}
+			store.destination = tc.loaded
+			cfg := *p.config
 			cfg.ObjectstoreDestination = tc.recorded
+			if tc.keyPrefix != "" {
+				cfg.KeyPrefix = tc.keyPrefix
+			}
+			if preflightErr := p.validateDestinations(cfg); preflightErr == nil || !strings.Contains(preflightErr.Error(), tc.wantMessage) {
+				t.Fatalf("preflight error = %v, want %q", preflightErr, tc.wantMessage)
+			}
 			registry := scriptrt.NewFileSourceRegistry()
 			source := &observedFileSource{body: `{"record_id":"record-1"}`}
 			registry.Register("source", source)
@@ -289,10 +318,28 @@ func TestObjectstorePublicationRejectsMissingOrChangedDestination(t *testing.T) 
 	}
 }
 
+func TestObjectstorePublisherRejectsMismatchedModule(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		destination objectstore.Destination
+	}{
+		{"different bucket", objectstore.Destination{Backend: "s3", Bucket: "other-reports"}},
+		{"different backend", objectstore.Destination{Backend: "gcs", Bucket: "reports"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := objectstoreConfig()
+			store := &fakePublicationObjectStore{destination: tc.destination}
+			if _, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(testObjectstoreModule, store)); err == nil {
+				t.Fatal("accepted an objectstore module that does not match publish_uri")
+			}
+		})
+	}
+}
+
 func TestObjectstoreDoesNotOfferSynchronousFitness(t *testing.T) {
 	cfg := objectstoreConfig()
 	store := &fakePublicationObjectStore{}
-	p, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(cfg.ObjectstoreModule, store))
+	p, err := New(&cfg, nil, workertest.NewRecordingWorker(), WithObjectStore(testObjectstoreModule, store))
 	if err != nil {
 		t.Fatal(err)
 	}

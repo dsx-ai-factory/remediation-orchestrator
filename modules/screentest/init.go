@@ -81,19 +81,16 @@ func init() {
 					Label: "Shared Result Store Publisher",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
-							{ID: "screentest-publication-type", JSONPath: "shared_result_store_publisher.type", Label: "Publication Type", Type: "text", Placeholder: "http", HelpText: "http (default) posts results; objectstore writes to the selected module's bucket. Credentials are configured in the selected transport module."},
+							{ID: "screentest-publication-uri", JSONPath: "shared_result_store_publisher.publish_uri", Label: "Publish URI", Type: "text", Placeholder: "s3://example-results/screen-test-results/", HelpText: "Use https:// for a complete posting URL. For object storage, use s3:// or gs:// with the bucket and optional key prefix. Leave the publisher section unset to disable uploads."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "screentest-publication-objectstore", JSONPath: "shared_result_store_publisher.objectstore_module", Label: "Objectstore Module", Type: "text", Placeholder: "objectstore_results", HelpText: "Required for type objectstore. Name an existing objectstore or objectstore_* module."},
+							{ID: "screentest-shared-store-http-auth-profile", JSONPath: "shared_result_store_publisher.http_auth_profile", Label: "Optional HTTP Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "For HTTPS publication only: an existing modules.http.auth profile. Leave blank to send without a bearer token."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "screentest-publication-key-prefix", JSONPath: "shared_result_store_publisher.key_prefix", Label: "Object Key Prefix", Type: "text", Placeholder: "screen-test-results/", HelpText: "Optional relative prefix for objectstore publication. Keys are <prefix>/<dispatch or result>/<SHA-256 of original document bytes>.json."},
+							{ID: "screentest-publication-s3-objectstore-module", JSONPath: "shared_result_store_publisher.s3_objectstore_module", Label: "S3 Objectstore Module", Type: "text", Placeholder: "objectstore_results", HelpText: "Required for s3:// publication. Select an S3 objectstore module configured for the URI bucket."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "For type http: complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy."},
-						}},
-						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "Optional Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile for posting requests. Leave blank to send without a bearer token."},
+							{ID: "screentest-publication-gcs-objectstore-module", JSONPath: "shared_result_store_publisher.gcs_objectstore_module", Label: "GCS Objectstore Module", Type: "text", Placeholder: "objectstore_archive", HelpText: "Required for gs:// publication. Select a GCS objectstore module configured for the URI bucket."},
 						}},
 						{Fields: []modules.FormField{
 							{ID: "screentest-publication-format", JSONPath: "shared_result_store_publisher.format", Label: "Publication Format", Type: "text", Placeholder: "raw", HelpText: "raw (default) sends original JSON; envelope adds indexed metadata. HTTP raw accepts 2xx; HTTP envelope requires 201 with status Created. Objectstore succeeds when upload completes. Publication does not confirm downstream ingestion."},
@@ -211,11 +208,6 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	if err != nil {
 		return nil, fmt.Errorf("load shared result-store HTTP dependency: %w", err)
 	}
-	if cfg.SharedResultStorePublisher != nil && cfg.SharedResultStorePublisher.TransportType() == "http" && httpMod == nil {
-		// Do not use the loader's optional-dependency sentinel: a configured
-		// uploader must fail visibly instead of silently skipping ScreenTest.
-		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
-	}
 	publisherOptions, err := loadPublisherObjectstore(l, infra, cfg.SharedResultStorePublisher)
 	if err != nil {
 		return nil, err
@@ -318,14 +310,22 @@ func pickTopologyProvider(logger *slog.Logger, datacenter string, nodeRegistry r
 }
 
 func loadPublisherObjectstore(l *modules.Loader, infra modules.Infra, config *sharedresultstore.Config) ([]sharedresultstore.Option, error) {
-	if config == nil || config.TransportType() != "objectstore" || config.ObjectstoreModule == "objectstore" {
+	if config == nil {
 		return nil, nil
 	}
-	if err := config.Validate(); err != nil {
+	resolved, err := config.Resolve()
+	if err != nil {
 		return nil, err
 	}
-	name := config.ObjectstoreModule
-	store, loaded, err := modules.LoadConfiguredNamed[*objectstore.Module](l, infra, "modules.screentest.shared_result_store_publisher.objectstore_module", name)
+	if resolved.TransportType() != sharedresultstore.TransportObjectstore || resolved.ObjectstoreModule == "objectstore" {
+		return nil, nil
+	}
+	name := resolved.ObjectstoreModule
+	setting := "modules.screentest.shared_result_store_publisher.s3_objectstore_module"
+	if config.GCSObjectstoreModule != "" {
+		setting = "modules.screentest.shared_result_store_publisher.gcs_objectstore_module"
+	}
+	store, loaded, err := modules.LoadConfiguredNamed[*objectstore.Module](l, infra, setting, name)
 	if err != nil {
 		return nil, fmt.Errorf("load publisher objectstore module %q: %w", name, err)
 	}
