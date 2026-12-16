@@ -642,6 +642,12 @@ class HelperTest(unittest.TestCase):
     def test_the_reply_job_reopens_only_on_the_marker(self):
         self.assertIn(f'contains("{woa.CLOSE_MARKER}")', workflow_text())
 
+    def test_the_reply_step_stops_when_a_lookup_fails(self):
+        # Without pipefail, a failed lookup piped into tail passes and the
+        # step takes the label off an issue it should have reopened.
+        step = workflow_text().split("name: Reopen an issue this workflow closed", 1)[1]
+        self.assertIn("shell: bash", step.split("run: |", 1)[0])
+
 
 class SummaryTest(unittest.TestCase):
     decisions = (

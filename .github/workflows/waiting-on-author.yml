@@ -86,6 +86,9 @@ jobs:
       issues: write # reopen issues and remove the label
     steps:
       - name: Reopen an issue this workflow closed and remove the label
+        # Unlike the default shell, an explicit bash sets pipefail, so a failed
+        # comments lookup stops the job before the label comes off.
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
