@@ -88,7 +88,6 @@ func TestSlurmNodeStateFactProperties(t *testing.T) {
 		reasonSetByUser: "healthcheck", reservations: []string{"repair", "diagnostics"},
 	})
 	want := []knowledge.Property{
-		{Type: "fact_type", Value: "node_state"},
 		{Type: "hostname", Value: "node-001"},
 		{Type: "state", Value: "DOWN"},
 		{Type: "state", Value: "DRAIN"},
@@ -155,8 +154,9 @@ func TestSlurmKnowledgeGraphPrepopulatePublishesNonDefaultTenant(t *testing.T) {
 		}
 		count++
 	}
-	if count != 5 {
-		t.Fatalf("node_state query returned %d facts, want 5", count)
+	// The catalog remains available while fact_type publication is disabled.
+	if count != 0 {
+		t.Fatalf("node_state query returned %d facts with publication disabled, want 0", count)
 	}
 }
 

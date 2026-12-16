@@ -32,7 +32,8 @@ type slurmKnowledgeGraphNode struct {
 
 func slurmKnowledgeGraphFact(node slurmKnowledgeGraphNode) *knowledge.Fact {
 	properties := []knowledge.Property{
-		{Type: "fact_type", Value: slurmNodeStateFactType},
+		// Enable publication separately to control the initial fact-version rollout.
+		// {Type: "fact_type", Value: slurmNodeStateFactType},
 		{Type: "hostname", Value: node.nodeID},
 	}
 
