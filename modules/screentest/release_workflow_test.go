@@ -25,6 +25,8 @@ type mockNicoReleaseCalls struct {
 	mu sync.Mutex
 	// instances is keyed by instance ID. A missing key is a deleted instance.
 	instances map[string]*nico.Instance
+	// machines is keyed by machine ID. A missing key is an unknown machine.
+	machines map[string]*nico.Machine
 	// getDelay makes each instance read take this long in workflow time, so
 	// a test can hold a release open.
 	getDelay    time.Duration
@@ -47,6 +49,16 @@ func (m *mockNicoProvider) GetInstance(ctx workflow.Context, args nico.GetInstan
 		return &nico.GetInstanceResult{Error: "instance not found"}, nil
 	}
 	return &nico.GetInstanceResult{Success: true, Cluster: args.DataHall, Instance: instance}, nil
+}
+
+func (m *mockNicoProvider) GetMachine(_ workflow.Context, args nico.GetMachineArgs) (*nico.GetMachineResult, error) {
+	m.release.mu.Lock()
+	defer m.release.mu.Unlock()
+	machine, found := m.release.machines[args.MachineID]
+	if !found {
+		return nil, errors.New("machine not found")
+	}
+	return &nico.GetMachineResult{Success: true, Cluster: args.DataHall, Machine: machine}, nil
 }
 
 func (m *mockNicoProvider) ReleaseRepairInstance(_ workflow.Context, args nico.ReleaseRepairInstanceArgs) (*nico.ReleaseRepairInstanceResult, error) {
@@ -81,10 +93,21 @@ func screeningInstance(instanceID, machineID string) *nico.Instance {
 }
 
 func releaseProvider(instances ...*nico.Instance) *mockNicoProvider {
-	provider := &mockNicoProvider{release: mockNicoReleaseCalls{instances: map[string]*nico.Instance{}}}
+	provider := &mockNicoProvider{release: mockNicoReleaseCalls{
+		instances: map[string]*nico.Instance{},
+		machines:  map[string]*nico.Machine{},
+	}}
 	for _, instance := range instances {
 		provider.release.instances[instance.ID] = instance
+		provider.release.machines[instance.MachineID] = &nico.Machine{ID: instance.MachineID, InstanceID: instance.ID}
 	}
+	return provider
+}
+
+// releaseProviderWithIdleMachine knows one machine that runs no instance.
+func releaseProviderWithIdleMachine(machineID string) *mockNicoProvider {
+	provider := releaseProvider()
+	provider.release.machines[machineID] = &nico.Machine{ID: machineID}
 	return provider
 }
 
@@ -150,7 +173,7 @@ func TestReleaseNodeWorkflowRunsAgainAfterPartialSuccess(t *testing.T) {
 		machineID string
 		wantState string
 	}{
-		{name: "instance already gone", provider: releaseProvider(), machineID: "fm1", wantState: releaseInstanceAlreadyAbsent},
+		{name: "instance already gone", provider: releaseProviderWithIdleMachine("fm1"), machineID: "fm1", wantState: releaseInstanceAlreadyAbsent},
 		{name: "instance already terminating", provider: releaseProvider(terminating), wantState: releaseInstanceAlreadyTerminating},
 	}
 	for _, tt := range tests {
@@ -198,6 +221,18 @@ func TestReleaseNodeWorkflowRefusals(t *testing.T) {
 			provider: releaseProvider(),
 			args:     ReleaseNodeWorkflowArgs{DataHall: "dh1", InstanceID: "inst-1", Outcome: ReleaseOutcomeFailed},
 			wantErr:  "no machine_id was given",
+		},
+		{
+			name:     "a failed release of a gone instance whose machine runs another instance",
+			provider: releaseProvider(screeningInstance("inst-2", "fm1")),
+			args:     ReleaseNodeWorkflowArgs{DataHall: "dh1", InstanceID: "inst-1", MachineID: "fm1", Outcome: ReleaseOutcomeFailed},
+			wantErr:  `now runs instance "inst-2"`,
+		},
+		{
+			name:     "a failed release of a gone instance on an unknown machine",
+			provider: releaseProvider(),
+			args:     ReleaseNodeWorkflowArgs{DataHall: "dh1", InstanceID: "inst-1", MachineID: "fm9", Outcome: ReleaseOutcomeFailed},
+			wantErr:  "machine not found",
 		},
 		{
 			name:     "no data hall",
@@ -296,12 +331,12 @@ func TestStartNodeReleaseAllowsOneRunningReleasePerInstance(t *testing.T) {
 	}
 }
 
-func runReleaseNodes(t *testing.T, provider *mockNicoProvider, instanceIDs []string, outcome string) (*ReleaseNodesResult, error) {
+func runReleaseNodes(t *testing.T, provider *mockNicoProvider, instanceIDs []string, outcome string, machineIDs map[string]string) (*ReleaseNodesResult, error) {
 	t.Helper()
 	m := releaseModule(provider)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterWorkflowWithOptions(m.ReleaseNodeWorkflow, workflow.RegisterOptions{Name: ReleaseNodeWorkflowName})
-	env.ExecuteWorkflow(m.releaseNodes, instanceIDs, "dh1", outcome)
+	env.ExecuteWorkflow(m.releaseNodes, instanceIDs, "dh1", outcome, machineIDs)
 	if !env.IsWorkflowCompleted() {
 		t.Fatal("workflow did not complete")
 	}
@@ -321,7 +356,7 @@ func TestReleaseNodesReportsEachInstance(t *testing.T) {
 	unlabeled.Labels = nil
 	provider := releaseProvider(screeningInstance("inst-1", "fm1"), unlabeled, screeningInstance("inst-3", "fm3"))
 
-	result, err := runReleaseNodes(t, provider, []string{"inst-1", "inst-2", "inst-3"}, ReleaseOutcomeFailed)
+	result, err := runReleaseNodes(t, provider, []string{"inst-1", "inst-2", "inst-3"}, ReleaseOutcomeFailed, nil)
 	if err != nil {
 		t.Fatalf("release_nodes returned error: %v", err)
 	}
@@ -346,13 +381,31 @@ func TestReleaseNodesReportsEachInstance(t *testing.T) {
 	}
 }
 
+// A failed release whose instance is gone raises the repair request on the
+// machine the caller names.
+func TestReleaseNodesPassesTheMachineOfAGoneInstance(t *testing.T) {
+	provider := releaseProviderWithIdleMachine("fm1")
+	result, err := runReleaseNodes(t, provider, []string{"inst-1"}, ReleaseOutcomeFailed, map[string]string{"inst-1": "fm1"})
+	if err != nil {
+		t.Fatalf("release_nodes returned error: %v", err)
+	}
+	if got := result.Nodes[0]; got.Status != "released" || got.MachineID != "fm1" || !got.RepairRequested {
+		t.Fatalf("nodes[0] = %+v, want a repair request on fm1", *got)
+	}
+}
+
 func TestReleaseNodesValidatesInput(t *testing.T) {
 	tests := []struct {
 		name        string
 		instanceIDs []string
 		outcome     string
+		machineIDs  map[string]string
 		wantErr     string
 	}{
+		{
+			name: "a machine for an instance that is not listed", instanceIDs: []string{"inst-1"}, outcome: ReleaseOutcomeFailed,
+			machineIDs: map[string]string{"inst-2": "fm2"}, wantErr: "not in instance_ids",
+		},
 		{name: "no instances", outcome: ReleaseOutcomePassed, wantErr: "must not be empty"},
 		{name: "a repeated instance", instanceIDs: []string{"inst-1", "inst-1"}, outcome: ReleaseOutcomePassed, wantErr: "must not contain duplicates"},
 		{name: "an unknown outcome", instanceIDs: []string{"inst-1"}, outcome: "maybe", wantErr: "outcome must be"},
@@ -360,7 +413,7 @@ func TestReleaseNodesValidatesInput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			provider := releaseProvider(screeningInstance("inst-1", "fm1"))
-			_, err := runReleaseNodes(t, provider, tt.instanceIDs, tt.outcome)
+			_, err := runReleaseNodes(t, provider, tt.instanceIDs, tt.outcome, tt.machineIDs)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
 			}
