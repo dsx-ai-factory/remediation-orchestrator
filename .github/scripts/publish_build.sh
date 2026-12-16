@@ -31,7 +31,8 @@ mkdir "$RUNNER_TEMP/bundle"
 
 # Same Ubuntu base as @ubuntu_noble. Build the tool environment without
 # sending any checkout, runner credentials or build context to the daemon.
-builder="$(docker build --quiet - <<'DOCKERFILE'
+builder="$(
+	docker build --quiet - <<'DOCKERFILE'
 FROM public.ecr.aws/docker/library/ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential ca-certificates curl file git patch python3 unzip xz-utils zip
