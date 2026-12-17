@@ -88,6 +88,27 @@ Example (partial):
 
 The example is abridged: every value carries all `recidivist_check` fields.
 
+## Tool: `node_registry_lookup`
+
+Look up one node in the caller’s tenant.
+
+### Request (MCP arguments)
+
+| Parameter            | Type   | Description                    | Default |
+|----------------------|--------|--------------------------------|---------|
+| `hostname`           | string | Hostname to look up.           | —       |
+| `datacenter_node_id` | string | Datacenter node ID to look up. | —       |
+
+Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`.
+
+### Response
+
+The registry returns the latest matching record, including system identifiers and sync status.
+
+- **Node fields:** `tenant_uuid`, `datacenter_node_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
+- **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
+- **sync:** `status` is `current`, `stale` or `unknown`. `last_synced_at` and `synced_by` are present only when they have a value.
+
 ## Tool: `node_history`
 
 Get node history (breakfix and state events for a single node).

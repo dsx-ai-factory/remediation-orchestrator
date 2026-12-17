@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // apiTestResultsSortColumns lists the sort keys this endpoint accepts.
@@ -68,7 +69,7 @@ type testResultsResponse = pageResponse[testResultResponse]
 func (m *Module) apiTestResults(w http.ResponseWriter, r *http.Request) {
 	page, err := m.TestResults(r.Context(), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, page)

@@ -31,6 +31,10 @@ type SpecShape struct {
 	Phases []SpecShapePhase
 	// Roles are sorted by name
 	Roles []SpecShapeRole
+	// Placement is the one "still placed" check every read of the pipeline
+	// applies, stated by the wired platform, so a reader checks placement the
+	// way that platform's engine places nodes
+	Placement pipeline.Placement
 }
 
 // SpecShapePhase is one phase's role and edges
@@ -97,6 +101,11 @@ func ResolveRegisteredSpec(encoded []byte, platform string) (SpecShape, error) {
 			return SpecShape{}, err
 		}
 	}
+	phaseBindings := make(map[pipeline.PhaseType]string, len(shape.Phases))
+	for _, phase := range shape.Phases {
+		phaseBindings[phase.Name] = spec.bindings.roleBindings[phase.Role]
+	}
+	shape.Placement = spec.bindings.platform.placement(phaseBindings)
 	for _, name := range slices.Sorted(maps.Keys(spec.roles)) {
 		record := spec.roles[name]
 		shape.Roles = append(shape.Roles, SpecShapeRole{

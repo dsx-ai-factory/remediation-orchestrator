@@ -1114,10 +1114,12 @@ func TestMCSSpecPipelineCoreNonLaunchablePassedNodeDoesNotGraduate(t *testing.T)
 	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMNST, all, "nvl72rack1", screentesthistory.EventTypePassed, base, 1)
 
 	// the down peer owes MRST, but MRST discovery never sees it — it still
-	// sits in the screening role, so no unhealthy_nodes key names it (rule 6)
+	// sits in the screening role, so no unhealthy_nodes key names it (rule 6).
+	// The graduates reach MRST as its only domain, so they wait partnerless
 	mustRunSpecCoreTick(t, env, nil, []string{
 		"graduation_held/MNST/nvl72rack1",
 		"graduation_held/SNST/nvl72rack1",
+		"no_launch_partner/MRST/nvl72rack1",
 	})
 
 	for _, node := range viable {
@@ -1147,7 +1149,8 @@ func TestMCSSpecPipelineCoreForeignMembershipSurvivesGraduationMove(t *testing.T
 	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimSNST, nodes, "nvl72rack1", screentesthistory.EventTypePassed, base, 1)
 	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMNST, nodes, "nvl72rack1", screentesthistory.EventTypePassed, base, 1)
 
-	mustRunSpecCoreTick(t, env, nil, nil)
+	// the graduated domain reaches MRST alone, so it waits partnerless
+	mustRunSpecCoreTick(t, env, nil, []string{"no_launch_partner/MRST/nvl72rack1"})
 
 	for _, node := range nodes[1:] {
 		sim.requireOnlyReservation(t, node, specSimResMultirack)

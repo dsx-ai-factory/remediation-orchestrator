@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 )
@@ -26,6 +28,7 @@ const mcpSessionIDHeader = "Mcp-Session-Id"
 var expectedMCPToolNames = []string{
 	"node_history",
 	"node_history_batch",
+	"node_registry_lookup",
 	"node_status",
 	"recidivist_check",
 	"recidivist_check_batch",
@@ -91,6 +94,7 @@ func newStreamableHTTPHandlerWithAllBackends() http.Handler {
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),
 		WithNodeEventQuerier(&mockHistoryQueryProvider{}),
+		func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} },
 		WithValidationReader(&mockValidationReader{}),
 		WithWorkflowAnalyzer(&mockWorkflowAnalyzer{}),
 	)
@@ -136,6 +140,20 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	gotNames := make(map[string]bool)
 	for _, tool := range out.Result.Tools {
 		gotNames[tool.Name] = true
+		if tool.Name == "node_registry_lookup" {
+			props, ok := tool.InputSchema["properties"].(map[string]any)
+			if !ok || len(props) != 2 || props["hostname"] == nil || props["datacenter_node_id"] == nil {
+				t.Errorf("registry lookup properties = %v, want hostname and datacenter_node_id only", props)
+			}
+			for name, want := range map[string]string{
+				"hostname":           "Hostname to look up. Supply exactly one identifier.",
+				"datacenter_node_id": "Datacenter node ID to look up. Supply exactly one identifier.",
+			} {
+				if prop, _ := props[name].(map[string]any); prop["description"] != want {
+					t.Errorf("registry lookup %s description = %v, want %q", name, prop["description"], want)
+				}
+			}
+		}
 	}
 	for _, name := range expectedMCPToolNames {
 		if !gotNames[name] {
@@ -147,6 +165,87 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 			t.Errorf("tools/list: tool %q (index %d) has nil inputSchema", tool.Name, i)
 		}
 	}
+}
+
+// TestStreamableHTTPHandler_ToolsList_NodeRegistryBackend verifies that
+// node_registry_lookup is advertised when its own backend is set, and not when
+// only another tool's backend is.
+func TestStreamableHTTPHandler_ToolsList_NodeRegistryBackend(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		opt          ServerOption
+		want, absent string
+	}{
+		{"registry only", func(o *serverOptions) { o.nodeRegistry = &recordingNodeRegistry{} }, "node_registry_lookup", "node_history"},
+		{"history only", WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}), "node_history", "node_registry_lookup"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := NewStreamableHTTPHandlerWithOptions(tt.opt)
+			sessionID := streamableHTTPInit(t, handler)
+
+			body := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, mcpRequestAs(t, "", body, sessionID))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("tools/list: status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			data, err := parseStreamableHTTPResponse(rec.Body.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var response struct {
+				Result struct {
+					Tools []struct {
+						Name string `json:"name"`
+					} `json:"tools"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(data, &response); err != nil {
+				t.Fatalf("decode tools/list: %v", err)
+			}
+			names := make(map[string]bool)
+			for _, tool := range response.Result.Tools {
+				names[tool.Name] = true
+			}
+			if !names[tt.want] || names[tt.absent] {
+				t.Errorf("tools/list names = %v, want %q present and %q absent", names, tt.want, tt.absent)
+			}
+		})
+	}
+}
+
+func TestNodeRegistryModuleReplacesOption(t *testing.T) {
+	module := &noderegistry.Module{}
+	option := &recordingNodeRegistry{}
+	reg := moduleRegistryStub{modules: map[string]any{
+		moduleNameNodeRegistry: module,
+	}}
+
+	got := getNodeRegistryValue(reg, option)
+	if got == nodeRegistryReader(option) || got != nodeRegistryReader(module) {
+		t.Fatalf("backend = %T, want the noderegistry module instead of the option", got)
+	}
+}
+
+func TestNodeRegistryWrongModuleTypeKeepsOption(t *testing.T) {
+	option := &recordingNodeRegistry{}
+	reg := moduleRegistryStub{modules: map[string]any{
+		moduleNameNodeRegistry: &history.Module{},
+	}}
+
+	got := getNodeRegistryValue(reg, option)
+	if got != nodeRegistryReader(option) {
+		t.Fatalf("backend = %v (%T), want the option", got, got)
+	}
+}
+
+type moduleRegistryStub struct {
+	modules map[string]any
+}
+
+func (s moduleRegistryStub) GetModule(name string) (any, bool) {
+	mod, ok := s.modules[name]
+	return mod, ok
 }
 
 // TestNewMcpServer_WithNilRegistry_RegisterRoutes verifies that NewMcpServer(nil) and RegisterRoutes produce a server that serves MCP, and that with no module registry the tool list is empty: tools register only when their backend exists.

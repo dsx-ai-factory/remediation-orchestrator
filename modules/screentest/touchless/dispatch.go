@@ -33,6 +33,7 @@ func dispatchLaunchArgs(ctx workflow.Context, req LaunchRequest, launchableHostn
 		Nodes:           dispatchNodes(launchableNodes),
 		Invocations:     dispatchInvocations(req.Invocations),
 		FrameworkConfig: req.FrameworkConfig,
+		FrameworkName:   req.DispatchFramework,
 	})
 	if err != nil {
 		return nil, err

@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
@@ -52,6 +53,7 @@ type ServerOption func(*serverOptions)
 type serverOptions struct {
 	recidivismChecker  RecidivismChecker
 	nodeHistoryAdapter nodeHistoryAdapter
+	nodeRegistry       nodeRegistryReader
 	nodeEventQuerier   nodeEventQuerier
 	validationReader   validationReader
 	workflowAnalyzer   workflowAnalyzer
@@ -113,9 +115,10 @@ type ModuleRegistry interface {
 }
 
 const (
-	moduleNameRecidivism = "recidivism"
-	moduleNameHistory    = "history"
-	moduleNameScreentest = "screentest"
+	moduleNameRecidivism   = "recidivism"
+	moduleNameHistory      = "history"
+	moduleNameNodeRegistry = "noderegistry"
+	moduleNameScreentest   = "screentest"
 )
 
 // moduleRegistryFromModules adapts *scriptrt.Modules to ModuleRegistry.
@@ -151,38 +154,67 @@ func NewModuleRegistryFromMap(mods map[string]scriptrt.Module) ModuleRegistry {
 }
 
 // NewMcpServer creates an MCP server with the Streamable HTTP handler and registered tools.
-// When reg is non-nil, the recidivism, history and screentest modules are looked up and wired as backends if present.
+// When reg is non-nil, the recidivism, history, noderegistry, and screentest modules are looked up and wired as backends if present.
 // opts set the backends that do not come from modules.
 func NewMcpServer(reg ModuleRegistry, opts ...ServerOption) *McpServer {
 	var o serverOptions
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if reg != nil {
-		var recidivismMod *recidivism.Module
-		if mod, ok := reg.GetModule(moduleNameRecidivism); ok {
-			if rMod, ok := mod.(*recidivism.Module); ok {
-				recidivismMod = rMod
-				o.recidivismChecker = NewRecidivismChecker(rMod)
-			}
-		}
-		var historyMod *history.Module
-		if mod, ok := reg.GetModule(moduleNameHistory); ok {
-			if hMod, ok := mod.(*history.Module); ok {
-				historyMod = hMod
-			}
-		}
-		o.nodeHistoryAdapter = NewNodeHistoryAdapter(historyMod, recidivismMod)
-		if historyMod != nil {
-			o.nodeEventQuerier = historyMod
-		}
-		if mod, ok := reg.GetModule(moduleNameScreentest); ok {
-			if sMod, ok := mod.(*screentest.Module); ok {
-				o.validationReader = sMod
-			}
-		}
-	}
+	o.recidivismChecker = getRecidivismCheckerValue(reg, o.recidivismChecker)
+	o.nodeHistoryAdapter = getNodeHistoryAdapterValue(reg, o.nodeHistoryAdapter)
+	o.nodeRegistry = getNodeRegistryValue(reg, o.nodeRegistry)
+	o.nodeEventQuerier = getNodeEventQuerierValue(reg, o.nodeEventQuerier)
+	o.validationReader = getValidationReaderValue(reg, o.validationReader)
 	return &McpServer{handler: newStreamableHTTPHandler(o)}
+}
+
+func getRecidivismCheckerValue(reg ModuleRegistry, configured RecidivismChecker) RecidivismChecker {
+	if mod, ok := lookupModule(reg, moduleNameRecidivism).(*recidivism.Module); ok {
+		return NewRecidivismChecker(mod)
+	}
+	return configured
+}
+
+func getNodeHistoryAdapterValue(reg ModuleRegistry, configured nodeHistoryAdapter) nodeHistoryAdapter {
+	if reg == nil {
+		return configured
+	}
+	historyMod, _ := lookupModule(reg, moduleNameHistory).(*history.Module)
+	recidivismMod, _ := lookupModule(reg, moduleNameRecidivism).(*recidivism.Module)
+	return NewNodeHistoryAdapter(historyMod, recidivismMod)
+}
+
+func getNodeRegistryValue(reg ModuleRegistry, configured nodeRegistryReader) nodeRegistryReader {
+	if mod, ok := lookupModule(reg, moduleNameNodeRegistry).(*noderegistry.Module); ok && mod != nil {
+		return mod
+	}
+	return configured
+}
+
+func getNodeEventQuerierValue(reg ModuleRegistry, configured nodeEventQuerier) nodeEventQuerier {
+	if mod, ok := lookupModule(reg, moduleNameHistory).(*history.Module); ok && mod != nil {
+		return mod
+	}
+	return configured
+}
+
+func getValidationReaderValue(reg ModuleRegistry, configured validationReader) validationReader {
+	if mod, ok := lookupModule(reg, moduleNameScreentest).(*screentest.Module); ok {
+		return mod
+	}
+	return configured
+}
+
+func lookupModule(reg ModuleRegistry, name string) any {
+	if reg == nil {
+		return nil
+	}
+	mod, ok := reg.GetModule(name)
+	if !ok {
+		return nil
+	}
+	return mod
 }
 
 // RegisterRoutes registers the MCP handler at /api/v1/mcp and /api/v1/mcp/.
@@ -232,6 +264,9 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 	if o.nodeHistoryAdapter != nil {
 		registerTool(server, &toolNames, nodeHistoryTool, handleNodeHistory(o.nodeHistoryAdapter))
 		registerTool(server, &toolNames, nodeHistoryBatchTool, handleNodeHistoryBatch(o.nodeHistoryAdapter))
+	}
+	if o.nodeRegistry != nil {
+		registerTool(server, &toolNames, nodeRegistryLookupTool, handleNodeRegistryLookup(o.nodeRegistry))
 	}
 	if o.nodeEventQuerier != nil {
 		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
