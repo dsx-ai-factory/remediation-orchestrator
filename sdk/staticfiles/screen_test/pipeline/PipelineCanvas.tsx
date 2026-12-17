@@ -1,18 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect, useReducer } from 'react'
 import { Bucket } from './Bucket'
 import { HandoffDrain } from './HandoffDrain'
 import {
     computeLayout,
     defaultLayoutConfig,
     type LayoutConfig,
+    type MeasureText,
     type RoutingArrowKind,
+    type TextStyle,
 } from './layout'
 import { PhaseTank } from './PhaseTank'
 import { PipeBody, PipeLabel } from './PipeEdge'
 import { RoutingArrow } from './RoutingArrow'
 import { routingColor, routingStyle } from './style'
+import { measureTextWidth } from './svg-utils'
 import type { PipelineGraphView } from './types'
 
 type PipelineCanvasProps = {
@@ -30,12 +34,40 @@ const MARKER = {
     path: 'M 0 0 L 10 5 L 0 10 z',
 }
 
+// the SVG text inherits the page's font family, so labels are measured in
+// that family at the size and weight their component draws them with
+function pageTextMeasure(): MeasureText {
+    const family = getComputedStyle(document.body).fontFamily
+    if (!family) {
+        throw new Error('page font family unavailable')
+    }
+    return function measurePageText(text: string, style: TextStyle) {
+        return measureTextWidth(
+            text,
+            `${style.fontWeight} ${style.fontSize}px ${family}`
+        )
+    }
+}
+
+function countFontLoads(loads: number): number {
+    return loads + 1
+}
+
 export function PipelineCanvas({
     graph,
     config = defaultLayoutConfig,
     nodeHrefFromHostname,
 }: PipelineCanvasProps) {
-    const layout = computeLayout(graph, config)
+    // until the page font loads, labels measure in a fallback font, so the
+    // layout runs again whenever a font finishes loading
+    const [, relayout] = useReducer(countFontLoads, 0)
+    useEffect(function relayoutOnFontLoad() {
+        document.fonts.addEventListener('loadingdone', relayout)
+        return function stopRelayout() {
+            document.fonts.removeEventListener('loadingdone', relayout)
+        }
+    }, [])
+    const layout = computeLayout(graph, pageTextMeasure(), config)
 
     const phaseById = new Map(
         graph.phases.map(function indexPhase(phase) {

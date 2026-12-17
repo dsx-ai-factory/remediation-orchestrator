@@ -992,7 +992,7 @@
     "@@rules_oci+//oci:extensions.bzl%oci": {
       "general": {
         "bzlTransitiveDigest": "vEWzsMx6H06UX5D31lbI+1p4/Lcefn/Y7ICXma5YeaM=",
-        "usagesDigest": "lEPnT/COoCwe8jCeVEB/0ngjyUG/5XnH/4Ufnv4Y7LI=",
+        "usagesDigest": "phfMuJhAd7CEjtGptf13ZMfVXfranYaLWd5hNAAHuQg=",
         "recordedInputs": [
           "REPO_MAPPING:aspect_bazel_lib+,bazel_tools bazel_tools",
           "REPO_MAPPING:bazel_features+,bazel_tools bazel_tools",
@@ -1114,6 +1114,49 @@
                 "@@platforms//cpu:arm64": "@ubuntu_24_04_arm64_linux_arm64_v8"
               },
               "bzlmod_repository": "ubuntu_24_04_arm64",
+              "reproducible": true
+            }
+          },
+          "nro_ubuntu_noble_linux_amd64": {
+            "repoRuleId": "@@rules_oci+//oci/private:pull.bzl%oci_pull",
+            "attributes": {
+              "www_authenticate_challenges": {},
+              "scheme": "https",
+              "registry": "nvcr.io",
+              "repository": "nvidia/base/ubuntu",
+              "identifier": "sha256:83f1b064a50512287718d82b40a56aa22f8bf79d3031aa966cc82ae863bfa01d",
+              "platform": "linux/amd64",
+              "target_name": "nro_ubuntu_noble_linux_amd64",
+              "bazel_tags": []
+            }
+          },
+          "nro_ubuntu_noble_linux_arm64": {
+            "repoRuleId": "@@rules_oci+//oci/private:pull.bzl%oci_pull",
+            "attributes": {
+              "www_authenticate_challenges": {},
+              "scheme": "https",
+              "registry": "nvcr.io",
+              "repository": "nvidia/base/ubuntu",
+              "identifier": "sha256:83f1b064a50512287718d82b40a56aa22f8bf79d3031aa966cc82ae863bfa01d",
+              "platform": "linux/arm64",
+              "target_name": "nro_ubuntu_noble_linux_arm64",
+              "bazel_tags": []
+            }
+          },
+          "nro_ubuntu_noble": {
+            "repoRuleId": "@@rules_oci+//oci/private:pull.bzl%oci_alias",
+            "attributes": {
+              "target_name": "nro_ubuntu_noble",
+              "www_authenticate_challenges": {},
+              "scheme": "https",
+              "registry": "nvcr.io",
+              "repository": "nvidia/base/ubuntu",
+              "identifier": "sha256:83f1b064a50512287718d82b40a56aa22f8bf79d3031aa966cc82ae863bfa01d",
+              "platforms": {
+                "@@platforms//cpu:x86_64": "@nro_ubuntu_noble_linux_amd64",
+                "@@platforms//cpu:arm64": "@nro_ubuntu_noble_linux_arm64"
+              },
+              "bzlmod_repository": "nro_ubuntu_noble",
               "reproducible": true
             }
           },
@@ -1370,6 +1413,9 @@
             "ubuntu_24_04_amd64_linux_amd64",
             "ubuntu_24_04_arm64",
             "ubuntu_24_04_arm64_linux_arm64_v8",
+            "nro_ubuntu_noble",
+            "nro_ubuntu_noble_linux_amd64",
+            "nro_ubuntu_noble_linux_arm64",
             "ubuntu_noble",
             "ubuntu_noble_linux_amd64",
             "ubuntu_noble_linux_arm64_v8",

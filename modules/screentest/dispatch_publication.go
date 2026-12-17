@@ -22,7 +22,7 @@ const dispatchPreflightFailureType = "DispatchPreflightFailed"
 
 type dispatchResultPublication struct {
 	Dispatch validatedDispatch
-	Config   sharedresultstore.Config
+	Config   sharedresultstore.ResolvedConfig
 }
 
 func sharedStoreExecutionEnabled(ctx workflow.Context) bool {
@@ -74,7 +74,7 @@ func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunIn
 	if dispatch == nil || !sharedresultstore.ValidDocumentID(dispatch.CorrelationID) {
 		return nil, fmt.Errorf("dispatch validation returned no correlation_id")
 	}
-	var publication *sharedresultstore.Config
+	var publication *sharedresultstore.ResolvedConfig
 	if m.sharedResultStore != nil {
 		publication, err = m.sharedResultStore.ConfigForExecution(ctx)
 		if err != nil {
@@ -115,7 +115,7 @@ func (m *Module) publishPhaseDispatchResults(ctx workflow.Context, phaseResult P
 	return nil
 }
 
-func (m *Module) publishDispatchResult(ctx workflow.Context, publication *sharedresultstore.Config, dispatch validatedDispatch, result *ValidatorResult) error {
+func (m *Module) publishDispatchResult(ctx workflow.Context, publication *sharedresultstore.ResolvedConfig, dispatch validatedDispatch, result *ValidatorResult) error {
 	if publication == nil {
 		return nil
 	}

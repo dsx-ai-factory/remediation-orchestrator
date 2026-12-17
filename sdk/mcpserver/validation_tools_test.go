@@ -9,12 +9,12 @@ import (
 	"errors"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
 
 type validationCall struct {
@@ -24,8 +24,10 @@ type validationCall struct {
 }
 
 type mockValidationReader struct {
-	call validationCall
-	err  error
+	call    validationCall
+	err     error
+	catalog screentest.TestMetricCatalog
+	metrics results.MetricTrendResult
 }
 
 func (m *mockValidationReader) Runs(_ context.Context, query url.Values) (screentest.RunsPage, error) {
@@ -58,7 +60,21 @@ func (m *mockValidationReader) NodeGroupRun(_ context.Context, runID string) (sc
 	return screentest.NodeGroupRunIDs{WorkflowID: "group-wf", ChildRunID: runID}, m.err
 }
 
+func (m *mockValidationReader) MetricsCatalog(context.Context) (screentest.TestMetricCatalog, error) {
+	m.call = validationCall{method: "MetricsCatalog"}
+	return m.catalog, m.err
+}
+
+func (m *mockValidationReader) MetricsData(_ context.Context, query url.Values) (*results.MetricTrendResult, error) {
+	m.call = validationCall{method: "MetricsData", query: query}
+	if m.err != nil {
+		return nil, m.err
+	}
+	return &m.metrics, nil
+}
+
 func TestValidationTools(t *testing.T) {
+	const wantPage = `{"data":null,"total_count":7,"page":1,"page_size":100,"has_more":false}`
 	tests := []struct {
 		name     string
 		call     func(validationReader) (*mcp.CallToolResult, any, error)
@@ -86,7 +102,7 @@ func TestValidationTools(t *testing.T) {
 				"page":        {"2"},
 				"page_size":   {"250"},
 			}},
-			wantText: `"total_count":7`,
+			wantText: wantPage,
 		},
 		{
 			name: "runs without parameters sends an empty query",
@@ -94,7 +110,7 @@ func TestValidationTools(t *testing.T) {
 				return handleValidationRuns(r)(context.Background(), nil, &ValidationRunsParams{})
 			},
 			wantCall: validationCall{method: "Runs", query: url.Values{}},
-			wantText: `"total_count":7`,
+			wantText: wantPage,
 		},
 		{
 			name: "test results sends every filter",
@@ -126,7 +142,7 @@ func TestValidationTools(t *testing.T) {
 				"page":               {"3"},
 				"page_size":          {"50"},
 			}},
-			wantText: `"total_count":7`,
+			wantText: wantPage,
 		},
 		{
 			name: "run summaries sends the workflow and the page",
@@ -134,7 +150,7 @@ func TestValidationTools(t *testing.T) {
 				return handleValidationRunSummaries(r)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "orch-wf", Page: intPtr(2)})
 			},
 			wantCall: validationCall{method: "RunSummaries", id: "orch-wf", query: url.Values{"page": {"2"}}},
-			wantText: `"total_count":7`,
+			wantText: wantPage,
 		},
 		{
 			name: "run failures sends the workflow and the page size",
@@ -142,7 +158,7 @@ func TestValidationTools(t *testing.T) {
 				return handleValidationRunFailures(r)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "orch-wf", PageSize: intPtr(10)})
 			},
 			wantCall: validationCall{method: "RunFailures", id: "orch-wf", query: url.Values{"page_size": {"10"}}},
-			wantText: `"total_count":7`,
+			wantText: wantPage,
 		},
 		{
 			name: "node groups sends the phase",
@@ -150,7 +166,7 @@ func TestValidationTools(t *testing.T) {
 				return handleValidationNodeGroups(r)(context.Background(), nil, &ValidationNodeGroupsParams{WorkflowID: "orch-wf", PhaseNumber: intPtr(2)})
 			},
 			wantCall: validationCall{method: "RunNodeGroups", id: "orch-wf", query: url.Values{"phase_number": {"2"}}},
-			wantText: `"total_count":7`,
+			wantText: wantPage,
 		},
 		{
 			name: "node group run returns the workflow ID",
@@ -159,6 +175,64 @@ func TestValidationTools(t *testing.T) {
 			},
 			wantCall: validationCall{method: "NodeGroupRun", id: "child-run"},
 			wantText: `{"workflow_id":"group-wf","child_run_id":"child-run"}`,
+		},
+		{
+			name: "metrics catalog returns the catalog",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_metrics":{"hpl":["gflops"],"nccl_all_reduce":["busbw"]},"lookback_days":30}`,
+		},
+		{
+			name: "metrics catalog with names_only returns the test names",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{NamesOnly: true})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_names":["hpl","nccl_all_reduce"],"lookback_days":30}`,
+		},
+		{
+			name: "metrics catalog with test_name returns one test",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{TestName: "nccl_all_reduce"})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_metrics":{"nccl_all_reduce":["busbw"]},"lookback_days":30}`,
+		},
+		{
+			name: "metrics catalog with an unknown test_name returns no tests",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{TestName: "NCCL_ALL_REDUCE"})
+			},
+			wantCall: validationCall{method: "MetricsCatalog"},
+			wantText: `{"test_metrics":{},"lookback_days":30}`,
+		},
+		{
+			name: "metrics data sends every filter",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					TestName:   "nccl_all_reduce",
+					MetricName: "busbw",
+					From:       "2026-08-18T00:00:00Z",
+					To:         "2026-08-19T00:00:00Z",
+					NodeFilter: "node[001-004]",
+					Tags:       []string{"t1", "t2"},
+					HWConfig:   "gb200",
+					SWConfig:   "r580",
+				})
+			},
+			wantCall: validationCall{method: "MetricsData", query: url.Values{
+				"test_name":   {"nccl_all_reduce"},
+				"metric_name": {"busbw"},
+				"from":        {"2026-08-18T00:00:00Z"},
+				"to":          {"2026-08-19T00:00:00Z"},
+				"node_filter": {"node[001-004]"},
+				"tags":        {"t1,t2"},
+				"hw_config":   {"gb200"},
+				"sw_config":   {"r580"},
+			}},
+			wantText: `{"unit":"GB/s","stats":{"count":2,"mean":0,"median":0,"std_dev":0,"p10":0,"p90":0,"min":0,"max":0,"outlier_count":0},"trend_buckets":[]}`,
 		},
 		{
 			name: "runs rejects a list item with a comma",
@@ -177,6 +251,60 @@ func TestValidationTools(t *testing.T) {
 				})
 			},
 			wantErr: `tags item "t1,t2" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "metrics data rejects a tag with a comma",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Tags: []string{"t1,t2"},
+				})
+			},
+			wantErr: `tags item "t1,t2" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name: "metrics data rejects an unknown section",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Include: []string{"stats", "points"},
+				})
+			},
+			wantErr: `include item "points" is not known. Use stats, trend_buckets, hist_buckets, box_buckets, scatter_points`,
+		},
+		{
+			name: "metrics data rejects max_scatter_points without scatter_points",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					MaxScatterPoints: intPtr(10),
+				})
+			},
+			wantErr: "max_scatter_points is set, but include does not have scatter_points",
+		},
+		{
+			name: "metrics data rejects max_scatter_points out of range",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Include:          []string{"scatter_points"},
+					MaxScatterPoints: intPtr(5001),
+				})
+			},
+			wantErr: "max_scatter_points must be from 1 to 5000, got 5001",
+		},
+		{
+			name: "metrics data rejects max_scatter_points 0",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsData(r)(context.Background(), nil, &ValidationMetricsDataParams{
+					Include:          []string{"scatter_points"},
+					MaxScatterPoints: intPtr(0),
+				})
+			},
+			wantErr: "max_scatter_points must be from 1 to 5000, got 0",
+		},
+		{
+			name: "metrics catalog rejects names_only with test_name",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationMetricsCatalog(r)(context.Background(), nil, &ValidationMetricsCatalogParams{NamesOnly: true, TestName: "hpl"})
+			},
+			wantErr: "names_only and test_name are set. Set only one of them",
 		},
 		{
 			name: "run summaries without workflow_id",
@@ -210,7 +338,10 @@ func TestValidationTools(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			reader := &mockValidationReader{}
+			reader := &mockValidationReader{
+				catalog: screentest.TestMetricCatalog{TestMetrics: map[string][]string{"nccl_all_reduce": {"busbw"}, "hpl": {"gflops"}}, LookbackDays: 30},
+				metrics: results.MetricTrendResult{Unit: "GB/s", Stats: results.MetricStats{Count: 2}},
+			}
 			res, _, err := tt.call(reader)
 			if tt.wantErr != "" {
 				if err == nil || err.Error() != tt.wantErr {
@@ -227,19 +358,56 @@ func TestValidationTools(t *testing.T) {
 			if !reflect.DeepEqual(reader.call, tt.wantCall) {
 				t.Errorf("reader call = %+v, want %+v", reader.call, tt.wantCall)
 			}
-			if text := toolResultText(t, res); !strings.Contains(text, tt.wantText) {
-				t.Errorf("result = %s, want it to contain %s", text, tt.wantText)
+			if text := toolResultText(t, res); text != tt.wantText {
+				t.Errorf("result = %s, want %s", text, tt.wantText)
 			}
 		})
 	}
 }
 
 func TestValidationTools_ReaderError(t *testing.T) {
-	wantErr := errors.New("no such orchestration workflow")
-	reader := &mockValidationReader{err: wantErr}
-	_, _, err := handleValidationRunFailures(reader)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "unknown"})
-	if !errors.Is(err, wantErr) {
-		t.Errorf("error = %v, want %v", err, wantErr)
+	ctx := context.Background()
+	tests := []struct {
+		name string
+		call func(validationReader) (*mcp.CallToolResult, any, error)
+	}{
+		{name: "runs", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationRuns(r)(ctx, nil, &ValidationRunsParams{})
+		}},
+		{name: "test results", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationTestResults(r)(ctx, nil, &ValidationTestResultsParams{})
+		}},
+		{name: "run summaries", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationRunSummaries(r)(ctx, nil, &ValidationRunPageParams{WorkflowID: "unknown"})
+		}},
+		{name: "run failures", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationRunFailures(r)(ctx, nil, &ValidationRunPageParams{WorkflowID: "unknown"})
+		}},
+		{name: "node groups", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationNodeGroups(r)(ctx, nil, &ValidationNodeGroupsParams{WorkflowID: "unknown"})
+		}},
+		{name: "node group run", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationNodeGroupRun(r)(ctx, nil, &ValidationNodeGroupRunParams{RunID: "unknown"})
+		}},
+		{name: "metrics catalog", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationMetricsCatalog(r)(ctx, nil, &ValidationMetricsCatalogParams{})
+		}},
+		{name: "metrics data", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationMetricsData(r)(ctx, nil, &ValidationMetricsDataParams{})
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantErr := errors.New("reader failed")
+			res, _, err := tt.call(&mockValidationReader{err: wantErr})
+			if !errors.Is(err, wantErr) {
+				t.Errorf("error = %v, want %v", err, wantErr)
+			}
+			if res != nil {
+				t.Errorf("result = %+v, want nil", res)
+			}
+		})
 	}
 }
 

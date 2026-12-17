@@ -55,6 +55,8 @@ func TestPublisherReplaysRecordedConfigurationWithoutLiveHTTP(t *testing.T) {
 			if test.currentEnabled {
 				config := validConfig()
 				config.Format = "raw"
+				config.PublishURI, config.HTTPAuthProfile = config.BaseURL, config.AuthProfile
+				config.BaseURL, config.AuthProfile = "", ""
 				current = &config
 			}
 			publisher, err := New(current, liveClient, workertest.NewRecordingWorker())
@@ -69,7 +71,7 @@ func TestPublisherReplaysRecordedConfigurationWithoutLiveHTTP(t *testing.T) {
 			client.err = fmt.Errorf("recorded destination is no longer permitted")
 			recorded := workflowConfig{}
 			if test.recordedEnabled {
-				recorded = workflowConfig{Enabled: true, Config: Config{
+				recorded = workflowConfig{Enabled: true, Config: ResolvedConfig{
 					BaseURL: "https://recorded.example.com?tenant=recorded", AuthProfile: "recorded-uploader",
 				}}
 			}
@@ -130,11 +132,19 @@ func publisherReplayHistory(t *testing.T, workflowName string, recorded workflow
 		}},
 	})
 	completed := h.task()
+	// Record the deployed HTTP-only field names independently of the current
+	// resolved configuration so the replay checks backward decoding.
+	oldConfig := map[string]any{
+		"Enabled": recorded.Enabled,
+		"Config": map[string]string{
+			"base_url": recorded.Config.BaseURL, "auth_profile": recorded.Config.AuthProfile,
+		},
+	}
 	h.add(&historypb.HistoryEvent{
 		EventType: enumspb.EVENT_TYPE_MARKER_RECORDED,
 		Attributes: &historypb.HistoryEvent_MarkerRecordedEventAttributes{MarkerRecordedEventAttributes: &historypb.MarkerRecordedEventAttributes{
 			MarkerName: "SideEffect", WorkflowTaskCompletedEventId: completed,
-			Details: map[string]*commonpb.Payloads{"side-effect-id": h.payloads(int64(1)), "data": h.payloads(recorded)},
+			Details: map[string]*commonpb.Payloads{"side-effect-id": h.payloads(int64(1)), "data": h.payloads(oldConfig)},
 		}},
 	})
 	if recorded.Enabled {

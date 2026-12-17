@@ -12,3 +12,11 @@ fileExistenceTests:
     path: "/bin/maestro"
     shouldExist: true
     isExecutableBy: "other"
+  - name: "CA certificates"
+    path: "/etc/ssl/certs/ca-certificates.crt"
+    shouldExist: true
+
+metadataTest:
+  labels:
+    - key: "com.nvidia.ubuntu.version"
+      value: "24.04"

@@ -18,7 +18,6 @@ from pathlib import Path
 
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{VERSION}(?:-rc\.([1-9][0-9]*))?\Z")
-BRANCH = re.compile(rf"release/{VERSION}\Z")
 
 
 def parse_tag(tag):
@@ -66,11 +65,14 @@ class GitHub:
                 return None
             raise RuntimeError(f"GitHub {method} {path}: HTTP {error.code}") from error
 
-    def ref(self, name):
+    def ref_object(self, name):
         value = self.request("GET", "/git/ref/" + urllib.parse.quote(name, safe="/"), missing_ok=True)
-        if value is None:
+        return value["object"] if value is not None else None
+
+    def ref(self, name):
+        obj = self.ref_object(name)
+        if obj is None:
             return None
-        obj = value["object"]
         while obj["type"] == "tag":
             obj = self.request("GET", "/git/tags/" + obj["sha"])["object"]
         if obj["type"] != "commit":
@@ -102,11 +104,28 @@ def release_tags():
     return tags
 
 
-def validate_candidate(api, tag):
+def signed_candidate_sha(api, tag):
+    ref = api.ref_object("tags/" + tag)
+    if not ref:
+        raise ValueError(f"candidate tag {tag} does not exist")
+    if ref["type"] != "tag":
+        raise ValueError(f"candidate tag {tag} must be a signed annotated tag")
+    annotated = api.request("GET", "/git/tags/" + ref["sha"])
+    target = annotated["object"]
+    if annotated["tag"] != tag or target["type"] != "commit":
+        raise ValueError(f"candidate tag {tag} must have a matching name and point directly to a commit")
+    verification = annotated.get("verification") or {}
+    if verification.get("verified") is not True:
+        raise ValueError(f"GitHub could not verify the signature on {tag}: {verification.get('reason', 'unknown')}")
+    return target["sha"]
+
+
+def validate_candidate(api, tag, *, sha=None):
     version, rc = parse_tag(tag)
     if rc is None:
         raise ValueError("promotion requires an existing release-candidate tag")
-    sha = api.ref("tags/" + tag)
+    if sha is None:
+        sha = api.ref("tags/" + tag)
     branch_sha = api.ref("heads/release/" + version)
     first = api.ref(f"tags/v{version}-rc.1")
     if not sha or not branch_sha or not first:
@@ -118,21 +137,23 @@ def validate_candidate(api, tag):
 
 def prepare(api, tag):
     version, rc = parse_tag(tag)
-    sha = api.ref("tags/" + tag)
+    sha = api.ref("tags/" + tag) if rc is None else signed_candidate_sha(api, tag)
     if not sha:
         raise ValueError("the selected tag does not exist")
     if rc is not None:
         branch = "heads/release/" + version
         if api.ref(branch) is None:
             if rc != 1:
-                raise ValueError("the first release candidate must be rc.1")
+                raise ValueError(
+                    f"only v{version}-rc.1 can create release/{version}. See Retry and Recovery in RELEASE.md."
+                )
             if api.ref("tags/v" + version):
                 raise ValueError("cannot start a candidate branch for a stable version")
             main = api.ref("heads/main")
             if not main or not ancestor(sha, main):
                 raise ValueError("the first release candidate must belong to main")
             api.ensure_ref(branch, sha)
-        validate_candidate(api, tag)
+        validate_candidate(api, tag, sha=sha)
         return {"tag": tag, "version": version, "sha": sha}
     candidates = [
         name
@@ -258,34 +279,6 @@ def promote(api, tag, expected_sha):
     return result
 
 
-def candidate(api, branch, sha):
-    if not BRANCH.fullmatch(branch):
-        raise ValueError("expected release/X.Y.Z branch")
-    version = branch.removeprefix("release/")
-    if api.ref("tags/v" + version):
-        return {}
-    first = api.ref(f"tags/v{version}-rc.1")
-    if not first:
-        return {}
-    if sha != first and ancestor(sha, first):
-        return {}
-    tip = api.ref("heads/" + branch)
-    if not tip or not ancestor(first, sha) or not ancestor(sha, tip):
-        raise ValueError("branch must be initialized by its rc.1 tag")
-    tags = [(name, number) for name, base, number in release_tags() if base == version and number is not None]
-    for name, _ in tags:
-        if api.ref("tags/" + name) == sha:
-            return {"tag": name}
-    latest = max(tags, key=lambda item: item[1])
-    previous_sha = api.ref("tags/" + latest[0])
-    if not ancestor(previous_sha, sha):
-        return {}
-    number = latest[1] + 1
-    tag = f"v{version}-rc.{number}"
-    api.ensure_ref("tags/" + tag, sha)
-    return {"tag": tag}
-
-
 def source_sbom(sha, tag, trivy, output):
     """Inventory only the approved Git tree, independent of the working tree."""
     version, _ = parse_tag(tag)
@@ -333,8 +326,11 @@ def source_sbom(sha, tag, trivy, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "sbom", "notes"])
+    parser.add_argument("command", choices=["check", "select", "promote", "sbom", "notes", "candidate"])
     args = parser.parse_args()
+    if args.command == "candidate":
+        # Old copies of release-candidate.yml skip candidate checks without a tag output.
+        return
     api = None if args.command == "sbom" else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
     if args.command == "check":
@@ -347,8 +343,6 @@ def main():
         result = release_notes(api, tag, os.environ.get("APPROVED_SHA", ""), os.environ["NOTES_OUTPUT"])
     elif args.command == "sbom":
         result = source_sbom(os.environ["APPROVED_SHA"], tag, os.environ["TRIVY_PATH"], os.environ["SBOM_OUTPUT"])
-    else:
-        result = candidate(api, os.environ["RELEASE_BRANCH"], os.environ["SOURCE_SHA"])
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in result.items():
             print(f"{key}={value}", file=output)

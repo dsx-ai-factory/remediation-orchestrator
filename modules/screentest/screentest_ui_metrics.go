@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +21,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
+// MaxNodeFilterHosts and MaxNodeFilterRegexLen are the node_filter limits of
+// GET /api/v1/screen-test/metrics/data.
 const (
-	maxExpandedNodes = 10_000
-	maxRegexLen      = 200
+	MaxNodeFilterHosts    = 10_000
+	MaxNodeFilterRegexLen = 200
 )
 
 func (m *Module) handleMetricExplorer(w http.ResponseWriter, r *http.Request) {
@@ -44,30 +47,39 @@ func (m *Module) handleMetricExplorer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Module) apiMetricExplorerData(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	q := r.URL.Query()
+	result, err := m.MetricsData(r.Context(), r.URL.Query())
+	if err != nil {
+		m.writeAPIError(w, r, err)
+		return
+	}
 
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		m.logger.Error("failed to encode metric explorer response", "error", err)
+	}
+}
+
+// MetricsData returns the values of one metric of one test in a time window.
+// The query parameters and errors are those of
+// GET /api/v1/screen-test/metrics/data.
+func (m *Module) MetricsData(ctx context.Context, q url.Values) (*results.MetricTrendResult, error) {
 	testName := q.Get("test_name")
 	if testName == "" {
-		http.Error(w, "test_name is required", http.StatusBadRequest)
-		return
+		return nil, badRequest(errors.New("test_name is required"))
 	}
 
 	metricName := q.Get("metric_name")
 	if metricName == "" {
-		http.Error(w, "metric_name is required", http.StatusBadRequest)
-		return
+		return nil, badRequest(errors.New("metric_name is required"))
 	}
 
 	fromTime, err := parseTimeParam(q, "from")
 	if err != nil {
-		http.Error(w, "invalid or missing 'from' parameter", http.StatusBadRequest)
-		return
+		return nil, badRequest(errors.New("invalid or missing 'from' parameter"))
 	}
 	toTime, err := parseTimeParam(q, "to")
 	if err != nil {
-		http.Error(w, "invalid or missing 'to' parameter", http.StatusBadRequest)
-		return
+		return nil, badRequest(errors.New("invalid or missing 'to' parameter"))
 	}
 
 	opts := results.MetricTrendOptions{
@@ -81,30 +93,25 @@ func (m *Module) apiMetricExplorerData(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(nodeFilter, "[") {
 			seq, slurmErr := slurmutil.EnumerateNodeList(nodeFilter)
 			if slurmErr != nil {
-				http.Error(w, fmt.Sprintf("invalid node filter: %v", slurmErr), http.StatusBadRequest)
-				return
+				return nil, badRequest(fmt.Errorf("invalid node filter: %v", slurmErr))
 			}
 			var hostnames []string
 			for h := range seq {
-				if len(hostnames) >= maxExpandedNodes {
-					http.Error(w, fmt.Sprintf("node filter expands to more than %d nodes", maxExpandedNodes), http.StatusBadRequest)
-					return
+				if len(hostnames) >= MaxNodeFilterHosts {
+					return nil, badRequest(fmt.Errorf("node filter expands to more than %d nodes", MaxNodeFilterHosts))
 				}
 				hostnames = append(hostnames, h)
 			}
 			if len(hostnames) == 0 {
-				http.Error(w, "node filter matched no hostnames", http.StatusBadRequest)
-				return
+				return nil, badRequest(errors.New("node filter matched no hostnames"))
 			}
 			opts.ResolvedHostnames = hostnames
 		} else {
-			if len(nodeFilter) > maxRegexLen {
-				http.Error(w, fmt.Sprintf("node filter regex must be %d characters or fewer", maxRegexLen), http.StatusBadRequest)
-				return
+			if len(nodeFilter) > MaxNodeFilterRegexLen {
+				return nil, badRequest(fmt.Errorf("node filter regex must be %d characters or fewer", MaxNodeFilterRegexLen))
 			}
 			if _, regexErr := regexp.Compile(nodeFilter); regexErr != nil {
-				http.Error(w, fmt.Sprintf("invalid node filter regex: %v", regexErr), http.StatusBadRequest)
-				return
+				return nil, badRequest(fmt.Errorf("invalid node filter regex: %v", regexErr))
 			}
 			opts.HostnameRegex = &nodeFilter
 		}
@@ -127,18 +134,12 @@ func (m *Module) apiMetricExplorerData(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, results.ErrInvalidInput) {
 			m.logger.Error("invalid metric explorer input", "error", err)
-			http.Error(w, "invalid input", http.StatusBadRequest)
-			return
+			return nil, badRequest(errors.New("invalid input"))
 		}
 		m.logger.Error(fmt.Sprintf("failed to get metric explorer data for test %q and metric %q", testName, metricName), "error", err)
-		http.Error(w, "failed to query metric data", http.StatusInternalServerError)
-		return
+		return nil, internalError("failed to query metric data")
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(result); err != nil {
-		m.logger.Error("failed to encode metric explorer response", "error", err)
-	}
+	return result, nil
 }
 
 func parseTimeParam(q url.Values, name string) (time.Time, error) {

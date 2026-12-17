@@ -190,7 +190,7 @@ func TestPhaseRunnerHandsOffResultPublicationWithoutChangingTestVerdicts(t *test
 			if group.ValidatorResult.ResultRecord == nil || *group.ValidatorResult.ResultRecord != *validatorResult.ResultRecord {
 				t.Fatalf("phase did not hand off the original result file: %+v", group.ValidatorResult)
 			}
-			if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config != *publicationTestConfig() {
+			if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config != publicationTestDestination(t) {
 				t.Fatalf("phase did not hand off its dispatch and publication configuration: %+v", result.DispatchPublication)
 			}
 			checkpoint := state.checkpoints[len(state.checkpoints)-1]
@@ -339,7 +339,7 @@ func TestPhaseRunnerPublishesDispatchBeforeValidatorAndPinsDestination(t *testin
 	if err := env.GetWorkflowResult(&result); err != nil {
 		t.Fatal(err)
 	}
-	if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config != *publicationTestConfig() {
+	if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config != publicationTestDestination(t) {
 		t.Fatalf("phase handoff used changed configuration: %+v", result.DispatchPublication)
 	}
 	if len(poster.urls) != 1 {
