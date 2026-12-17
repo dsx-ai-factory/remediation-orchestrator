@@ -38,8 +38,8 @@ type NodesPage struct {
 	HasMore    bool              `json:"has_more"`
 }
 
-func (n *Module) registerAPIRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /api/v1/noderegistry/nodes", rbac.ScopeNodeView, httpresponse.Handler(slog.Default(), n.apiNodes))
+func (n *Module) registerAPIRoutes(mux *authz.AuthorizedMux, logger *slog.Logger) {
+	mux.HandleFunc("GET /api/v1/noderegistry/nodes", rbac.ScopeNodeView, httpresponse.Handler(logger, n.apiNodes))
 }
 
 // apiNodes lists the node registry records of the tenant.

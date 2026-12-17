@@ -6,6 +6,7 @@ package noderegistry
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -146,10 +147,10 @@ func TestModuleNodesRejectsInvalidQueries(t *testing.T) {
 	}
 }
 
-func serveAPINodes(t *testing.T, module *Module, target, accept string) *httptest.ResponseRecorder {
+func serveAPINodes(t *testing.T, module *Module, logger *slog.Logger, target, accept string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
-	module.registerAPIRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
+	module.registerAPIRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()), logger)
 	return httpresponsetest.Serve(t, mux, httptest.NewRequest(http.MethodGet, target, nil), accept)
 }
 
@@ -163,9 +164,10 @@ func TestAPINodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	module := &Module{store: store}
+	logger, logs := httpresponsetest.NewLogger(t)
 
 	t.Run("page", func(t *testing.T) {
-		rec := serveAPINodes(t, module, "/api/v1/noderegistry/nodes?hostname=host-a", "")
+		rec := serveAPINodes(t, module, logger, "/api/v1/noderegistry/nodes?hostname=host-a", "")
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
 			t.Fatalf("status = %d, content type = %q, body = %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
 		}
@@ -193,18 +195,20 @@ func TestAPINodes(t *testing.T) {
 	for _, accept := range []string{"", "application/json"} {
 		asJSON := accept != ""
 		t.Run("bad request as JSON "+strconv.FormatBool(asJSON), func(t *testing.T) {
-			rec := serveAPINodes(t, module, "/api/v1/noderegistry/nodes?sync_status=bogus", accept)
+			rec := serveAPINodes(t, module, logger, "/api/v1/noderegistry/nodes?sync_status=bogus", accept)
 			httpresponsetest.AssertError(t, rec, http.StatusBadRequest,
 				`invalid sync_status: "bogus" must be current, stale, unknown or any`, "", asJSON)
 		})
 
 		t.Run("malformed query string is a 400 without the cause as JSON "+strconv.FormatBool(asJSON), func(t *testing.T) {
-			rec := serveAPINodes(t, module, "/api/v1/noderegistry/nodes?hostname=%ZZ", accept)
+			mark := logs.Mark()
+			rec := serveAPINodes(t, module, logger, "/api/v1/noderegistry/nodes?hostname=%ZZ", accept)
 			httpresponsetest.AssertError(t, rec, http.StatusBadRequest, "invalid query string", "", asJSON)
+			httpresponsetest.AssertPrivate(t, logs, mark, "invalid URL escape", rec.Body.String())
 		})
 
 		t.Run("store failure is a 500 without the cause as JSON "+strconv.FormatBool(asJSON), func(t *testing.T) {
-			rec := serveAPINodes(t, &Module{}, "/api/v1/noderegistry/nodes", accept)
+			rec := serveAPINodes(t, &Module{}, logger, "/api/v1/noderegistry/nodes", accept)
 			httpresponsetest.AssertError(t, rec, http.StatusInternalServerError, "failed to list node registry records", "", asJSON)
 		})
 	}
