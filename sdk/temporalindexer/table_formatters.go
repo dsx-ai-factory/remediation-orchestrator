@@ -238,6 +238,6 @@ func createWorkflowRunsRowActions(temporalUIBaseURL string, workflowLogsBaseURL 
 				return ""
 			},
 		}),
-		htmlutil.NewRowAction(htmlutil.Grafana(workflowLogsBaseURL, htmlutil.ExtractWorkflowIDs)),
+		htmlutil.WorkflowRunGrafana(workflowLogsBaseURL),
 	}
 }

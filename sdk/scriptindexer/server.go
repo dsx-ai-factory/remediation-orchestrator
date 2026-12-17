@@ -36,6 +36,7 @@ var templateFS embed.FS
 // temporalindexer/server.go mirrors this structure -- if you change shared patterns
 // (bulk reindex, analysis status, pagination) consider updating both.
 type Server struct {
+	workflowLogsBaseURL    string
 	store                  *ScriptStore
 	taskQueue              string
 	authorizer             authz.Authorizer
@@ -650,7 +651,7 @@ func (s *Server) createWorkflowRunsTable(ctx context.Context, temporalUIBaseURL 
 		DefaultSort:           &htmlutil.SortOption{Column: "started_at", Direction: htmlutil.SortDesc},
 		FieldFormatters:       createWorkflowRunsTableFormatters(temporalUIBaseURL),
 		RowActions:            createWorkflowRunsInlineActions(temporalUIBaseURL, tenant.IdentifierFromContext(ctx)),
-		RowContextMenuActions: createWorkflowRunsContextMenuActions(tenant.IdentifierFromContext(ctx)),
+		RowContextMenuActions: createWorkflowRunsContextMenuActions(s.workflowLogsBaseURL, tenant.IdentifierFromContext(ctx)),
 		MultiSelect: &htmlutil.MultiSelectConfig{
 			Enabled:        rbac.Allowed(ctx, rbac.ScopeWorkflowOperate) || rbac.Allowed(ctx, rbac.ScopeIndexerWrite),
 			IDField:        "workflow_id",
@@ -755,6 +756,7 @@ func (s *Server) getWorkflowRunsTableData(ctx context.Context, req htmlutil.Tabl
 			"script_tags":     wf.ScriptTags,
 			"latest_function": wf.LatestFunctionCall(),
 			"started_at":      wf.StartedAt,
+			"completed_at":    wf.CompletedAt,
 			"runtime":         wf.RuntimeDisplay(),
 		}
 		tableRows[i] = row
