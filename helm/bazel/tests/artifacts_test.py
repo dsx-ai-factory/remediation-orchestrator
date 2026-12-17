@@ -499,36 +499,37 @@ def check_relay_flat(source, original):
         parent = TMP / (name + "-parent")
         (parent / "charts").mkdir(parents=True)
         shutil.copyfile(archive, parent / "charts" / archive.name)
-        aliases = ("east", "west")
-        (parent / "Chart.yaml").write_text(
-            json.dumps(
-                {
-                    "apiVersion": "v2",
-                    "name": "relay-parent",
-                    "version": "1.0.0",
-                    "dependencies": [
-                        {"name": name, "version": json.loads(metadata)["version"], "alias": alias} for alias in aliases
-                    ],
-                }
-            )
-        )
+        version = json.loads(metadata)["version"]
         values = yaml_json((source / "ci/lint-values.yaml").read_text())
         values["image"]["tag"] = ""
-        (parent / "values.yaml").write_text(json.dumps({alias: values for alias in aliases}))
-        rendered = run(HELM, "template", "parent", parent, "--namespace", "packaged")
-        output = parent / "rendered.yaml"
-        output.write_text(rendered)
-        documents = json.loads(run(YQ, "eval-all", "-o=json", "[.]", output))
-        workloads = [d for d in documents if d and d.get("kind") == "Deployment"]
-        check(len(workloads) == 2, "aliased relay dependencies did not render two workloads")
-        check(
-            {d["metadata"]["name"] for d in workloads} == {"parent-" + alias for alias in aliases},
-            "aliased relay dependencies changed names or collided",
-        )
-        check(
-            {d["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"] for d in workloads} == set(aliases),
-            "aliased relay dependencies changed selectors or collided",
-        )
+        for aliases in ((None,), ("east", "west", flat_name, RELAY)):
+            dependencies = []
+            for alias in aliases:
+                dependency = {"name": name, "version": version}
+                if alias:
+                    dependency["alias"] = alias
+                dependencies.append(dependency)
+            names = {alias or name for alias in aliases}
+            (parent / "Chart.yaml").write_text(
+                json.dumps(
+                    {"apiVersion": "v2", "name": "relay-parent", "version": "1.0.0", "dependencies": dependencies}
+                )
+            )
+            (parent / "values.yaml").write_text(json.dumps({key: values for key in names}))
+            rendered = run(HELM, "template", "parent", parent, "--namespace", "packaged")
+            output = parent / "rendered.yaml"
+            output.write_text(rendered)
+            documents = json.loads(run(YQ, "eval-all", "-o=json", "[.]", output))
+            workloads = [d for d in documents if d and d.get("kind") == "Deployment"]
+            check(len(workloads) == len(names), "unexpected number of relay dependency workloads")
+            check(
+                {d["metadata"]["name"] for d in workloads} == {"parent-" + key for key in names},
+                "relay dependency names changed or collided",
+            )
+            check(
+                {d["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"] for d in workloads} == names,
+                "relay dependency selectors changed or collided",
+            )
 
 
 def main():

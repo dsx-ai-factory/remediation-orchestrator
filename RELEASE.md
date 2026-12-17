@@ -417,16 +417,17 @@ image index digest. Set its `image.repository` to
 `<prefix>/remediation-orchestrator-relay-agent` and preserve the digest and empty
 tag. The flat relay chart package is renamed to
 `maestro-relay-agent` so its repository cannot collide
-with the relay image. Its `helm.sh/chart` label changes with the package name;
-resource names and selectors retain their original defaults.
+with the relay image. Its `helm.sh/chart` label changes with the package name.
+Standalone installations retain the source chart's default resource names and selectors.
 Keep the Helm release name, namespace and naming overrides during upgrades and
 update chart dependencies and label-based rules. The relay remains a separate
 installation, disabled by default and absent from the server Helmfile stack.
 
-If you previously used the relay chart as a dependency with the alias
-`maestro-relay-agent` and default naming, set that
-dependency's `nameOverride` to `maestro-relay-agent`
-before upgrading either chart package to preserve resource names and selectors.
+For a dependency, Helm uses its alias or, without an alias, its package name.
+Keep existing dependency aliases. When switching an unaliased dependency from
+the source chart to the published package, set its alias to
+`remediation-orchestrator-relay-agent` to preserve the parent values key,
+resource names and selectors.
 
 Both components participate in one all-destination preflight. A pre-existing
 conflict or unreadable destination blocks every copy, including conflicts in
