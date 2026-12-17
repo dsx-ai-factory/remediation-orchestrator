@@ -380,8 +380,11 @@ def stable_tag_object(api, tag):
 
 
 def verify_tag(tag, sha, oid, signers):
-    header = git("cat-file", "tag", oid).splitlines()[:3]
-    if header != [f"object {sha}", "type commit", f"tag {tag}"]:
+    tag_object = subprocess.run(
+        ["git", "cat-file", "tag", oid], check=True, capture_output=True, timeout=COMMAND_TIMEOUT
+    ).stdout
+    expected_header = f"object {sha}\ntype commit\ntag {tag}\n".encode("ascii")
+    if not tag_object.startswith(expected_header):
         raise ValueError("stable tag name or commit does not match the triggering push")
     git(
         "-c", "gpg.openpgp.program=false",

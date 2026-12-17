@@ -426,6 +426,17 @@ class ReleaseNotesTest(unittest.TestCase):
             release.select_release(self.api, tag, sha, "1003")
         self.assertEqual(self.api.requests, [])
 
+    def test_stable_tag_accepts_a_non_utf8_annotation(self):
+        candidate, sha = self.candidate()
+        tag = candidate.removesuffix("-rc.1")
+        annotation = self.scratch / "tag-message"
+        annotation.write_bytes(b"Approved r\xe9vision\n")
+        release.git(
+            "-c", "gpg.format=ssh", "-c", f"user.signingkey={self.maintainer_key}",
+            "tag", "-s", "-F", str(annotation), tag, sha,
+        )
+        self.assertIn(f"Matching release candidate: `{candidate}`", self.body(tag, sha))
+
     def test_selection_requires_the_exact_commit_from_the_tag_push(self):
         tag, sha = self.stable_release()
         with self.assertRaisesRegex(ValueError, "full commit SHA"):
