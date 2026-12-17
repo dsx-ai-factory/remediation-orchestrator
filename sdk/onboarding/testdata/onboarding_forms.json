@@ -2565,6 +2565,15 @@
                 "Required": false
               },
               {
+                "ID": "slurm-publish-fact-type",
+                "JSONPath": "publish_fact_type",
+                "Label": "Publish Fact Type (Experimental)",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Experiment for fact-driven Break-Fix workflows. Publishes fact_type=node_state; disabled by default. Changing this setting creates new fact versions.",
+                "Required": false
+              },
+              {
                 "ID": "slurm-exclude-from-sync-regex",
                 "JSONPath": "exclude_from_sync_node_id_regex",
                 "Label": "Exclude From Sync Regex",
