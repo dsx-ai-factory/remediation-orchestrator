@@ -43,6 +43,9 @@ type cdcController struct {
 	// begin step then refuses the repair where its decision rests on the state:
 	// an unanswered read is never "the stager does not run".
 	stagerStateErr error
+	// metrics is set by the applier activity and stays nil elsewhere: every
+	// recorder is nil-safe.
+	metrics *cdcMetrics
 }
 
 func newCDCController(mc *ModuleConfig, pool *pgxpool.Pool, logger *slog.Logger) *cdcController {
@@ -441,6 +444,7 @@ func (c *cdcController) applierRun(ctx context.Context) error {
 		pollEvery:      time.Duration(max(c.mc.CDCPollSeconds, 1)) * time.Second,
 		logger:         c.logger,
 		maxRecordBytes: c.mc.CDCMaxRecordBytes,
+		metrics:        c.metrics,
 	}
 	c.logger.Info("CDC applier running", slog.String("run_id", m.RunID), slog.String("C", m.ConsistentLSN))
 	return ap.run(ctx)

@@ -516,6 +516,7 @@ func (mod *Service) cdcProbeActivity(ctx context.Context, _ cdcNoArgs) (*cdcProb
 	default:
 		return nil, qerr
 	}
+	mod.metrics.recordProbe(ctx, res)
 	return res, nil
 }
 

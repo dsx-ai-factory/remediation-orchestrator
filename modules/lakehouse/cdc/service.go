@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -26,6 +27,10 @@ type Service struct {
 	logger *slog.Logger
 	pool   *pgxpool.Pool
 	cfg    *ModuleConfig
+
+	// metrics holds the pipeline's health metrics (cdc_metrics.go). It is nil when
+	// cdc is disabled or the registration failed: every recorder is nil-safe.
+	metrics *cdcMetrics
 
 	// tenantExecutor dispatches (and addresses) every CDC workflow under its
 	// tenant: the control workflows from the request's tenant (cdc_handlers.go)
@@ -74,6 +79,11 @@ func NewService(cfg *ModuleConfig, w worker.Worker, pool *pgxpool.Pool, logger *
 	if !cfg.CDCEnabled {
 		return mod
 	}
+	cm, merr := newCDCMetrics(otel.GetMeterProvider().Meter(cdcMeterName))
+	if merr != nil {
+		logger.Warn("lakehouse cdc: metrics unavailable, the pipeline runs without them", slog.Any("err", merr))
+	}
+	mod.metrics = cm
 
 	mod.cdcSeedFn = temporalutil.RegisterActivity(
 		w, "lakehouse", "cdc_seed", mod.cdcSeedActivity,

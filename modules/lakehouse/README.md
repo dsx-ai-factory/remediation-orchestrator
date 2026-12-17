@@ -54,3 +54,34 @@ The full result shape of every function is in its docstring in `cdc/starlark.go`
 | `cdc_compaction_state_table` | The fully qualified Delta table the history compaction job keeps its state in. Empty means `cdc_compaction_status` reports `NOT_CONFIGURED`. |
 | `databricks_client_secret_expires_at` | The service principal secret's expiry, as RFC 3339 or `YYYY-MM-DD`. No workspace API exposes it, so the deployment states it. |
 | `databricks_pat_expires_at` | The token's expiry, used where the token API may not be called. |
+
+## Metrics
+
+The pipeline exports five health metrics through the process meter provider, as the other modules do. Each series
+carries the `datacenter_name` and `tenant` attributes. They are recorded whenever `cdc_enabled` is on. None of them
+depends on `cdc_script_api_enabled`, and nothing is recorded from workflow code.
+
+| Metric | Type | Recorded by | Meaning |
+|---|---|---|---|
+| `maestro_lakehouse_cdc_probe_total` | counter, label `result` | the manager's probe, every watch interval | `healthy`, `bootstrapping`, `seeding` or `slot_lost`. A healthy pipeline increments `healthy` on every tick. |
+| `maestro_lakehouse_cdc_activity_restarts_total` | counter, label `activity` | the start of the `seed`, `stager` and `applier` activities | One for every attempt after the first. |
+| `maestro_lakehouse_cdc_slot_retained_bytes` | gauge | the watchdog tick | The WAL the replication slot holds on the source. Recorded only while the slot exists. |
+| `maestro_lakehouse_cdc_slot_budget_bytes` | gauge | the watchdog tick | The configured size at which the watchdog drops the slot. Zero means no budget. |
+| `maestro_lakehouse_cdc_applier_lag_seconds` | gauge | the applier, once per change-log segment | The age of the source commit of the oldest transaction the segment writes, sampled before the write. |
+
+Each gauge has a companion timestamp series, so a rule can tell a stale value from a fresh one. Its name is
+`<name>_last_updated_timestamp`, and the Prometheus exporter appends `_seconds` unless the name already contains the unit.
+
+What a rule can watch:
+
+- A stopped or stuck pipeline: `maestro_lakehouse_cdc_probe_total{result="healthy"}` no longer increases. A manager
+  that has ended records nothing, so the rule must treat a missing series as firing where the pipeline is expected.
+- A lost slot: `maestro_lakehouse_cdc_probe_total{result="slot_lost"}` increases.
+- WAL retention: the retained bytes divided by the budget. The watchdog drops the slot at the budget, so a rule
+  should fire well before it.
+- Stale Delta tables: `maestro_lakehouse_cdc_applier_lag_seconds` stays high. The value grows while the applier
+  retries the same segment, and it is not updated while no change arrives.
+- Restart churn: `maestro_lakehouse_cdc_activity_restarts_total` climbs for one activity.
+
+The lag needs the source commit time, which the stager now writes into each change-log record as `CommitTimeUS`.
+A record staged by an earlier build has no commit time. It is applied as before and gives no lag sample.
