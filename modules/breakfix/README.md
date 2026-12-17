@@ -28,8 +28,21 @@ scripts must also register triggers through `breakfix.on_fact()`.
 A loaded provider must publish Knowledge Graph observations and expose named
 selectors through `knowledge/starlark.NewFactCatalog`. Slurm registers
 `slurm.facts.node_state` with `System="slurm"` and the fixed property
-`fact_type="node_state"`. Live synchronization and seeded Slurm data publish that
-property. Existing observations match after the next successful Slurm sync.
+`fact_type="node_state"`. Publishing this property creates new fact versions for
+all nodes in the cluster, so publication is gated by `publish_fact_type`
+(default: `false`). Enable it in the tenant's configuration:
+
+```toml
+[modules.slurm]
+publish_fact_type = true
+```
+
+The Slurm onboarding form exposes the same experimental checkbox. The setting
+takes effect when the tenant's module configuration reloads. Existing observations
+match after the next successful sync with publication enabled; observations without
+the property do not match. Changing this setting creates a new version of each
+affected fact, so enable tenants gradually. Seed data leaves publication disabled
+by default; seed helpers can explicitly opt in for tests.
 
 The provider registers `knowledgestar.StarTypes()` in its `StarTypes()` and exposes
 its catalog as `facts` in its Starlark bindings. See the

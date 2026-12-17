@@ -1234,6 +1234,7 @@ sync_interval = "1m"
 
 - Register the execution host in noderegistry with the matching cluster ID and tag.
 - See [configuration and inventory examples](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml).
+- For experimental fact-driven Break-Fix workflows, set `publish_fact_type = true` under `[modules.slurm]` in the tenant configuration. It defaults to false. Changing the setting creates new fact versions; enable tenants gradually.
 
 ### ssh
 
