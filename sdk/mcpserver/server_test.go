@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,16 +85,19 @@ func parseStreamableHTTPResponse(body []byte) ([]byte, error) {
 	return body, nil
 }
 
-func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
-	// Tools register only when their backend exists, so the full list needs
-	// both backends present.
-	handler := NewStreamableHTTPHandlerWithOptions(
+// Tools register only when their backend exists, so this handler has all backends.
+func newStreamableHTTPHandlerWithAllBackends() http.Handler {
+	return NewStreamableHTTPHandlerWithOptions(
 		WithRecidivismChecker(&mockRecidivismChecker{}),
 		WithNodeHistoryAdapter(&mockNodeHistoryAdapter{}),
 		WithNodeEventQuerier(&mockHistoryQueryProvider{}),
 		WithValidationReader(&mockValidationReader{}),
 		WithWorkflowAnalyzer(&mockWorkflowAnalyzer{}),
 	)
+}
+
+func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
+	handler := newStreamableHTTPHandlerWithAllBackends()
 	sessionID := streamableHTTPInit(t, handler)
 
 	body := `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
@@ -241,6 +245,41 @@ func TestStreamableHTTPHandler_ToolsCall_MissingIdentifier(t *testing.T) {
 	// Any valid JSON-RPC-like response is acceptable
 	if len(raw) == 0 {
 		t.Errorf("tools/call missing identifier: empty JSON object")
+	}
+}
+
+// The SDK gives a handler nil params for null arguments when no property is required.
+func TestStreamableHTTPHandler_ToolsCall_NullArguments(t *testing.T) {
+	handler := newStreamableHTTPHandlerWithAllBackends()
+	sessionID := streamableHTTPInit(t, handler)
+
+	for i, name := range expectedMCPToolNames {
+		t.Run(name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":null}}`, i+2, name)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", bytes.NewReader([]byte(body)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set(mcpSessionIDHeader, sessionID)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			respBody, err := parseStreamableHTTPResponse(rec.Body.Bytes())
+			if err != nil {
+				t.Fatalf("parse response: %v", err)
+			}
+			var out struct {
+				Result json.RawMessage `json:"result"`
+				Error  json.RawMessage `json:"error"`
+			}
+			if err := json.Unmarshal(respBody, &out); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if out.Result == nil && out.Error == nil {
+				t.Errorf("response has no result and no error: %s", respBody)
+			}
+		})
 	}
 }
 

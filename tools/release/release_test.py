@@ -25,6 +25,7 @@ class LocalGitHub(release.GitHub):
         self.repo = "example/remediation-orchestrator"
         self.releases = []
         self.requests = []
+        self.verified_tags = set()
 
     def ref(self, name):
         result = subprocess.run(
@@ -32,11 +33,28 @@ class LocalGitHub(release.GitHub):
         )
         return result.stdout.strip() if result.returncode == 0 else None
 
+    def ref_object(self, name):
+        try:
+            oid = release.git("show-ref", "--verify", "--hash", "refs/" + name)
+        except subprocess.CalledProcessError:
+            return None
+        return {"sha": oid, "type": release.git("cat-file", "-t", oid)}
+
     def pages(self, path):
         assert path == "/releases"
         return iter(self.releases)
 
     def request(self, method, path, payload=None, missing_ok=False):
+        if method == "GET" and path.startswith("/git/tags/"):
+            oid = path.removeprefix("/git/tags/")
+            lines = release.git("cat-file", "tag", oid).splitlines()
+            fields = dict(line.split(" ", 1) for line in lines[:3])
+            verified = oid in self.verified_tags
+            return {
+                "tag": fields["tag"],
+                "object": {"sha": fields["object"], "type": fields["type"]},
+                "verification": {"verified": verified, "reason": "valid" if verified else "unknown_key"},
+            }
         self.requests.append((method, path, payload))
         if (method, path) == ("POST", "/git/refs"):
             release.git("update-ref", payload["ref"], payload["sha"], "0" * 40)
@@ -71,15 +89,22 @@ class ReleaseNotesTest(unittest.TestCase):
         release.git("commit", "-q", "-m", "test: prepare example candidate")
         return release.git("rev-parse", "HEAD")
 
-    def candidate(self, version="1.2.0", notes="## Changes\n\nReviewed example notes."):
+    def candidate(self, version="1.2.0", notes="## Changes\n\nReviewed example notes.", *, verified=False):
         files = {"README.md": "Example source\n", "MODULES.md": "# Module catalog\n"}
         if notes is not None:
             files[f"release-notes/v{version}.md"] = notes
         sha = self.commit(files)
         release.git("branch", f"release/{version}")
         tag = f"v{version}-rc.1"
-        release.git("tag", tag)
+        if verified:
+            self.verified_candidate_tag(tag, sha)
+        else:
+            release.git("tag", tag)
         return tag, sha
+
+    def verified_candidate_tag(self, tag, sha):
+        release.git("tag", "-a", "--no-sign", "-m", tag, tag, sha)
+        self.api.verified_tags.add(release.git("rev-parse", "refs/tags/" + tag))
 
     def body(self, tag, sha):
         result = release.release_notes(self.api, tag, sha, "body.md")
@@ -125,18 +150,69 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertFalse(Path("body.md").exists())
         self.assertEqual(self.api.requests, [])
 
-    def test_early_candidate_without_notes_still_starts_checks(self):
-        tag, sha = self.candidate(notes=None)
+    def test_verified_first_candidate_creates_branch_and_starts_checks(self):
+        tag, sha = self.candidate(notes=None, verified=True)
+        release.git("branch", "-D", "release/1.2.0")
         self.assertEqual(release.check_candidate(self.api, tag)["sha"], sha)
-        self.assertEqual(len(self.api.requests), 7)
-        for method, path, payload in self.api.requests:
+        self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
+        self.assertEqual(len(self.api.requests), 8)
+        for method, path, payload in self.api.requests[1:]:
             self.assertEqual(method, "POST")
             self.assertTrue(path.endswith("/dispatches"))
             self.assertEqual(payload, {"ref": tag})
         self.assertIsNone(self.api.ref("tags/v1.2.0"))
 
+    def test_unverified_candidate_stops_before_branch_creation_or_dispatch(self):
+        tag, sha = self.candidate()
+        release.git("branch", "-D", "release/1.2.0")
+        release.git("tag", "-f", "-a", "--no-sign", "-m", tag, tag, sha)
+        with self.assertRaisesRegex(ValueError, "could not verify the signature"):
+            release.check_candidate(self.api, tag)
+        release.git("tag", "-f", "--no-sign", tag, sha)
+        with self.assertRaisesRegex(ValueError, "must be a signed annotated tag"):
+            release.check_candidate(self.api, tag)
+        self.assertIsNone(self.api.ref("heads/release/1.2.0"))
+        self.assertEqual(self.api.requests, [])
+
+    def test_signed_first_candidate_can_replace_unsigned_tag_before_branch_creation(self):
+        sha = self.commit({"README.md": "Reviewed starting revision"})
+        first = "v1.2.0-rc.1"
+        release.git("tag", "--no-sign", first, sha)
+        second = "v1.2.0-rc.2"
+        self.verified_candidate_tag(second, sha)
+
+        with self.assertRaisesRegex(ValueError, "only v1.2.0-rc.1 can create release/1.2.0"):
+            release.check_candidate(self.api, second)
+        self.assertIsNone(self.api.ref("heads/release/1.2.0"))
+        self.assertEqual(self.api.requests, [])
+
+        self.commit({"README.md": "Main advanced after the candidate was selected"})
+        release.git("tag", "-d", first)
+        self.verified_candidate_tag(first, sha)
+        self.assertEqual(release.check_candidate(self.api, first)["sha"], sha)
+        self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
+        self.assertEqual(len(self.api.requests), 8)
+
+    def test_legacy_candidate_skips_github_and_workflow_output(self):
+        output = Path("github-output")
+        output.touch()
+        env = {
+            "GITHUB_OUTPUT": str(output),
+            "GH_TOKEN": "unused",
+            "RELEASE_BRANCH": "release/1.2.0",
+            "SOURCE_SHA": "0" * 40,
+        }
+        with (
+            patch("sys.argv", ["release.py", "candidate"]),
+            patch.dict(os.environ, env, clear=True),
+            patch.object(release, "GitHub") as github,
+        ):
+            release.main()
+        github.assert_not_called()
+        self.assertEqual(output.read_text(), "")
+
     def test_candidate_checks_reject_invalid_notes_before_dispatch(self):
-        tag, _ = self.candidate(notes=" \n\t")
+        tag, _ = self.candidate(notes=" \n\t", verified=True)
         with self.assertRaisesRegex(ValueError, "must not be empty"):
             release.check_candidate(self.api, tag)
         self.assertEqual(self.api.requests, [])
@@ -146,7 +222,7 @@ class ReleaseNotesTest(unittest.TestCase):
         tag, sha = self.candidate(notes=None)
         approved = self.commit({"release-notes/v1.2.0.md": "Reviewed during stabilization."})
         release.git("branch", "-f", "release/1.2.0", approved)
-        release.git("tag", "v1.2.0-rc.2", approved)
+        self.verified_candidate_tag("v1.2.0-rc.2", approved)
         with self.assertRaisesRegex(ValueError, "required in the approved candidate"):
             self.body(tag, sha)
         self.assertIn("Reviewed during stabilization.", self.body("v1.2.0-rc.2", approved))

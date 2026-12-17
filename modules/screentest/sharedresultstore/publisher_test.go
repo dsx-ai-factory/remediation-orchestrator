@@ -108,6 +108,15 @@ func validConfig() Config {
 	return Config{BaseURL: "https://results.example.com/prefix/?tenant=shared+tenant+%26other%3D1&source=screen%2Ftest", AuthProfile: "uploader", Format: "envelope"}
 }
 
+func resolveTestConfig(t *testing.T, config Config) ResolvedConfig {
+	t.Helper()
+	resolved, err := config.Resolve()
+	if err != nil {
+		t.Fatalf("resolve publisher configuration: %v", err)
+	}
+	return resolved
+}
+
 const receiptContentHash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func acceptedResponse() httpmodule.Response {
@@ -230,8 +239,9 @@ func TestPublishUsesHTTPAuthDestinationPolicy(t *testing.T) {
 			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
 			// A recorded local URL exercises the real HTTP client while constructor
 			// validation retains the production HTTPS requirement.
-			config.BaseURL = server.URL + test.path + "?tenant=test-results"
-			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
+			recorded := resolveTestConfig(t, config)
+			recorded.BaseURL = server.URL + test.path + "?tenant=test-results"
+			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				return publisher.publish(ctx, test.kind, test.idField, scriptrt.NewFile("document.json", "results", "document.json"))
 			})
@@ -268,7 +278,7 @@ func TestConfigForExecutionChecksCurrentHTTPProfileOnlyInActivity(t *testing.T) 
 			publisher, env := newTestPublisher(t, current, client)
 			client.profileChecks = nil
 			client.hasAuthProfile = func(name string) bool { return name == "uploader" && !test.removedProfile }
-			recorded := config
+			recorded := resolveTestConfig(t, config)
 			recorded.BaseURL = "https://recorded.example.com?tenant=recorded"
 			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 			started := 0
@@ -410,7 +420,7 @@ func TestPublishUsesRecordedConfiguration(t *testing.T) {
 				current = &config
 			}
 			publisher, env := newTestPublisher(t, current, client)
-			recorded := workflowConfig{Enabled: enabled, Config: config}
+			recorded := workflowConfig{Enabled: enabled, Config: resolveTestConfig(t, config)}
 			recorded.Config.BaseURL = "https://recorded.example.com?tenant=recorded-tenant"
 			env.OnSideEffect().Return(recorded).Once()
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -463,7 +473,7 @@ func TestPublishRecordedEnabledConfigWithoutHTTPModule(t *testing.T) {
 	if publisher.client != nil {
 		t.Fatal("absent HTTP module was retained as a typed-nil interface")
 	}
-	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: validConfig()}).Once()
+	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: resolveTestConfig(t, validConfig())}).Once()
 	started := 0
 	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 		started++

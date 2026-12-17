@@ -29,6 +29,7 @@ import (
 // Dashboards and log queries depend on these exact strings.
 const (
 	expectedToolCallLogMessage         = "mcp tool call"
+	expectedToolCallPanicLogMessage    = "mcp tool call panic"
 	expectedToolCallsMetricName        = "remediation_orchestrator_mcp_tool_calls_total"
 	expectedToolCallDurationMetricName = "remediation_orchestrator_mcp_tool_call_duration_seconds"
 )
@@ -74,6 +75,12 @@ type fixedNodeHistoryAdapter struct {
 
 func (a fixedNodeHistoryAdapter) GetNodeHistory(context.Context, *NodeHistoryParams) (NodeHistoryResult, error) {
 	return a.result, a.err
+}
+
+type panickingNodeHistoryAdapter struct{}
+
+func (panickingNodeHistoryAdapter) GetNodeHistory(context.Context, *NodeHistoryParams) (NodeHistoryResult, error) {
+	panic("node history panic")
 }
 
 type testIdentity struct {
@@ -334,5 +341,35 @@ func TestToolCallReportsSessionIdentity(t *testing.T) {
 	}
 	if got := attrValue(point.attrs, "tenant"); got != owner.tenantID {
 		t.Errorf("metric attribute tenant = %q, want %q", got, owner.tenantID)
+	}
+}
+
+// The panic line carries the gateway request ID, so a request in the gateway
+// access log leads to the panic and its stack.
+func TestToolCallPanicLogsRequestID(t *testing.T) {
+	const requestID = "gateway-request-7"
+	server := newObservedServer(t, &recordingHandler{}, WithNodeHistoryAdapter(panickingNodeHistoryAdapter{}))
+	sessionID := server.initialize(t, testIdentity{})
+
+	req := mcpRequestAs(t, "", toolCallBody("node_history", `{"identifier":"node-001"}`), sessionID)
+	req.Header.Set("X-Request-Id", requestID)
+	rec := httptest.NewRecorder()
+	server.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tools/call: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	server.requireSingleCall(t, "node_history", "error")
+	var panics []capturedRecord
+	for _, logged := range server.logs.all() {
+		if logged.msg == expectedToolCallPanicLogMessage {
+			panics = append(panics, logged)
+		}
+	}
+	if len(panics) != 1 {
+		t.Fatalf("panic log lines = %d, want 1", len(panics))
+	}
+	if got := panics[0].attrs["request_id"]; got != requestID {
+		t.Errorf("request_id = %q, want %q", got, requestID)
 	}
 }
