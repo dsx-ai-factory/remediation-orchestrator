@@ -64,11 +64,13 @@ class GitHub:
         self.token = os.environ["GH_TOKEN"]
         if not self.token:
             raise ValueError("GH_TOKEN must be configured")
-        self.url = f"{os.environ['GITHUB_API_URL']}/repos/{self.repo}"
+        self.api_url = os.environ["GITHUB_API_URL"]
+        self.url = f"{self.api_url}/repos/{self.repo}"
 
-    def request(self, method, path, payload=None, missing_ok=False):
+    def request(self, method, path, payload=None, missing_ok=False, *, repository=True):
+        base_url = self.url if repository else self.api_url
         request = urllib.request.Request(
-            self.url + path,
+            base_url + path,
             data=json.dumps(payload).encode() if payload is not None else None,
             headers={
                 "Authorization": f"Bearer {self.token}",
@@ -85,11 +87,14 @@ class GitHub:
                 return None
             raise RuntimeError(f"GitHub {method} {path}: HTTP {error.code}") from error
 
-    def ref(self, name):
+    def ref_object(self, name):
         value = self.request("GET", "/git/ref/" + urllib.parse.quote(name, safe="/"), missing_ok=True)
-        if value is None:
+        return value["object"] if value is not None else None
+
+    def ref(self, name):
+        obj = self.ref_object(name)
+        if obj is None:
             return None
-        obj = value["object"]
         while obj["type"] == "tag":
             obj = self.request("GET", "/git/tags/" + obj["sha"])["object"]
         if obj["type"] != "commit":
@@ -104,13 +109,20 @@ class GitHub:
             return
         self.request("POST", "/git/refs", {"ref": "refs/" + name, "sha": sha})
 
-    def pages(self, path):
+    def pages(self, path, *, repository=True):
         for page in range(1, 10000):
-            values = self.request("GET", f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+            values = self.request(
+                "GET", f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}", repository=repository
+            )
             yield from values
             if len(values) < 100:
                 return
         raise RuntimeError("GitHub pagination limit exceeded")
+
+    def ssh_signing_keys(self, account_id):
+        login = self.request("GET", f"/user/{account_id}", repository=False)["login"]
+        path = f"/users/{urllib.parse.quote(login, safe='')}/ssh_signing_keys"
+        return [entry["key"] for entry in self.pages(path, repository=False)]
 
     def download_asset(self, asset_id, output):
         request = urllib.request.Request(f"{self.url}/releases/assets/{asset_id}")
@@ -153,11 +165,23 @@ def release_tags():
     return tags
 
 
-def validate_candidate(api, tag):
+def verified_candidate_sha(api, tag):
+    ref = api.ref_object("tags/" + tag)
+    if ref is None or ref["type"] != "tag":
+        return None
+    annotated = api.request("GET", f"/git/tags/{ref['sha']}")
+    target = annotated["object"]
+    if annotated["tag"] != tag or target["type"] != "commit":
+        return None
+    if (annotated.get("verification") or {}).get("verified") is not True:
+        return None
+    return target["sha"]
+
+
+def validate_candidate(api, tag, *, sha):
     version, rc = parse_tag(tag)
     if rc is None:
         raise ValueError("promotion requires an existing release-candidate tag")
-    sha = api.ref("tags/" + tag)
     branch_sha = api.ref("heads/release/" + version)
     first = api.ref(f"tags/v{version}-rc.1")
     if not sha or not branch_sha or not first:
@@ -183,17 +207,15 @@ def prepare(api, tag):
             if not main or not ancestor(sha, main):
                 raise ValueError("the first release candidate must belong to main")
             api.ensure_ref(branch, sha)
-        validate_candidate(api, tag)
+        validate_candidate(api, tag, sha=sha)
         return {"tag": tag, "version": version, "sha": sha}
-    candidates = [
-        name
-        for name, base, number in release_tags()
-        if base == version and number is not None and api.ref("tags/" + name) == sha
-    ]
-    if not candidates:
-        raise ValueError("stable tag must identify an existing release candidate")
-    validate_candidate(api, candidates[0])
-    return {"tag": tag, "version": version, "sha": sha, "candidate": candidates[0]}
+    for name, base, number in release_tags():
+        if base == version and number is not None and verified_candidate_sha(api, name) == sha:
+            validate_candidate(api, name, sha=sha)
+            return {"tag": tag, "version": version, "sha": sha, "candidate": name}
+    raise ValueError(
+        "stable tag must identify an existing release candidate with a verified signature at the same commit"
+    )
 
 
 def validate_patch_base(api, version):
@@ -215,19 +237,21 @@ def validate_patch_base(api, version):
         raise ValueError(f"patch candidate must descend from the previous stable tag {previous_tag}")
 
 
-def select_release(api, tag, expected_sha):
+def select_release(api, tag, expected_sha, tag_pusher_id):
     version, rc = parse_tag(tag)
     if rc is not None or not re.fullmatch(r"[0-9a-f]{40}", expected_sha):
         raise ValueError("promotion requires a stable tag push with a full commit SHA")
     oid = stable_tag_object(api, tag)
     if oid is None:
         raise ValueError("stable tag is missing")
-    allowed_signers = os.environ["RELEASE_TAG_ALLOWED_SIGNERS"].strip()
-    if not allowed_signers:
-        raise ValueError("RELEASE_TAG_ALLOWED_SIGNERS must contain the trusted maintainer keys")
+    if not re.fullmatch(r"[1-9][0-9]*", tag_pusher_id):
+        raise ValueError("promotion requires the actor who pushed the stable tag")
+    keys = api.ssh_signing_keys(tag_pusher_id)
+    if not keys:
+        raise ValueError(f"GitHub account {tag_pusher_id} has no registered SSH signing keys")
     with tempfile.TemporaryDirectory() as directory:
         signers = Path(directory) / "maintainer_signers"
-        signers.write_text(allowed_signers + "\n")
+        signers.write_text("".join(f"tag-pusher {' '.join(key.split()[:2])}\n" for key in keys))
         verify_tag(tag, expected_sha, oid, signers)
     result = prepare(api, tag)
     if result["sha"] != expected_sha:
@@ -301,9 +325,9 @@ def catalog_reference(sha, retry):
     return catalog_ref
 
 
-def release_notes(api, tag, expected_sha, output):
+def release_notes(api, tag, expected_sha, tag_pusher_id, output):
     """Verify the pushed stable tag and prepare the draft release notes."""
-    selected = select_release(api, tag, expected_sha)
+    selected = select_release(api, tag, expected_sha, tag_pusher_id)
     version, sha = selected["version"], selected["sha"]
     notes = custom_notes(version, sha)
     catalog_ref = catalog_reference(sha, selected["retry"])
@@ -347,10 +371,9 @@ def write_manifest_signer(path, public_key):
 
 
 def stable_tag_object(api, tag):
-    ref = api.request("GET", f"/git/ref/tags/{tag}", missing_ok=True)
-    if ref is None:
+    obj = api.ref_object(f"tags/{tag}")
+    if obj is None:
         return None
-    obj = ref["object"]
     if obj["type"] != "tag":
         raise ValueError("existing stable tag must be signed and annotated")
     return obj["sha"]
@@ -441,6 +464,10 @@ def publish(api, tag, verified_tag_object, release_id, manifest_sha256, notes_sh
         manifest = (root / CHECKSUMS).read_text()
         if digest(root / CHECKSUMS) != manifest_sha256 or manifest != checksums(root):
             raise ValueError("uploaded assets differ from the signed release files")
+    version, _ = parse_tag(tag)
+    if not version.endswith(".0"):
+        git("fetch", "--prune", "--no-tags", "origin", "+refs/tags/v*:refs/tags/v*", timeout=TRANSFER_TIMEOUT)
+        validate_patch_base(api, version)
     if release_asset_ids(api, release_id) != ids:
         raise ValueError("release assets changed during verification")
     if stable_tag_object(api, tag) != verified_tag_object:
@@ -569,7 +596,9 @@ def main():
     if args.command == "check":
         result = check_candidate(api, tag)
     elif args.command == "notes":
-        result = release_notes(api, tag, os.environ["SOURCE_SHA"], os.environ["NOTES_OUTPUT"])
+        result = release_notes(
+            api, tag, os.environ["SOURCE_SHA"], os.environ["TAG_PUSHER_ID"], os.environ["NOTES_OUTPUT"]
+        )
     elif args.command == "assets":
         result = source_assets(
             os.environ["SOURCE_SHA"], os.environ["RELEASE_CANDIDATE"],

@@ -191,12 +191,18 @@ and approving a new RC. Once that tag exists, follow
 
 ### Final Publication
 
+Before pushing the stable tag, confirm that an RC tag for the same version and
+approved commit has GitHub's **Verified** badge. If the approved commit is the
+latest candidate and lacks a verified tag, sign and push the next RC tag at
+that commit.
+
 After QA approval, a maintainer creates an SSH-signed, annotated tag `vX.Y.Z`
 at the exact approved RC commit and pushes the tag to the upstream repository.
 The signed tag push confirms that the selected RC is ready for publication.
 The workflow takes the source SHA from that push.
-Use `git tag -s` with Git configured for SSH signing and a key listed in
-[stable tag signers](#stable-tag-signers).
+Use `git tag -s` with an SSH signing key registered on the GitHub account
+you use to push the tag. Keep the key registered through publication so a
+draft preparation retry can verify the tag.
 
 Use this process for RCs cut after the **Stable release tag** trigger workflow
 merges into `main`. The RC commit must include that workflow because GitHub
@@ -205,10 +211,10 @@ loads the trigger from the tagged commit.
 The tag push starts **Stable release tag**. Its successful completion starts
 **Release** from `main` and begins draft preparation in `release-signing`.
 
-**Release** verifies the stable tag's signature, name, and commit. The commit
-must match a candidate in the release branch. For patch releases, the first
-candidate must descend from the latest lower stable Git tag in the same minor
-series.
+**Release** checks the stable tag's signature against the pusher's registered
+GitHub SSH signing keys and verifies the matching RC tag before creating a draft.
+For patches, the first candidate must descend from the latest lower stable Git
+tag in the same minor series.
 
 The workflow uses helpers from `main` to prepare the source archive, CycloneDX
 source dependency SBOM, provenance, and release notes. The body includes an
@@ -224,8 +230,11 @@ required reviewers, the job proceeds automatically.
 
 The publish job compares the draft notes and downloaded attachments with what
 the preparation job produced. It also rechecks the manifest signature and
-remote stable tag. Both jobs use the built-in `GITHUB_TOKEN` with
-`contents: write` to upload the draft and publish the verified release.
+remote stable tag. Just before publishing a patch, it refreshes the tags and
+rechecks patch ancestry. The release stays a draft if `rc.1` doesn't descend from
+the latest lower stable tag in the same minor series. Both jobs use the built-in
+`GITHUB_TOKEN` with `contents: write` to upload the draft and publish the verified
+release.
 
 The candidate must contain a regular `MODULES.md` file for the first publication
 attempt. For an existing draft whose candidate lacks that file, the catalog link
@@ -233,9 +242,10 @@ describes the trusted workflow revision.
 
 ### Verify a source release
 
-Use Git, OpenSSH with `ssh-keygen -Y`, `shasum`, and Python 3. Save the trusted
-[stable tag signers](#stable-tag-signers) as `maintainer_signers` and the
-[release signing public key](#release-signing-public-key) as `release-signing.pub`.
+Check the stable tag's **Verified** badge under **Releases → Tags** on GitHub.
+Use Git, OpenSSH with `ssh-keygen -Y`, `shasum`, and Python 3 to verify the
+release files. Save the [release signing public key](#release-signing-public-key)
+as `release-signing.pub`.
 In a clone of the public repository, download the attached
 `nro-source.tar.gz`, `nro-source-sbom.cdx.json`,
 `provenance.json`, `SHA256SUMS`, and `SHA256SUMS.sig` into the same directory.
@@ -246,8 +256,6 @@ Set `tag` to the stable version you downloaded, then run:
 (
   set -e
   git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
-  git -c gpg.openpgp.program=false -c gpg.x509.program=false \
-    -c gpg.ssh.allowedSignersFile="$PWD/maintainer_signers" verify-tag "refs/tags/$tag"
   printf 'nro-release namespaces="nro-source-release" %s\n' "$(cat release-signing.pub)" > manifest_signer
   ssh-keygen -Y verify -f manifest_signer -I nro-release -n nro-source-release \
     -s SHA256SUMS.sig < SHA256SUMS
@@ -271,14 +279,6 @@ PY
 
 All verification commands must succeed. For builds that require Git-derived
 version stamps, check out the verified tag.
-
-### Stable tag signers
-
-Before pushing the first signed stable tag, publish the maintainers' trusted
-SSH public keys here on `main`. Use one OpenSSH allowed-signers line per
-maintainer, in the form `maintainer@example.org ssh-ed25519 <public-key>`. Set
-the `RELEASE_TAG_ALLOWED_SIGNERS` configuration variable in `release-signing`
-to the same lines.
 
 ### Release signing public key
 
@@ -339,11 +339,11 @@ releases must continue from pre-conversion revisions with their original terms.
   workflows. Candidate checks use the built-in `GITHUB_TOKEN`.
 - Protect `main` and `release/**` with reviews and existing CI checks. Allow
   release-branch creation before checks have run on the new branch.
-- Keep the existing release tag update and deletion protections. Restrict
-  stable tag creation to the designated maintainer team. A maintainer pushing a
-  stable tag needs repository **Write** access and permission under the tag
-  ruleset. Keep RC tag creation available to the candidate workflow and
-  maintainers.
+- Before rollout, an administrator or someone with **Edit repository rules**
+  enables a tag ruleset with **Restrict creations** for stable tags. Grant bypass
+  only to the designated maintainer team and exclude RC tags. Keep tag update
+  and deletion protections in a separate ruleset. A maintainer pushing a stable
+  tag needs repository **Write** access.
 - A repository administrator creates `release-signing` and `release-publish`.
   Restrict both environments to the `main` branch. Keep draft preparation in
   `release-signing` automatic. Configure required reviewers on
@@ -353,15 +353,14 @@ releases must continue from pre-conversion revisions with their original terms.
   Publication runs with either setting. If enabled, confirm GitHub marks the
   staging release **Immutable**.
 - In `release-signing`, store the manifest signing private key as
-  the `RELEASE_SIGNING_KEY` environment secret. Set the
-  `RELEASE_TAG_ALLOWED_SIGNERS` environment variable to the published maintainer
-  signer list. In both environments, set `RELEASE_SIGNING_PUBLIC_KEY` to the
-  matching public key.
+  the `RELEASE_SIGNING_KEY` environment secret. In both environments, set
+  `RELEASE_SIGNING_PUBLIC_KEY` to the matching public key.
 - Configure the release environments in staging and point **Release** at that
-  repository. Push a signed stable tag for an existing RC. Check that publication
-  waits for required reviewers and proceeds automatically without them. Verify the
-  published release and confirm that untrusted tags and changed drafts block
-  publication.
+  repository. Confirm a user with **Write** access outside the maintainer team
+  cannot create a stable tag. Push a signed stable tag for a verified RC.
+  Check that publication waits for required reviewers and proceeds automatically
+  without them. Verify the published release and confirm that untrusted tags and
+  changed drafts block publication.
 
 Candidate checks use explicit dispatches with `actions: write`, rather than
 relying on workflow-created branch or tag pushes to trigger another workflow.
@@ -386,5 +385,6 @@ can continue while a stable draft waits for review.
   For wording-only corrections, edit the GitHub release notes after publication.
   If the workflow reports a failure after publication, verify the published
   release. Correct its source or attachments in a new version.
-- Promotion stops if the stable tag is unsigned, signed by an untrusted key,
-  or points to a different commit. Resolve the version choice with a maintainer.
+- Promotion stops if the stable tag points to the wrong commit or its signature
+  fails verification against the pusher's GitHub SSH signing keys. Resolve the
+  version choice with a maintainer.

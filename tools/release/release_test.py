@@ -30,6 +30,11 @@ class LocalGitHub(release.GitHub):
         self.releases = []
         self.requests = []
         self.uploads = {}
+        self.account_signing_keys = {}
+        self.verified_tags = set()
+
+    def ssh_signing_keys(self, account_id):
+        return self.account_signing_keys.get(account_id, [])
 
     def ref(self, name):
         result = subprocess.run(
@@ -63,6 +68,14 @@ class LocalGitHub(release.GitHub):
             oid = result.stdout.strip()
             kind = release.git("cat-file", "-t", oid)
             return {"object": {"type": kind, "sha": oid}}
+        if method == "GET" and path.startswith("/git/tags/"):
+            oid = path.removeprefix("/git/tags/")
+            target, kind, name = release.git("cat-file", "tag", oid).splitlines()[:3]
+            return {
+                "object": {"type": kind.removeprefix("type "), "sha": target.removeprefix("object ")},
+                "tag": name.removeprefix("tag "),
+                "verification": {"verified": oid in self.verified_tags},
+            }
         if (method, path) == ("GET", "/releases/1"):
             return self.releases[0]
         self.requests.append((method, path, payload))
@@ -110,6 +123,18 @@ class AssetDownloadTest(unittest.TestCase):
                 self.api.download_asset(1, self.output)
         download.assert_called_once()
 
+    def test_ssh_signing_keys_resolve_the_current_login_from_the_account_id(self):
+        account = io.BytesIO(b'{"login":"renamed-maintainer"}')
+        account.status = 200
+        response = io.BytesIO(b'[{"key":"example public key"}]')
+        response.status = 200
+        with patch.object(release.urllib.request, "urlopen", side_effect=[account, response]) as fetch:
+            self.assertEqual(self.api.ssh_signing_keys("1001"), ["example public key"])
+        self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], [
+            "https://api.example.org/user/1001",
+            "https://api.example.org/users/renamed-maintainer/ssh_signing_keys?per_page=100&page=1",
+        ])
+
 
 class ReleaseNotesTest(unittest.TestCase):
     def setUp(self):
@@ -125,13 +150,15 @@ class ReleaseNotesTest(unittest.TestCase):
         release.git("config", "user.name", "Example Maintainer")
         release.git("config", "user.email", "maintainer@example.com")
         release.git("config", "commit.gpgsign", "false")
+        release.git("config", "tag.gpgSign", "false")
         self.api = LocalGitHub()
         self.maintainer_key = self.signing_key("maintainer")
         maintainer_public_key = self.maintainer_key.with_suffix(".pub").read_text()
+        self.tag_pusher_id = "1001"
+        self.api.account_signing_keys[self.tag_pusher_id] = [maintainer_public_key]
         self.env = patch.dict(os.environ, {
             "GITHUB_SERVER_URL": "https://github.com",
             "GITHUB_RUN_ID": "123",
-            "RELEASE_TAG_ALLOWED_SIGNERS": f"maintainer@example.com {maintainer_public_key}",
         })
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -152,11 +179,11 @@ class ReleaseNotesTest(unittest.TestCase):
         sha = self.commit(files)
         release.git("branch", f"release/{version}")
         tag = f"v{version}-rc.1"
-        release.git("tag", tag)
+        self.verified_candidate(tag, sha)
         return tag, sha
 
     def body(self, tag, sha):
-        result = release.release_notes(self.api, tag, sha, "body.md")
+        result = release.release_notes(self.api, tag, sha, self.tag_pusher_id, "body.md")
         return Path(result["body_path"]).read_text()
 
     def signing_key(self, name):
@@ -164,15 +191,18 @@ class ReleaseNotesTest(unittest.TestCase):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
         return key
 
-    def signed_tag(self, candidate, sha, *, key=None):
-        stable = candidate.split("-rc.", 1)[0]
+    def signed_tag(self, tag, sha, *, key=None):
         release.git("-c", "gpg.format=ssh", "-c", f"user.signingkey={key or self.maintainer_key}",
-                    "tag", "-s", "-m", f"Release {stable}", stable, sha)
-        return stable
+                    "tag", "-s", "-m", f"Release {tag}", tag, sha)
+        return tag
+
+    def verified_candidate(self, tag, sha):
+        self.signed_tag(tag, sha)
+        self.api.verified_tags.add(release.git("rev-parse", f"refs/tags/{tag}"))
 
     def stable_release(self, *args, **kwargs):
         candidate, sha = self.candidate(*args, **kwargs)
-        return self.signed_tag(candidate, sha), sha
+        return self.signed_tag(candidate.removesuffix("-rc.1"), sha), sha
 
     def setup_signing(self):
         key = self.signing_key("artifact-signing")
@@ -245,9 +275,9 @@ class ReleaseNotesTest(unittest.TestCase):
         self.candidate(notes=None)
         approved = self.commit({"release-notes/v1.2.0.md": "Reviewed during stabilization."})
         release.git("branch", "-f", "release/1.2.0", approved)
-        release.git("tag", "v1.2.0-rc.2", approved)
+        self.verified_candidate("v1.2.0-rc.2", approved)
         release.check_candidate(self.api, "v1.2.0-rc.2")
-        tag = self.signed_tag("v1.2.0-rc.2", approved)
+        tag = self.signed_tag("v1.2.0", approved)
         body = self.body(tag, approved)
         self.assertIn("Reviewed during stabilization.", body)
         self.assertIn("Matching release candidate: `v1.2.0-rc.2`", body)
@@ -263,7 +293,7 @@ class ReleaseNotesTest(unittest.TestCase):
         notes = "    example --command\r\n\r\nReviewed text with a hard break.  \r\n \t\r\n"
         tag, sha = self.stable_release(notes=notes)
         self.assertEqual(release.custom_notes("1.2.0", sha), notes)
-        result = release.release_notes(self.api, tag, sha, "body.md")
+        result = release.release_notes(self.api, tag, sha, self.tag_pusher_id, "body.md")
         body = Path(result["body_path"]).read_bytes()
         self.assertTrue(body.endswith(b"\n\n" + notes.encode("utf-8") + b"\n"))
 
@@ -312,13 +342,30 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertEqual(self.api.requests, [])
 
     def test_stable_tag_must_point_to_an_existing_candidate(self):
-        candidate, _ = self.candidate()
+        self.candidate()
         newer = self.commit({"README.md": "Updated example source"})
         release.git("branch", "-f", "release/1.2.0", newer)
-        tag = self.signed_tag(candidate, newer)
+        tag = self.signed_tag("v1.2.0", newer)
         with self.assertRaisesRegex(ValueError, "must identify an existing release candidate"):
             self.body(tag, newer)
         self.assertEqual(self.api.requests, [])
+
+    def test_stable_tag_requires_a_verified_candidate_at_the_same_commit_and_version(self):
+        self.candidate()
+        approved = self.commit({"README.md": "Updated example source"})
+        release.git("branch", "-f", "release/1.2.0", approved)
+        release.git("tag", "v1.2.0-rc.2", approved)
+        self.signed_tag("v1.2.0-rc.3", approved)
+        self.verified_candidate("v1.2.1-rc.1", approved)
+        tag = self.signed_tag("v1.2.0", approved)
+
+        with self.assertRaisesRegex(ValueError, "release candidate with a verified signature at the same commit"):
+            self.body(tag, approved)
+        self.assertFalse(Path("body.md").exists())
+        self.assertEqual(self.api.requests, [])
+
+        self.verified_candidate("v1.2.0-rc.4", approved)
+        self.assertIn("Matching release candidate: `v1.2.0-rc.4`", self.body(tag, approved))
 
     def test_patch_must_descend_from_the_previous_stable_tag(self):
         previous = self.commit({"README.md": "Previous stable release"})
@@ -363,19 +410,29 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertEqual(self.api.ref("tags/v1.2.0"), approved)
 
     def test_artifact_signing_key_cannot_authorize_a_stable_tag(self):
-        candidate, sha = self.candidate()
+        _, sha = self.candidate()
         self.setup_signing()
-        tag = self.signed_tag(candidate, sha, key=self.scratch / "artifact-signing")
+        tag = self.signed_tag("v1.2.0", sha, key=self.scratch / "artifact-signing")
         with self.assertRaises(subprocess.CalledProcessError):
             self.body(tag, sha)
+
+    def test_stable_tag_must_match_the_pushers_registered_signing_keys(self):
+        tag, sha = self.stable_release()
+        other_key = self.signing_key("other-maintainer").with_suffix(".pub").read_text()
+        self.api.account_signing_keys["1002"] = [other_key]
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.select_release(self.api, tag, sha, "1002")
+        with self.assertRaisesRegex(ValueError, "has no registered SSH signing keys"):
+            release.select_release(self.api, tag, sha, "1003")
+        self.assertEqual(self.api.requests, [])
 
     def test_selection_requires_the_exact_commit_from_the_tag_push(self):
         tag, sha = self.stable_release()
         with self.assertRaisesRegex(ValueError, "full commit SHA"):
-            release.select_release(self.api, tag, sha[:12])
+            release.select_release(self.api, tag, sha[:12], self.tag_pusher_id)
         with self.assertRaisesRegex(ValueError, "does not match the triggering push"):
-            release.select_release(self.api, tag, "0" * 40)
-        self.assertEqual(release.select_release(self.api, tag, sha)["sha"], sha)
+            release.select_release(self.api, tag, "0" * 40, self.tag_pusher_id)
+        self.assertEqual(release.select_release(self.api, tag, sha, self.tag_pusher_id)["sha"], sha)
 
     def test_only_the_verified_draft_is_published(self):
         tag, sha = self.stable_release()
@@ -438,6 +495,40 @@ class ReleaseNotesTest(unittest.TestCase):
             "make_latest": "legacy",
         })])
 
+    def test_publish_rechecks_the_patch_base_against_a_late_stable_tag(self):
+        base = self.commit({"README.md": "Previous stable release"})
+        release.git("tag", "v1.2.0", base)
+        release.git("switch", "-c", "other-patch", base)
+        divergent = self.commit({"README.md": "Fix missing from the candidate"})
+        release.git("switch", "main")
+        included = self.commit({"README.md": "Fix included in the candidate"})
+        tag, sha = self.stable_release("1.2.3")
+        notes = self.body(tag, sha)
+        oid = release.stable_tag_object(self.api, tag)
+        assets = self.setup_signing()
+        release.sign_manifest(assets)
+        self.api.releases.append({
+            "tag_name": tag, "name": f"Release {tag}", "draft": True, "prerelease": False, "body": notes,
+        })
+        self.api.uploads = {name: assets / name for name in release.ASSETS}
+        publish_args = (
+            self.api, tag, oid, 1, release.digest(assets / release.CHECKSUMS), release.digest(Path("body.md")),
+        )
+
+        remote = self.scratch / "origin.git"
+        release.git("clone", "--bare", ".", str(remote))
+        release.git("remote", "add", "origin", str(remote))
+        release.git("--git-dir", str(remote), "update-ref", "refs/tags/v1.2.2", divergent)
+        self.assertIsNone(self.api.ref("tags/v1.2.2"))
+        with self.assertRaisesRegex(ValueError, r"descend from the previous stable tag v1\.2\.2"):
+            release.publish(*publish_args)
+        self.assertEqual(self.api.requests, [])
+        self.assertTrue(self.api.releases[0]["draft"])
+
+        release.git("--git-dir", str(remote), "update-ref", "refs/tags/v1.2.2", included)
+        release.publish(*publish_args)
+        self.assertFalse(self.api.releases[0]["draft"])
+
     def test_publish_rejects_a_response_without_draft_state(self):
         with patch.object(self.api, "request", return_value={"tag_name": "v1.2.0"}) as request:
             with self.assertRaisesRegex(ValueError, "expected a draft release"):
@@ -476,8 +567,9 @@ class ReleaseNotesTest(unittest.TestCase):
         release.git("rm", "MODULES.md")
         approved = self.commit({"README.md": "Older source without a catalog"})
         release.git("branch", "-f", "release/1.2.0", approved)
-        release.git("tag", "-f", tag, approved)
-        stable = self.signed_tag(tag, approved)
+        release.git("tag", "-d", tag)
+        self.verified_candidate(tag, approved)
+        stable = self.signed_tag("v1.2.0", approved)
         with self.assertRaisesRegex(ValueError, "regular MODULES.md"):
             self.body(stable, approved)
         self.assertFalse(Path("body.md").exists())
@@ -523,6 +615,7 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertNotIn("secrets.", trigger)
         self.assertIn('workflows: ["Stable release tag"]', workflow)
         self.assertIn("github.event.workflow_run.path == '.github/workflows/stable-release-tag.yml'", workflow)
+        self.assertIn("TAG_PUSHER_ID: ${{ github.event.workflow_run.actor.id }}", prepare)
         self.assertIn("ref: ${{ github.workflow_sha }}", workflow)
         self.assertNotIn("RELEASE_TOKEN", workflow)
 
