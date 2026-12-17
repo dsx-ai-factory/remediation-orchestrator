@@ -120,11 +120,11 @@ spec:
                   key: {{ .Values.ssa.clientIDKey | quote }}
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: /status/readyz
               port: metrics
           livenessProbe:
             httpGet:
-              path: /livez
+              path: /status/livez
               port: metrics
           volumeMounts:
             - name: relay-server-tls

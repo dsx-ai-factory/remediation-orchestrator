@@ -6,7 +6,6 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,9 +16,9 @@ import (
 const tunnelServiceName = "maestro.agent.v1.Tunnel"
 
 func TestHealthChecks(t *testing.T) {
-	var ready atomic.Bool
+	status := &serviceStatus{}
 	mux := http.NewServeMux()
-	registerHealthChecks(mux, &ready)
+	mux.Handle("GET /status/", status)
 	for _, state := range []struct {
 		name   string
 		ready  bool
@@ -30,8 +29,8 @@ func TestHealthChecks(t *testing.T) {
 		{"shutdown", false, http.StatusServiceUnavailable},
 	} {
 		t.Run(state.name, func(t *testing.T) {
-			ready.Store(state.ready)
-			for path, want := range map[string]int{"/livez": http.StatusOK, "/readyz": state.status} {
+			status.setReady(state.ready)
+			for path, want := range map[string]int{"/status/livez": http.StatusOK, "/status/readyz": state.status} {
 				response := httptest.NewRecorder()
 				mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 				if response.Code != want {

@@ -258,8 +258,8 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	}
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.HandlerFor(metricsRegistry, promhttp.HandlerOpts{}))
-	var ready atomic.Bool
-	registerHealthChecks(metricsMux, &ready)
+	status := &serviceStatus{}
+	metricsMux.Handle("GET /status/", status)
 	metricsServer := &http.Server{
 		Addr:              cfg.listeners.metricsAddress,
 		Handler:           metricsMux,
@@ -332,7 +332,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	go func() {
 		serveErrors <- grpcServer.Serve(grpcListener)
 	}()
-	ready.Store(true)
+	status.setReady(true)
 	go func() {
 		serveErrors <- metricsServer.ListenAndServe()
 	}()
@@ -364,7 +364,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 			serveErr = nil
 		}
 	}
-	ready.Store(false)
+	status.setReady(false)
 	stopCallHome()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -381,17 +381,27 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	return nil
 }
 
-func registerHealthChecks(mux *http.ServeMux, ready *atomic.Bool) {
-	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) {
+type serviceStatus struct {
+	ready atomic.Bool
+}
+
+func (s *serviceStatus) setReady(ready bool) {
+	s.ready.Store(ready)
+}
+
+func (s *serviceStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/status/livez":
 		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if !ready.Load() {
+	case "/status/readyz":
+		if !s.ready.Load() {
 			http.Error(w, "agent is not ready", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-	})
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func gracefulStopGRPC(ctx context.Context, server *grpc.Server) {
