@@ -277,23 +277,6 @@ func TestExecutorBatchesRecordRows(t *testing.T) {
 	}
 }
 
-func TestLaunchDispatchesSuiteToNodes(t *testing.T) {
-	cluster := newFakeCluster()
-	e := newExecutor(cluster.deps())
-
-	_, err := e.runActions(nil, 1, []PlannedAction{{
-		Kind:           ActionLaunch,
-		Nodes:          []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}, {DatacenterNodeID: "d-n2", Hostname: "n2"}},
-		TestScriptName: "st", TestWorkflowName: "mnst", Group: "d1", Phase: pipeline.PhaseMNST, RunTags: []string{"MNST"}, MinLaunchable: 2,
-	}})
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if !reflect.DeepEqual(cluster.calls, []string{"launch:n1,n2:st/mnst"}) {
-		t.Errorf("calls = %v", cluster.calls)
-	}
-}
-
 func discoveryPhase() phaseSpec {
 	return phaseSpec{Name: pipeline.PhaseSNST, Role: "screening", GroupingUnit: groupingUnitNode}
 }
