@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // runSummaryResponse is one per-run summary of an orchestration. ResultPath is
@@ -51,7 +52,7 @@ type runSummariesResponse = pageResponse[runSummaryResponse]
 func (m *Module) apiRunSummaries(w http.ResponseWriter, r *http.Request) {
 	page, err := m.RunSummaries(r.Context(), r.PathValue("workflowID"), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, page)

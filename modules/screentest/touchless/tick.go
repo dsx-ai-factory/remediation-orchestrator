@@ -51,6 +51,10 @@ type TickContext struct {
 	// replay gate: false only on a tick recorded before it, which replays the old
 	// rule; deleted with the gate
 	repairingHoldsChange bool
+	// noLaunchPartnerChange is the tick's one answer to the
+	// touchless_no_launch_partner replay gate: false only on a tick recorded
+	// before it, which raises no partner notice; deleted with the gate
+	noLaunchPartnerChange bool
 	// memo holds the tick's lazily filled reads and derived verdicts
 	memo tickMemo
 	log  tickLog
@@ -346,6 +350,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
 	tick.repairingHoldsChange = changeVersion(ctx, repairingHoldsChangeID) != workflow.DefaultVersion
+	tick.noLaunchPartnerChange = changeVersion(ctx, noLaunchPartnerChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {
 		participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, phase.Name, phase.Suite)
 		if readErr != nil {

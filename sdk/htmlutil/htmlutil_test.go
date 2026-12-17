@@ -313,6 +313,15 @@ func TestWriteStatusPagePreservesNonBrowserResponses(t *testing.T) {
 	}
 }
 
+func TestShouldRenderStatusPageReadsEveryAcceptLine(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	r.Header.Add("Accept", "application/json")
+	r.Header.Add("Accept", "text/html")
+	if !shouldRenderStatusPage(r) {
+		t.Error("shouldRenderStatusPage(text/html on the second Accept line) = false, want true")
+	}
+}
+
 func TestNavigationLinksRetainTenantBeforeClick(t *testing.T) {
 	for _, tenantID := range []string{"default&ops", "other", ""} {
 		t.Run(tenantID, func(t *testing.T) {

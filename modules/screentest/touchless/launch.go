@@ -270,6 +270,65 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 	return sets, waiting, nil
 }
 
+// unitMember is one member of a launch unit as the partner check sees it:
+// label is the unit it would join at this phase, verdict its state at the
+// phase that judged it, and hostname names it in a refusal
+type unitMember struct {
+	hostname string
+	label    string
+	verdict  memberVerdict
+}
+
+// partnerExpected reports whether a launch unit outside the waiting ones is
+// expected to reach the pairing table without a new operator action, so a
+// wait that will end by itself stays silent. Pure and total: a state this
+// switch does not handle is refused, not guessed
+func partnerExpected(waiting []string, members []unitMember) (bool, error) {
+	waits := make(map[string]bool, len(waiting))
+	for _, label := range waiting {
+		waits[label] = true
+	}
+	expected := false
+	for _, member := range members {
+		counts := false
+		switch member.verdict.State {
+		case stateComing:
+			// whatever brings it back, it arrives without anyone acting
+			counts = true
+		case stateDue:
+			// with no set formed every ready due group waits, so a due member of
+			// another unit is withheld by its own gate, which ends by itself or
+			// already notifies; asking for a different partner would mislead
+			counts = true
+		case stateHeldByOthers:
+			// someone else's hold is transient, and a notice would post and clear around it
+			counts = true
+		case stateParked:
+			// a parked unit already carries its own review notice, and fixing it
+			// is the operator's right action; a second notice asking for a
+			// different partner would mislead
+			counts = true
+		case stateStranded, stateSettled, stateMovedOn, stateIgnored:
+		default:
+			return false, refuseState(member.hostname, member.verdict, "the launch partner check")
+		}
+		// a blank label is never a waiting one, so missing data counts as expected
+		if counts && !waits[member.label] {
+			expected = true
+		}
+	}
+	return expected, nil
+}
+
+// noLaunchPartnerReason names the partnerless wait from facts that hold
+// still across ticks and across the unit's groups, since the notice's dedup
+// hashes its reason
+func noLaunchPartnerReason(phase phaseSpec, waiting []string) string {
+	labels := slices.Sorted(slices.Values(waiting))
+	return fmt.Sprintf("%s launches %d %ss at a time; %d ready (%s), %d more needed and none is on its way",
+		phase.Name, phase.LaunchCombine, phase.LaunchUnit, len(labels), strings.Join(labels, ", "), phase.LaunchCombine-len(labels))
+}
+
 // testNeedsRun says whether any cohort member still owes this test a run. An
 // advisory test owes exactly one — any recorded outcome settles it — and a
 // required test owes runs until a non-blocking outcome or the cap. The

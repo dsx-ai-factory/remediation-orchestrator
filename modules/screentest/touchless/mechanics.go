@@ -845,6 +845,9 @@ const (
 	// a phase's launches go out as one batch call, and every run's workflow ID
 	// names the pipeline
 	touchlessBatchLaunchChangeID = "touchless_batch_launch"
+	// a launch unit left waiting with no partner on its way raises
+	// no_launch_partner, a send a tick recorded before it never made
+	noLaunchPartnerChangeID = "touchless_no_launch_partner"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
