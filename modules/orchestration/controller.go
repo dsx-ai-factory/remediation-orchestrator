@@ -239,9 +239,6 @@ func (c *Controller) ReconcileFactTriggers(ctx context.Context) error {
 			continue
 		}
 		for _, observation := range result.facts {
-			if !factMatches(observation.Properties, trigger.Match) {
-				continue
-			}
 			if err := validateFact(*trigger, observation); err != nil {
 				errs = append(errs, fmt.Errorf("%s/%s fact %s: %w", entrypoint.ScriptName(), entrypoint.Name(), observation.SystemKey, err))
 				continue

@@ -121,9 +121,6 @@ func (c *Controller) queryFacts(ctx context.Context, trigger Trigger) ([]*knowle
 		if fact.TenantUUID != tenantID {
 			return nil, fmt.Errorf("knowledge graph returned a fact for a different tenant")
 		}
-		if !factHasProperties(fact.Properties, trigger.Fact.Properties) {
-			continue
-		}
 		facts = append(facts, fact)
 	}
 	slices.SortFunc(facts, func(a, b *knowledge.Fact) int {

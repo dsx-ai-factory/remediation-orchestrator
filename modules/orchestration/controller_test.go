@@ -809,11 +809,16 @@ breakfix.on_fact("both_alias", wf, "slurm", slurm.facts.multi_state_alias)
 }
 
 func TestControllerValidatesGraphResults(t *testing.T) {
-	for _, scenario := range []string{"nil", "other tenant", "wrong selector"} {
-		t.Run(scenario, func(t *testing.T) {
+	for _, tt := range []struct{ name, wantError string }{
+		{"nil", "knowledge graph returned a nil fact"},
+		{"other tenant", "knowledge graph returned a fact for a different tenant"},
+		{"wrong selector", "observation does not match selector"},
+		{"wrong match", "observation does not match fact"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			f := newControllerFixture(t, "")
 			fact := *f.fact
-			switch scenario {
+			switch tt.name {
 			case "nil":
 				f.graph.observations = []*knowledge.Fact{nil}
 			case "other tenant":
@@ -822,14 +827,13 @@ func TestControllerValidatesGraphResults(t *testing.T) {
 			case "wrong selector":
 				fact.Properties = []knowledge.Property{{Type: "state", Value: "DRAIN"}}
 				f.graph.observations = []*knowledge.Fact{&fact}
+			case "wrong match":
+				fact.Properties = []knowledge.Property{{Type: "fact_type", Value: "node_state"}, {Type: "state", Value: "DOWN"}}
+				f.graph.observations = []*knowledge.Fact{&fact}
 			}
 			pollErr := f.controller.ReconcileFactTriggers(f.ctx)
-			if scenario == "wrong selector" {
-				if pollErr != nil {
-					t.Fatalf("nonmatching candidate should be skipped: %v", pollErr)
-				}
-			} else if pollErr == nil {
-				t.Fatal("invalid graph result accepted")
+			if pollErr == nil || !strings.Contains(pollErr.Error(), tt.wantError) {
+				t.Fatalf("poll error = %v, want %q", pollErr, tt.wantError)
 			}
 			if f.starts != 0 || f.hooks.prepares.Load() != 0 {
 				t.Fatal("invalid graph result performed launch work")
