@@ -17,6 +17,7 @@ go_library(
         "phases.go",
         "pipeline_registry.go",
         "process_phase_resets.go",
+        "requests.go",
         "reset_from_phase.go",
         "resolved_scope.go",
         "store.go",

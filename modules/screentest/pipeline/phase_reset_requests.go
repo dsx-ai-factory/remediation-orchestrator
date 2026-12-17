@@ -5,12 +5,10 @@ package pipeline
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 // PhaseResetTarget pins the hardware even if the hostname moves.
@@ -48,80 +46,50 @@ type PhaseResetRequest struct {
 	RejectionReason *string
 }
 
-const selectPhaseReset = `SELECT request_id, script_name, entrypoint_name, pipeline, phase, domains,
- requested_by, sequence, requested_at, status, processed_at, processing_run_id, phases, rejection_reason
- FROM screentest_pipeline_phase_reset_requests WHERE tenant_uuid=@tenant_uuid AND request_id=@request_id`
+const RequestResetFromPhase = "reset_from_phase"
 
-func readPhaseReset(ctx context.Context, db pgConn, query string, params pgx.NamedArgs) (*PhaseResetRequest, error) {
-	rows, err := db.Query(ctx, query, params)
-	if err != nil {
-		return nil, fmt.Errorf("query phase reset request: %w", err)
-	}
-	r, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (*PhaseResetRequest, error) {
-		var r PhaseResetRequest
-		scanErr := row.Scan(&r.RequestID, &r.Scope.ScriptName, &r.Scope.EntrypointName, &r.Pipeline, &r.Phase, &r.Domains,
-			&r.RequestedBy, &r.Sequence, &r.RequestedAt, &r.Status, &r.ProcessedAt, &r.ProcessingRunID, &r.Phases, &r.RejectionReason)
-		return &r, scanErr
-	})
-	if err != nil {
-		return nil, fmt.Errorf("read phase reset request: %w", err)
-	}
-	r.RequestedAt = r.RequestedAt.UTC()
-	if r.ProcessedAt != nil {
-		utc := r.ProcessedAt.UTC()
-		r.ProcessedAt = &utc
-	}
-	return r, nil
+type PhaseResetPayload struct {
+	Phase   PhaseType          `json:"phase"`
+	Domains []PhaseResetDomain `json:"domains"`
 }
 
-// GetPhaseResetRequest only exposes IDs belonging to the caller's tenant.
-func GetPhaseResetRequest(ctx context.Context, db pgConn, id uuid.UUID) (*PhaseResetRequest, error) {
-	tenant, err := resolveTenantFromContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return readPhaseReset(ctx, db, selectPhaseReset, pgx.NamedArgs{"tenant_uuid": tenant, "request_id": id})
+type PhaseResetResult struct {
+	Phases []string `json:"phases"`
 }
 
-// EnqueuePhaseReset returns the original snapshot on redelivery, including after a rename.
+func (args EnqueuePhaseResetArgs) requestArgs() (EnqueueRequestArgs, error) {
+	payload, err := json.Marshal(PhaseResetPayload{Phase: args.Phase, Domains: args.Domains})
+	if err != nil {
+		return EnqueueRequestArgs{}, err
+	}
+	return EnqueueRequestArgs{RequestID: args.RequestID, Scope: args.Scope, Pipeline: args.Pipeline, RequestedBy: args.RequestedBy, Kind: RequestResetFromPhase, Payload: payload}, nil
+}
+
 func EnqueuePhaseReset(ctx context.Context, db txBeginner, args EnqueuePhaseResetArgs) (*PhaseResetRequest, error) {
-	tenant, err := resolveTenantFromContext(ctx)
+	a, err := args.requestArgs()
 	if err != nil {
 		return nil, err
 	}
-	var result *PhaseResetRequest
-	txErr := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
-		params := pgx.NamedArgs{"tenant_uuid": tenant, "request_id": args.RequestID, "script_name": args.Scope.ScriptName, "entrypoint_name": args.Scope.EntrypointName}
-		// Serialize allocations so a later sequence cannot become visible before an earlier one.
-		// Check the name only after looking for an already committed request under the lock.
-		var name string
-		lockErr := tx.QueryRow(ctx, `SELECT name FROM screentest_pipelines
-			WHERE tenant_uuid=@tenant_uuid AND script_name=@script_name AND entrypoint_name=@entrypoint_name FOR UPDATE`, params).Scan(&name)
-		if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
-			return fmt.Errorf("lock pipeline for phase reset: %w", lockErr)
+	return phaseResetRequest(EnqueueRequest(ctx, db, a))
+}
+
+func GetPhaseResetRequest(ctx context.Context, db pgConn, id uuid.UUID) (*PhaseResetRequest, error) {
+	return phaseResetRequest(GetRequest(ctx, db, id))
+}
+
+func phaseResetRequest(r *Request, err error) (*PhaseResetRequest, error) {
+	if err != nil {
+		return nil, err
+	}
+	var input PhaseResetPayload
+	if err = json.Unmarshal(r.Payload, &input); err != nil {
+		return nil, err
+	}
+	var result PhaseResetResult
+	if r.Result != nil {
+		if err = json.Unmarshal(r.Result, &result); err != nil {
+			return nil, err
 		}
-		existing, err := readPhaseReset(ctx, tx, selectPhaseReset, params)
-		if err == nil {
-			result = existing
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if lockErr != nil || name != args.Pipeline {
-			return fmt.Errorf("%w: pipeline %q is no longer registered for this scope", ErrResetValidation, args.Pipeline)
-		}
-		params["pipeline"], params["phase"] = args.Pipeline, args.Phase
-		params["domains"], params["requested_by"] = args.Domains, args.RequestedBy
-		_, err = tx.Exec(ctx, `INSERT INTO screentest_pipeline_phase_reset_requests
-			(tenant_uuid, request_id, script_name, entrypoint_name, pipeline, phase, domains, requested_by)
-			VALUES (@tenant_uuid,@request_id,@script_name,@entrypoint_name,@pipeline,@phase,@domains,@requested_by)
-			ON CONFLICT (tenant_uuid,request_id) DO NOTHING`, params)
-		if err != nil {
-			return fmt.Errorf("insert phase reset request: %w", err)
-		}
-		result, err = readPhaseReset(ctx, tx, selectPhaseReset, params)
-		return err
-	})
-	return result, txErr
+	}
+	return &PhaseResetRequest{EnqueuePhaseResetArgs: EnqueuePhaseResetArgs{RequestID: r.RequestID, Scope: r.Scope, Pipeline: r.Pipeline, RequestedBy: r.RequestedBy, Phase: input.Phase, Domains: input.Domains}, Sequence: r.Sequence, RequestedAt: r.RequestedAt, Status: r.Status, ProcessedAt: r.ProcessedAt, ProcessingRunID: r.ProcessingRunID, RejectionReason: r.FailureReason, Phases: result.Phases}, nil
 }

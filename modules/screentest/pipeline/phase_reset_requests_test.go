@@ -45,6 +45,13 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 	if first.Status != "pending" || first.ProcessedAt != nil || first.RequestedAt.IsZero() || !reflect.DeepEqual(first.EnqueuePhaseResetArgs, args) {
 		t.Fatal(first)
 	}
+	var matches bool
+	if err = pool.QueryRow(ctx, `SELECT kind='reset_from_phase' AND payload->>'phase'='MNST'
+        AND payload->'domains'=@domains::jsonb AND result IS NULL AND failure_reason IS NULL
+        FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND request_id=@id`,
+		pgx.NamedArgs{"tenant": tenant, "id": args.RequestID, "domains": args.Domains}).Scan(&matches); err != nil || !matches {
+		t.Fatalf("stored selection or pending outcome: %v, %v", matches, err)
+	}
 	other := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
 	if _, err = GetPhaseResetRequest(other, pool, args.RequestID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal(err)
@@ -62,7 +69,7 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 		t.Fatalf("retry = %+v, %v, want %+v", retry, err, first)
 	}
 	args.RequestID = uuid.New()
-	if _, err = EnqueuePhaseReset(ctx, pool, args); !errors.Is(err, ErrResetValidation) {
+	if _, err = EnqueuePhaseReset(ctx, pool, args); !errors.Is(err, errRequestValidation) {
 		t.Fatal(err)
 	}
 }
@@ -120,11 +127,12 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 	}
 	for set, code := range map[string]string{
 		"requested_at=@at": "23505", "requested_by=' '": "23514",
-		"status='applied'": "23514", "status='rejected'": "23514", "status='other'": "23514",
-		"domains='[]'": "23514",
+		"status='applied'": "23514", "status='failed'": "23514", "status='other'": "23514",
+		"kind=' '": "23514", "payload='[]'": "23514", "payload='null'": "23514",
+		"result='{}'": "23514", "failure_reason='broken'": "23514",
 	} {
 		params := pgx.NamedArgs{"at": first.RequestedAt, "tenant": tenant, "id": args.RequestID}
-		_, err = pool.Exec(ctx, "UPDATE screentest_pipeline_phase_reset_requests SET "+set+" WHERE tenant_uuid=@tenant AND request_id=@id", params)
+		_, err = pool.Exec(ctx, "UPDATE screentest_pipeline_requests SET "+set+" WHERE tenant_uuid=@tenant AND request_id=@id", params)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != code {
 			t.Fatalf("%s: %v", set, err)
@@ -142,8 +150,8 @@ func TestPhaseResetRejectsForeignProcessingRun(t *testing.T) {
 	other := uuid.New()
 	run := createPipelineRunWithIdentity(t, ctxWithTenant(t, other), pool, other, "foreign", args.Scope.ScriptName, args.Scope.EntrypointName)
 	_, err = pool.Exec(ctx, `
-		UPDATE screentest_pipeline_phase_reset_requests
-		SET status='applied', processed_at=now(), processing_run_id=@run, phases=ARRAY['MNST']
+		UPDATE screentest_pipeline_requests
+		SET status='applied', processed_at=now(), processing_run_id=@run, result='{"phases":["MNST"]}'
 		WHERE tenant_uuid=@tenant AND request_id=@request`, pgx.NamedArgs{"tenant": tenant, "request": request.RequestID, "run": run.ID})
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {

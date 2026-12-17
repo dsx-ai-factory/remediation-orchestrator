@@ -519,7 +519,7 @@ func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args Process
 func (a *Activities) EnqueuePhaseReset(ctx context.Context, args EnqueuePhaseResetArgs) (*PhaseResetRequest, error) {
 	args.RequestedBy = resolveResetCreatedBy(ctx, args.RequestedBy)
 	result, err := EnqueuePhaseReset(ctx, a.pool, args)
-	if errors.Is(err, ErrResetValidation) {
+	if errors.Is(err, errRequestValidation) {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
 	return result, err

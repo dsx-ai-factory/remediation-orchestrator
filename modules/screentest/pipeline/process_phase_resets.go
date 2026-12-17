@@ -18,7 +18,7 @@ func pendingPhaseResetIDs(ctx context.Context, db pgConn, scope PipelineScope) (
 		return nil, err
 	}
 	rows, err := db.Query(ctx, `
-		SELECT request_id FROM screentest_pipeline_phase_reset_requests
+		SELECT request_id FROM screentest_pipeline_requests
 		WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entrypoint AND status='pending'
 		ORDER BY sequence`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName, "entrypoint": scope.EntrypointName})
 	if err != nil {
@@ -40,8 +40,8 @@ func processPhaseReset(ctx context.Context, db txBeginner, args ProcessPendingPh
 	params := pgx.NamedArgs{"tenant_uuid": tenant, "script_name": args.Scope.ScriptName, "entrypoint_name": args.Scope.EntrypointName, "request_id": id, "run_id": args.RunID}
 	// Never skip a locked predecessor. Overlapping retries must observe the
 	// outcome committed by the attempt that acquired this row first.
-	r, err := readPhaseReset(ctx, tx, selectPhaseReset+`
-		AND script_name=@script_name AND entrypoint_name=@entrypoint_name FOR UPDATE`, params)
+	r, err := phaseResetRequest(readRequest(ctx, tx, selectRequest+`
+		AND script_name=@script_name AND entrypoint_name=@entrypoint_name FOR UPDATE`, params))
 	if err != nil {
 		return err
 	}
@@ -54,18 +54,21 @@ func processPhaseReset(ctx context.Context, db txBeginner, args ProcessPendingPh
 	var reason *string
 	if errors.Is(err, ErrResetValidation) {
 		// All operator validation, including outstanding handoffs, precedes reset writes.
-		status = "rejected"
+		status = "failed"
 		message := err.Error()
 		reason = &message
-		phases = []string{}
+
 	} else if err != nil {
 		return err
 	}
-	params["status"], params["reason"], params["phases"] = status, reason, phases
+	params["status"], params["reason"], params["result"] = status, reason, nil
+	if reason == nil {
+		params["result"] = PhaseResetResult{Phases: phases}
+	}
 	_, err = tx.Exec(ctx, `
-		UPDATE screentest_pipeline_phase_reset_requests
+		UPDATE screentest_pipeline_requests
 		SET status=@status, processed_at=clock_timestamp(), processing_run_id=@run_id,
-			phases=@phases, rejection_reason=@reason
+			result=@result, failure_reason=@reason
 		WHERE tenant_uuid=@tenant_uuid AND script_name=@script_name AND entrypoint_name=@entrypoint_name
 			AND request_id=@request_id`, params)
 	if err != nil {

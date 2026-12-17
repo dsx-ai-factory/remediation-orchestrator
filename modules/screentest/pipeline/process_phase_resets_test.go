@@ -101,7 +101,7 @@ func TestProcessPendingPhaseResets(t *testing.T) {
 		q.checkEffects(t, r, 1, len(want))
 	}
 	got := q.get(t, middle)
-	if got.Status != "rejected" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "REMOVED") || got.RequestedBy != "operator" || len(got.Phases) != 0 {
+	if got.Status != "failed" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "REMOVED") || got.RequestedBy != "operator" || len(got.Phases) != 0 {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, middle, 0, 0)
@@ -131,7 +131,7 @@ func TestPhaseResetRequestEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := q.get(t, rejected)
-		if got.Status != "rejected" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, reason) {
+		if got.Status != "failed" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, reason) {
 			t.Fatal(got)
 		}
 		q.checkEffects(t, rejected, 0, 0)
@@ -146,7 +146,7 @@ func (q *requestQueue) block(t *testing.T, r *PhaseResetRequest) (pgx.Tx, <-chan
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	_, err = tx.Exec(q.ctx, `SELECT request_id FROM screentest_pipeline_phase_reset_requests WHERE tenant_uuid=@tenant AND request_id=@id FOR UPDATE`, pgx.NamedArgs{"tenant": q.tenant, "id": r.RequestID})
+	_, err = tx.Exec(q.ctx, `SELECT request_id FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND request_id=@id FOR UPDATE`, pgx.NamedArgs{"tenant": q.tenant, "id": r.RequestID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 	middle := q.enqueue(t, PhaseMRST)
 	last := q.enqueue(t, PhaseMNST)
 	// Fail at the outcome update, after both kinds of reset writes.
-	_, err := q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_phase_reset_requests ADD CONSTRAINT fail_mrst CHECK (phase <> 'MRST' OR status='pending')`)
+	_, err := q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_requests ADD CONSTRAINT fail_mrst CHECK (request_id <> '`+middle.RequestID.String()+`' OR status='pending')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 		t.Fatal("failed request did not stop the tick")
 	}
 	q.checkEffects(t, middle, 0, 0)
-	if _, err = q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_phase_reset_requests DROP CONSTRAINT fail_mrst`); err != nil {
+	if _, err = q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_requests DROP CONSTRAINT fail_mrst`); err != nil {
 		t.Fatal(err)
 	}
 	if err = q.process(); err != nil {
@@ -261,7 +261,7 @@ func TestPhaseResetRejectsEmptySelection(t *testing.T) {
 	if err := q.process(); err != nil {
 		t.Fatal(err)
 	}
-	if got := q.get(t, request); got.Status != "rejected" {
+	if got := q.get(t, request); got.Status != "failed" {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, request, 0, 0)
@@ -277,7 +277,7 @@ func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := q.get(t, request)
-	if got.Status != "rejected" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "hostname") {
+	if got.Status != "failed" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "hostname") {
 		t.Fatalf("request = %+v", got)
 	}
 	q.checkEffects(t, request, 0, 0)

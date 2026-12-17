@@ -6021,7 +6021,7 @@ nodes_per_rack = 3
 		t.Fatal(err)
 	}
 	var id uuid.UUID
-	if err = env.Pool.QueryRow(ctx, `SELECT request_id FROM screentest_pipeline_phase_reset_requests WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params).Scan(&id); err != nil {
+	if err = env.Pool.QueryRow(ctx, `SELECT request_id FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	request, err := pipeline.GetPhaseResetRequest(ctx, env.Pool, id)
