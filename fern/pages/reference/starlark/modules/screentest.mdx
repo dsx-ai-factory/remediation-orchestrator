@@ -78,7 +78,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [node_selection_config](#node_selection_config)
 - [override_run](#override_run)
 - [parse_results](#parse_results)
-- [pipeline_get_reset_from_phase_request](#pipeline_get_reset_from_phase_request)
+- [pipeline_get_request](#pipeline_get_request)
 - [pipeline_node_state_args](#pipeline_node_state_args)
 - [pipeline_node_transition_args](#pipeline_node_transition_args)
 - [pipeline_notification_args](#pipeline_notification_args)
@@ -688,17 +688,17 @@ Parse and store screentest results from a screen test results json file. Test ty
 
 </StarlarkMember>
 
-## pipeline_get_reset_from_phase_request
+## pipeline_get_request
 
-<StarlarkMember signature="screentest.pipeline_get_reset_from_phase_request(request_id)">
-Read one reset request in the current tenant. A rejection affects the whole selection. Submit a new request after resolving the cause, such as an outstanding breakfix handoff. Example: result = screentest.pipeline\_get\_reset\_from\_phase\_request(request\_id=r\['request\_id'\])
+<StarlarkMember signature="screentest.pipeline_get_request(request_id)">
+Read one pipeline request in the current tenant. A failed command has no effects. Submit a new request after resolving the cause. Example: result = screentest.pipeline\_get\_request(request\_id=r\['request\_id'\])
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="request_id" type="string">UUID returned by pipeline\_request\_reset\_from\_phase.</StarlarkParam>
+<StarlarkParam name="request_id" type="string">UUID returned by a pipeline request function.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="request" type="dict[string:any]">Dictionary with request\_id, pipeline, phase, reset\_hostnames, domains and status (pending, applied or rejected). Each domain reports name, selected and total at submission. requested\_at and processed\_at are UTC RFC 3339 timestamps. processed\_at is None while pending. phases lists the applied phases in pass order and is empty otherwise. rejection\_reason is None unless rejected.</StarlarkParam>
+<StarlarkParam name="request" type="dict[string:any]">Dictionary with request\_id, pipeline, kind, status (pending, applied or failed), payload, result and failure\_reason. requested\_at and processed\_at are UTC RFC 3339 timestamps. processed\_at is None while pending. failure\_reason is set only on failure. For reset\_from\_phase, payload contains phase, reset\_hostnames and domains with name, selected and total at submission. An unsupported kind or unreadable payload returns None for payload and result. An applied reset returns result with phases in pass order. Otherwise result is None.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -786,7 +786,7 @@ Queue a reset for selected nodes from a phase through its pass successors. The n
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="request" type="dict[string:any]">Dictionary with request\_id, pipeline, phase, reset\_hostnames, domains and status (pending, applied or rejected). Each domain reports name, selected and total at submission. requested\_at and processed\_at are UTC RFC 3339 timestamps. processed\_at is None while pending. phases lists the applied phases in pass order and is empty otherwise. rejection\_reason is None unless rejected.</StarlarkParam>
+<StarlarkParam name="request" type="dict[string:any]">Dictionary with request\_id, pipeline, kind, status (pending, applied or failed), payload, result and failure\_reason. requested\_at and processed\_at are UTC RFC 3339 timestamps. processed\_at is None while pending. failure\_reason is set only on failure. For reset\_from\_phase, payload contains phase, reset\_hostnames and domains with name, selected and total at submission. An unsupported kind or unreadable payload returns None for payload and result. An applied reset returns result with phases in pass order. Otherwise result is None.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

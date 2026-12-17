@@ -5978,17 +5978,26 @@ def check(phase_request, status):
 
 def submit():
     """Request a reset."""
+    removed = screentest.pipeline_request_reset_from_phase(pipeline="example", phase="REMOVED", node_list="topo72001-T01")
+    if removed["status"] != "pending":
+        fail("phase must be checked by the tick")
     r = screentest.pipeline_request_reset_from_phase(pipeline="example", phase=" mnst ", node_list="topo72002-T[01-02],topo72001-T[01-03],topo72001-T01")
     check(r, "pending")
     if r["processed_at"] != None or r["result"] != None or r != screentest.pipeline_get_request(r["request_id"]):
         fail("unstable pending request: %s" % r)
 
-def verify(request_id):
+def verify(request_id, failed_id):
     """Read the processed request.
 
     Args:
-        request_id: string, ID returned by submission.
+        request_id: string, ID of the valid reset.
+        failed_id: string, ID of the removed phase reset.
     """
+    failed = screentest.pipeline_get_request(request_id=failed_id)
+    if failed["status"] != "failed" or failed["result"] != None or not failed["processed_at"] or "REMOVED" not in failed["failure_reason"]:
+        fail("unexpected failure: %s" % failed)
+    if failed["payload"]["phase"] != "REMOVED" or failed["payload"]["reset_hostnames"] != ["topo72001-T01"]:
+        fail("lost failed request selection: %s" % failed)
     r = screentest.pipeline_get_request(request_id=request_id)
     check(r, "applied")
     if not r["processed_at"] or r["result"] != {"phases":["MNST"]}:
@@ -6020,10 +6029,13 @@ nodes_per_rack = 3
 	if err = env.RunWorkflow("requests.star", "submit", map[string]any{}, WithActor(actor)).Get(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	var id uuid.UUID
-	if err = env.Pool.QueryRow(ctx, `SELECT request_id FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params).Scan(&id); err != nil {
-		t.Fatal(err)
+	var ids []uuid.UUID
+	if err = env.Pool.QueryRow(ctx, `SELECT array_agg(request_id ORDER BY sequence)
+  FROM screentest_pipeline_requests
+  WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params).Scan(&ids); err != nil || len(ids) != 2 {
+		t.Fatalf("queued requests: %v, %v", ids, err)
 	}
+	failedID, id := ids[0], ids[1]
 	request, err := pipeline.GetRequest(ctx, env.Pool, id)
 	if err != nil || request.RequestedBy != actor || request.Status != "pending" {
 		t.Fatalf("submit: %+v %v", request, err)
@@ -6046,7 +6058,7 @@ nodes_per_rack = 3
 	if err != nil || retry.Status != "applied" || retry.RequestedBy != actor || !retry.RequestedAt.Equal(request.RequestedAt) {
 		t.Fatalf("retry: %+v %v", retry, err)
 	}
-	if err = env.RunWorkflow("requests.star", "verify", map[string]any{"request_id": id.String()}).Get(ctx, nil); err != nil {
+	if err = env.RunWorkflow("requests.star", "verify", map[string]any{"request_id": id.String(), "failed_id": failedID.String()}).Get(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	var markers []string
