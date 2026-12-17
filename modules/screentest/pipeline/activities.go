@@ -490,27 +490,8 @@ type ProcessPendingPhaseResetsResult struct{}
 // ProcessPendingPhaseResets takes one snapshot of pending IDs per attempt.
 // Only committed outcomes in PostgreSQL determine where a retry resumes.
 func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args ProcessPendingPhaseResetsArgs) (*ProcessPendingPhaseResetsResult, error) {
-	if err := ctx.Err(); err != nil {
+	if err := processPendingRequests(ctx, a.pool, args, dispatchRequest); err != nil {
 		return nil, err
-	}
-	ids, err := pendingPhaseResetIDs(ctx, a.pool, args.Scope)
-	if err != nil {
-		return nil, err
-	}
-	if len(ids) == 0 {
-		return &ProcessPendingPhaseResetsResult{}, nil
-	}
-	spec, err := DecodeSpecPhases(args.Spec)
-	if err != nil {
-		return nil, fmt.Errorf("decode running phase reset spec: %w", err)
-	}
-	for _, id := range ids {
-		if err = ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err = processPhaseReset(ctx, a.pool, args, spec, id); err != nil {
-			return nil, fmt.Errorf("process phase reset %s: %w", id, err)
-		}
 	}
 	return &ProcessPendingPhaseResetsResult{}, nil
 }

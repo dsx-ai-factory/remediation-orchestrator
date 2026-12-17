@@ -81,7 +81,7 @@ func (q *requestQueue) checkEffects(t *testing.T, r *PhaseResetRequest, markers,
 	}
 }
 
-func TestProcessPendingPhaseResets(t *testing.T) {
+func TestProcessPendingPipelineRequests(t *testing.T) {
 	q := newRequestQueue(t)
 	first := q.enqueue(t, PhaseMNST)
 	middle := q.enqueue(t, "REMOVED")
@@ -281,4 +281,81 @@ func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
 		t.Fatalf("request = %+v", got)
 	}
 	q.checkEffects(t, request, 0, 0)
+}
+
+func TestPipelineRequestFailures(t *testing.T) {
+	t.Parallel()
+	q := newRequestQueue(t)
+	first := q.enqueue(t, PhaseMNST)
+	var invalid []*Request
+	for _, tc := range []struct{ kind, payload string }{
+		{"future_command", `{"secret":"private-value"}`},
+		{RequestResetFromPhase, `{"phase":42,"domains":[]}`},
+		{RequestResetFromPhase, `{"phase":"MNST","domains":[{"name":"d","total":1,"targets":[{"hostname":"host","datacenter_node_id":"one"},{"hostname":"other","datacenter_node_id":"two"}]}]}`},
+	} {
+		r, err := EnqueueRequest(q.ctx, q.pool, EnqueueRequestArgs{RequestID: uuid.New(), Scope: q.tick.Scope, Pipeline: "example", RequestedBy: "operator", Kind: tc.kind, Payload: []byte(tc.payload)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		invalid = append(invalid, r)
+	}
+	last := q.enqueue(t, PhaseMRST)
+	if _, err := q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_requests ADD CONSTRAINT fail_record CHECK(status <> 'failed')`); err != nil {
+		t.Fatal(err)
+	}
+	if q.process() == nil || q.get(t, first).Status != "applied" || q.get(t, last).Status != "pending" {
+		t.Fatal("failure to record a command outcome must stop processing")
+	}
+	for _, r := range invalid {
+		got, err := GetRequest(q.ctx, q.pool, r.RequestID)
+		if err != nil || got.Status != "pending" {
+			t.Fatal(got, err)
+		}
+	}
+	if _, err := q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_requests DROP CONSTRAINT fail_record`); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.process(); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range invalid {
+		got, err := GetRequest(q.ctx, q.pool, r.RequestID)
+		if err != nil || got.Status != "failed" || got.FailureReason == nil || strings.Contains(*got.FailureReason, "private-value") || got.Result != nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID {
+			t.Fatal(got, err)
+		}
+	}
+	if q.get(t, last).Status != "applied" {
+		t.Fatal("later reset did not run")
+	}
+	q.checkEffects(t, first, 1, 3)
+	q.checkEffects(t, last, 1, 1)
+}
+
+func TestRequestKindOrder(t *testing.T) {
+	t.Parallel()
+	q := newRequestQueue(t)
+	first := q.enqueue(t, PhaseMNST)
+	middle, err := EnqueueRequest(q.ctx, q.pool, EnqueueRequestArgs{RequestID: uuid.New(), Scope: q.tick.Scope, Pipeline: "example", RequestedBy: "operator", Kind: "probe", Payload: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := q.enqueue(t, PhaseMRST)
+	var order []uuid.UUID
+	dispatch := func(ctx context.Context, tx pgx.Tx, r *Request, spec []SpecPhase) (requestOutcome, error) {
+		order = append(order, r.RequestID)
+		if r.Kind == "probe" {
+			return requestOutcome{result: []byte("{}")}, nil
+		}
+		return dispatchRequest(ctx, tx, r, spec)
+	}
+	if err = processPendingRequests(q.ctx, q.pool, q.tick, dispatch); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(order, []uuid.UUID{first.RequestID, middle.RequestID, last.RequestID}) {
+		t.Fatal(order)
+	}
+	got, err := GetRequest(q.ctx, q.pool, middle.RequestID)
+	if err != nil || got.Status != "applied" || string(got.Result) != "{}" {
+		t.Fatal(got, err)
+	}
 }
