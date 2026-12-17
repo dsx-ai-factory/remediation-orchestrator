@@ -109,6 +109,32 @@ The registry returns the latest matching record, including system identifiers an
 - **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
 - **sync:** `status` is `current`, `stale` or `unknown`. `last_synced_at` and `synced_by` are present only when they have a value.
 
+## Tool: `node_registry_list`
+
+List the nodes in the node registry of the caller’s tenant, sorted by `hostname`. With `sync_status` `any`, the current nodes come first. The tool reads the same data as `GET /api/v1/noderegistry/nodes`, with the same parameters, limits and errors.
+
+### Request (MCP arguments)
+
+| Parameter            | Type     | Description                                                                 | Default   |
+|----------------------|----------|-----------------------------------------------------------------------------|-----------|
+| `hostname`           | string[] | Hostnames to include (exact match).                                         | —         |
+| `datacenter_node_id` | string[] | Datacenter node IDs to include (exact match).                               | —         |
+| `system_name`        | string   | System of the `system_node_id` values, for example `slurm`.                 | —         |
+| `system_node_id`     | string[] | Node IDs in that system (exact match). Supply it with `system_name`.        | —         |
+| `tags`               | string[] | A node matches when it has all of these tags.                               | —         |
+| `categories`         | string[] | A node matches when it has one or more of these categories.                 | —         |
+| `sync_status`        | string   | `current`, `stale`, `unknown` or `any`.                                     | `current` |
+| `page`               | integer  | Page number, from 1 to 10000.                                               | 1         |
+| `page_size`          | integer  | Number of nodes on one page, from 1 to 200.                                 | 100       |
+
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma.
+
+### Response
+
+One page: `data`, `total_count`, `page`, `page_size` and `has_more`. Each item in `data` has the fields of a `node_registry_lookup` record. When `has_more` is `true`, increase `page` by 1 to get the next page.
+
+`stale` nodes are nodes that the most recent registry sync did not report. The registry keeps them. The registry has only the nodes that the registry sync of the tenant reports, so it can have fewer nodes than Slurm. An empty result with no filter can show that the registry sync did not run on the tenant.
+
 ## Tool: `node_history`
 
 Get node history (breakfix and state events for a single node).

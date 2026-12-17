@@ -6,6 +6,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -15,6 +16,7 @@ import (
 type nodeRegistryReader interface {
 	GetNodeCtx(context.Context, string) (*noderegistry.DatacenterNode, error)
 	GetNodeByHostnameCtx(context.Context, string, string) (*noderegistry.DatacenterNode, error)
+	Nodes(context.Context, url.Values) (noderegistry.NodesPage, error)
 }
 
 var nodeRegistryLookupTool = &mcp.Tool{

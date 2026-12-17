@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -21,11 +22,13 @@ import (
 )
 
 type recordingNodeRegistry struct {
-	calls []nodeRegistryLookupParams
-	scope string
-	ctx   context.Context
-	node  *noderegistry.DatacenterNode
-	err   error
+	calls   []nodeRegistryLookupParams
+	queries []url.Values
+	scope   string
+	ctx     context.Context
+	node    *noderegistry.DatacenterNode
+	page    noderegistry.NodesPage
+	err     error
 }
 
 func (r *recordingNodeRegistry) GetNodeCtx(ctx context.Context, id string) (*noderegistry.DatacenterNode, error) {
@@ -39,6 +42,12 @@ func (r *recordingNodeRegistry) GetNodeByHostnameCtx(ctx context.Context, scope,
 	r.ctx = ctx
 	r.scope = scope
 	return r.node, r.err
+}
+
+func (r *recordingNodeRegistry) Nodes(ctx context.Context, query url.Values) (noderegistry.NodesPage, error) {
+	r.queries = append(r.queries, query)
+	r.ctx = ctx
+	return r.page, r.err
 }
 
 func TestNodeRegistryLookup(t *testing.T) {
