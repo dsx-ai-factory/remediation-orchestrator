@@ -55,8 +55,8 @@ func (s TouchlessSeam) GetOrCreatePipelineRun(ctx workflow.Context, scope pipeli
 	return s.Module.GetOrCreatePipelineRun(ctx, scope)
 }
 
-func (s TouchlessSeam) ProcessPendingPhaseResets(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error {
-	return s.Module.ProcessPendingPhaseResets(ctx, scope, runID, spec)
+func (s TouchlessSeam) ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error {
+	return s.Module.ProcessPendingPipelineRequests(ctx, scope, runID, spec)
 }
 
 // ListClaimedNodes converts the module's claimed-node projection into the

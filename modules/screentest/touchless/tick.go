@@ -300,11 +300,11 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	if err = deps.Placement.VerifyRoleContract(ctx, roles); err != nil {
 		return nil, err
 	}
-	// A reset changes the evidence the entire tick plans from. Finish the queue
+	// Commands can change the evidence the entire tick plans from. Finish the queue
 	// after preflight succeeds and before capturing any of that snapshot.
-	if !dryRun && changeVersion(ctx, phaseResetRequestsChangeID) != workflow.DefaultVersion {
-		if err = deps.ScreenTest.ProcessPendingPhaseResets(ctx, scope, pipelineRunID, spec.encoded); err != nil {
-			return nil, fmt.Errorf("begin_tick: process phase resets: %w", err)
+	if !dryRun && changeVersion(ctx, pipelineRequestsChangeID) != workflow.DefaultVersion {
+		if err = deps.ScreenTest.ProcessPendingPipelineRequests(ctx, scope, pipelineRunID, spec.encoded); err != nil {
+			return nil, fmt.Errorf("begin_tick: process pipeline requests: %w", err)
 		}
 	}
 	tick := &TickContext{

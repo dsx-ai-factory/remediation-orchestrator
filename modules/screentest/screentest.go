@@ -941,10 +941,10 @@ type Module struct {
 	recordSniffTickSummaryFn                   temporalutil.ExecuteActivityFunc[sniff.RecordTickSummaryArgs, sniff.RecordTickSummaryResult]
 
 	// pipeline store activities
-	enqueuePhaseResetFn                         temporalutil.ExecuteActivityFunc[pipeline.EnqueuePhaseResetArgs, pipeline.PhaseResetRequest]
-	getPhaseResetRequestFn                      temporalutil.ExecuteActivityFunc[uuid.UUID, pipeline.PhaseResetRequest]
+	enqueuePipelineRequestFn                    temporalutil.ExecuteActivityFunc[pipeline.EnqueueRequestArgs, pipeline.Request]
+	getPipelineRequestFn                        temporalutil.ExecuteActivityFunc[uuid.UUID, pipeline.Request]
 	phaseResetDomainsFn                         temporalutil.ExecuteActivityFunc[map[string]string, phaseResetMembership]
-	processPendingPhaseResetsFn                 temporalutil.ExecuteActivityFunc[pipeline.ProcessPendingPhaseResetsArgs, pipeline.ProcessPendingPhaseResetsResult]
+	processPendingPipelineRequestsFn            temporalutil.ExecuteActivityFunc[pipeline.ProcessPendingPipelineRequestsArgs, pipeline.ProcessPendingPipelineRequestsResult]
 	getOrCreatePipelineRunFn                    temporalutil.ExecuteActivityFunc[pipeline.GetOrCreatePipelineRunActivityArgs, pipeline.GetOrCreatePipelineRunResult]
 	registerPipelineFn                          temporalutil.ExecuteActivityFunc[pipeline.RegisterPipelineArgs, pipeline.RegisterPipelineResult]
 	listPipelinesFn                             temporalutil.ExecuteActivityFunc[pipeline.ListPipelinesArgs, pipeline.ListPipelinesResult]
@@ -1711,10 +1711,10 @@ func NewModule(
 		ha.MarkNodeState, temporalutil.DefaultFastTimeout)
 
 	// register pipeline store activities
-	hm.enqueuePhaseResetFn = temporalutil.RegisterActivity(w, "screentest", "enqueue_phase_reset", pipelineActivities.EnqueuePhaseReset, temporalutil.DefaultFastTimeout)
-	hm.getPhaseResetRequestFn = temporalutil.RegisterActivity(w, "screentest", "get_phase_reset_request", pipelineActivities.GetPhaseResetRequest, temporalutil.DefaultFastTimeout)
+	hm.enqueuePipelineRequestFn = temporalutil.RegisterActivity(w, "screentest", "enqueue_pipeline_request", pipelineActivities.EnqueueRequest, temporalutil.DefaultFastTimeout)
+	hm.getPipelineRequestFn = temporalutil.RegisterActivity(w, "screentest", "get_pipeline_request", pipelineActivities.GetRequest, temporalutil.DefaultFastTimeout)
 	hm.phaseResetDomainsFn = temporalutil.RegisterActivity(w, "screentest", "phase_reset_domains", ha.phaseResetDomains, temporalutil.DefaultFastTimeout)
-	hm.processPendingPhaseResetsFn = temporalutil.RegisterActivity(w, "screentest", "process_pending_phase_resets", pipelineActivities.ProcessPendingPhaseResets, temporalutil.DefaultSlowTimeout)
+	hm.processPendingPipelineRequestsFn = temporalutil.RegisterActivity(w, "screentest", "process_pending_pipeline_requests", pipelineActivities.ProcessPendingPipelineRequests, temporalutil.DefaultSlowTimeout)
 	hm.getOrCreatePipelineRunFn = temporalutil.RegisterActivity(w, "screentest", "get_or_create_pipeline_run",
 		pipelineActivities.GetOrCreatePipelineRun, temporalutil.DefaultFastTimeout)
 	hm.registerPipelineFn = temporalutil.RegisterActivity(w, "screentest", "register_pipeline",
@@ -2474,15 +2474,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "phase", Doc: "Starting phase, excluding NONE. The processing tick checks it against its running spec."},
 				{Name: "node_list", Doc: "Exact case-sensitive hostnames or bracket ranges, up to 8,000 expanded names. Partial selections can span domains. Every host must resolve to hardware and a domain."},
 			},
-			[]scriptrt.Return{{Name: "request", Doc: phaseResetRequestDoc}},
+			[]scriptrt.Return{{Name: "request", Doc: pipelineRequestDoc}},
 			m.requestResetFromPhase,
 		),
-		"pipeline_get_reset_from_phase_request": scriptrt.MakeStarFn(
-			"Read one reset request in the current tenant. A rejection affects the whole selection. Submit a new request after resolving the cause, such as an outstanding breakfix handoff. "+
-				"Example: result = screentest.pipeline_get_reset_from_phase_request(request_id=r['request_id'])",
-			[]scriptrt.Param{{Name: "request_id", Doc: "UUID returned by pipeline_request_reset_from_phase."}},
-			[]scriptrt.Return{{Name: "request", Doc: phaseResetRequestDoc}},
-			m.getResetFromPhaseRequest,
+		"pipeline_get_request": scriptrt.MakeStarFn(
+			"Read one pipeline request in the current tenant. A failed command has no effects. Submit a new request after resolving the cause. "+
+				"Example: result = screentest.pipeline_get_request(request_id=r['request_id'])",
+			[]scriptrt.Param{{Name: "request_id", Doc: "UUID returned by a pipeline request function."}},
+			[]scriptrt.Return{{Name: "request", Doc: pipelineRequestDoc}},
+			m.getPipelineRequest,
 		),
 		"pipeline_reset_domain": scriptrt.MakeStarFn(
 			"Records a reset timestamp for every node in the topology domain containing the given hostname, scoped to the (pipeline_script_name, pipeline_entrypoint_name) pipeline. Subsequent calls to get_status for the same pipeline with apply_resets=True will only consider screentest events that occurred after the most recent reset per node. The reset also closes the domain's threshold override and the overrides of the racks its nodes sit in.",
@@ -5413,9 +5413,9 @@ func (m *Module) GetE2EDynamicThresholdLaunchTags(ctx workflow.Context) ([]strin
 	return result.tags(), nil
 }
 
-// ProcessPendingPhaseResets waits for committed outcomes before the tick reads evidence.
-func (m *Module) ProcessPendingPhaseResets(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error {
-	_, err := m.processPendingPhaseResetsFn(ctx, pipeline.ProcessPendingPhaseResetsArgs{Scope: scope, RunID: runID, Spec: spec}).Get(ctx)
+// ProcessPendingPipelineRequests waits for committed outcomes before the tick reads evidence.
+func (m *Module) ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error {
+	_, err := m.processPendingPipelineRequestsFn(ctx, pipeline.ProcessPendingPipelineRequestsArgs{Scope: scope, RunID: runID, Spec: spec}).Get(ctx)
 	return err
 }
 

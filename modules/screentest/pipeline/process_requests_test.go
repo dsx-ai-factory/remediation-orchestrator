@@ -5,6 +5,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -32,31 +33,31 @@ type requestQueue struct {
 	pool   *pgxpool.Pool
 	tenant uuid.UUID
 	submit EnqueuePhaseResetArgs
-	tick   ProcessPendingPhaseResetsArgs
+	tick   ProcessPendingPipelineRequestsArgs
 }
 
 func newRequestQueue(t *testing.T) *requestQueue {
 	t.Helper()
 	ctx, pool, tenant, args := resetRequestFixture(t)
 	run := createPipelineRunWithIdentity(t, ctx, pool, tenant, "first", args.Scope.ScriptName, args.Scope.EntrypointName)
-	return &requestQueue{identity.WithIdentity(ctx, identity.ForWorkflow("tick")), pool, tenant, args, ProcessPendingPhaseResetsArgs{Scope: args.Scope, RunID: run.ID, Spec: []byte(runningResetSpec)}}
+	return &requestQueue{identity.WithIdentity(ctx, identity.ForWorkflow("tick")), pool, tenant, args, ProcessPendingPipelineRequestsArgs{Scope: args.Scope, RunID: run.ID, Spec: []byte(runningResetSpec)}}
 }
 
-func (q *requestQueue) enqueue(t *testing.T, phase PhaseType) *PhaseResetRequest {
+func (q *requestQueue) enqueue(t *testing.T, phase PhaseType) *Request {
 	t.Helper()
 	args := q.submit
 	args.Phase = phase
 	args.RequestID = uuid.New()
-	r, err := EnqueuePhaseReset(q.ctx, q.pool, args)
+	r, err := enqueuePhaseReset(q.ctx, q.pool, args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
-func (q *requestQueue) get(t *testing.T, r *PhaseResetRequest) *PhaseResetRequest {
+func (q *requestQueue) get(t *testing.T, r *Request) *Request {
 	t.Helper()
-	got, err := GetPhaseResetRequest(q.ctx, q.pool, r.RequestID)
+	got, err := GetRequest(q.ctx, q.pool, r.RequestID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,11 +65,11 @@ func (q *requestQueue) get(t *testing.T, r *PhaseResetRequest) *PhaseResetReques
 }
 
 func (q *requestQueue) process() error {
-	_, err := NewActivities(q.pool, nil, nil).ProcessPendingPhaseResets(q.ctx, q.tick)
+	_, err := NewActivities(q.pool, nil, nil).ProcessPendingPipelineRequests(q.ctx, q.tick)
 	return err
 }
 
-func (q *requestQueue) checkEffects(t *testing.T, r *PhaseResetRequest, markers, cutoffs int) {
+func (q *requestQueue) checkEffects(t *testing.T, r *Request, markers, cutoffs int) {
 	t.Helper()
 	params := pgx.NamedArgs{"tenant": q.tenant, "at": r.RequestedAt}
 	var n int
@@ -88,20 +89,24 @@ func TestProcessPendingPipelineRequests(t *testing.T) {
 	last := q.enqueue(t, PhaseMRST)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 	env.SetWorkerOptions(worker.Options{BackgroundActivityContext: q.ctx})
-	process := NewActivities(q.pool, nil, nil).ProcessPendingPhaseResets
+	process := NewActivities(q.pool, nil, nil).ProcessPendingPipelineRequests
 	env.RegisterActivity(process)
 	if _, err := env.ExecuteActivity(process, q.tick); err != nil {
 		t.Fatal(err)
 	}
-	for r, want := range map[*PhaseResetRequest][]string{first: {"MNST", "EXTRA", "MRST"}, last: {"MRST"}} {
+	for r, want := range map[*Request][]string{first: {"MNST", "EXTRA", "MRST"}, last: {"MRST"}} {
 		got := q.get(t, r)
-		if got.Status != "applied" || got.ProcessedAt == nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID || !slices.Equal(got.Phases, want) {
+		var result PhaseResetResult
+		if err := json.Unmarshal(got.Result, &result); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "applied" || got.ProcessedAt == nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID || !slices.Equal(result.Phases, want) {
 			t.Fatal(got)
 		}
 		q.checkEffects(t, r, 1, len(want))
 	}
 	got := q.get(t, middle)
-	if got.Status != "failed" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "REMOVED") || got.RequestedBy != "operator" || len(got.Phases) != 0 {
+	if got.Status != "failed" || got.FailureReason == nil || !strings.Contains(*got.FailureReason, "REMOVED") || got.RequestedBy != "operator" || got.Result != nil {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, middle, 0, 0)
@@ -126,20 +131,20 @@ func TestPhaseResetRequestEvidence(t *testing.T) {
 		if reason == "share evidence" {
 			q.tick.Spec = []byte(strings.Replace(runningResetSpec, "extra", "mnst", 1))
 		}
-		rejected := q.enqueue(t, PhaseMNST)
+		failed := q.enqueue(t, PhaseMNST)
 		if err = q.process(); err != nil {
 			t.Fatal(err)
 		}
-		got := q.get(t, rejected)
-		if got.Status != "failed" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, reason) {
+		got := q.get(t, failed)
+		if got.Status != "failed" || got.FailureReason == nil || !strings.Contains(*got.FailureReason, reason) {
 			t.Fatal(got)
 		}
-		q.checkEffects(t, rejected, 0, 0)
+		q.checkEffects(t, failed, 0, 0)
 	}
 }
 
 // Holding the first row gives us a deterministic boundary after the pending query.
-func (q *requestQueue) block(t *testing.T, r *PhaseResetRequest) (pgx.Tx, <-chan error) {
+func (q *requestQueue) block(t *testing.T, r *Request) (pgx.Tx, <-chan error) {
 	t.Helper()
 	tx, err := q.pool.Begin(q.ctx)
 	if err != nil {
@@ -177,7 +182,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	for r, want := range map[*PhaseResetRequest]string{first: "applied", second: "applied", third: "pending"} {
+	for r, want := range map[*Request]string{first: "applied", second: "applied", third: "pending"} {
 		if got := q.get(t, r); got.Status != want {
 			t.Fatal(got)
 		}
@@ -243,7 +248,7 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 			cancel()
 			want = context.DeadlineExceeded
 		}
-		if _, e := NewActivities(q.pool, nil, nil).ProcessPendingPhaseResets(ctx, q.tick); !errors.Is(e, want) {
+		if _, e := NewActivities(q.pool, nil, nil).ProcessPendingPipelineRequests(ctx, q.tick); !errors.Is(e, want) {
 			t.Fatal(e)
 		}
 	}
@@ -277,7 +282,7 @@ func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := q.get(t, request)
-	if got.Status != "failed" || got.RejectionReason == nil || !strings.Contains(*got.RejectionReason, "hostname") {
+	if got.Status != "failed" || got.FailureReason == nil || !strings.Contains(*got.FailureReason, "hostname") {
 		t.Fatalf("request = %+v", got)
 	}
 	q.checkEffects(t, request, 0, 0)

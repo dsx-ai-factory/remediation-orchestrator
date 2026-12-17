@@ -104,7 +104,7 @@ func TestPhaseResetSelection(t *testing.T) {
 			if workflowErr != nil || provider.hierarchyCalls != 1 || !reflect.DeepEqual(domains, want) {
 				t.Fatal(domains, workflowErr)
 			}
-			result := phaseResetResult(&pipeline.PhaseResetRequest{EnqueuePhaseResetArgs: pipeline.EnqueuePhaseResetArgs{Domains: domains}})
+			result := phaseResetSummary(pipeline.PhaseResetPayload{Phase: pipeline.PhaseMNST, Domains: domains})
 			if !reflect.DeepEqual(result["reset_hostnames"], []string{"node01", "node02", "node03", "node09", "node17"}) {
 				t.Fatal(result["reset_hostnames"])
 			}
@@ -129,7 +129,7 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 	acts := pipeline.NewActivities(pool, nil, nil)
 	m := &Module{config: &ModuleConfig{}, nodeRegistryProvider: newMockNodeRegistryProvider().AddNode("", "host", "id")}
 	submit := m.ToStarDict(nil, nil).Functions()["pipeline_request_reset_from_phase"]
-	if submit == nil {
+	if submit == nil || m.ToStarDict(nil, nil).Functions()["pipeline_get_request"] == nil {
 		t.Fatal("missing request binding")
 	}
 	params, paramErr := submit.Params(nil)
@@ -145,8 +145,8 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 	w := worker.NewMockWorker()
 	m.phaseResetDomainsFn = temporalutil.RegisterActivity(w, "screentest", "phase_reset_domains", lookup, temporalutil.DefaultFastTimeout)
 	m.listPipelinesFn = temporalutil.RegisterActivity(w, "screentest", "list_pipelines", acts.ListPipelines, temporalutil.DefaultFastTimeout)
-	m.enqueuePhaseResetFn = temporalutil.RegisterActivity(w, "screentest", "enqueue_phase_reset", acts.EnqueuePhaseReset, temporalutil.DefaultFastTimeout)
-	m.getPhaseResetRequestFn = temporalutil.RegisterActivity(w, "screentest", "get_phase_reset_request", acts.GetPhaseResetRequest, temporalutil.DefaultFastTimeout)
+	m.enqueuePipelineRequestFn = temporalutil.RegisterActivity(w, "screentest", "enqueue_pipeline_request", acts.EnqueueRequest, temporalutil.DefaultFastTimeout)
+	m.getPipelineRequestFn = temporalutil.RegisterActivity(w, "screentest", "get_pipeline_request", acts.GetRequest, temporalutil.DefaultFastTimeout)
 	var ids []uuid.UUID
 	for _, actor := range []string{"propagated", "workflow", store.DefaultUser} {
 		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -157,8 +157,8 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 		env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: bg})
 		env.RegisterActivityWithOptions(lookup, activity.RegisterOptions{Name: "screentest/phase_reset_domains"})
 		env.RegisterActivityWithOptions(acts.ListPipelines, activity.RegisterOptions{Name: "screentest/list_pipelines"})
-		env.RegisterActivityWithOptions(acts.EnqueuePhaseReset, activity.RegisterOptions{Name: "screentest/enqueue_phase_reset"})
-		env.RegisterActivityWithOptions(acts.GetPhaseResetRequest, activity.RegisterOptions{Name: "screentest/get_phase_reset_request"})
+		env.RegisterActivityWithOptions(acts.EnqueueRequest, activity.RegisterOptions{Name: "screentest/enqueue_pipeline_request"})
+		env.RegisterActivityWithOptions(acts.GetRequest, activity.RegisterOptions{Name: "screentest/get_pipeline_request"})
 		env.ExecuteWorkflow(func(wctx workflow.Context) (string, error) {
 			if actor != store.DefaultUser {
 				wctx = identity.WithIdentityInWorkflow(wctx, identity.ForWorkflow("workflow"))
@@ -168,12 +168,19 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 					return "", fmt.Errorf("accepted %v", args)
 				}
 			}
-			if _, e := m.getResetFromPhaseRequest(wctx, "bad-id"); e == nil {
+			if _, e := m.getPipelineRequest(wctx, "bad-id"); e == nil {
 				return "", fmt.Errorf("accepted malformed ID")
 			}
 			r, e := m.requestResetFromPhase(wctx, "example", " future_phase ", "host")
 			if e != nil {
 				return "", e
+			}
+			if r["kind"] != "reset_from_phase" || r["result"] != nil || r["failure_reason"] != nil || r["payload"] == nil {
+				return "", fmt.Errorf("unexpected request: %v", r)
+			}
+			current, lookupErr := m.getPipelineRequest(wctx, r["request_id"].(string))
+			if lookupErr != nil || !reflect.DeepEqual(current, r) || !reflect.DeepEqual(r["payload"], map[string]any{"phase": "FUTURE_PHASE", "reset_hostnames": []string{"host"}, "domains": []map[string]any{{"name": "domain", "selected": 1, "total": 1}}}) {
+				return "", fmt.Errorf("request lookup: %v, %v", current, lookupErr)
 			}
 			return r["request_id"].(string), nil
 		})
@@ -186,8 +193,8 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 			t.Fatalf("duplicate id %s", id)
 		}
 		ids = append(ids, id)
-		got, e := acts.GetPhaseResetRequest(ctx, id)
-		if e != nil || got.RequestedBy != actor || got.Phase != "FUTURE_PHASE" {
+		got, e := acts.GetRequest(ctx, id)
+		if e != nil || got.RequestedBy != actor || got.Kind != pipeline.RequestResetFromPhase {
 			t.Fatalf("request = %+v, %v", got, e)
 		}
 	}
@@ -196,15 +203,17 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	other := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
-	_, foreign := acts.GetPhaseResetRequest(other, ids[0])
-	_, unknown := acts.GetPhaseResetRequest(ctx, uuid.New())
+	_, foreign := acts.GetRequest(other, ids[0])
+	_, unknown := acts.GetRequest(ctx, uuid.New())
 	if foreign == nil || unknown == nil || foreign.Error() != unknown.Error() {
 		t.Fatal(foreign, unknown)
 	}
 	reason := "removed phase"
 	at := time.Now().UTC()
-	result := phaseResetResult(&pipeline.PhaseResetRequest{Status: "rejected", ProcessedAt: &at, RejectionReason: &reason})
-	if result["rejection_reason"] != reason || result["processed_at"] != at.Format(time.RFC3339Nano) || !reflect.DeepEqual(result["phases"], []string{}) {
-		t.Fatal(result)
+	for _, kind := range []string{pipeline.RequestResetFromPhase, "unsupported"} {
+		result := pipelineRequestResult(&pipeline.Request{EnqueueRequestArgs: pipeline.EnqueueRequestArgs{Kind: kind, Payload: []byte(`{"internal":"value"}`)}, Status: "failed", ProcessedAt: &at, FailureReason: &reason})
+		if result["failure_reason"] != reason || result["processed_at"] != at.Format(time.RFC3339Nano) || result["result"] != nil || result["payload"] != nil {
+			t.Fatal(result)
+		}
 	}
 }

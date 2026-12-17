@@ -88,7 +88,7 @@ func EnqueueRequest(ctx context.Context, db txBeginner, args EnqueueRequestArgs)
 		lockErr := tx.QueryRow(ctx, `SELECT name FROM screentest_pipelines
 			WHERE tenant_uuid=@tenant_uuid AND script_name=@script_name AND entrypoint_name=@entrypoint_name FOR UPDATE`, params).Scan(&name)
 		if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
-			return fmt.Errorf("lock pipeline for pipeline request: %w", lockErr)
+			return fmt.Errorf("lock pipeline for enqueue: %w", lockErr)
 		}
 		existing, err := readRequest(ctx, tx, selectRequest, params)
 		if err == nil {

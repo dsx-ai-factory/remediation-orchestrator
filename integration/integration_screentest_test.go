@@ -5965,22 +5965,22 @@ func TestScreenTest_PhaseResetRequest(t *testing.T) {
 	t.Parallel()
 	const script = `
 def check(phase_request, status):
-    if sorted(phase_request.keys()) != ["domains", "phase", "phases", "pipeline", "processed_at", "rejection_reason", "request_id", "requested_at", "reset_hostnames", "status"]:
+    if sorted(phase_request.keys()) != ["failure_reason", "kind", "payload", "pipeline", "processed_at", "request_id", "requested_at", "result", "status"]:
         fail("unexpected fields: %s" % phase_request)
-    if phase_request["status"] != status or phase_request["phase"] != "MNST" or phase_request["pipeline"] != "example":
+    if phase_request["kind"] != "reset_from_phase" or phase_request["status"] != status or phase_request["payload"]["phase"] != "MNST" or phase_request["pipeline"] != "example":
         fail("unexpected request: %s" % phase_request)
-    if phase_request["domains"] != [{"name":"topo72001","selected":3,"total":3}, {"name":"topo72002","selected":2,"total":2}]:
+    if phase_request["payload"]["domains"] != [{"name":"topo72001","selected":3,"total":3}, {"name":"topo72002","selected":2,"total":2}]:
         fail("unexpected domain coverage: %s" % phase_request)
-    if phase_request["reset_hostnames"] != ["topo72001-T01", "topo72001-T02", "topo72001-T03", "topo72002-T01", "topo72002-T02"]:
+    if phase_request["payload"]["reset_hostnames"] != ["topo72001-T01", "topo72001-T02", "topo72001-T03", "topo72002-T01", "topo72002-T02"]:
         fail("unexpected hosts: %s" % phase_request)
-    if phase_request["rejection_reason"] != None or not phase_request["requested_at"]:
+    if phase_request["failure_reason"] != None or not phase_request["requested_at"]:
         fail("unexpected outcome: %s" % phase_request)
 
 def submit():
     """Request a reset."""
     r = screentest.pipeline_request_reset_from_phase(pipeline="example", phase=" mnst ", node_list="topo72002-T[01-02],topo72001-T[01-03],topo72001-T01")
     check(r, "pending")
-    if r["processed_at"] != None or r["phases"] != [] or r != screentest.pipeline_get_reset_from_phase_request(r["request_id"]):
+    if r["processed_at"] != None or r["result"] != None or r != screentest.pipeline_get_request(r["request_id"]):
         fail("unstable pending request: %s" % r)
 
 def verify(request_id):
@@ -5989,9 +5989,9 @@ def verify(request_id):
     Args:
         request_id: string, ID returned by submission.
     """
-    r = screentest.pipeline_get_reset_from_phase_request(request_id=request_id)
+    r = screentest.pipeline_get_request(request_id=request_id)
     check(r, "applied")
-    if not r["processed_at"] or r["phases"] != ["MNST"]:
+    if not r["processed_at"] or r["result"] != {"phases":["MNST"]}:
         fail("unexpected applied request: %s" % r)
 
 register_workflow(submit)
@@ -6024,7 +6024,7 @@ nodes_per_rack = 3
 	if err = env.Pool.QueryRow(ctx, `SELECT request_id FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	request, err := pipeline.GetPhaseResetRequest(ctx, env.Pool, id)
+	request, err := pipeline.GetRequest(ctx, env.Pool, id)
 	if err != nil || request.RequestedBy != actor || request.Status != "pending" {
 		t.Fatalf("submit: %+v %v", request, err)
 	}
@@ -6038,11 +6038,11 @@ nodes_per_rack = 3
 	run := seedPipelineRun(t, env, scope.ScriptName, scope.EntrypointName)
 	acts := pipeline.NewActivities(env.Pool, nil, nil)
 	tickCtx := identity.WithIdentity(ctx, identity.ForWorkflow("processor"))
-	_, err = acts.ProcessPendingPhaseResets(tickCtx, pipeline.ProcessPendingPhaseResetsArgs{Scope: scope, RunID: run, Spec: []byte(`{"suites":{"m":{"script_name":"test.star","workflow_name":"mnst"}},"phases":[{"name":"MNST","suite":"m"}]}`)})
+	_, err = acts.ProcessPendingPipelineRequests(tickCtx, pipeline.ProcessPendingPipelineRequestsArgs{Scope: scope, RunID: run, Spec: []byte(`{"suites":{"m":{"script_name":"test.star","workflow_name":"mnst"}},"phases":[{"name":"MNST","suite":"m"}]}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := acts.EnqueuePhaseReset(tickCtx, request.EnqueuePhaseResetArgs)
+	retry, err := acts.EnqueueRequest(tickCtx, request.EnqueueRequestArgs)
 	if err != nil || retry.Status != "applied" || retry.RequestedBy != actor || !retry.RequestedAt.Equal(request.RequestedAt) {
 		t.Fatalf("retry: %+v %v", retry, err)
 	}

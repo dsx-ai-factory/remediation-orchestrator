@@ -336,19 +336,29 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := pipeline.EnqueuePhaseReset(ctx, pool, pipeline.EnqueuePhaseResetArgs{
-		RequestID: uuid.New(), Scope: scope, Pipeline: "example", Phase: pipeline.PhaseMNST, RequestedBy: "operator",
-		Domains: []pipeline.PhaseResetDomain{{Name: "d", Total: 2, Targets: []pipeline.PhaseResetTarget{{Hostname: "h1", DatacenterNodeID: "d1"}}}},
-	})
-	if err != nil {
-		t.Fatal(err)
+	enqueue := func(phase pipeline.PhaseType) *pipeline.Request {
+		t.Helper()
+		args, encodeErr := (pipeline.EnqueuePhaseResetArgs{
+			RequestID: uuid.New(), Scope: scope, Pipeline: "example", Phase: phase, RequestedBy: "operator",
+			Domains: []pipeline.PhaseResetDomain{{Name: "d", Total: 2, Targets: []pipeline.PhaseResetTarget{{Hostname: "h1", DatacenterNodeID: "d1"}}}},
+		}).RequestArgs()
+		if encodeErr != nil {
+			t.Fatal(encodeErr)
+		}
+		queued, enqueueErr := pipeline.EnqueueRequest(ctx, pool, args)
+		if enqueueErr != nil {
+			t.Fatal(enqueueErr)
+		}
+		return queued
 	}
+	failedRequest := enqueue("REMOVED")
+	request := enqueue(pipeline.PhaseMNST)
 	resetAt := request.RequestedAt
 	seedPass("screen_test_mnst", 4, resetAt.Add(-time.Microsecond))
 	queuedCluster := evidenceCluster()
-	queuedCluster.processResets = func(args pipeline.ProcessPendingPhaseResetsArgs) error {
+	queuedCluster.processRequests = func(args pipeline.ProcessPendingPipelineRequestsArgs) error {
 		args.RunID = run.ID
-		_, processErr := pipeline.NewActivities(pool, nil, nil).ProcessPendingPhaseResets(ctx, args)
+		_, processErr := pipeline.NewActivities(pool, nil, nil).ProcessPendingPipelineRequests(ctx, args)
 		if processErr == nil {
 			queuedCluster.statusesByTest = evidenceCluster().statusesByTest
 		}
@@ -363,7 +373,11 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	if got := walkedOne(t, queuedModule, tick, NodeRef{Hostname: "h1", DatacenterNodeID: "d1"}); got.Graduated || got.Phase.Name != "MNST" || got.Snapshot.Disposition != dispositionFirstLaunch {
 		t.Fatalf("after reset: %+v", got)
 	}
-	stored, err := pipeline.GetPhaseResetRequest(ctx, pool, request.RequestID)
+	failed, err := pipeline.GetRequest(ctx, pool, failedRequest.RequestID)
+	if err != nil || failed.Status != "failed" {
+		t.Fatalf("failed request = %+v, %v", failed, err)
+	}
+	stored, err := pipeline.GetRequest(ctx, pool, request.RequestID)
 	if err != nil || stored.Status != "applied" {
 		t.Fatalf("request = %+v, %v", stored, err)
 	}

@@ -401,11 +401,11 @@ type fakeCluster struct {
 	// runTags records the run-selection tag of each mint's scope
 	runTags []string
 	// registered records each pipeline registration; registerErr fails it
-	registered    []pipeline.RegisterPipelineArgs
-	registerErr   error
-	processResets func(pipeline.ProcessPendingPhaseResetsArgs) error
-	resetAttempts int
-	snapshotReads int
+	registered      []pipeline.RegisterPipelineArgs
+	registerErr     error
+	processRequests func(pipeline.ProcessPendingPipelineRequestsArgs) error
+	requestAttempts int
+	snapshotReads   int
 	// overrideReadScopes records the scope each threshold-override read was
 	// asked under
 	overrideReadScopes []pipeline.PipelineScope
@@ -1236,14 +1236,14 @@ func (f *fakeCluster) Print(_ workflow.Context, message string) error {
 	return nil
 }
 
-func (f *fakeScreentest) ProcessPendingPhaseResets(_ workflow.Context, _ pipeline.PipelineScope, _ int64, _ []byte) error {
+func (f *fakeScreentest) ProcessPendingPipelineRequests(_ workflow.Context, _ pipeline.PipelineScope, _ int64, _ []byte) error {
 	return nil
 }
 
-func (f *fakeCluster) ProcessPendingPhaseResets(_ workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error {
-	f.resetAttempts++
-	if f.processResets != nil {
-		return f.processResets(pipeline.ProcessPendingPhaseResetsArgs{Scope: scope.Scope(), RunID: runID, Spec: spec})
+func (f *fakeCluster) ProcessPendingPipelineRequests(_ workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error {
+	f.requestAttempts++
+	if f.processRequests != nil {
+		return f.processRequests(pipeline.ProcessPendingPipelineRequestsArgs{Scope: scope.Scope(), RunID: runID, Spec: spec})
 	}
 	return nil
 }

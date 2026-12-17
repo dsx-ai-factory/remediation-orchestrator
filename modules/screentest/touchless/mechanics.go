@@ -216,7 +216,7 @@ type ScreenTestCapability interface {
 	// GetOrCreatePipelineRun mints or resolves the run id a tick's primitives
 	// record and notify under
 	GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.ResolvedScope) (int64, error)
-	ProcessPendingPhaseResets(ctx workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error
+	ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error
 
 	// ResetPhaseTest clears a phase's test for a grouping unit; the wrapper owns attribution and the clock
 	ResetPhaseTest(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error
@@ -821,8 +821,8 @@ type executor struct {
 
 // Change IDs for workflow.GetVersion
 const (
-	// Pre-reset histories go directly from preflight to reading the snapshot.
-	phaseResetRequestsChangeID = "touchless_phase_reset_requests"
+	// Pre-queue histories go directly from preflight to reading the snapshot.
+	pipelineRequestsChangeID = "touchless_phase_reset_requests"
 	// a launch unit left waiting with no partner on its way raises
 	// no_launch_partner, a send a tick recorded before it never made
 	noLaunchPartnerChangeID = "touchless_no_launch_partner"

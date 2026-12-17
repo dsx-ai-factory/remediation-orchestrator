@@ -4,6 +4,7 @@
 package screentest
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -83,53 +84,76 @@ func (m *Module) requestResetFromPhase(ctx workflow.Context, name, phase, nodeLi
 	if err = workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.New() }).Get(&id); err != nil {
 		return nil, fmt.Errorf("generate phase reset request ID: %w", err)
 	}
-	request, err := m.enqueuePhaseResetFn(ctx, pipeline.EnqueuePhaseResetArgs{
+	args, err := (pipeline.EnqueuePhaseResetArgs{
 		RequestID: id, Scope: registered.Pipelines[index].Scope, Pipeline: name, Phase: target,
 		Domains: domains, RequestedBy: resolveResetCreatedBy(ctx),
-	}).Get(ctx)
+	}).RequestArgs()
+	if err != nil {
+		return nil, fmt.Errorf("encode phase reset: %w", err)
+	}
+	request, err := m.enqueuePipelineRequestFn(ctx, args).Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("request phase reset: %w", err)
 	}
-	return phaseResetResult(request), nil
+	return pipelineRequestResult(request), nil
 }
 
-func (m *Module) getResetFromPhaseRequest(ctx workflow.Context, requestID string) (map[string]any, error) {
+func (m *Module) getPipelineRequest(ctx workflow.Context, requestID string) (map[string]any, error) {
 	id, err := uuid.Parse(requestID)
 	if err != nil {
-		return nil, fmt.Errorf("invalid phase reset request_id: %w", err)
+		return nil, fmt.Errorf("invalid pipeline request_id: %w", err)
 	}
-	request, err := m.getPhaseResetRequestFn(ctx, id).Get(ctx)
+	request, err := m.getPipelineRequestFn(ctx, id).Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get phase reset request: %w", err)
+		return nil, fmt.Errorf("get pipeline request: %w", err)
 	}
-	return phaseResetResult(request), nil
+	return pipelineRequestResult(request), nil
 }
 
-func phaseResetResult(r *pipeline.PhaseResetRequest) map[string]any {
+func pipelineRequestResult(r *pipeline.Request) map[string]any {
+	result := map[string]any{
+		"request_id": r.RequestID.String(), "pipeline": r.Pipeline, "kind": r.Kind, "status": r.Status,
+		"requested_at": r.RequestedAt.UTC().Format(time.RFC3339Nano), "processed_at": nil,
+		"payload": nil, "result": nil, "failure_reason": nil,
+	}
+	if r.ProcessedAt != nil {
+		result["processed_at"] = r.ProcessedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if r.FailureReason != nil {
+		result["failure_reason"] = *r.FailureReason
+	}
+	// Only expose fields the operator needs. The stored selection includes internal IDs.
+	switch r.Kind {
+	case pipeline.RequestResetFromPhase:
+		input, err := pipeline.DecodePhaseReset(r.Payload)
+		if err != nil {
+			return result
+		}
+		result["payload"] = phaseResetSummary(input)
+		if r.Status == "applied" {
+			var applied pipeline.PhaseResetResult
+			if json.Unmarshal(r.Result, &applied) == nil && len(applied.Phases) > 0 {
+				result["result"] = map[string]any{"phases": applied.Phases}
+			}
+		}
+	}
+	return result
+}
+
+func phaseResetSummary(input pipeline.PhaseResetPayload) map[string]any {
 	hosts := []string{}
-	domains := make([]map[string]any, 0, len(r.Domains))
-	for _, d := range r.Domains {
+	domains := make([]map[string]any, 0, len(input.Domains))
+	for _, d := range input.Domains {
 		domains = append(domains, map[string]any{"name": d.Name, "selected": len(d.Targets), "total": d.Total})
 		for _, target := range d.Targets {
 			hosts = append(hosts, target.Hostname)
 		}
 	}
 	slices.Sort(hosts)
-	result := map[string]any{
-		"request_id": r.RequestID.String(), "pipeline": r.Pipeline, "phase": string(r.Phase),
-		"reset_hostnames": hosts, "domains": domains, "status": r.Status,
-		"requested_at": r.RequestedAt.UTC().Format(time.RFC3339Nano), "processed_at": nil,
-		"phases": append([]string{}, r.Phases...), "rejection_reason": nil,
-	}
-	if r.ProcessedAt != nil {
-		result["processed_at"] = r.ProcessedAt.UTC().Format(time.RFC3339Nano)
-	}
-	if r.RejectionReason != nil {
-		result["rejection_reason"] = *r.RejectionReason
-	}
-	return result
+	return map[string]any{"phase": string(input.Phase), "reset_hostnames": hosts, "domains": domains}
 }
 
-const phaseResetRequestDoc = "Dictionary with request_id, pipeline, phase, reset_hostnames, domains and status (pending, applied or rejected). " +
-	"Each domain reports name, selected and total at submission. requested_at and processed_at are UTC RFC 3339 timestamps. processed_at is None while pending. " +
-	"phases lists the applied phases in pass order and is empty otherwise. rejection_reason is None unless rejected."
+const pipelineRequestDoc = "Dictionary with request_id, pipeline, kind, status (pending, applied or failed), payload, result and failure_reason. " +
+	"requested_at and processed_at are UTC RFC 3339 timestamps. processed_at is None while pending. failure_reason is set only on failure. " +
+	"For reset_from_phase, payload contains phase, reset_hostnames and domains with name, selected and total at submission. " +
+	"An unsupported kind or unreadable payload returns None for payload and result. An applied reset returns result with phases in pass order. Otherwise result is None."

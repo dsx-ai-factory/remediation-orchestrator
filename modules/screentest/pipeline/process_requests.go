@@ -32,7 +32,7 @@ func dispatchRequest(ctx context.Context, tx pgx.Tx, r *Request, spec []SpecPhas
 	}
 }
 
-func processPendingRequests(ctx context.Context, db txBeginner, args ProcessPendingPhaseResetsArgs, dispatch requestHandler) error {
+func processPendingRequests(ctx context.Context, db txBeginner, args ProcessPendingPipelineRequestsArgs, dispatch requestHandler) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func pendingRequestIDs(ctx context.Context, db pgConn, scope PipelineScope) ([]u
 	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 }
 
-func processRequest(ctx context.Context, db txBeginner, args ProcessPendingPhaseResetsArgs, spec []SpecPhase, id uuid.UUID, dispatch requestHandler) error {
+func processRequest(ctx context.Context, db txBeginner, args ProcessPendingPipelineRequestsArgs, spec []SpecPhase, id uuid.UUID, dispatch requestHandler) error {
 	tenant, err := resolveTenantFromContext(ctx)
 	if err != nil {
 		return err

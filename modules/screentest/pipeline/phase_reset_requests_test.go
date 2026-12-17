@@ -19,6 +19,14 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
+func enqueuePhaseReset(ctx context.Context, db txBeginner, args EnqueuePhaseResetArgs) (*Request, error) {
+	a, err := args.RequestArgs()
+	if err != nil {
+		return nil, err
+	}
+	return EnqueueRequest(ctx, db, a)
+}
+
 func resetRequestFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUID, EnqueuePhaseResetArgs) {
 	t.Helper()
 	pool := dbtest.NewMaestroTestDB(t)
@@ -38,11 +46,11 @@ func resetRequestFixture(t *testing.T) (context.Context, *pgxpool.Pool, uuid.UUI
 func TestPhaseResetRequestStorage(t *testing.T) {
 	t.Parallel()
 	ctx, pool, tenant, args := resetRequestFixture(t)
-	first, err := EnqueuePhaseReset(ctx, pool, args)
+	first, err := enqueuePhaseReset(ctx, pool, args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Status != "pending" || first.ProcessedAt != nil || first.RequestedAt.IsZero() || !reflect.DeepEqual(first.EnqueuePhaseResetArgs, args) {
+	if first.Status != "pending" || first.ProcessedAt != nil || first.RequestedAt.IsZero() || first.RequestedBy != args.RequestedBy || first.Scope != args.Scope || first.Pipeline != args.Pipeline {
 		t.Fatal(first)
 	}
 	var matches bool
@@ -53,7 +61,7 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 		t.Fatalf("stored selection or pending outcome: %v, %v", matches, err)
 	}
 	other := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
-	if _, err = GetPhaseResetRequest(other, pool, args.RequestID); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err = GetRequest(other, pool, args.RequestID); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `WITH renamed AS (UPDATE screentest_pipelines SET name='renamed' WHERE tenant_uuid=@tenant RETURNING tenant_uuid)
@@ -64,12 +72,12 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 	}
 	args.RequestedBy = "someone else"
 	args.Domains[0].Targets[0].Hostname = "changed"
-	retry, err := EnqueuePhaseReset(ctx, pool, args)
+	retry, err := enqueuePhaseReset(ctx, pool, args)
 	if err != nil || !reflect.DeepEqual(first, retry) {
 		t.Fatalf("retry = %+v, %v, want %+v", retry, err, first)
 	}
 	args.RequestID = uuid.New()
-	if _, err = EnqueuePhaseReset(ctx, pool, args); !errors.Is(err, errRequestValidation) {
+	if _, err = enqueuePhaseReset(ctx, pool, args); !errors.Is(err, errRequestValidation) {
 		t.Fatal(err)
 	}
 }
@@ -107,14 +115,14 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	first, err := EnqueuePhaseReset(ctx, tx, args)
+	first, err := enqueuePhaseReset(ctx, tx, args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	args.RequestID = uuid.New()
-	var second *PhaseResetRequest
+	var second *Request
 	done := make(chan error, 1)
-	go func() { r, e := EnqueuePhaseReset(ctx, pool, args); second = r; done <- e }()
+	go func() { r, e := enqueuePhaseReset(ctx, pool, args); second = r; done <- e }()
 	waitForResetLocks(t, ctx, pool, tx, 1)
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -143,7 +151,7 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 func TestPhaseResetRejectsForeignProcessingRun(t *testing.T) {
 	t.Parallel()
 	ctx, pool, tenant, args := resetRequestFixture(t)
-	request, err := EnqueuePhaseReset(ctx, pool, args)
+	request, err := enqueuePhaseReset(ctx, pool, args)
 	if err != nil {
 		t.Fatal(err)
 	}

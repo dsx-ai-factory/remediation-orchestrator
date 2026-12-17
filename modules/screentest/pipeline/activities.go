@@ -478,39 +478,39 @@ func (a *Activities) GetOrCreatePipelineRun(ctx context.Context, args GetOrCreat
 	return &GetOrCreatePipelineRunResult{PipelineRun: pipelineRun}, nil
 }
 
-// ProcessPendingPhaseResetsArgs pins retries to the spec that will plan this tick.
-type ProcessPendingPhaseResetsArgs struct {
+// ProcessPendingPipelineRequestsArgs pins retries to the spec that will plan this tick.
+type ProcessPendingPipelineRequestsArgs struct {
 	Scope PipelineScope
 	RunID int64
 	Spec  []byte
 }
 
-type ProcessPendingPhaseResetsResult struct{}
+type ProcessPendingPipelineRequestsResult struct{}
 
-// ProcessPendingPhaseResets takes one snapshot of pending IDs per attempt.
+// ProcessPendingPipelineRequests takes one snapshot of pending IDs per attempt.
 // Only committed outcomes in PostgreSQL determine where a retry resumes.
-func (a *Activities) ProcessPendingPhaseResets(ctx context.Context, args ProcessPendingPhaseResetsArgs) (*ProcessPendingPhaseResetsResult, error) {
+func (a *Activities) ProcessPendingPipelineRequests(ctx context.Context, args ProcessPendingPipelineRequestsArgs) (*ProcessPendingPipelineRequestsResult, error) {
 	if err := processPendingRequests(ctx, a.pool, args, dispatchRequest); err != nil {
 		return nil, err
 	}
-	return &ProcessPendingPhaseResetsResult{}, nil
+	return &ProcessPendingPipelineRequestsResult{}, nil
 }
 
-// EnqueuePhaseReset attributes submission to the propagated actor when available.
-func (a *Activities) EnqueuePhaseReset(ctx context.Context, args EnqueuePhaseResetArgs) (*PhaseResetRequest, error) {
+// EnqueueRequest attributes submission to the propagated actor when available.
+func (a *Activities) EnqueueRequest(ctx context.Context, args EnqueueRequestArgs) (*Request, error) {
 	args.RequestedBy = resolveResetCreatedBy(ctx, args.RequestedBy)
-	result, err := EnqueuePhaseReset(ctx, a.pool, args)
+	result, err := EnqueueRequest(ctx, a.pool, args)
 	if errors.Is(err, errRequestValidation) {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
 	return result, err
 }
 
-// GetPhaseResetRequest gives the same response for absent and cross-tenant IDs.
-func (a *Activities) GetPhaseResetRequest(ctx context.Context, id uuid.UUID) (*PhaseResetRequest, error) {
-	result, err := GetPhaseResetRequest(ctx, a.pool, id)
+// GetRequest gives the same response for absent and cross-tenant IDs.
+func (a *Activities) GetRequest(ctx context.Context, id uuid.UUID) (*Request, error) {
+	result, err := GetRequest(ctx, a.pool, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, temporal.NewNonRetryableApplicationError("unknown phase reset request", "InvalidArgument", nil)
+		return nil, temporal.NewNonRetryableApplicationError("unknown pipeline request", "InvalidArgument", nil)
 	}
 	return result, err
 }
