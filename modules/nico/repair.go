@@ -36,6 +36,11 @@ type RepairInstanceCreateRequest struct {
 type RepairInstanceInterface struct {
 	SubnetID    string `json:"subnetId,omitempty"`
 	VPCPrefixID string `json:"vpcPrefixId,omitempty"`
+	// VPCID and IPFamilies together ask NICo to pick a prefix from the VPC.
+	VPCID      string   `json:"vpcId,omitempty"`
+	IPFamilies []string `json:"ipFamilies,omitempty"`
+	// IsPhysical attaches the network to the machine's physical port.
+	IsPhysical bool `json:"isPhysical,omitempty"`
 }
 
 // MachineLabelsUpdateRequest is the NICo REST payload for replacing machine labels.
@@ -49,13 +54,23 @@ type RepairInstanceDeleteRequest struct {
 }
 
 type CreateRepairInstanceArgs struct {
-	MachineID         string            `json:"machine_id"`
-	TenantID          string            `json:"tenant_id"`
-	VPCID             string            `json:"vpc_id"`
-	OperatingSystemID string            `json:"operating_system_id,omitempty"`
-	IPXEScript        string            `json:"ipxe_script,omitempty"`
-	SubnetID          string            `json:"subnet_id,omitempty"`
-	VPCPrefixID       string            `json:"vpc_prefix_id,omitempty"`
+	MachineID string `json:"machine_id"`
+	TenantID  string `json:"tenant_id"`
+	VPCID     string `json:"vpc_id"`
+	// Name overrides the instance name. Empty keeps the repair default of
+	// "maestro-repair-<machine_id>"; the screening claim workflow passes its
+	// own prefix so claims and repairs stay tellable apart in NICo.
+	Name              string `json:"name,omitempty"`
+	OperatingSystemID string `json:"operating_system_id,omitempty"`
+	IPXEScript        string `json:"ipxe_script,omitempty"`
+	SubnetID          string `json:"subnet_id,omitempty"`
+	VPCPrefixID       string `json:"vpc_prefix_id,omitempty"`
+	// IPFamilies asks NICo to pick a prefix from the VPC for these address
+	// families ("IPv4", "IPv6"). Set it in place of SubnetID and VPCPrefixID.
+	IPFamilies []string `json:"ip_families,omitempty"`
+	// PhysicalInterface asks NICo to attach the network to the machine's
+	// physical port. False leaves the choice to NICo.
+	PhysicalInterface bool              `json:"physical_interface,omitempty"`
 	Labels            map[string]string `json:"labels,omitempty"`
 	DataHall          string            `json:"data_hall,omitempty"`
 }
@@ -136,25 +151,32 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 		return repairInstanceCreateError(err)
 	}
 	request := RepairInstanceCreateRequest{
-		Name:                  "maestro-repair-" + args.MachineID,
+		Name:                  repairInstanceName(args),
 		TenantID:              args.TenantID,
 		VPCID:                 args.VPCID,
 		MachineID:             args.MachineID,
 		OperatingSystemID:     args.OperatingSystemID,
 		IPXEScript:            args.IPXEScript,
-		Interfaces:            []RepairInstanceInterface{{SubnetID: args.SubnetID, VPCPrefixID: args.VPCPrefixID}},
+		Interfaces:            []RepairInstanceInterface{repairInstanceInterface(args)},
 		Labels:                args.Labels,
 		AllowUnhealthyMachine: true,
 	}
-	if instance := matchingRepairInstance(machine, request); instance != nil {
-		return repairInstanceCreateSuccess(entry, instance), nil
+	existing, err := matchingRepairInstance(ctx, entry.client, machine, request)
+	if err != nil {
+		return repairInstanceCreateError(err)
+	}
+	if existing != nil {
+		return repairInstanceCreateSuccess(entry, existing), nil
 	}
 
 	instance, err := entry.client.CreateRepairInstance(ctx, request)
 	if err != nil {
 		machine, reconcileErr := entry.client.GetMachine(ctx, args.MachineID)
 		if reconcileErr == nil {
-			if existing := matchingRepairInstance(machine, request); existing != nil {
+			existing, reconcileErr = matchingRepairInstance(ctx, entry.client, machine, request)
+		}
+		if reconcileErr == nil {
+			if existing != nil {
 				return repairInstanceCreateSuccess(entry, existing), nil
 			}
 		} else if !errors.As(reconcileErr, new(*notFoundError)) {
@@ -166,24 +188,60 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 	return repairInstanceCreateSuccess(entry, instance), nil
 }
 
-func matchingRepairInstance(machine *Machine, request RepairInstanceCreateRequest) *Instance {
-	if machine == nil || machine.Instance == nil {
-		return nil
+// repairInstanceName applies the repair default; adoption matching keys on
+// the name, so both create and reconcile must derive it the same way.
+func repairInstanceName(args CreateRepairInstanceArgs) string {
+	if args.Name != "" {
+		return args.Name
 	}
-	instance := machine.Instance
+	return "maestro-repair-" + args.MachineID
+}
+
+// repairInstanceInterface builds the one network interface of the create
+// request. With IPFamilies set, NICo picks the prefix from the VPC.
+func repairInstanceInterface(args CreateRepairInstanceArgs) RepairInstanceInterface {
+	if len(args.IPFamilies) > 0 {
+		return RepairInstanceInterface{VPCID: args.VPCID, IPFamilies: args.IPFamilies, IsPhysical: args.PhysicalInterface}
+	}
+	return RepairInstanceInterface{SubnetID: args.SubnetID, VPCPrefixID: args.VPCPrefixID, IsPhysical: args.PhysicalInterface}
+}
+
+// matchingRepairInstance returns the machine's current instance when it is the
+// one this request would create. The machine reply carries only a summary of
+// its instance, without the tenant, VPC, operating system or interfaces, so
+// the instance is fetched by ID before it is compared.
+func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, request RepairInstanceCreateRequest) (*Instance, error) {
+	if machine == nil || machine.InstanceID == "" {
+		return nil, nil
+	}
+	instance, err := c.GetInstance(ctx, machine.InstanceID)
+	if err != nil {
+		// The instance was deleted after the machine was read.
+		if errors.As(err, new(*notFoundError)) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get instance %q on machine %q: %w", machine.InstanceID, machine.ID, err)
+	}
 	if instance.ID == "" || instance.Name != request.Name || instance.MachineID != request.MachineID ||
 		instance.TenantID != request.TenantID || instance.VPCID != request.VPCID ||
 		instance.OperatingSystemID != request.OperatingSystemID {
-		return nil
+		return nil, nil
 	}
 	for _, existingInterface := range instance.Interfaces {
 		for _, requestedInterface := range request.Interfaces {
+			if requestedInterface.VPCID != "" {
+				// NICo picked the prefix, so only the VPC can be compared.
+				if existingInterface.VPCID == requestedInterface.VPCID {
+					return instance, nil
+				}
+				continue
+			}
 			if existingInterface.SubnetID == requestedInterface.SubnetID && existingInterface.VPCPrefixID == requestedInterface.VPCPrefixID {
-				return instance
+				return instance, nil
 			}
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func repairInstanceCreateSuccess(entry *dataHallEntry, instance *Instance) *CreateRepairInstanceResult {
@@ -207,8 +265,14 @@ func validateCreateRepairInstanceArgs(args CreateRepairInstanceArgs) error {
 	if (args.OperatingSystemID == "") == (args.IPXEScript == "") {
 		return errors.New("exactly one of operating_system_id or ipxe_script is required")
 	}
-	if (args.SubnetID == "") == (args.VPCPrefixID == "") {
-		return errors.New("exactly one of subnet_id or vpc_prefix_id is required")
+	selectors := 0
+	for _, set := range []bool{args.SubnetID != "", args.VPCPrefixID != "", len(args.IPFamilies) > 0} {
+		if set {
+			selectors++
+		}
+	}
+	if selectors != 1 {
+		return errors.New("exactly one of subnet_id, vpc_prefix_id, or ip_families is required")
 	}
 	return nil
 }
