@@ -686,8 +686,8 @@ func (m *Module) RegisterAuthorizedRoutes(r *authz.AuthorizedMux) {
 	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/failures", ScopeScreentestView, m.apiRunFailures)
 	r.HandleFunc("GET /api/v1/screen-test/node-group-runs/{runID}", ScopeScreentestView, m.apiNodeGroupRun)
 	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/node-groups", ScopeScreentestView, m.apiRunNodeGroups)
-	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/artifacts", ScopeScreentestView, m.apiRunArtifacts)
-	r.HandleFunc("GET /api/v1/screen-test/run-artifacts/{artifactID}/download-url", ScopeScreentestView, m.apiRunArtifactDownloadURL)
+	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/artifacts", ScopeScreentestView, httpresponse.Handler(m.logger, m.apiRunArtifacts))
+	r.HandleFunc("GET /api/v1/screen-test/run-artifacts/{artifactID}/download-url", ScopeScreentestView, httpresponse.Handler(m.logger, m.apiRunArtifactDownloadURL))
 	// Override API: mark test results as transient failure / false positive
 	r.HandleFunc("POST /api/v1/screen-test/overrides", ScopeScreentestManage, m.handleCreateOverrides)
 	r.HandleFunc("GET /api/v1/screen-test/overrides", ScopeScreentestView, m.handleGetOverrides)

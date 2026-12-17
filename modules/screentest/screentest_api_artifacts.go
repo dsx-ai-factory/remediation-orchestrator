@@ -52,18 +52,17 @@ type artifactDownloadURLResponse struct {
 // @Param page query int false "1-based page number" default(1)
 // @Param page_size query int false "Artifacts per page (1-200)" default(100)
 // @Success 200 {object} runArtifactsResponse
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
-// @Failure 503 {string} string "Service Unavailable"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
+// @Failure 503 {object} httpresponse.Body "Service Unavailable"
 // @Router /api/v1/screen-test/runs/{workflowID}/artifacts [get]
-func (m *Module) apiRunArtifacts(w http.ResponseWriter, r *http.Request) {
+func (m *Module) apiRunArtifacts(w http.ResponseWriter, r *http.Request) error {
 	page, err := m.RunArtifacts(r.Context(), r.PathValue("workflowID"), r.URL.Query())
 	if err != nil {
-		httpresponse.WriteError(w, r, m.logger, err)
-		return
+		return err
 	}
-	m.writeJSON(w, r, page)
+	return httpresponse.WriteJSON(w, http.StatusOK, page)
 }
 
 // RunArtifactsPage is one page of the run-level artifacts of an orchestration.
@@ -137,33 +136,30 @@ func (m *Module) RunArtifacts(ctx context.Context, workflowID string, query url.
 // @Produce json
 // @Param artifactID path int true "Artifact ID, from /api/v1/screen-test/runs/{workflowID}/artifacts"
 // @Success 200 {object} artifactDownloadURLResponse
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
-// @Failure 503 {string} string "Service Unavailable"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
+// @Failure 503 {object} httpresponse.Body "Service Unavailable"
 // @Router /api/v1/screen-test/run-artifacts/{artifactID}/download-url [get]
-func (m *Module) apiRunArtifactDownloadURL(w http.ResponseWriter, r *http.Request) {
+func (m *Module) apiRunArtifactDownloadURL(w http.ResponseWriter, r *http.Request) error {
 	if err := validateQueryParams(r.URL.Query()); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return badRequest(err)
 	}
 
 	artifactID, err := strconv.ParseInt(r.PathValue("artifactID"), 10, 64)
 	if err != nil {
-		http.Error(w, "invalid artifact ID", http.StatusBadRequest)
-		return
+		return badRequest(errors.New("invalid artifact ID"))
 	}
 
 	link, err := m.ArtifactDownloadURL(r.Context(), artifactID)
 	if err != nil {
-		httpresponse.WriteError(w, r, m.logger, err)
-		return
+		return err
 	}
 
 	// The body is a bearer credential; the archive and proxy responses for the
 	// same bytes are marked the same way.
 	w.Header().Set("Cache-Control", "private, no-store")
-	m.writeJSON(w, r, link)
+	return httpresponse.WriteJSON(w, http.StatusOK, link)
 }
 
 // ArtifactDownloadLink is the presigned read-only URL of one run-level
