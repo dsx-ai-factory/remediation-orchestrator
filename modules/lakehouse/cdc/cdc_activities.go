@@ -79,7 +79,9 @@ func (mod *Service) cdcViewsActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoRe
 	defer stop()
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
 	defer ctrl.close()
-	if err := ctrl.bootstrapViews(ctx); err != nil {
+	err := ctrl.bootstrapViews(ctx)
+	mod.metrics.recordViewsPass(ctx, err)
+	if err != nil {
 		return nil, err
 	}
 	return &cdcNoResult{}, nil

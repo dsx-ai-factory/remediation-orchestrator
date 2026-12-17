@@ -51,6 +51,11 @@ const (
 	// sampled when it starts on the segment. It is seconds on a pipeline that
 	// keeps up, and it grows while the applier retries the same segment.
 	MetricCDCApplierLagSeconds = "maestro_lakehouse_cdc_applier_lag_seconds"
+	// MetricCDCViewsPassTotal counts runs of the views pass by outcome (label
+	// "result" = ok | error). The manager repeats a failed pass until it
+	// succeeds, so result="error" keeps increasing while a view cannot be
+	// built, for example while a raw table lacks a column the source has.
+	MetricCDCViewsPassTotal = "maestro_lakehouse_cdc_views_pass_total"
 )
 
 // Probe outcomes (label "result" of MetricCDCProbeTotal).
@@ -61,6 +66,12 @@ const (
 	cdcProbeSlotLost      = "slot_lost"
 )
 
+// Views pass outcomes (label "result" of MetricCDCViewsPassTotal).
+const (
+	cdcViewsPassOK    = "ok"
+	cdcViewsPassError = "error"
+)
+
 // Activity names (label "activity" of MetricCDCActivityRestartsTotal).
 const (
 	cdcMetricActivitySeed    = "seed"
@@ -69,8 +80,9 @@ const (
 )
 
 type cdcMetrics struct {
-	probe    metric.Int64Counter
-	restarts metric.Int64Counter
+	probe     metric.Int64Counter
+	restarts  metric.Int64Counter
+	viewsPass metric.Int64Counter
 
 	slotRetained *telemetry.TimestampedIntGauge
 	slotBudget   *telemetry.TimestampedIntGauge
@@ -90,6 +102,10 @@ func newCDCMetrics(meter metric.Meter) (*cdcMetrics, error) {
 	if m.restarts, err = meter.Int64Counter(MetricCDCActivityRestartsTotal,
 		metric.WithDescription("Retries of the long-running CDC activities (activity label).")); err != nil {
 		return nil, fmt.Errorf("create %s: %w", MetricCDCActivityRestartsTotal, err)
+	}
+	if m.viewsPass, err = meter.Int64Counter(MetricCDCViewsPassTotal,
+		metric.WithDescription("Runs of the CDC views pass by outcome (result label).")); err != nil {
+		return nil, fmt.Errorf("create %s: %w", MetricCDCViewsPassTotal, err)
 	}
 	gauges := []struct {
 		dst        **telemetry.TimestampedIntGauge
@@ -151,6 +167,23 @@ func (m *cdcMetrics) recordActivityAttempt(ctx context.Context, activityName str
 		return
 	}
 	m.restarts.Add(ctx, 1, cdcMetricAttrs(ctx, attribute.String("activity", activityName)))
+}
+
+// recordViewsPass counts one run of the views pass by its outcome. A run that
+// ended because its context ended (a worker shutting down, a cancelled
+// manager) says nothing about the views and is not counted.
+func (m *cdcMetrics) recordViewsPass(ctx context.Context, err error) {
+	if m == nil {
+		return
+	}
+	result := cdcViewsPassOK
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		result = cdcViewsPassError
+	}
+	m.viewsPass.Add(ctx, 1, cdcMetricAttrs(ctx, attribute.String("result", result)))
 }
 
 // recordSlot records one watchdog observation of the replication slot. The

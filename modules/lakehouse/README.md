@@ -57,7 +57,7 @@ The full result shape of every function is in its docstring in `cdc/starlark.go`
 
 ## Metrics
 
-The pipeline exports five health metrics through the process meter provider, as the other modules do. Each series
+The pipeline exports six health metrics through the process meter provider, as the other modules do. Each series
 carries the `datacenter_name` and `tenant` attributes. They are recorded whenever `cdc_enabled` is on. None of them
 depends on `cdc_script_api_enabled`, and nothing is recorded from workflow code.
 
@@ -68,6 +68,7 @@ depends on `cdc_script_api_enabled`, and nothing is recorded from workflow code.
 | `maestro_lakehouse_cdc_slot_retained_bytes` | gauge | the watchdog tick | The WAL the replication slot holds on the source. Recorded only while the slot exists. |
 | `maestro_lakehouse_cdc_slot_budget_bytes` | gauge | the watchdog tick | The configured size at which the watchdog drops the slot. Zero means no budget. |
 | `maestro_lakehouse_cdc_applier_lag_seconds` | gauge | the applier, once per change-log segment | The age of the source commit of the oldest transaction the segment writes, sampled before the write. |
+| `maestro_lakehouse_cdc_views_pass_total` | counter, label `result` | the views pass | `ok` or `error`. The manager repeats a failed pass until it succeeds. |
 
 Each gauge has a companion timestamp series, so a rule can tell a stale value from a fresh one. Its name is
 `<name>_last_updated_timestamp`, and the Prometheus exporter appends `_seconds` unless the name already contains the unit.
@@ -82,6 +83,8 @@ What a rule can watch:
 - Stale Delta tables: `maestro_lakehouse_cdc_applier_lag_seconds` stays high. The value grows while the applier
   retries the same segment, and it is not updated while no change arrives.
 - Restart churn: `maestro_lakehouse_cdc_activity_restarts_total` climbs for one activity.
+- Views that cannot be built: `maestro_lakehouse_cdc_views_pass_total{result="error"}` increases. Replication
+  continues. The pass stops at the first view it cannot build, so that view and the views after it stay as they were.
 
 The lag needs the source commit time, which the stager now writes into each change-log record as `CommitTimeUS`.
 A record staged by an earlier build has no commit time. It is applied as before and gives no lag sample.

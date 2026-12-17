@@ -159,6 +159,29 @@ func TestCDCMetricsRecord(t *testing.T) {
 	}
 }
 
+// The views pass counter separates a pass that built every view from one that
+// failed, and ignores a pass that ended with its context.
+func TestCDCMetricsViewsPass(t *testing.T) {
+	m, reader := newTestCDCMetrics(t, time.Now())
+	ctx := context.Background()
+	failure := errors.New("ensure view for a table: unresolved column")
+
+	m.recordViewsPass(ctx, nil)
+	m.recordViewsPass(ctx, failure)
+	m.recordViewsPass(ctx, failure)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	m.recordViewsPass(cancelled, context.Canceled) // not counted: the pass did not finish
+
+	ms := collectCDCMetrics(t, reader)
+	if v, ok := cdcCounterValue(t, ms, MetricCDCViewsPassTotal, "result", cdcViewsPassOK); !ok || v != 1 {
+		t.Fatalf("views pass ok = %d (found %v), want 1", v, ok)
+	}
+	if v, ok := cdcCounterValue(t, ms, MetricCDCViewsPassTotal, "result", cdcViewsPassError); !ok || v != 2 {
+		t.Fatalf("views pass error = %d (found %v), want 2", v, ok)
+	}
+}
+
 // A slot that is gone keeps the budget fresh and leaves the retained size
 // alone, so its timestamp series shows the value is stale.
 func TestCDCMetricsSlotAbsent(t *testing.T) {
@@ -181,6 +204,7 @@ func TestCDCMetricsNilSafe(t *testing.T) {
 	m.recordActivityAttempt(ctx, cdcMetricActivitySeed, 3)
 	m.recordSlot(ctx, slotObs{exists: true}, 1)
 	m.recordApplierLag(ctx, 1)
+	m.recordViewsPass(ctx, errors.New("views"))
 	(&Service{}).recordActivityAttempt(ctx, cdcMetricActivitySeed) // no metrics, no activity context
 }
 
