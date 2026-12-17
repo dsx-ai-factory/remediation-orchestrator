@@ -6,6 +6,7 @@ package kubernetes
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
@@ -46,7 +47,7 @@ func (mc ModuleConfig) Validate() error {
 		}
 	}
 	for _, key := range mc.DeniedAnnotationKeys {
-		if problems := utilvalidation.IsQualifiedName(key); len(problems) != 0 {
+		if problems := utilvalidation.IsQualifiedName(strings.ToLower(key)); len(problems) != 0 {
 			return fmt.Errorf("invalid denied_annotation_keys entry %q: %v", key, problems)
 		}
 	}

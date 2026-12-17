@@ -36,6 +36,8 @@ func TestAnnotationWriteGuard(t *testing.T) {
 		{name: "nonempty", policy: []string{denied}, annotations: map[string]string{denied: "new"}, wantDenied: true},
 		{name: "unchanged value", policy: []string{denied}, annotations: map[string]string{denied: "old"}, wantDenied: true},
 		{name: "whitespace", policy: []string{denied}, annotations: map[string]string{denied: " "}, wantDenied: true},
+		{name: "uppercase prefix", policy: []string{"EXAMPLE.com/retired-check"}, annotations: map[string]string{"EXAMPLE.com/retired-check": "new"}, wantDenied: true},
+		{name: "matching preserves case", policy: []string{"EXAMPLE.com/retired-check"}, annotations: map[string]string{denied: "new"}},
 		{name: "mixed request is atomic", policy: []string{denied}, annotations: map[string]string{denied: "new", "example.com/context": "note"}, wantDenied: true},
 		{name: "clear", policy: []string{denied}, annotations: map[string]string{denied: ""}},
 		{name: "unrelated update preserves existing annotation", policy: []string{denied}, annotations: map[string]string{"example.com/context": "note"}},
@@ -164,6 +166,15 @@ func TestDeniedAnnotationKeysConfig(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("annotation policy is missing from onboarding form")
+	}
+	for _, valid := range []string{"EXAMPLE.com/retired-check", "example.com/Retired-Check"} {
+		cfg.DeniedAnnotationKeys = []string{valid}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate() rejected annotation key %q: %v", valid, err)
+		}
+		if !reflect.DeepEqual(cfg.DeniedAnnotationKeys, []string{valid}) {
+			t.Errorf("Validate() changed annotation key %q to %v", valid, cfg.DeniedAnnotationKeys)
+		}
 	}
 	for _, invalid := range []string{"", "contains space", "example.com/"} {
 		cfg.DeniedAnnotationKeys = []string{invalid}
