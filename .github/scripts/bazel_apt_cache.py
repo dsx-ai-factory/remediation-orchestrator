@@ -23,6 +23,7 @@ TARGETS = (
     "//integration/sim/sshdockersim/ssh_server:noble",
     "//validation/images/debian_curl:jammy",
     "//validation/images/debian_curl:noble",
+    "//validation/images/debian_curl:nro_apt_packages",
 )
 PLATFORMS = ("linux_x86_64", "linux_arm64")
 

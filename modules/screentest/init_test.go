@@ -6,10 +6,19 @@ package screentest
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 // TestParseConfig_RoundTrip proves the onboarding form payload (JSON keyed by
@@ -30,8 +39,8 @@ func TestParseConfig_RoundTrip(t *testing.T) {
 		"notification_slack_channel_v2": "#screentest-alerts",
 		"notification_excluded_tags": ["no-notify"],
 		"shared_result_store_publisher": {
-			"base_url": "https://ingest.example.com/documents",
-			"auth_profile": "shared_result_store",
+			"publish_uri": "https://ingest.example.com/documents",
+			"http_auth_profile": "shared_result_store",
 			"format": "envelope"
 		}
 	}`)
@@ -81,9 +90,9 @@ func TestParseConfig_RoundTrip(t *testing.T) {
 	if !slices.Equal(cfg.NotificationExcludedTags, []string{"no-notify"}) {
 		t.Errorf("NotificationExcludedTags = %v, want [no-notify]", cfg.NotificationExcludedTags)
 	}
-	if cfg.SharedResultStorePublisher == nil || cfg.SharedResultStorePublisher.BaseURL != "https://ingest.example.com/documents" ||
-		cfg.SharedResultStorePublisher.AuthProfile != "shared_result_store" || cfg.SharedResultStorePublisher.Format != "envelope" {
-		t.Errorf("SharedResultStorePublisher = %+v, want posting URL, HTTP profile, and format from form", cfg.SharedResultStorePublisher)
+	if cfg.SharedResultStorePublisher == nil || cfg.SharedResultStorePublisher.PublishURI != "https://ingest.example.com/documents" ||
+		cfg.SharedResultStorePublisher.HTTPAuthProfile != "shared_result_store" || cfg.SharedResultStorePublisher.Format != "envelope" {
+		t.Errorf("SharedResultStorePublisher = %+v, want publish URI, HTTP profile, and format from form", cfg.SharedResultStorePublisher)
 	}
 }
 
@@ -103,6 +112,59 @@ func TestParseConfig_PublisherAuthProfileIsOptional(t *testing.T) {
 	}
 	if err := publisher.Validate(); err != nil {
 		t.Fatalf("onboarding rejected an omitted auth profile: %v", err)
+	}
+}
+
+func TestParseConfig_RejectsSplitObjectstorePublisher(t *testing.T) {
+	parsed, err := modules.ParseModuleTOMLInput(ModuleName, `
+[shared_result_store_publisher]
+type = "objectstore"
+objectstore_module = "objectstore_results"
+key_prefix = "results/"
+`)
+	if err != nil {
+		t.Fatalf("parse publisher TOML: %v", err)
+	}
+	cfg, ok := parsed.(*ModuleConfig)
+	if !ok || cfg.SharedResultStorePublisher == nil {
+		t.Fatalf("publisher configuration was lost: %T", parsed)
+	}
+	// The decoder ignores the split fields, leaving no URI or legacy HTTP URL.
+	if err := cfg.SharedResultStorePublisher.Validate(); err == nil || !strings.Contains(err.Error(), "base_url") {
+		t.Fatalf("expected validation to reject the missing publisher destination, got %v", err)
+	}
+}
+
+func TestParseConfig_ObjectstorePublishers(t *testing.T) {
+	for _, tc := range []struct {
+		field, uri, backend, bucket string
+	}{
+		{"s3_objectstore_module", "s3://example-results/results/", "s3", "example-results"},
+		{"gcs_objectstore_module", "gs://example-archive/results/", "gcs", "example-archive"},
+	} {
+		t.Run(tc.backend, func(t *testing.T) {
+			const name = "objectstore_results"
+			payload := json.RawMessage(`{"shared_result_store_publisher":{"publish_uri":"` + tc.uri + `","` + tc.field + `":"` + name + `"}}`)
+			uiConfig, err := modules.ParseModuleInput(ModuleName, payload)
+			if err != nil {
+				t.Fatalf("parse publisher form: %v", err)
+			}
+			tomlConfig, err := modules.ParseModuleTOMLInput(ModuleName, "[shared_result_store_publisher]\npublish_uri = \""+tc.uri+"\"\n"+tc.field+" = \""+name+"\"\n")
+			if err != nil {
+				t.Fatalf("parse publisher TOML: %v", err)
+			}
+			want := objectstore.Destination{Backend: tc.backend, Bucket: tc.bucket}
+			for _, parsed := range []modules.ModuleConfig{uiConfig, tomlConfig} {
+				resolved, err := parsed.(*ModuleConfig).SharedResultStorePublisher.Resolve()
+				if err != nil {
+					t.Fatalf("resolve publisher: %v", err)
+				}
+				if resolved.ObjectstoreModule != name || resolved.KeyPrefix != "results/" ||
+					resolved.ObjectstoreDestination == nil || *resolved.ObjectstoreDestination != want {
+					t.Fatalf("unexpected publisher destination: %+v", resolved)
+				}
+			}
+		})
 	}
 }
 
@@ -175,7 +237,13 @@ func TestConfigDescriptor_DefaultsMatchRuntime(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile", "shared_result_store_publisher.format"} {
+	for _, path := range []string{
+		"shared_result_store_publisher.publish_uri",
+		"shared_result_store_publisher.http_auth_profile",
+		"shared_result_store_publisher.s3_objectstore_module",
+		"shared_result_store_publisher.gcs_objectstore_module",
+		"shared_result_store_publisher.format",
+	} {
 		field, ok := fields[path]
 		if !ok || field.Type != "text" || field.Required {
 			t.Errorf("field %q = %+v, want optional text field for opt-in publishing", path, field)
@@ -356,5 +424,180 @@ func TestParseConfig_PreservesUnexposedFields(t *testing.T) {
 	}
 	if !cfg.CategorySelectionEnabled {
 		t.Error("CategorySelectionEnabled = false, want true (dropped by a missing json tag)")
+	}
+}
+
+func TestPublisherLoadsOnlySelectedNamedObjectstore(t *testing.T) {
+	loader := modules.NewLoader(
+		modules.ModuleSpec{
+			Name:       "objectstore_old",
+			Configured: true,
+			Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+				t.Fatal("loaded an unselected objectstore")
+				return modules.ModuleFeatures{}, nil
+			},
+		},
+		modules.ModuleSpec{
+			Name:       "objectstore_current",
+			Configured: true,
+			Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+				store, err := objectstore.NewModule("objectstore_current", &objectstore.ModuleConfig{
+					BucketName:      "results",
+					BaseEndpoint:    "https://objects.example.com",
+					AccessKeyID:     "test-key",
+					SecretAccessKey: "test-secret",
+				}, workertest.NewRecordingWorker())
+				return modules.ModuleFeatures{Name: "objectstore_current", Module: store}, err
+			},
+		},
+	)
+	var warnedSetting, warnedName string
+	infra := modules.Infra{WarnUnresolvedName: func(setting, name string) {
+		warnedSetting = setting
+		warnedName = name
+	}}
+	httpConfig := sharedresultstore.Config{BaseURL: "https://ingest.example.com/documents"}
+	for _, config := range []*sharedresultstore.Config{nil, &httpConfig} {
+		options, err := loadPublisherObjectstore(loader, infra, config)
+		if err != nil || len(options) != 0 {
+			t.Fatalf("unexpected storage dependency for publisher config %+v: %v", config, err)
+		}
+	}
+
+	cfg := sharedresultstore.Config{PublishURI: "s3://results", S3ObjectstoreModule: "objectstore_current"}
+	options, err := loadPublisherObjectstore(loader, infra, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedresultstore.New(&cfg, nil, workertest.NewRecordingWorker(), options...); err != nil {
+		t.Fatalf("configured destination unavailable: %v", err)
+	}
+
+	cfg.S3ObjectstoreModule = "objectstore_old"
+	if _, err := sharedresultstore.New(&cfg, nil, workertest.NewRecordingWorker(), options...); err == nil {
+		t.Fatal("registered an unselected destination")
+	}
+
+	const missingName = "objectstore_missing"
+	for _, tc := range []struct {
+		config  sharedresultstore.Config
+		setting string
+	}{
+		{sharedresultstore.Config{PublishURI: "s3://results", S3ObjectstoreModule: missingName}, "s3_objectstore_module"},
+		{sharedresultstore.Config{PublishURI: "gs://results", GCSObjectstoreModule: missingName}, "gcs_objectstore_module"},
+	} {
+		warnedSetting, warnedName = "", ""
+		if _, err := loadPublisherObjectstore(loader, infra, &tc.config); err == nil {
+			t.Fatal("accepted a missing destination")
+		}
+		if warnedName != missingName || warnedSetting != "modules.screentest.shared_result_store_publisher."+tc.setting {
+			t.Fatalf("warned about %q in %q, want %q in publisher field %q", warnedName, warnedSetting, missingName, tc.setting)
+		}
+	}
+}
+
+func TestNewModuleFromConfigLoadsOnlyPublisherObjectstore(t *testing.T) {
+	configuredModule := func(name string, module scriptrt.Module) modules.ModuleSpec {
+		return modules.ModuleSpec{
+			Name:       name,
+			Configured: true,
+			Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+				return modules.ModuleFeatures{Name: name, Module: module}, nil
+			},
+		}
+	}
+
+	storeConfig := objectstore.ModuleConfig{
+		BucketName:      "test-results",
+		BaseEndpoint:    "https://objects.example.com",
+		AccessKeyID:     "test-key",
+		SecretAccessKey: "test-secret",
+	}
+	const selectedName = "objectstore_results"
+	const unrelatedName = "objectstore_unrelated"
+	for _, tc := range []struct {
+		name          string
+		publisher     *sharedresultstore.Config
+		defaultStore  bool
+		httpModule    bool
+		selectedLoads int
+	}{
+		{"disabled", nil, false, false, 0},
+		{"legacy HTTP", &sharedresultstore.Config{BaseURL: "https://ingest.example.com/documents"}, false, true, 0},
+		{"HTTPS URI", &sharedresultstore.Config{PublishURI: "https://ingest.example.com/documents"}, false, true, 0},
+		{"named objectstore URI", &sharedresultstore.Config{PublishURI: "s3://test-results/results/", S3ObjectstoreModule: selectedName}, false, false, 1},
+		{"default objectstore URI", &sharedresultstore.Config{PublishURI: "s3://test-results/results/", S3ObjectstoreModule: "objectstore"}, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := workertest.NewRecordingWorker()
+			selectedLoads, unrelatedLoads := 0, 0
+			specs := []modules.ModuleSpec{
+				configuredModule("noderegistry", &noderegistry.Module{}),
+				configuredModule("slurm", &slurm.Module{}),
+				configuredModule(results.ModuleName, &results.Module{}),
+				{
+					Name:       "http",
+					Configured: tc.httpModule,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						if !tc.httpModule {
+							return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+						}
+						return modules.ModuleFeatures{Name: "http", Module: &httpmodule.Module{}}, nil
+					},
+				},
+				{
+					Name:       "objectstore",
+					Configured: tc.defaultStore,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						if !tc.defaultStore {
+							return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+						}
+						store, err := objectstore.NewModule("objectstore", &storeConfig, worker)
+						return modules.ModuleFeatures{Name: "objectstore", Module: store}, err
+					},
+				},
+				{
+					Name:       selectedName,
+					Configured: true,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						selectedLoads++
+						store, err := objectstore.NewModule(selectedName, &storeConfig, worker)
+						return modules.ModuleFeatures{Name: selectedName, Module: store}, err
+					},
+				},
+				{
+					Name:       unrelatedName,
+					Configured: true,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						unrelatedLoads++
+						invalid := storeConfig
+						invalid.BucketName = ""
+						_, err := objectstore.NewModule(unrelatedName, &invalid, worker)
+						return modules.ModuleFeatures{}, err
+					},
+				},
+			}
+			for _, name := range []string{"nautobot", "history", "nico", "slack"} {
+				specs = append(specs, modules.ModuleSpec{
+					Name: name,
+					Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+						return modules.ModuleFeatures{}, modules.ErrDependencyNotConfigured
+					},
+				})
+			}
+
+			cfg := &ModuleConfig{SharedResultStorePublisher: tc.publisher}
+			loader := modules.NewLoader(specs...)
+			if _, err := newModuleFromConfig(cfg, loader, modules.NoopInfra(), worker); err != nil {
+				t.Fatalf("construct ScreenTest: %v", err)
+			}
+			if selectedLoads != tc.selectedLoads || unrelatedLoads != 0 {
+				t.Fatalf("ScreenTest loaded selected store %d times and unrelated store %d times, want %d and 0", selectedLoads, unrelatedLoads, tc.selectedLoads)
+			}
+			// Loading the unrelated store independently still validates its configuration.
+			if _, err := loader.LoadByName(unrelatedName); err == nil {
+				t.Fatal("the unrelated store's invalid configuration should fail when loaded")
+			}
+		})
 	}
 }

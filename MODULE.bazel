@@ -342,6 +342,17 @@ oci.pull(
     ],
 )
 
+# NRO server runtime (Ubuntu 24.04). Check the matching packages_nro lock on refresh.
+oci.pull(
+    name = "nro_ubuntu_noble",
+    digest = "sha256:83f1b064a50512287718d82b40a56aa22f8bf79d3031aa966cc82ae863bfa01d",
+    image = "nvcr.io/nvidia/base/ubuntu",
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
+)
+
 # Default base image for go_image
 oci.pull(
     name = "ubuntu_noble",
@@ -377,6 +388,9 @@ use_repo(
     "k3s",
     "k3s_linux_amd64",
     "k3s_linux_arm64",
+    "nro_ubuntu_noble",
+    "nro_ubuntu_noble_linux_amd64",
+    "nro_ubuntu_noble_linux_arm64",
     "rustfs",
     "rustfs_linux_amd64",
     "rustfs_linux_arm64",
@@ -499,6 +513,12 @@ apt.install(
     manifest = "//validation/images/debian_curl/apt:packages_noble_arm64.yaml",
 )
 apt.install(
+    name = "nro_runtime_apt",
+    lock = "//validation/images/debian_curl/apt:packages_nro.lock.json",
+    manifest = "//validation/images/debian_curl/apt:packages_nro.yaml",
+    resolve_transitive = False,
+)
+apt.install(
     name = "chromium_libs_index_jammy_amd64",
     lock = "//rules/playwright/apt:packages_jammy_amd64.lock.json",
     manifest = "//rules/playwright/apt:packages_jammy_amd64.yaml",
@@ -526,6 +546,7 @@ use_repo(
     "debian_curl_index_jammy_arm64",
     "debian_curl_index_noble_amd64",
     "debian_curl_index_noble_arm64",
+    "nro_runtime_apt",
     "ssh_server_index_noble_amd64",
     "ssh_server_index_noble_arm64",
 )

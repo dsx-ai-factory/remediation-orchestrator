@@ -29,7 +29,7 @@ type validateDispatchContractArgs struct {
 
 type publishDispatchArgs struct {
 	RunID       string
-	Publication sharedresultstore.Config
+	Publication sharedresultstore.ResolvedConfig
 }
 
 type validatedDispatch struct {

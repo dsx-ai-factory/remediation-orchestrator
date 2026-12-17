@@ -27,9 +27,13 @@ func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return textToolResult(text), nil, nil
+}
+
+func textToolResult(text []byte) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: string(text)}},
-	}, nil, nil
+	}
 }
 
 const (
@@ -233,12 +237,14 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
 	}
 	if o.validationReader != nil {
+		registerTool(server, &toolNames, validationMetricsCatalogTool, handleValidationMetricsCatalog(o.validationReader))
+		registerTool(server, &toolNames, validationMetricsDataTool, handleValidationMetricsData(o.validationReader))
+		registerTool(server, &toolNames, validationNodeGroupRunTool, handleValidationNodeGroupRun(o.validationReader))
+		registerTool(server, &toolNames, validationNodeGroupsTool, handleValidationNodeGroups(o.validationReader))
+		registerTool(server, &toolNames, validationRunFailuresTool, handleValidationRunFailures(o.validationReader))
+		registerTool(server, &toolNames, validationRunSummariesTool, handleValidationRunSummaries(o.validationReader))
 		registerTool(server, &toolNames, validationRunsTool, handleValidationRuns(o.validationReader))
 		registerTool(server, &toolNames, validationTestResultsTool, handleValidationTestResults(o.validationReader))
-		registerTool(server, &toolNames, validationRunSummariesTool, handleValidationRunSummaries(o.validationReader))
-		registerTool(server, &toolNames, validationRunFailuresTool, handleValidationRunFailures(o.validationReader))
-		registerTool(server, &toolNames, validationNodeGroupsTool, handleValidationNodeGroups(o.validationReader))
-		registerTool(server, &toolNames, validationNodeGroupRunTool, handleValidationNodeGroupRun(o.validationReader))
 	}
 	if o.workflowAnalyzer != nil {
 		registerTool(server, &toolNames, workflowTimelineTool, handleWorkflowTimeline(o.workflowAnalyzer))

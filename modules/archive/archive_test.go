@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -23,13 +24,68 @@ type MockFileSource struct {
 	Content string
 	// Add a flag to simulate errors
 	ShouldFail bool
+	ReadError  error
 }
 
 func (m *MockFileSource) OpenFile(ctx context.Context, name, internalID string) (io.ReadCloser, error) {
 	if m.ShouldFail {
 		return nil, errors.New("simulated file error")
 	}
-	return io.NopCloser(strings.NewReader(m.Content)), nil
+	reader := io.Reader(strings.NewReader(m.Content))
+	if m.ReadError != nil {
+		reader = io.MultiReader(reader, iotest.ErrReader(m.ReadError))
+	}
+	return io.NopCloser(reader), nil
+}
+
+func TestArchiveListingPropagatesSourceErrors(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		source   *MockFileSource
+		size     int64
+		addValid bool
+	}{
+		{name: "missing source", source: &MockFileSource{ShouldFail: true}},
+		{name: "missing source after valid file", source: &MockFileSource{ShouldFail: true}, addValid: true},
+		{name: "known size missing source", source: &MockFileSource{ShouldFail: true}, size: 12},
+		{name: "read error", source: &MockFileSource{Content: "partial", ReadError: errors.New("simulated file error")}, size: 12},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			registry := scriptrt.NewFileSourceRegistry()
+			registry.Register(ArchiveCreatorSourceName, &ArchiveCreatorSource{})
+			registry.Register("failing", test.source)
+			registry.Register("valid", &MockFileSource{Content: "valid"})
+			ctx := scriptrt.WithFileSourceRegistry(t.Context(), registry)
+			files := map[string]*scriptrt.File{
+				"qa/missing.txt": scriptrt.NewFileWithSize("missing.txt", "failing", "", test.size),
+			}
+			if test.addValid {
+				files["a.txt"] = scriptrt.NewFileWithSize("a.txt", "valid", "", 5)
+			}
+			_, archiveFile, err := createArchive("test.tar.gz", files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := listFilesInArchive(ctx, archiveFile); err == nil || !strings.Contains(err.Error(), "qa/missing.txt") || !strings.Contains(err.Error(), "simulated file error") {
+				t.Fatalf("listing error = %v, want source error with archive path", err)
+			}
+		})
+	}
+}
+
+func TestArchiveListingPropagatesTrailingStreamError(t *testing.T) {
+	var archive strings.Builder
+	if err := (&ArchiveCreatorSource{}).createArchiveStream(t.Context(), ArchiveCreatorID{}, &archive); err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("archive stream failed")
+	registry := scriptrt.NewFileSourceRegistry()
+	registry.Register("trailing-error", &MockFileSource{Content: archive.String(), ReadError: wantErr})
+	ctx := scriptrt.WithFileSourceRegistry(t.Context(), registry)
+	file := scriptrt.NewFile("test.tar.gz", "trailing-error", "")
+	if _, err := listFilesInArchive(ctx, file); !errors.Is(err, wantErr) {
+		t.Fatalf("listing error = %v, want %v", err, wantErr)
+	}
 }
 
 func init() {
@@ -608,7 +664,7 @@ func TestSleepingFiles(t *testing.T) {
 	sleepingFiles := map[string]*scriptrt.File{
 		"quick.txt":      scriptrt.NewFileWithSize("quick.txt", "mock_source", "quick", 12),
 		"sleeping10.txt": scriptrt.NewFileWithSize("sleeping10.txt", "sleeping_10ms", "sleep10", 16),
-		"sleeping50.txt": scriptrt.NewFileWithSize("sleeping50.txt", "sleeping_50ms", "sleep50", 22),
+		"sleeping50.txt": scriptrt.NewFileWithSize("sleeping50.txt", "sleeping_50ms", "sleep50", 23),
 	}
 
 	_, archiveFile, err := createArchive("sleeping.tar.gz", sleepingFiles)
@@ -771,7 +827,7 @@ func TestRaceConditionWithArchiveExtractionDuringRead(t *testing.T) {
 	// Create a test archive with a sleeping file to ensure slow reading
 	slowFiles := map[string]*scriptrt.File{
 		"normal.txt":      scriptrt.NewFileWithSize("normal.txt", "mock_source", "normal", 12),
-		"veryslow.txt":    scriptrt.NewFileWithSize("veryslow.txt", "sleeping_500ms", "slow500", 16),
+		"veryslow.txt":    scriptrt.NewFileWithSize("veryslow.txt", "sleeping_500ms", "slow500", 17),
 		"nested/file.txt": scriptrt.NewFileWithSize("file.txt", "mock_source", "nested", 12),
 	}
 

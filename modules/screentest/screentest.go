@@ -1398,6 +1398,7 @@ func NewModule(
 	slackSender SlackSender,
 	metrics *Metrics,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
+	publisherOptions ...sharedresultstore.Option,
 ) (*Module, error) {
 	if tenantWorkflowExecutor == nil {
 		return nil, fmt.Errorf("tenant workflow executor is required")
@@ -1443,10 +1444,9 @@ func NewModule(
 	}
 
 	thresholdGenerator := results.NewThresholdGenerator(resultsModule.Store(), config.MinSamplesForThreshold)
-	if config.SharedResultStorePublisher != nil && httpModule == nil {
-		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
-	}
-	sharedResultStore, err := sharedresultstore.New(config.SharedResultStorePublisher, httpModule, w)
+	options := []sharedresultstore.Option{sharedresultstore.WithObjectStore("objectstore", objectstoreModule)}
+	options = append(options, publisherOptions...)
+	sharedResultStore, err := sharedresultstore.New(config.SharedResultStorePublisher, httpModule, w, options...)
 	if err != nil {
 		return nil, err
 	}
