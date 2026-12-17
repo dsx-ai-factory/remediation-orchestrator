@@ -84,7 +84,7 @@ def check_chart(path, yq, name, metadata, image_digest):
         raise ValueError("chart does not pin the bundled image")
 
 
-def verify(bundle, scratch, sha, version, yq, charts=CHARTS):
+def verify(bundle, scratch, sha, version, yq, expected_charts, expected_entrypoint):
     if not re.fullmatch("[0-9a-f]{40}", sha) or not SEMVER.fullmatch(version):
         raise ValueError("invalid revision or version")
     check_files(bundle.parent)
@@ -92,7 +92,6 @@ def verify(bundle, scratch, sha, version, yq, charts=CHARTS):
     root, index = attest.check_subject(statement, bundle, bundle.with_suffix(".digest"))
     children = index["manifests"]
     images = [d for d in children if d["annotations"][ROLE] == "image"]
-    expected_charts = charts
     charts = [d for d in children if d["annotations"][ROLE] == "chart"]
     if (
         len(children) != len(expected_charts) + 1
@@ -132,6 +131,9 @@ def verify(bundle, scratch, sha, version, yq, charts=CHARTS):
         platform = child["platform"]
         if (config["os"], config["architecture"]) != (platform["os"], platform["architecture"]):
             raise ValueError("platform mismatch")
+        # A chart can pin the wrong component's image and still match its digest.
+        if config["config"]["Entrypoint"] != expected_entrypoint:
+            raise ValueError("unexpected image entrypoint")
         platforms.append((platform["os"], platform["architecture"]))
     if sorted(platforms) != [("linux", "amd64"), ("linux", "arm64")]:
         raise ValueError("expected linux/amd64 and linux/arm64")
@@ -171,11 +173,13 @@ def run(args):
         scratch = Path(directory)
         try:
             verified = []
-            for bundle, image, charts, name in (
-                (args.bundle, IMAGE, CHARTS, "server"),
-                (args.agent_bundle, AGENT_IMAGE, AGENT_CHARTS, "agent"),
+            for bundle, image, charts, entrypoint, name in (
+                (args.bundle, IMAGE, CHARTS, ["/bin/maestro"], "server"),
+                (args.agent_bundle, AGENT_IMAGE, AGENT_CHARTS, ["/bin/agent"], "agent"),
             ):
-                layout, statement, digest = verify(bundle, scratch / name, args.sha, args.version, args.yq, charts)
+                layout, statement, digest = verify(
+                    bundle, scratch / name, args.sha, args.version, args.yq, charts, entrypoint
+                )
                 root, index = attest.check_subject(statement, layout, digest)
                 options, _, _ = publish.parse_arguments(
                     ["--image-repository", f"{registry}/{image}", "--chart-prefix", registry]

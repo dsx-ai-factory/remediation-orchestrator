@@ -60,6 +60,7 @@ class BundleTest(unittest.TestCase):
         version=VERSION,
         app_version=None,
         config_arch=None,
+        entrypoints=None,
         role="server",
         tag="",
     ):
@@ -69,7 +70,9 @@ class BundleTest(unittest.TestCase):
         for arch in arches:
             child, manifest = image_fixture.image(image.blobs, arch)
             config = json.loads((image.blobs / oci.hex_of(manifest["config"]["digest"])).read_bytes())
-            config["config"] = {"Labels": {"fixture": role}}
+            default = ["/bin/agent" if role == "agent" else "/bin/maestro"]
+            entrypoint = (entrypoints or {}).get(arch, default)
+            config["config"] = {} if entrypoint is None else {"Entrypoint": entrypoint}
             if config_arch:
                 config["architecture"] = config_arch
             manifest["config"] = image.add_bytes("application/vnd.oci.image.config.v1+json", oci.encode(config))
@@ -249,6 +252,36 @@ class BundleTest(unittest.TestCase):
             self.invoke()
         self.assertFalse(self.registry)
 
+    def assert_rejected_before_authentication(self):
+        self.authenticated = False
+        self.resolves.clear()
+        self.copies.clear()
+        self.registry.clear()
+        with self.assertRaises(SystemExit):
+            self.invoke()
+        self.assertFalse(self.authenticated)
+        self.assertFalse(self.resolves)
+        self.assertFalse(self.copies)
+        self.assertFalse(self.registry)
+
+    def test_shared_image_with_matching_chart_pins_is_rejected(self):
+        server = self.build_one(self.bundle, pb.CHARTS)
+        agent = self.build_one(
+            self.agent_bundle,
+            pb.AGENT_CHARTS,
+            role="agent",
+            entrypoints={"amd64": ["/bin/maestro"], "arm64": ["/bin/maestro"]},
+        )
+        self.assertEqual(server, agent)
+        self.assert_rejected_before_authentication()
+
+    def test_swapped_images_with_matching_chart_pins_are_rejected(self):
+        self.build(
+            server={"entrypoints": {"amd64": ["/bin/agent"], "arm64": ["/bin/agent"]}},
+            agent={"entrypoints": {"amd64": ["/bin/maestro"], "arm64": ["/bin/maestro"]}},
+        )
+        self.assert_rejected_before_authentication()
+
     def test_invalid_outputs_prevent_authentication(self):
         options = [
             {"arches": ("amd64",)},
@@ -261,18 +294,19 @@ class BundleTest(unittest.TestCase):
             {"tag": VERSION},
             *({"alias": path} for path in ("./values.yaml", "/values.yaml", "values.yaml", "requirements.yaml")),
         ]
-        for role in ("server", "agent"):
-            for option in options:
+        for role, binary, other in (("server", "/bin/maestro", "/bin/agent"), ("agent", "/bin/agent", "/bin/maestro")):
+            for option in options + [
+                {"entrypoints": {"amd64": [other]}},
+                {"entrypoints": {"arm64": [other]}},
+                {"entrypoints": {"arm64": None}},
+                {"entrypoints": {"arm64": [binary, "--extra"]}},
+            ]:
                 with self.subTest(role=role, option=option), tempfile.TemporaryDirectory() as temp:
                     self.root = Path(temp)
                     self.bundle = self.args.bundle = self.root / "output/server"
                     self.agent_bundle = self.args.agent_bundle = self.root / "output/agent"
                     self.build(**{role: option})
-                    self.authenticated = False
-                    with self.assertRaises(SystemExit):
-                        self.invoke()
-                    self.assertFalse(self.authenticated)
-                    self.assertFalse(self.registry)
+                    self.assert_rejected_before_authentication()
 
     def test_mismatched_selected_source_or_version(self):
         self.build()

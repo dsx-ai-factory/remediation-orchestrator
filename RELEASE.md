@@ -338,6 +338,11 @@ Keep the Helm release name, namespace and naming overrides during upgrades and
 update chart dependencies and label-based rules. The relay remains a separate
 installation, disabled by default and absent from the server Helmfile stack.
 
+If you previously used the relay chart as a dependency with the alias
+`remediation-orchestrator-relay-agent-chart` and default naming, set that
+dependency's `nameOverride` to `remediation-orchestrator-relay-agent-chart`
+before upgrading either chart package to preserve resource names and selectors.
+
 Both components participate in one all-destination preflight. A pre-existing
 conflict or unreadable destination blocks every copy, including conflicts in
 the relay artifacts. This keeps a version from starting publication with a
