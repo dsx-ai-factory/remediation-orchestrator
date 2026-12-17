@@ -22,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/highlight"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
@@ -433,14 +434,14 @@ func (ss *ScriptServer) RegisterRoutes(m *authz.AuthorizedMux) {
 	m.HandleFunc("GET /api/v1/script/version/by-id/{id}", rbac.ScopeScriptRead, ss.getScriptByVersionIDAPI)
 	m.HandleFunc("POST /api/v1/script/{name}", rbac.ScopeScriptWrite, ss.addNewScript)
 	m.HandleFunc("POST /api/v1/script/{name}/{function}", rbac.ScopeWorkflowOperate, ss.executeScriptEntrypoint)
-	m.HandleFunc("GET /api/v1/script/{name}/workflow/status", rbac.ScopeScriptRead, ss.getWorkflowStatus)
-	m.HandleFunc("GET /api/v1/script/{name}/{function}/workflow/query", rbac.ScopeScriptRead, ss.queryWorkflow)
+	m.HandleFunc("GET /api/v1/script/{name}/workflow/status", rbac.ScopeScriptRead, httpresponse.Handler(ss.logger, ss.getWorkflowStatus))
+	m.HandleFunc("GET /api/v1/script/{name}/{function}/workflow/query", rbac.ScopeScriptRead, httpresponse.Handler(ss.logger, ss.queryWorkflow))
 	m.HandleFunc("GET /api/v1/script/{name}", rbac.ScopeScriptRead, ss.getLatestScriptJSON)
 	m.HandleFunc("DELETE /api/v1/script/{name}", rbac.ScopeScriptAdmin, ss.deleteScript)
 	m.HandleFunc("GET /api/v1/script/debug", rbac.ScopeScriptRead, ss.getWorkflowAnalysisHandler)
 	m.HandleFunc("GET /api/v1/script/debug/download", rbac.ScopeScriptRead, ss.downloadWorkflowAnalysisHandler)
 	m.HandleFunc("POST /api/v1/script/command", rbac.ScopeWorkflowOperate, ss.sendWorkflowCommand)
-	m.HandleFunc("POST /api/v1/workflow/cancel", rbac.ScopeWorkflowOperate, ss.cancelWorkflow)
+	m.HandleFunc("POST /api/v1/workflow/cancel", rbac.ScopeWorkflowOperate, httpresponse.Handler(ss.logger, ss.cancelWorkflow))
 	m.HandleFunc("POST /api/v1/script/{id}/tags", rbac.ScopeScriptAdmin, ss.updateScriptTags)
 
 	// Blue-green deployment endpoints
@@ -735,31 +736,28 @@ func writeScriptMutationError(w http.ResponseWriter, err error) {
 // @Param workflow_id query string true "Workflow ID"
 // @Param run_id query string false "Run ID"
 // @Success 200 {object} WorkflowStatusResponse
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
 // @Router /api/v1/script/{name}/workflow/status [get]
-func (ss *ScriptServer) getWorkflowStatus(w http.ResponseWriter, r *http.Request) {
+func (ss *ScriptServer) getWorkflowStatus(w http.ResponseWriter, r *http.Request) error {
 	scriptName := r.PathValue("name")
 	if scriptName == "" {
-		http.Error(w, "script name must be set", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "script name must be set"}
 	}
 
 	workflowId := r.URL.Query().Get("workflow_id")
 	if workflowId == "" {
-		http.Error(w, "workflow_id must be provided", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "workflow_id must be provided"}
 	}
 	runId := r.URL.Query().Get("run_id") // Optional parameter
 
-	status, shouldReturn := getWorkflowStatus(ss, r, workflowId, runId, w)
-	if shouldReturn {
-		return
+	status, err := getWorkflowStatus(ss, r, workflowId, runId)
+	if err != nil {
+		return err
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(WorkflowStatusResponse{
+	return httpresponse.WriteJSON(w, http.StatusOK, WorkflowStatusResponse{
 		WorkflowID: workflowId,
 		RunID:      runId,
 		Status:     status,
@@ -775,37 +773,36 @@ func (ss *ScriptServer) getWorkflowStatus(w http.ResponseWriter, r *http.Request
 // @Param workflow_id query string true "Workflow ID"
 // @Param run_id query string false "Run ID"
 // @Success 200 {object} WorkflowQueryResponse "OK"
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
 // @Router /api/v1/script/{name}/{function}/workflow/query [get]
-func (ss *ScriptServer) queryWorkflow(w http.ResponseWriter, r *http.Request) {
+func (ss *ScriptServer) queryWorkflow(w http.ResponseWriter, r *http.Request) error {
 	scriptName, scriptFunction := r.PathValue("name"), r.PathValue("function")
 	if scriptName == "" {
-		http.Error(w, "invalid or missing script name", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "invalid or missing script name"}
 	}
 	if scriptFunction == "" {
-		http.Error(w, "script function must be set", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "script function must be set"}
 	}
 
 	workflowId, runId := r.URL.Query().Get("workflow_id"), r.URL.Query().Get("run_id")
 	if workflowId == "" {
-		http.Error(w, "workflow_id must be provided", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "workflow_id must be provided"}
 	}
 
-	status, shouldReturn := getWorkflowStatus(ss, r, workflowId, runId, w)
-	if shouldReturn {
-		return
+	status, err := getWorkflowStatus(ss, r, workflowId, runId)
+	if err != nil {
+		return err
 	}
 
 	var queryResult any
 	encodedValue, err := temporalutil.ClientFromContext(r.Context()).QueryWorkflow(r.Context(), workflowId, runId, fmt.Sprintf("%s:%s", scriptFunction, scriptrt.WorkFlowQueryName))
-	if err != nil || encodedValue.Get(&queryResult) != nil {
-		http.Error(w, fmt.Sprintf("Failed to query or decode workflow: %v", err), http.StatusInternalServerError)
-		return
+	if err == nil {
+		err = encodedValue.Get(&queryResult)
+	}
+	if err != nil {
+		return &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Failed to query or decode workflow", Cause: err, LogMessage: "failed to query or decode workflow"}
 	}
 
 	response := WorkflowQueryResponse{
@@ -815,39 +812,32 @@ func (ss *ScriptServer) queryWorkflow(w http.ResponseWriter, r *http.Request) {
 		Status:      status,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	if err := json.NewEncoder(w).Encode(response); err != nil {
-		http.Error(w, fmt.Sprintf("Error writing response: %v", err), http.StatusInternalServerError)
-	}
+	return httpresponse.WriteJSON(w, http.StatusOK, response)
 }
 
-func (ss *ScriptServer) describeWorkflowForTenant(w http.ResponseWriter, r *http.Request, workflowID, runID string) (*workflowpb.WorkflowExecutionInfo, bool) {
+func (ss *ScriptServer) describeWorkflowForTenant(r *http.Request, workflowID, runID string) (*workflowpb.WorkflowExecutionInfo, error) {
 	ctx := r.Context()
 	info, err := core.DescribeWorkflowForTenant(ctx, temporalutil.ClientFromContext(ctx), workflowID, runID)
 	if err != nil {
 		var notFound *serviceerror.NotFound
 		if errors.Is(err, core.ErrWorkflowNotInTenant) || errors.As(err, &notFound) {
-			http.Error(w, "workflow not found", http.StatusNotFound)
-		} else {
-			http.Error(w, fmt.Sprintf("Failed to describe workflow: %v", err), http.StatusInternalServerError)
+			return nil, &httpresponse.Error{Status: http.StatusNotFound, Message: "workflow not found"}
 		}
-		return nil, false
+		return nil, &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Failed to describe workflow", Cause: err, LogMessage: "failed to describe workflow"}
 	}
-	return info, true
+	return info, nil
 }
 
-func getWorkflowStatus(ss *ScriptServer, r *http.Request, workflowId string, runId string, w http.ResponseWriter) (string, bool) {
-	info, ok := ss.describeWorkflowForTenant(w, r, workflowId, runId)
-	if !ok {
-		return "", true
+func getWorkflowStatus(ss *ScriptServer, r *http.Request, workflowId string, runId string) (string, error) {
+	info, err := ss.describeWorkflowForTenant(r, workflowId, runId)
+	if err != nil {
+		return "", err
 	}
 	status := enums.WorkflowExecutionStatus_name[int32(info.Status)]
 	if status == "" {
-		http.Error(w, "Invalid workflow status", http.StatusInternalServerError)
-		return "", true
+		return "", &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Invalid workflow status"}
 	}
-	return status, false
+	return status, nil
 }
 
 const maxEntrypointRequestBytes = 1 << 20 // 1MB
@@ -1099,7 +1089,8 @@ func (ss *ScriptServer) sendWorkflowCommand(w http.ResponseWriter, r *http.Reque
 		rawCommand = scriptworkflow.MakeScriptWorkflowControlCommand(command, commandArgs)
 	}
 
-	if _, ok := ss.describeWorkflowForTenant(w, r, workflowID, runID); !ok {
+	if _, err := ss.describeWorkflowForTenant(r, workflowID, runID); err != nil {
+		httpresponse.WriteError(w, r, ss.logger, err)
 		return
 	}
 	if err := temporalutil.ClientFromContext(r.Context()).SignalWorkflow(r.Context(), workflowID, runID, scriptworkflow.ScriptWorkflowControlSignalName, rawCommand); err != nil {
@@ -1119,23 +1110,21 @@ func (ss *ScriptServer) sendWorkflowCommand(w http.ResponseWriter, r *http.Reque
 // @Param run_id formData string false "Run ID (optional, cancels current run if omitted)"
 // @Param reason formData string false "Reason for cancellation"
 // @Success 200 {object} map[string]string "OK"
-// @Failure 400 {string} string "Bad Request"
-// @Failure 404 {string} string "Not Found"
-// @Failure 500 {string} string "Internal Server Error"
+// @Failure 400 {object} httpresponse.Body "Bad Request"
+// @Failure 404 {object} httpresponse.Body "Not Found"
+// @Failure 500 {object} httpresponse.Body "Internal Server Error"
 // @Router /api/v1/workflow/cancel [post]
-func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) {
+func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) error {
 	user := router.UserFromRequest(r)
 
 	// Parse form data
 	if err := r.ParseMultipartForm(65635); err != nil {
-		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "Failed to parse form", Cause: err, LogMessage: "failed to parse cancellation form"}
 	}
 
 	workflowID := r.FormValue("workflow_id")
 	if workflowID == "" {
-		http.Error(w, "workflow_id is required", http.StatusBadRequest)
-		return
+		return &httpresponse.Error{Status: http.StatusBadRequest, Message: "workflow_id is required"}
 	}
 
 	runID := r.FormValue("run_id")
@@ -1150,19 +1139,16 @@ func (ss *ScriptServer) cancelWorkflow(w http.ResponseWriter, r *http.Request) {
 		logger = logger.With("run", runID)
 	}
 
-	if _, ok := ss.describeWorkflowForTenant(w, r, workflowID, runID); !ok {
-		return
+	if _, err := ss.describeWorkflowForTenant(r, workflowID, runID); err != nil {
+		return err
 	}
 	if err := temporalutil.ClientFromContext(r.Context()).CancelWorkflow(r.Context(), workflowID, runID); err != nil {
-		logger.Error("failed to cancel workflow", "error", err)
-		http.Error(w, fmt.Sprintf("Failed to cancel workflow: %v", err), http.StatusInternalServerError)
-		return
+		return &httpresponse.Error{Status: http.StatusInternalServerError, Message: "Failed to cancel workflow", Cause: err, LogMessage: "failed to cancel workflow", LogAttrs: []any{"user", user, "workflow", workflowID, "run", runID, "reason", reason}}
 	}
 
 	logger.Info("cancelled workflow")
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
+	return httpresponse.WriteJSON(w, http.StatusOK, map[string]string{
 		"status":      "cancelled",
 		"workflow_id": workflowID,
 		"run_id":      runID,
@@ -1305,7 +1291,8 @@ func (ss *ScriptServer) queryBulkOperationWorkflow(w http.ResponseWriter, r *htt
 		return
 	}
 
-	if _, ok := ss.describeWorkflowForTenant(w, r, workflowID, ""); !ok {
+	if _, err := ss.describeWorkflowForTenant(r, workflowID, ""); err != nil {
+		httpresponse.WriteError(w, r, ss.logger, err)
 		return
 	}
 	resp, err := temporalutil.ClientFromContext(ctx).QueryWorkflow(ctx, workflowID, "", "get_progress")

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"mime/multipart"
@@ -26,6 +27,7 @@ import (
 	"go.temporal.io/sdk/converter"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -45,6 +47,9 @@ type tenantRunClient struct {
 	resolvedRunID  string
 	historyRunID   string
 	describeErr    error
+	queryErr       error
+	decodeErr      error
+	cancelErr      error
 	searchAttrData []byte
 }
 
@@ -86,20 +91,23 @@ func (c *tenantRunClient) ExecuteWorkflow(_ context.Context, opts client.StartWo
 
 func (c *tenantRunClient) QueryWorkflow(_ context.Context, _, _, _ string, _ ...interface{}) (converter.EncodedValue, error) {
 	c.queryCalls++
-	return tenantRunQueryValue{}, nil
+	return tenantRunQueryValue{err: c.decodeErr}, c.queryErr
 }
 
-type tenantRunQueryValue struct{}
+type tenantRunQueryValue struct{ err error }
 
 func (tenantRunQueryValue) HasValue() bool { return true }
 
-func (tenantRunQueryValue) Get(valuePtr interface{}) error {
+func (v tenantRunQueryValue) Get(valuePtr interface{}) error {
+	if v.err != nil {
+		return v.err
+	}
 	return json.Unmarshal([]byte(`{"owner":"tenant-a"}`), valuePtr)
 }
 
 func (c *tenantRunClient) CancelWorkflow(_ context.Context, _, _ string) error {
 	c.cancelCalls++
-	return nil
+	return c.cancelErr
 }
 
 func (c *tenantRunClient) SignalWorkflow(_ context.Context, _, _, _ string, _ interface{}) error {
@@ -287,39 +295,109 @@ func TestWorkflowRunHandlersClassifyDescribeErrors(t *testing.T) {
 			name       string
 			err        error
 			wantStatus int
+			message    string
+			private    string
 		}{
-			{name: "missing", err: serviceerror.NewNotFound("missing"), wantStatus: http.StatusNotFound},
-			{name: "wrapped missing", err: fmt.Errorf("describe: %w", serviceerror.NewNotFound("missing")), wantStatus: http.StatusNotFound},
-			{name: "unavailable", err: serviceerror.NewUnavailable("unavailable"), wantStatus: http.StatusInternalServerError},
-			{name: "invalid argument", err: serviceerror.NewInvalidArgument("invalid run ID"), wantStatus: http.StatusInternalServerError},
+			{name: "missing", err: serviceerror.NewNotFound("missing"), wantStatus: http.StatusNotFound, message: "workflow not found"},
+			{name: "wrapped missing", err: fmt.Errorf("describe: %w", serviceerror.NewNotFound("missing")), wantStatus: http.StatusNotFound, message: "workflow not found"},
+			{name: "unavailable", err: serviceerror.NewUnavailable("private-describe-unavailable"), wantStatus: http.StatusInternalServerError, message: "Failed to describe workflow", private: "private-describe-unavailable"},
+			{name: "invalid argument", err: serviceerror.NewInvalidArgument("private-invalid-run"), wantStatus: http.StatusInternalServerError, message: "Failed to describe workflow", private: "private-invalid-run"},
 		} {
 			for _, endpoint := range []struct{ name, method, path string }{
 				{"status", http.MethodGet, "/api/v1/script/qa.star/workflow/status?workflow_id=missing"},
+				{"query", http.MethodGet, "/api/v1/script/qa.star/qa/workflow/query?workflow_id=missing"},
 				{"cancel", http.MethodPost, "/api/v1/workflow/cancel"},
 			} {
-				t.Run(string(mode)+"/"+test.name+"/"+endpoint.name, func(t *testing.T) {
-					ss, _, mux := setupScriptServerTest(t)
-					ss.m.TenantWorkflowExecutor = workflowexec.NewTenantExecutor(mode)
-					fake := &tenantRunClient{describeErr: test.err}
-					ctx := temporalutil.WithClient(t.Context(), fake)
-					if mode == workflowexec.ModeMulti {
-						ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")}, TenantID: "tenant-a"})
-					}
-					var body []byte
-					if endpoint.name == "cancel" {
-						body = workflowTenantForm(t, map[string]string{"workflow_id": "missing"})
-					}
-					req := httptest.NewRequestWithContext(ctx, endpoint.method, endpoint.path, bytes.NewReader(body))
-					if endpoint.name == "cancel" {
-						req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
-					}
-					rec := httptest.NewRecorder()
-					mux.ServeHTTP(rec, req)
-					if rec.Code != test.wantStatus || fake.describeCalls != 1 || fake.cancelCalls != 0 {
-						t.Fatalf("status = %d, describe calls = %d: %s", rec.Code, fake.describeCalls, rec.Body.String())
-					}
-				})
+				for _, accept := range []string{"text/plain", "application/json"} {
+					t.Run(string(mode)+"/"+test.name+"/"+endpoint.name+"/"+accept, func(t *testing.T) {
+						ss, _, _ := setupScriptServerTest(t)
+						logger, logs := httpresponsetest.NewLogger(t)
+						ss.logger = logger
+						ss.m.TenantWorkflowExecutor = workflowexec.NewTenantExecutor(mode)
+						mux := testScriptServerMux(ss)
+						fake := &tenantRunClient{describeErr: test.err}
+						ctx := temporalutil.WithClient(t.Context(), fake)
+						if mode == workflowexec.ModeMulti {
+							ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")}, TenantID: "tenant-a"})
+						}
+						var body []byte
+						if endpoint.name == "cancel" {
+							body = workflowTenantForm(t, map[string]string{"workflow_id": "missing"})
+						}
+						req := httptest.NewRequestWithContext(ctx, endpoint.method, endpoint.path, bytes.NewReader(body))
+						if endpoint.name == "cancel" {
+							req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+						}
+						rec := httpresponsetest.Serve(t, mux, req, accept)
+						httpresponsetest.AssertError(t, rec, test.wantStatus, test.message, "", accept == "application/json")
+						if fake.describeCalls != 1 || fake.cancelCalls != 0 || fake.queryCalls != 0 {
+							t.Fatalf("describe = %d, cancel = %d, query = %d", fake.describeCalls, fake.cancelCalls, fake.queryCalls)
+						}
+						if test.private != "" {
+							httpresponsetest.AssertPrivate(t, logs, 0, test.private, rec.Body.String())
+						}
+					})
+				}
 			}
+		}
+	}
+}
+
+func TestWorkflowRunHandlersBadRequests(t *testing.T) {
+	for _, endpoint := range []struct{ name, method, path, message string }{
+		{"status", http.MethodGet, "/api/v1/script/qa.star/workflow/status", "workflow_id must be provided"},
+		{"query", http.MethodGet, "/api/v1/script/qa.star/qa/workflow/query", "workflow_id must be provided"},
+		{"cancel", http.MethodPost, "/api/v1/workflow/cancel", "workflow_id is required"},
+	} {
+		for _, accept := range []string{"text/plain", "application/json"} {
+			t.Run(endpoint.name+"/"+accept, func(t *testing.T) {
+				_, _, mux := setupScriptServerTest(t)
+				var body []byte
+				if endpoint.name == "cancel" {
+					body = workflowTenantForm(t, nil)
+				}
+				req := httptest.NewRequest(endpoint.method, endpoint.path, bytes.NewReader(body))
+				if endpoint.name == "cancel" {
+					req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+				}
+				rec := httpresponsetest.Serve(t, mux, req, accept)
+				httpresponsetest.AssertError(t, rec, http.StatusBadRequest, endpoint.message, "", accept == "application/json")
+			})
+		}
+	}
+}
+
+func TestWorkflowRunHandlersPostLookupErrors(t *testing.T) {
+	const private = "private-workflow-service-failure"
+	for _, test := range []struct {
+		name, method, path, message string
+		client                      tenantRunClient
+	}{
+		{name: "query", method: http.MethodGet, path: "/api/v1/script/qa.star/qa/workflow/query?workflow_id=existing", message: "Failed to query or decode workflow", client: tenantRunClient{queryErr: errors.New(private)}},
+		{name: "decode", method: http.MethodGet, path: "/api/v1/script/qa.star/qa/workflow/query?workflow_id=existing", message: "Failed to query or decode workflow", client: tenantRunClient{decodeErr: errors.New(private)}},
+		{name: "cancel", method: http.MethodPost, path: "/api/v1/workflow/cancel", message: "Failed to cancel workflow", client: tenantRunClient{cancelErr: errors.New(private)}},
+	} {
+		for _, accept := range []string{"text/plain", "application/json"} {
+			t.Run(test.name+"/"+accept, func(t *testing.T) {
+				ss, _, _ := setupScriptServerTest(t)
+				logger, logs := httpresponsetest.NewLogger(t)
+				ss.logger = logger
+				mux := testScriptServerMux(ss)
+				fake := test.client
+				ctx := temporalutil.WithClient(t.Context(), &fake)
+				ctx = tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")}})
+				var body []byte
+				if test.name == "cancel" {
+					body = workflowTenantForm(t, map[string]string{"workflow_id": "existing"})
+				}
+				req := httptest.NewRequestWithContext(ctx, test.method, test.path, bytes.NewReader(body))
+				if test.name == "cancel" {
+					req.Header.Set("Content-Type", "multipart/form-data; boundary=tenant-test")
+				}
+				rec := httpresponsetest.Serve(t, mux, req, accept)
+				httpresponsetest.AssertError(t, rec, http.StatusInternalServerError, test.message, "", accept == "application/json")
+				httpresponsetest.AssertPrivate(t, logs, 0, private, rec.Body.String())
+			})
 		}
 	}
 }
