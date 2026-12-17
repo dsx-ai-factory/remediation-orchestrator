@@ -24,10 +24,6 @@ service:
   port: 8443
   grpcPort: 9443
 
-# Kubelet accesses this HTTP listener directly through the Pod IP.
-health:
-  port: 8080
-
 # The Agent initiates a persistent mTLS gRPC connection to Maestro. Keep off
 # until Maestro's private call-home listener and certificate are deployed.
 callHome:

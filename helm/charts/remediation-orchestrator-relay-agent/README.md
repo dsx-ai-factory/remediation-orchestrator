@@ -71,12 +71,10 @@ The Pod uses UID/GID 65532, a read-only root filesystem and no
 ServiceAccount token. REST/gRPC use ports 8443/9443 by default; metrics use plain
 HTTP on port 9090.
 
-The probes use `/livez` and `/readyz` on a separate HTTP listener, configured by
-`health.port` with default 8080. The Service and Gateway do not expose this port.
-Readiness requires all local listeners to bind and becomes false before shutdown.
-Remote NICo, OAuth, and call-home failures do not trigger probe failures.
-Deploy the chart and Agent image together. Older images do not support the
-`--health-listen-address` flag.
+The probes use `/livez` and `/readyz` on the metrics HTTP port. Readiness requires
+local startup and becomes false before shutdown. Remote NICo, OAuth, and call-home
+failures do not trigger probe failures. Deploy this chart with an Agent image
+that includes these endpoints; older images return HTTP 404.
 
 Optional integrations require their controllers and CRDs to be installed first:
 

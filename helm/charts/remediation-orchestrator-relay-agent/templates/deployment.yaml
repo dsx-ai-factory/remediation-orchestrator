@@ -69,7 +69,6 @@ spec:
           args:
             - --listen-address=:{{ .Values.service.port }}
             - --metrics-listen-address=:{{ .Values.metrics.port }}
-            - --health-listen-address=:{{ .Values.health.port }}
             - --nico-rest-base-url={{ required "nicoRESTBaseURL is required when the relay agent is enabled" .Values.nicoRESTBaseURL }}
             - --ssa-token-url={{ required "ssa.tokenURL is required when the relay agent is enabled" .Values.ssa.tokenURL }}
             - --ssa-client-id=$(SSA_CLIENT_ID)
@@ -107,9 +106,6 @@ spec:
             - name: metrics
               containerPort: {{ .Values.metrics.port }}
               protocol: TCP
-            - name: health
-              containerPort: {{ .Values.health.port }}
-              protocol: TCP
           env:
             {{- if .Values.callHome.enabled }}
             - name: POD_NAME
@@ -125,11 +121,11 @@ spec:
           readinessProbe:
             httpGet:
               path: /readyz
-              port: health
+              port: metrics
           livenessProbe:
             httpGet:
               path: /livez
-              port: health
+              port: metrics
           volumeMounts:
             - name: relay-server-tls
               mountPath: {{ .Values.tls.mountPath }}
