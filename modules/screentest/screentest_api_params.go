@@ -64,20 +64,20 @@ func hasMorePages(page, pageSize, returned, total, maxPage int) bool {
 // this tenant can see, writing the 404 or 500 itself when it does not.
 func (m *Module) ensureOrchestrationExists(w http.ResponseWriter, r *http.Request, workflowID string) bool {
 	if err := m.checkOrchestrationExists(r.Context(), workflowID); err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return false
 	}
 	return true
 }
 
-// checkOrchestrationExists returns a 404 apiError when workflowID names no
+// checkOrchestrationExists returns a 404 *httpresponse.Error when workflowID names no
 // orchestration this tenant can see. Without it an unknown ID reads exactly
 // like one that has produced nothing yet.
 func (m *Module) checkOrchestrationExists(ctx context.Context, workflowID string) error {
 	_, err := GetLatestScreenTestRunIDByWorkflowID(ctx, m.pool, workflowID)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return &apiError{httpStatus: http.StatusNotFound, message: "no such orchestration workflow"}
+		return &httpresponse.Error{Status: http.StatusNotFound, Message: "no such orchestration workflow"}
 	case err != nil:
 		m.logger.Error("failed to look up screen test orchestration", "error", err, "workflow_id", workflowID)
 		return internalError("failed to look up screen test orchestration")
@@ -86,11 +86,11 @@ func (m *Module) checkOrchestrationExists(ctx context.Context, workflowID string
 }
 
 func badRequest(err error) error {
-	return &apiError{httpStatus: http.StatusBadRequest, message: err.Error()}
+	return &httpresponse.Error{Status: http.StatusBadRequest, Message: err.Error()}
 }
 
 func internalError(message string) error {
-	return &apiError{httpStatus: http.StatusInternalServerError, message: message}
+	return &httpresponse.Error{Status: http.StatusInternalServerError, Message: message}
 }
 
 // validateQueryParams rejects a parameter the endpoint does not read, or one
