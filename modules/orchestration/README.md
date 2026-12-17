@@ -341,17 +341,21 @@ inputs. Its Starlark adapter exposes `name`, `system`, and
 underlying `*knowledge.Fact` for registration.
 
 `fact_type` is an ordinary graph property, not a required discriminator for all
-providers. When the configuration `publish_fact_type` is enabled
-(default: `false`), Slurm publishes `fact_type="node_state"` alongside `hostname`, repeated
-`state` values, optional `reason` and `reason_set_by_user`, and repeated
-`reservation` values. Its `SystemKey` is the Slurm node ID. The catalog name and
-fixed property both use `node_state`; the fixed property supplies the graph filter.
+providers. When the configuration `publish_fact_type` is enabled (default:
+`false`), Slurm publishes `fact_type="node_state"` alongside `hostname`,
+repeated `state` values, optional `reason` and `reason_set_by_user`, and
+repeated `reservation` values. Its `SystemKey` is the Slurm node ID. The catalog
+name and fixed property both use `node_state`; the fixed property supplies the
+graph filter.
 
 Live synchronization and seeded Slurm data use the same publisher; seed data
-leaves the experimental property disabled by default. Existing observations receive
-the discriminator on the next successful Slurm sync after enabling the setting.
-Observations without it do not match this selector. The catalog itself performs no
-database reads or writes.
+leaves the experimental property disabled by default. Existing observations
+receive the discriminator on the next successful Slurm sync after enabling the
+setting. With dynamically loaded tenant modules, activated configuration changes
+take effect in the next sync cycle; a sync already running keeps its existing
+value. Statically loaded deployments require a worker restart. Observations
+without it do not match this selector. The catalog itself performs no database
+reads or writes.
 
 ### Registration API
 
