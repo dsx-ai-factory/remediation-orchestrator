@@ -56,10 +56,10 @@ func parseDownIBInterfaces(output string) ([]string, error) {
 }
 
 func ibNetworkDeviceDiscoveryArgs(root string) []string {
-	// Some adapters have no net directory. Limit each existing net directory
-	// search to its immediate entries with -maxdepth 1 to avoid descending
-	// into interface directories and their sysfs backlinks.
-	script := `for device do net="$device/device/net"; if [ -d "$net" ]; then find "$net" -mindepth 1 -maxdepth 1 -print || exit "$?"; fi; done`
+	// Enumerate the device directory so an absent net directory is distinct
+	// from a lookup error. Limit the net search to immediate entries with
+	// -maxdepth 1 to avoid descending into interfaces and sysfs backlinks.
+	script := `for device do net=$(find "$device/device/" -mindepth 1 -maxdepth 1 -name net -print) || exit "$?"; if [ -n "$net" ]; then find "$net" -mindepth 1 -maxdepth 1 -print || exit "$?"; fi; done`
 	return []string{
 		quoteSSHArgument(root), "-mindepth", "1", "-maxdepth", "1", "-name", "'mlx*'",
 		"-exec", "sh", "-c", quoteSSHArgument(script), "sh", "{}", "+",

@@ -51,18 +51,25 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 	t.Parallel()
 
 	for _, tt := range []struct {
-		name          string
-		withInterface bool
-		withoutNet    bool
-		missingRoot   bool
+		name             string
+		withInterface    bool
+		withoutNet       bool
+		missingRoot      bool
+		permissionDenied bool
+		lookupLoop       bool
 	}{
 		{name: "follows sysfs links without following backlinks", withInterface: true},
 		{name: "skips adapters without net directories", withInterface: true, withoutNet: true},
 		{name: "no adapters"},
 		{name: "only adapters without net directories", withoutNet: true},
 		{name: "missing root remains an error", missingRoot: true},
+		{name: "permission error with a readable adapter", withInterface: true, withoutNet: true, permissionDenied: true},
+		{name: "lookup error with a readable adapter", withInterface: true, withoutNet: true, lookupLoop: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.permissionDenied && os.Geteuid() == 0 {
+				t.Skip("root bypasses directory permissions")
+			}
 			base := t.TempDir()
 			root := filepath.Join(base, "class with 'quotes'", "infiniband")
 			if !tt.missingRoot {
@@ -99,8 +106,21 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 					links[filepath.Join(iface, "device")] = pci
 					want = filepath.Join(root, adapter.name, "device", "net", "ibp27s0")
 				}
+				if adapter.name == "mlx5_0" && tt.lookupLoop {
+					links[filepath.Join(hca, "device")] = filepath.Join(hca, "device")
+				}
 				for link, target := range links {
 					if err := os.Symlink(target, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if adapter.name == "mlx5_0" && tt.permissionDenied {
+					t.Cleanup(func() {
+						if err := os.Chmod(pci, 0o755); err != nil {
+							t.Error(err)
+						}
+					})
+					if err := os.Chmod(pci, 0); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -108,9 +128,9 @@ func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
 
 			command := exec.Command("sh", "-c", "find "+strings.Join(ibNetworkDeviceDiscoveryArgs(root), " "))
 			output, err := command.CombinedOutput()
-			if tt.missingRoot {
+			if tt.missingRoot || tt.permissionDenied || tt.lookupLoop {
 				if err == nil {
-					t.Fatal("discovery succeeded with a missing root")
+					t.Fatalf("discovery succeeded despite a lookup error: %s", output)
 				}
 				return
 			}
