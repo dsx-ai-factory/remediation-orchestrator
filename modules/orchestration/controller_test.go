@@ -112,12 +112,14 @@ func (c *orchestrationClient) confirm(id, runID string, status enums.WorkflowExe
 type countingGraph struct {
 	knowledge.Graph
 	queries      int
+	requests     []*knowledge.Query
 	queryErr     error
 	observations []*knowledge.Fact
 }
 
 func (g *countingGraph) Query(ctx context.Context, q *knowledge.Query, options ...knowledge.QueryOption) (iter.Seq2[*knowledge.Fact, error], *knowledge.QueryStats, error) {
 	g.queries++
+	g.requests = append(g.requests, q)
 	if g.queryErr != nil {
 		return nil, nil, g.queryErr
 	}
@@ -238,6 +240,7 @@ breakfix.on_fact("repair_drain", wf, "slurm", slurm.facts.node_state, match={"st
 	}
 	f.fact = observations[0]
 	f.graph.queries = 0
+	f.graph.requests = nil
 	return f
 }
 
@@ -262,7 +265,7 @@ other.on_fact("other_drain", wf, "slurm", slurm.facts.node_state, match={"state"
 	if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.graph.queries != 1 || f.starts != 2 || f.hooks.prepares.Load() != 2 {
+	if f.graph.queries != 2 || f.starts != 2 || f.hooks.prepares.Load() != 2 {
 		t.Fatalf("queries=%d starts=%d prepares=%d", f.graph.queries, f.starts, f.hooks.prepares.Load())
 	}
 	run := f.loadRun(t)
@@ -832,5 +835,49 @@ func TestControllerValidatesGraphResults(t *testing.T) {
 				t.Fatal("invalid graph result performed launch work")
 			}
 		})
+	}
+}
+
+func TestControllerPollCombinesSelectorAndMatch(t *testing.T) {
+	f := newControllerFixture(t, `
+breakfix.on_fact("repair_down", wf, "slurm", slurm.facts.node_state, match={"state": "DOWN"})
+breakfix.on_fact("drain_alias", wf, "slurm", slurm.facts.node_state, match={"state": "DRAIN", "fact_type": "node_state"})
+breakfix.on_fact("down_alias", wf, "slurm", slurm.facts.down_nodes, match={"fact_type": "node_state"})
+`)
+	kind := knowledge.Property{Type: "fact_type", Value: "node_state"}
+	down := knowledge.Property{Type: "state", Value: "DOWN"}
+	drain := knowledge.Property{Type: "state", Value: "DRAIN"}
+	if _, err := f.graph.Insert(f.ctx, []*knowledge.Fact{
+		{System: "slurm", SystemKey: "node-002", Properties: []knowledge.Property{kind, down}},
+		{System: "slurm", SystemKey: "node-003", Properties: []knowledge.Property{kind, drain}},
+		{System: "slurm", SystemKey: "node-004", Properties: []knowledge.Property{drain}},
+		{System: "slurm", SystemKey: "node-005", Properties: []knowledge.Property{kind, {Type: "state", Value: "IDLE"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	observations, err := f.controller.queryFacts(f.ctx, f.trigger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, fact := range observations {
+		keys = append(keys, fact.SystemKey)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, []string{"node-001", "node-003"}) {
+		t.Fatalf("query returned nonmatching facts: keys=%v", keys)
+	}
+	f.graph.queries, f.graph.requests = 0, nil
+	if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.graph.queries != 2 || f.starts != 8 {
+		t.Fatalf("queries=%d starts=%d, want 2 distinct filter sets and 8 matching runs", f.graph.queries, f.starts)
+	}
+	for _, request := range f.graph.requests {
+		if request.System != "slurm" || request.PropertyMatch != knowledge.MatchAll || len(request.Properties) != 2 || !slices.Contains(request.Properties, kind) {
+			t.Fatalf("query did not AND the selector with registration match conditions: %+v", request)
+		}
 	}
 }

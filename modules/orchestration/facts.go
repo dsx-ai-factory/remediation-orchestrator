@@ -51,10 +51,13 @@ func validateFact(trigger Trigger, fact *knowledge.Fact) error {
 	return nil
 }
 
-// factQueryKey groups equivalent graph queries independently of catalog names or
-// filter order. Repeated identical filters impose the same constraint as one.
-func factQueryKey(fact *knowledge.Fact) (string, error) {
-	properties := slices.Clone(fact.Properties)
+// factQueryProperties canonicalizes the complete filter set so equivalent
+// registrations share a query regardless of where each constraint was declared.
+func factQueryProperties(trigger Trigger) []knowledge.Property {
+	properties := slices.Clone(trigger.Fact.Properties)
+	for property, value := range trigger.Match {
+		properties = append(properties, knowledge.Property{Type: property, Value: value})
+	}
 	slices.SortFunc(properties, func(a, b knowledge.Property) int {
 		if compared := strings.Compare(a.Type, b.Type); compared != 0 {
 			return compared
@@ -65,10 +68,16 @@ func factQueryKey(fact *knowledge.Fact) (string, error) {
 	if len(properties) == 0 {
 		properties = nil
 	}
+	return properties
+}
+
+// factQueryKey includes registration match conditions because they narrow the
+// database result; registrations with different filters cannot share results.
+func factQueryKey(trigger Trigger) (string, error) {
 	key, err := json.Marshal(struct {
 		System     string
 		Properties []knowledge.Property
-	}{fact.System, properties})
+	}{trigger.Fact.System, factQueryProperties(trigger)})
 	return string(key), err
 }
 
@@ -95,14 +104,8 @@ func (c *Controller) queryFacts(ctx context.Context, trigger Trigger) ([]*knowle
 	if err != nil {
 		return nil, err
 	}
-	// Graph.Query matches any supplied property. One filter avoids multiplying
-	// property rows; the complete selector is checked on each candidate below.
-	properties := slices.Clone(trigger.Fact.Properties)
-	if len(properties) > 1 {
-		properties = properties[:1]
-	}
 	seq, _, err := c.runtime.Graph.Query(ctx, &knowledge.Query{
-		System: trigger.Fact.System, Properties: properties,
+		System: trigger.Fact.System, Properties: factQueryProperties(trigger), PropertyMatch: knowledge.MatchAll,
 	})
 	if err != nil {
 		return nil, err
