@@ -15,7 +15,7 @@ client releases can be installed separately in the server namespace.
 The [private publication workflow](../../../RELEASE.md#private-image-and-chart-publication)
 publishes the multi-platform Agent image and an image-pinned chart to a configured
 private registry. It provides no public image endpoint. The flat registry chart
-package is named `remediation-orchestrator-relay-agent-chart`; its resource names
+package is named `maestro-relay-agent`; its resource names
 and selectors retain the source chart defaults. Set the published image repository
 and preserve the packaged digest and empty tag. Access requires registry credentials.
 

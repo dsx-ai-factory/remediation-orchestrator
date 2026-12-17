@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 */}}
 {{- define "remediation-orchestrator-relay-agent.name" -}}
 {{- $name := .Chart.Name -}}
-{{- if eq $name "remediation-orchestrator-relay-agent-chart" -}}
+{{- if eq $name "maestro-relay-agent" -}}
 {{- $name = "remediation-orchestrator-relay-agent" -}}
 {{- end -}}
 {{- default $name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}

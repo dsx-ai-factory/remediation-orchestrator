@@ -198,7 +198,6 @@ The macro takes these arguments:
 | `name` | The bundle's name and the prefix of the generated chart targets |
 | `image` | Required. As `nro_oci_bundle` `image` |
 | `image_acquisition` | As `nro_oci_bundle` `image_acquisition`. Default: `supplied` |
-| `flat_registry` | When true, package the server as `remediation-orchestrator-chart` for publication alongside `remediation-orchestrator-image` and `remediation-orchestrator-bootstrap`. The bootstrap name stays unchanged. Default is false |
 | `stamp` | As `nro_helm_package` `stamp`, for both chart packages. Default: `-1` |
 | Other keyword arguments | Common attributes of the bundle |
 

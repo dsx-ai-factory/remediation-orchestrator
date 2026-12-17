@@ -311,27 +311,23 @@ All repositories sit directly below the configured private prefix.
 | Repository | Contents |
 | --- | --- |
 | `remediation-orchestrator-image` | Linux amd64 and arm64 image index |
-| `remediation-orchestrator-chart` | Server chart |
+| `remediation-orchestrator` | Server chart |
 | `remediation-orchestrator-bootstrap` | Bootstrap chart |
 | `remediation-orchestrator-relay-agent` | Linux amd64 and arm64 relay agent image index |
-| `remediation-orchestrator-relay-agent-chart` | Relay agent chart |
+| `maestro-relay-agent` | Relay agent chart |
 
 Use explicit versions. Keep the same Helm release name, namespace and naming
-overrides during upgrades. The server package name and `helm.sh/chart` label
-change. The default resource names and selectors stay the same. Update chart
-dependencies and any rules matching the package name or chart label.
-The server and bootstrap charts record the source SHA and pin the server
-image index digest. Set
+overrides during upgrades. The server and bootstrap charts record the source SHA
+and pin the server image index digest. Set
 `image.repository` to `<prefix>/remediation-orchestrator-image` and keep the packaged
 digest and empty tag. Version stamping can change the digest between a
-candidate and its promotion. The publisher leaves the legacy
-`<prefix>/remediation-orchestrator` repository untouched.
+candidate and its promotion.
 
 The relay package records the same source SHA and version and pins the relay
 image index digest. Set its `image.repository` to
 `<prefix>/remediation-orchestrator-relay-agent` and preserve the digest and empty
 tag. The flat relay chart package is renamed to
-`remediation-orchestrator-relay-agent-chart` so its repository cannot collide
+`maestro-relay-agent` so its repository cannot collide
 with the relay image. Its `helm.sh/chart` label changes with the package name;
 resource names and selectors retain their original defaults.
 Keep the Helm release name, namespace and naming overrides during upgrades and
@@ -339,8 +335,8 @@ update chart dependencies and label-based rules. The relay remains a separate
 installation, disabled by default and absent from the server Helmfile stack.
 
 If you previously used the relay chart as a dependency with the alias
-`remediation-orchestrator-relay-agent-chart` and default naming, set that
-dependency's `nameOverride` to `remediation-orchestrator-relay-agent-chart`
+`maestro-relay-agent` and default naming, set that
+dependency's `nameOverride` to `maestro-relay-agent`
 before upgrading either chart package to preserve resource names and selectors.
 
 Both components participate in one all-destination preflight. A pre-existing

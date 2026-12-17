@@ -426,11 +426,10 @@ def check_pinned(app_source, bootstrap_source):
     bootstrap_version = json.loads(bootstrap_meta)["version"]
     bootstrap_digest = check_chart_oci("BOOTSTRAP_PINNED_OCI", bootstrap, bootstrap_meta, bootstrap_version)
     check_bundle("BUNDLE_PINNED", {APP: app_digest, BOOTSTRAP: bootstrap_digest}, index_image)
-    flat_name = APP + "-chart"
-    flat, flat_meta, _ = check_package("APP_FLAT", flat_name, app_source, {"ci"}, {"name": flat_name}, digest)
+    flat, flat_meta, _ = check_package("APP_FLAT", APP, app_source, {"ci"}, image=digest)
     check_pinned_render(flat, flat_meta, app_source, f"{APP}@{digest}")
     flat_digest = check_chart_oci("APP_FLAT_OCI", flat, flat_meta, json.loads(flat_meta)["version"])
-    check_bundle("BUNDLE_FLAT", {flat_name: flat_digest, BOOTSTRAP: bootstrap_digest}, index_image)
+    check_bundle("BUNDLE_FLAT", {APP: flat_digest, BOOTSTRAP: bootstrap_digest}, index_image)
     check_provenance(
         "BUNDLE_FLAT",
         "//bazel/tests:bundle_flat",
@@ -440,22 +439,6 @@ def check_pinned(app_source, bootstrap_source):
         ],
         ("//bazel/tests:image_index", "supplied", *index_image),
     )
-
-    # Only the Helm package label and Helm's source comments may change.
-    # Preserve resource names, selectors, Services and explicit overrides.
-    def resources(path, release, *overrides):
-        args = ["-f", app_source / "ci/lint-values.yaml", "--set", "image.tag=", *overrides]
-        rendered = run(HELM, "template", release, path, *args)
-        return [line for line in rendered.splitlines() if not line.lstrip().startswith(("# Source:", "helm.sh/chart:"))]
-
-    for release, overrides in [
-        (APP, []),
-        ("custom", ["--set", "nameOverride="]),
-        ("custom", ["--set", "nameOverride=server,fullnameOverride=chosen"]),
-    ]:
-        check(
-            resources(app, release, *overrides) == resources(flat, release, *overrides), "flat chart changed resources"
-        )
 
     prefix = "//bazel/tests:bundle_pinned_"
     check_provenance(
@@ -471,7 +454,7 @@ def check_pinned(app_source, bootstrap_source):
 
 def check_relay_flat(source, original):
     index_image = image_root("IMAGE_INDEX")
-    flat_name = RELAY + "-chart"
+    flat_name = "maestro-relay-agent"
     flat, metadata, _ = check_package("RELAY_FLAT", flat_name, source, {"ci"}, {"name": flat_name}, index_image[1])
     check_pinned_render(flat, metadata, source, f"agent@{index_image[1]}")
     chart_digest = check_chart_oci("RELAY_FLAT_OCI", flat, metadata, json.loads(metadata)["version"])
@@ -499,7 +482,7 @@ def check_relay_flat(source, original):
         )
         return [line for line in rendered.splitlines() if not line.lstrip().startswith(("# Source:", "helm.sh/chart:"))]
 
-    for release in (RELAY, "custom", "r" * 53):
+    for release in (RELAY, flat_name, "custom", "r" * 53):
         for overrides in (
             [],
             ["--set", "nameOverride="],

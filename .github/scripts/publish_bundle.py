@@ -28,8 +28,8 @@ from oci_spec import ROLE, SEMVER, TITLE, VERSION
 
 IMAGE = "remediation-orchestrator-image"
 AGENT_IMAGE = "remediation-orchestrator-relay-agent"
-AGENT_CHARTS = {"remediation-orchestrator-relay-agent-chart"}
-CHARTS = {"remediation-orchestrator-chart", "remediation-orchestrator-bootstrap"}
+AGENT_CHARTS = {"maestro-relay-agent"}
+CHARTS = {"remediation-orchestrator", "remediation-orchestrator-bootstrap"}
 REVISION = "org.opencontainers.image.revision"
 REGISTRY = re.compile(r"nvcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*")
 

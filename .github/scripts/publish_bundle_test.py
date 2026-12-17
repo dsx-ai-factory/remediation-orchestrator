@@ -136,7 +136,13 @@ class BundleTest(unittest.TestCase):
     def destinations(self):
         return [
             f"{REGISTRY}/{name}:{VERSION}"
-            for name in (pb.IMAGE, *sorted(pb.CHARTS), pb.AGENT_IMAGE, *sorted(pb.AGENT_CHARTS))
+            for name in (
+                "remediation-orchestrator-image",
+                "remediation-orchestrator",
+                "remediation-orchestrator-bootstrap",
+                "remediation-orchestrator-relay-agent",
+                "maestro-relay-agent",
+            )
         ]
 
     def invoke(self, registry=REGISTRY):
@@ -201,9 +207,9 @@ class BundleTest(unittest.TestCase):
         self.assertNotIn(REGISTRY, text)
         self.assertNotIn(KEY, text)
 
-    def test_legacy_chart_at_same_version_is_untouched(self):
+    def test_previous_chart_version_is_untouched(self):
         self.build()
-        old = f"{REGISTRY}/remediation-orchestrator:{VERSION}"
+        old = f"{REGISTRY}/remediation-orchestrator:1.1.0"
         self.registry[old] = "sha256:" + "a" * 64
         self.invoke()
         self.assertEqual(self.registry[old], "sha256:" + "a" * 64)
