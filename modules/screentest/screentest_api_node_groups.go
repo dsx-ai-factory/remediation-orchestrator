@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // validatorResultResponse is the verdict a phase's validator returned for one
@@ -66,7 +67,7 @@ type nodeGroupsResponse = pageResponse[nodeGroupResponse]
 func (m *Module) apiRunNodeGroups(w http.ResponseWriter, r *http.Request) {
 	page, err := m.RunNodeGroups(r.Context(), r.PathValue("workflowID"), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, page)

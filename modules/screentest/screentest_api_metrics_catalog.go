@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // metricsCatalogResponse is the body of GET /api/v1/screen-test/metrics/catalog.
@@ -32,7 +33,7 @@ type metricsCatalogResponse struct {
 func (m *Module) apiMetricsCatalog(w http.ResponseWriter, r *http.Request) {
 	catalog, err := m.MetricsCatalog(r.Context())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, catalog)

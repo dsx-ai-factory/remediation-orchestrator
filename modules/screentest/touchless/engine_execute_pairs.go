@@ -39,16 +39,81 @@ func (t *tickRun) composeLaunches() error {
 	if err != nil {
 		return err
 	}
+	partnerless, err := t.partnerlessReason(waiting, batches)
+	if err != nil {
+		return err
+	}
 	for _, waiter := range waiting {
 		// the wait rides each waiting group's own batch, not another group's fate
 		reason := fmt.Sprintf("%s launches groups %d at a time and %s has too few partner groups ready; waiting for them", t.phase.Name, t.phase.LaunchCombine, waiter.label)
 		for _, group := range waiter.groups {
 			index := t.group(group).batchIndex
 			t.batches[index].actions = append(t.batches[index].actions, waitRecords(t.phase, due[group].waiting, pipeline.ReasonCodeNone, reason)...)
+			if partnerless != "" {
+				hostnames := slices.Sorted(slices.Values(hostnamesOf(due[group].waiting)))
+				t.conditions = append(t.conditions, raiseCondition(conditionNoLaunchPartner, t.phase.Name, group, hostnames, partnerless))
+			}
 		}
 	}
 	t.batches = append(t.batches, batches...)
 	return nil
+}
+
+// partnerlessReason is the no_launch_partner reason when units wait and no
+// partner is on its way, else empty. A formed set means the waiter is the
+// rotation's leftover, which pairs on a later round by itself
+func (t *tickRun) partnerlessReason(waiting []launchUnit, batches []groupBatch) (string, error) {
+	if len(waiting) == 0 || len(batches) > 0 || !t.tick.noLaunchPartnerChange {
+		return "", nil
+	}
+	labels := make([]string, 0, len(waiting))
+	for _, waiter := range waiting {
+		labels = append(labels, waiter.label)
+	}
+	partners, err := t.unitMembers(nil, t.members)
+	if err != nil {
+		return "", err
+	}
+	// a unit that never ran here is not this phase's member, so its partners
+	// may still be working through the phases before this one, judged there
+	// earlier this tick
+	for _, earlier := range t.tick.spec.Phases {
+		if !t.tick.spec.phaseAdvancesTo(earlier.Name, t.phase.Name) {
+			continue
+		}
+		members, judged := t.tick.memo.membersByPhase[membersKey{judged: earlier.Name, at: earlier.Name}]
+		if !judged {
+			// an unjudged earlier phase could hold the partner, and a false
+			// notice asks an operator to pull a passed unit back
+			return "", nil
+		}
+		if partners, err = t.unitMembers(partners, members); err != nil {
+			return "", err
+		}
+	}
+	expected, err := partnerExpected(labels, partners)
+	if err != nil || expected {
+		return "", err
+	}
+	return noLaunchPartnerReason(t.phase, labels), nil
+}
+
+// unitMembers appends a phase's members to into, each in the state its own
+// phase gave it and labelled at this phase's launch unit, the label
+// launchLabel derives
+func (t *tickRun) unitMembers(into []unitMember, members *phaseMembers) ([]unitMember, error) {
+	for _, hostname := range members.hostnames() {
+		verdict, err := members.verdict(t.tick.spec, hostname)
+		if err != nil {
+			return nil, err
+		}
+		into = append(into, unitMember{
+			hostname: hostname,
+			label:    groupOf(members.refs[hostname], t.phase.LaunchUnit),
+			verdict:  verdict,
+		})
+	}
+	return into, nil
 }
 
 // launchLabel names the launch unit a due group dispatches under

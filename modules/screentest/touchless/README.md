@@ -262,6 +262,21 @@ that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
 
+A launch unit that waits for partners follows three rules
+(`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
+
+1. A set formed this tick: the waiting unit is the rotation's leftover and
+   stays silent.
+2. A partner is on its way: it stays silent. That is any member outside the
+   waiting units, at this phase or a phase that passes into it, that is
+   `coming`, `due`, `held_by_others`, or `parked`.
+3. Otherwise each waiting group raises `no_launch_partner`, which clears once
+   the unit launches or a partner appears.
+
+The check does not see a never-run node outside every testing role, and it
+raises nothing when a phase that passes into this one was not judged earlier
+in the tick.
+
 ### Bindings
 
 The spec's `bindings` section (bindings.go) is validated once at load,
@@ -437,7 +452,8 @@ from current facts, keeps it standing, or says nothing; `settleNotices`
 (gate_conditions.go) clears a standing notice no decider spoke for once its
 phase was judged or left the spec. `moves_blocked` also has a keep rule of
 its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
-is never cleared by the engine.
+is never cleared by the engine. `no_launch_partner`'s decider is the compose
+stage (`composeLaunches`, engine_execute_pairs.go).
 
 `conditionDispositions` (types.go) splits the vocabulary: a notified kind
 carries its one-sentence operator action, a data-only kind is tick data that

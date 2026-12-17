@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // runFailureResponse is one recorded failure within an orchestration. The
@@ -53,7 +54,7 @@ type runFailuresResponse = pageResponse[runFailureResponse]
 func (m *Module) apiRunFailures(w http.ResponseWriter, r *http.Request) {
 	page, err := m.RunFailures(r.Context(), r.PathValue("workflowID"), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, page)

@@ -35,8 +35,8 @@ candidate for promotion.
 
 - Deploy the latest stable `vX.Y.Z` tag from the current minor release series.
 - Use `main` for ongoing development and `vX.Y.Z-rc.N` tags for candidate testing.
-- The first RC tag creates branch `release/X.Y.Z`. Subsequent pushes to that branch
-  create new RC tags and start candidate checks.
+- Maintainers sign and push RC tags. **Release** verifies each tag before
+  starting candidate checks.
 - QA approval happens outside GitHub. Only manual promotion publishes a release.
 - Each patch version has its own branch. Published tags and branches stay fixed.
 - Only the current minor series receives patches. Publishing a new minor release
@@ -60,8 +60,8 @@ or agents select the fixes that also need to reach a release branch.
 
 ### Release Branches
 
-Pushing tag `vX.Y.Z-rc.1` at a reviewed commit on `main` creates branch
-`release/X.Y.Z` at that commit. All candidates for that version share the branch
+**Release** creates `release/X.Y.Z` at a verified `vX.Y.Z-rc.1` commit on `main`
+when the branch is missing. All candidates for that version share the branch
 while QA and fixes advance it. Once the stable tag is created, leave the branch
 unchanged, even if GitHub release publication still needs to be retried.
 
@@ -99,10 +99,10 @@ published release goes through external approval.
 
 1. Select a reviewed commit on `main` that contains the release workflows and
    confirm its CI results.
-2. Push tag `vX.Y.0-rc.1` at that commit. **Release** creates branch `release/X.Y.0`
-   and starts candidate checks.
+2. Sign and push tag `vX.Y.0-rc.1` at that commit. **Release** creates branch
+   `release/X.Y.0` and starts candidate checks.
 3. QA tests that tagged revision. Apply selected fixes to the release branch and
-   test subsequent RCs until a candidate is approved.
+   sign and push the next RC tag for each revision selected for QA.
 4. Manually promote the approved RC to stable tag `vX.Y.0` and its GitHub release.
 
 ### Patch Releases
@@ -112,37 +112,42 @@ example, after `v0.11.0`:
 
 1. Create branch `release/0.11.1` from tag `v0.11.0`.
 2. Apply the selected fixes, normally through reviewed PRs with passing CI.
-3. Push tag `v0.11.1-rc.1` at the resulting commit. Candidate generation waits
-   until this first tag exists; **Release** starts checks for that candidate.
+3. Sign and push tag `v0.11.1-rc.1` at the resulting commit. **Release** starts
+   checks for that candidate.
 4. Complete QA and manually promote an approved RC to `v0.11.1`.
 
 A new branch created automatically from an initial RC must start at a commit on
 `main`. Creating a maintenance branch first allows it to carry selected fixes
 from the previous stable revision instead.
 
-### Changes During QA
+### Sign and Push an RC Tag
 
 Maintainers or agents manage cherry-picks and release-branch changes. Merge changes
 into `main` first where applicable. These workflows do not open backport PRs.
 Maintainers decide which changes belong in the release, including features and
 breaking changes, and review compatibility and migration needs before promotion.
 
-After `rc.1` exists, **Release candidate** creates the next sequential RC tag for
-each new release-branch revision delivered by a push. Commit titles, PR metadata,
-and changed file paths do not determine eligibility. Documentation-only and
-test-only pushes also create candidates. A push containing several commits creates
-one candidate at its tip; retrying the same revision reuses its existing tag.
+Maintainers with upstream tag creation access use a signing key registered with
+GitHub. See [Signing tags](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-tags)
+for key setup. Use the next sequential RC number and the release-branch commit
+selected for QA. Candidate checks require the preceding RC to point to that
+commit or one of its ancestors.
 
-Each generated tag starts candidate checks. For example, two changes merged
-separately can produce `v0.11.0-rc.2` and `v0.11.0-rc.3`. Maintainers may
-also push RC tags explicitly. Candidate checks require the preceding RC number
-to exist and be an ancestor. An invalid sequence fails the workflow after the
-tag is pushed.
+This example tags the tip of `release/0.11.0` as the second candidate. Verify the
+signature locally before pushing. For SSH signing, `git verify-tag` reads trusted
+public keys from the file configured in `gpg.ssh.allowedSignersFile`.
+
+```sh
+git fetch upstream &&
+  git tag -s -m "Release candidate v0.11.0-rc.2" v0.11.0-rc.2 upstream/release/0.11.0 &&
+  git verify-tag v0.11.0-rc.2 &&
+  git push upstream refs/tags/v0.11.0-rc.2
+```
 
 ### Candidate Checks
 
-Every RC starts **CI**, **Helm**, **MiniSlurm**, **Dependency license check**,
-**Apache license headers**, **Secret Scan (Pulse)**, and **CodeQL**
+After validating the RC, **Release** starts **CI**, **Helm**, **MiniSlurm**,
+**Dependency license check**, **Apache license headers**, **Secret Scan (Pulse)**, and **CodeQL**
 against its tag. Together these run the build, tests, Gazelle/tidy, license
 checks, secret scan, and CodeQL analysis on the candidate revision.
 
@@ -164,8 +169,7 @@ committed Markdown file.
 2. Submit the file through the normal reviewed PR process, before the first RC
    or during release-branch stabilization. Keep earlier versions' files unchanged.
 3. Select an RC that contains the final notes and obtain approval for that
-   revision and its notes. A notes-only commit on the release branch creates
-   another RC, just like a code change.
+   revision and its notes.
 4. Run **Release** with that RC tag and `promote=true`, as described below.
 
 Use whatever Markdown headings suit the release. Omit `Project lifecycle` and
@@ -278,17 +282,12 @@ relying on workflow-created branch or tag pushes to trigger another workflow.
 
 ### Retry and Recovery
 
-Candidate preparation, automatic RC creation, and promotion share a queue that
-allows one job at a time. Candidate selection and dispatched CI runs stay outside
-that queue.
+Candidate preparation and promotion share a queue that allows one job at a time.
+Candidate selection and dispatched CI runs stay outside that queue.
 
 - Run **Release** from the default branch with an existing RC `tag` and
-  `promote=false` to retry preparation and check dispatches. Matching refs are
-  reused; an advancing release branch is never reset. A retry may start additional
-  CI runs for the same tag.
-- Rerun **Release candidate** on its release branch to recover tag creation or
-  check dispatches. An existing RC tag at that commit is reused. Stale events
-  cannot number a candidate behind the latest RC.
+  `promote=false` to verify the signature and retry candidate checks. A retry
+  may start additional CI runs for the same tag.
 - Retry manual promotion with the same RC if stable-tag creation succeeded but
   publication failed. The stable tag closes the candidate cycle and must keep
   pointing to that RC. Retries replace the draft body, including any manual edits.
@@ -298,3 +297,24 @@ that queue.
   version instead.
 - A conflicting existing tag fails. Resolve the version choice rather than
   moving a release tag.
+
+### Unsigned First Candidate
+
+If an unsigned `vX.Y.Z-rc.1` failed before the release branch was created,
+recover the first candidate so **Release** can create the branch.
+
+1. Confirm the upstream tag points to the approved starting SHA on `main`.
+   Record that SHA. Confirm the failed run dispatched no candidate checks and
+   both `release/X.Y.Z` and `vX.Y.Z` are absent.
+2. Have a maintainer with upstream tag deletion permission delete the unsigned
+   `vX.Y.Z-rc.1` tag. If a ruleset blocks deletion, ask a repository admin or
+   ruleset editor to handle the exception and restore any temporary rule changes
+   after deletion.
+3. Remove any local copy of the unsigned tag. Sign `vX.Y.Z-rc.1` at the recorded
+   commit, verify the signature locally, and push the tag.
+4. Confirm **Release** creates `release/X.Y.Z` at that exact commit and dispatches
+   candidate checks.
+
+If the original tag points to a different commit or a signed `rc.1` still fails
+verification after key setup, coordinate a fresh release version with the
+release maintainer.

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // nodeGroupRunResponse is the minimal workflow_id/child_run_id projection for
@@ -37,7 +39,7 @@ type nodeGroupRunResponse struct {
 func (m *Module) apiNodeGroupRun(w http.ResponseWriter, r *http.Request) {
 	run, err := m.NodeGroupRun(r.Context(), r.PathValue("runID"))
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, run)
@@ -58,7 +60,7 @@ func (m *Module) NodeGroupRun(ctx context.Context, runID string) (NodeGroupRunID
 	run, err := GetNodeGroupRunByRunID(ctx, m.pool, runID)
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return NodeGroupRunIDs{}, &apiError{httpStatus: http.StatusNotFound, message: "no such node group run"}
+		return NodeGroupRunIDs{}, &httpresponse.Error{Status: http.StatusNotFound, Message: "no such node group run"}
 	case err != nil:
 		m.logger.Error("failed to look up screen test node group run", "error", err, "run_id", runID)
 		return NodeGroupRunIDs{}, internalError("failed to look up screen test node group run")

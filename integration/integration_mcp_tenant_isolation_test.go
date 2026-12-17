@@ -14,10 +14,13 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // mcpIsolationTenantTOML is the minimal tenant config for MCP history tools:
 // the history module backs node_history, and recidivism rides history.
+// node_registry_lookup needs no table: noderegistry loads on every tenant.
 const mcpIsolationTenantTOML = `
 [modules.history]
 `
@@ -159,6 +162,40 @@ func TestMCPTenantIsolation(t *testing.T) {
 	if strings.Contains(bodyHeader, tenants[1].marker) {
 		t.Errorf("header-selected tenant A leaked tenant B's event %q", tenants[1].marker)
 	}
+
+	t.Run("registry lookup", func(t *testing.T) {
+		const sharedID = "shared-registry-id"
+		for _, tenant := range tenants {
+			ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.uuid.String())
+			seedRegistryNodeIDs(t, ctx, env, map[string]string{
+				hostname:                tenant.id + "-node",
+				tenant.id + "-hostname": sharedID,
+			})
+		}
+
+		for _, tenant := range tenants {
+			if body := mcpToolsList(t, env, tenant.id); !strings.Contains(body, `"node_registry_lookup"`) {
+				t.Fatalf("tenant %s is missing node_registry_lookup: %s", tenant.id, body)
+			}
+			status, session, body := mcpPost(t, env, tenant.id, "", "", mcpIsolationInitBody)
+			if status != http.StatusOK || session == "" {
+				t.Fatalf("initialize for %s: status %d, body %s", tenant.id, status, body)
+			}
+			for j, tc := range []struct {
+				key, value, wantHostname, wantID string
+			}{
+				{"hostname", hostname, hostname, tenant.id + "-node"},
+				{"datacenter_node_id", sharedID, tenant.id + "-hostname", sharedID},
+			} {
+				request := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"node_registry_lookup","arguments":{%q:%q}}}`, j+2, tc.key, tc.value)
+				status, _, body := mcpPost(t, env, tenant.id, "", session, request)
+				if status != http.StatusOK {
+					t.Fatalf("%s lookup by %s: status %d, body %s", tenant.id, tc.key, status, body)
+				}
+				requireSeededRegistryRecord(t, body, tenant.uuid, tc.wantHostname, tc.wantID)
+			}
+		}
+	})
 }
 
 // A request naming no tenant resolves the default tenant at the boundary (the
