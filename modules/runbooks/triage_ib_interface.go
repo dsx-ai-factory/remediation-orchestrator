@@ -55,6 +55,17 @@ func parseDownIBInterfaces(output string) ([]string, error) {
 	return down, nil
 }
 
+func ibNetworkDeviceDiscoveryArgs(root string) []string {
+	// Enumerate the device directory so an absent net directory is distinct
+	// from a lookup error. Limit the net search to immediate entries with
+	// -maxdepth 1 to avoid descending into interfaces and sysfs backlinks.
+	script := `for device do net=$(find "$device/device/" -mindepth 1 -maxdepth 1 -name net -print) || exit "$?"; if [ -n "$net" ]; then find "$net" -mindepth 1 -maxdepth 1 -print || exit "$?"; fi; done`
+	return []string{
+		quoteSSHArgument(root), "-mindepth", "1", "-maxdepth", "1", "-name", "'mlx*'",
+		"-exec", "sh", "-c", quoteSSHArgument(script), "sh", "{}", "+",
+	}
+}
+
 func parseIBNetworkDevices(output string) ([]ibNetworkDevice, error) {
 	if strings.TrimSpace(output) == "" {
 		return nil, fmt.Errorf("InfiniBand network device paths not found")
@@ -280,10 +291,7 @@ func triageIbInterfaceDirect(
 	netDevicesResult, err := run(
 		"enumerate InfiniBand network devices",
 		"find",
-		"/sys/class/infiniband",
-		"-path",
-		quoteSSHArgument("/sys/class/infiniband/mlx*/device/net/*"),
-		"-print",
+		ibNetworkDeviceDiscoveryArgs("/sys/class/infiniband")...,
 	)
 	if err != nil {
 		return nil, err

@@ -61,6 +61,10 @@ func TestResolveRegisteredSpec(t *testing.T) {
 			{Name: "holding", Class: RoleClassUnhealthyFailure, Binding: "screentest-holding"},
 			{Name: "screening", Class: RoleClassTesting, Binding: "screentest"},
 		},
+		Placement: pipeline.Placement{
+			Predicate:     slurmReservationPlaced{},
+			PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screentest", "MRST": "screentest"},
+		},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shape =\n%+v\nwant\n%+v", got, want)
@@ -107,5 +111,63 @@ func TestResolveRegisteredSpecFollowsThePassChain(t *testing.T) {
 	}
 	if !reflect.DeepEqual(order, []pipeline.PhaseType{"SNST", "MNST", "MRST"}) {
 		t.Fatalf("phases %v, want walk order SNST, MNST, MRST", order)
+	}
+}
+
+// Each platform states its own placement check: kubernetes checks the fence
+// by the parser's own key, and nico, which only releases, checks nothing
+func TestResolveRegisteredSpecStatesThePlatformsPlacement(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		platform string
+		spec     map[string]any
+		want     pipeline.Placement
+	}{
+		{
+			platform: PlatformKubernetes,
+			spec:     kubeSpecDict(),
+			want: pipeline.Placement{
+				Predicate:     kubernetesFencePlaced{fenceTaintKey: testKubeFenceKey},
+				PhaseBindings: map[pipeline.PhaseType]string{"SNST": "screening", "MNST": "screening"},
+			},
+		},
+		{platform: PlatformNico, spec: nicoSpecDict(), want: pipeline.Placement{Predicate: pipeline.AlwaysPlaced}},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.platform, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := pipeline.EncodeSpec(tt.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ResolveRegisteredSpec(encoded, tt.platform)
+			if err != nil {
+				t.Fatalf("ResolveRegisteredSpec: %v", err)
+			}
+			if !reflect.DeepEqual(got.Placement, tt.want) {
+				t.Fatalf("placement = %+v, want %+v", got.Placement, tt.want)
+			}
+		})
+	}
+}
+
+// A platform's placement check refuses what it cannot check instead of reading
+// every node as gone: slurm reads each phase's reservation, kubernetes its
+// fence taint key
+func TestPlatformPlacementChecksRefuseAMissingInput(t *testing.T) {
+	t.Parallel()
+	phaseBindings := map[pipeline.PhaseType]string{"SNST": "screentest"}
+	if err := (slurmReservationPlaced{}).Validate(nil); err == nil {
+		t.Error("slurm check accepted no phase bindings")
+	}
+	if err := (slurmReservationPlaced{}).Validate(phaseBindings); err != nil {
+		t.Errorf("slurm check refused phase bindings: %v", err)
+	}
+	if err := (kubernetesFencePlaced{}).Validate(phaseBindings); err == nil {
+		t.Error("kubernetes check accepted no fence taint key")
+	}
+	if err := (kubernetesFencePlaced{fenceTaintKey: testKubeFenceKey}).Validate(nil); err != nil {
+		t.Errorf("kubernetes check refused a fence taint key without phase bindings: %v", err)
 	}
 }

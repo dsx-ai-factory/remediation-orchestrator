@@ -22,7 +22,7 @@ const dispatchPreflightFailureType = "DispatchPreflightFailed"
 
 type dispatchResultPublication struct {
 	Dispatch validatedDispatch
-	Config   sharedresultstore.Config
+	Config   sharedresultstore.ResolvedConfig
 }
 
 func sharedStoreExecutionEnabled(ctx workflow.Context) bool {
@@ -41,7 +41,7 @@ func isDispatchPreflightFailure(err error) bool {
 	return errors.As(err, &applicationErr) && applicationErr.Type() == dispatchPreflightFailureType
 }
 
-func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunInput) (*dispatchResultPublication, error) {
+func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunInput, expectedFramework string) (*dispatchResultPublication, error) {
 	// Other protocols stay with the validator; the shared store accepts 3.0 documents.
 	// An omitted or empty schema uses the validator's 3.0 default.
 	if value := input.Options.LaunchArgs["dispatch_schema"]; value != nil {
@@ -64,7 +64,7 @@ func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunIn
 	}
 	// Record validation independently so an upload timeout cannot erase it.
 	dispatch, err := m.validateDispatchContractFn(ctx, validateDispatchContractArgs{
-		RunID: input.ScreenTestRunID, Nodes: input.Groups[0].Nodes,
+		RunID: input.ScreenTestRunID, Nodes: input.Groups[0].Nodes, ExpectedFramework: expectedFramework,
 	}, temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
 		InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 2 * time.Second, MaximumAttempts: 3,
 	})).Get(ctx)
@@ -74,7 +74,7 @@ func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunIn
 	if dispatch == nil || !sharedresultstore.ValidDocumentID(dispatch.CorrelationID) {
 		return nil, fmt.Errorf("dispatch validation returned no correlation_id")
 	}
-	var publication *sharedresultstore.Config
+	var publication *sharedresultstore.ResolvedConfig
 	if m.sharedResultStore != nil {
 		publication, err = m.sharedResultStore.ConfigForExecution(ctx)
 		if err != nil {
@@ -115,7 +115,7 @@ func (m *Module) publishPhaseDispatchResults(ctx workflow.Context, phaseResult P
 	return nil
 }
 
-func (m *Module) publishDispatchResult(ctx workflow.Context, publication *sharedresultstore.Config, dispatch validatedDispatch, result *ValidatorResult) error {
+func (m *Module) publishDispatchResult(ctx workflow.Context, publication *sharedresultstore.ResolvedConfig, dispatch validatedDispatch, result *ValidatorResult) error {
 	if publication == nil {
 		return nil
 	}

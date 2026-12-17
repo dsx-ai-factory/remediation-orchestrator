@@ -19,6 +19,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // MaxNodeFilterHosts and MaxNodeFilterRegexLen are the node_filter limits of
@@ -49,7 +50,7 @@ func (m *Module) handleMetricExplorer(w http.ResponseWriter, r *http.Request) {
 func (m *Module) apiMetricExplorerData(w http.ResponseWriter, r *http.Request) {
 	result, err := m.MetricsData(r.Context(), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 

@@ -816,7 +816,7 @@ Uncordon a node. Can only be called from within a Temporal workflow.
 ## update_cr_metadata
 
 <StarlarkMember signature="kubernetes.update_cr_metadata(cluster, cr_name, gvr, add_finalizers?, remove_finalizers?, labels?, annotations?, expected_uid?)">
-Update metadata on a CR (finalizers, labels, annotations). Can only be called from within a Temporal workflow.
+Update metadata on a CR (finalizers, labels, annotations). Nonempty writes to denied\_annotation\_keys fail without retrying; empty values remain allowed for cleanup. Can only be called from within a Temporal workflow.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>

@@ -340,6 +340,8 @@ const (
 	// ScreenTestContractOptionsKey identifies the validator's declared input/output protocol.
 	ScreenTestContractOptionsKey = "contract"
 
+	screenTestDispatchFrameworkOptionsKey = "dispatch_framework"
+
 	// ModuleName is the name screentest registers under and its config table.
 	ModuleName = "screentest"
 
@@ -1358,7 +1360,7 @@ func resolveMaestroURL(hostname string) string {
 
 // NewModule creates a new screentest module.
 //
-// nodeRegistry, topologyProvider, and resultsModule are required;
+// logger, nodeRegistry, topologyProvider, and resultsModule are required;
 // construction fails without them. slurmProvider is optional: the loaders
 // wire it only when the slurm module is loaded, and every call site
 // nil-gates it — slurm-backed features (reservation listing, reservation/
@@ -1398,7 +1400,11 @@ func NewModule(
 	slackSender SlackSender,
 	metrics *Metrics,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
+	publisherOptions ...sharedresultstore.Option,
 ) (*Module, error) {
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	if tenantWorkflowExecutor == nil {
 		return nil, fmt.Errorf("tenant workflow executor is required")
 	}
@@ -1443,10 +1449,9 @@ func NewModule(
 	}
 
 	thresholdGenerator := results.NewThresholdGenerator(resultsModule.Store(), config.MinSamplesForThreshold)
-	if config.SharedResultStorePublisher != nil && httpModule == nil {
-		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
-	}
-	sharedResultStore, err := sharedresultstore.New(config.SharedResultStorePublisher, httpModule, w)
+	options := []sharedresultstore.Option{sharedresultstore.WithObjectStore("objectstore", objectstoreModule)}
+	options = append(options, publisherOptions...)
+	sharedResultStore, err := sharedresultstore.New(config.SharedResultStorePublisher, httpModule, w, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -2171,10 +2176,11 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "can_launch", Doc: "Optional function to check if the screen test can be launched. The function will be invoked with a list of hostnames and must return a list of hostnames, which the test can be launched on. If no function is provided, it will be assumed that the screen test can be launched.", Optional: true, Default: (*starlark.Function)(nil)},
 				{Name: "node_lock_mode", Doc: "How the orchestrator acquires per-node locks for runs of this validator: one of screentest.NODE_LOCK_MODE_ALL_OR_NOTHING (default), NODE_LOCK_MODE_BEST_EFFORT, NODE_LOCK_MODE_NONE", Optional: true, Default: string(NodeLockAllOrNothing)},
 				{Name: "contract", Doc: "Optional validator protocol. Use \"dispatch\" for dispatch requests and result-record File references. Example: screentest.validator(validation_workflow, contract=\"dispatch\"). Empty string declares no contract.", Optional: true, Default: ""},
+				{Name: "dispatch_framework", Doc: "Optional framework name for a dispatch validator. When a 3.0 dispatch supplies framework.name, it must match this name before execution.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunch *starlark.Function, nodeLockMode, contract string) error {
-				return m.screenTest(s, t, validationWorkflow, onNodePass, onNodeFail, presetConfigJson, launchArgsConfig, canLaunch, nodeLockMode, contract)
+			func(t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunch *starlark.Function, nodeLockMode, contract, expectedFramework string) error {
+				return m.screenTest(s, t, validationWorkflow, onNodePass, onNodeFail, presetConfigJson, launchArgsConfig, canLaunch, nodeLockMode, contract, expectedFramework)
 			},
 			scriptrt.AllowDuringValidation(),
 		),
@@ -3560,7 +3566,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 }
 
 // screenTest registers a screen test workflow
-func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunchFn *starlark.Function, nodeLockMode, contract string) error {
+func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunchFn *starlark.Function, nodeLockMode, contract, expectedFramework string) error {
 	if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
 		return fmt.Errorf("cannot register ScreenTest workflow from within a temporal workflow")
 	}
@@ -3603,6 +3609,15 @@ func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationW
 	}
 	if contract != "" {
 		opts[ScreenTestContractOptionsKey] = ValidatorContract(contract)
+	}
+	if expectedFramework != "" {
+		if ValidatorContract(contract) != ContractDispatch {
+			return fmt.Errorf("dispatch_framework requires the dispatch contract")
+		}
+		if strings.TrimSpace(expectedFramework) != expectedFramework {
+			return fmt.Errorf("dispatch_framework must have no surrounding whitespace")
+		}
+		opts[screenTestDispatchFrameworkOptionsKey] = expectedFramework
 	}
 
 	// Register the entrypoint with the workflow specs stored in options

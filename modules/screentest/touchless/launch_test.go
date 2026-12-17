@@ -1017,3 +1017,64 @@ func TestPlanRetestResetWaitsWhileTheGroupWaits(t *testing.T) {
 		t.Errorf("actions = %+v, %v, want the reset once the group waits on nothing", actions, err)
 	}
 }
+
+// every member state answers whether it brings a partner to the pairing
+// table; the waiting unit's own members never do
+func TestPartnerExpected(t *testing.T) {
+	t.Parallel()
+	waiting := []string{"rack1"}
+	tests := []struct {
+		name   string
+		member unitMember
+		want   bool
+	}{
+		{"coming elsewhere", unitMember{label: "rack2", verdict: memberVerdict{State: stateComing, Coming: comingUpstream}}, true},
+		{"coming inside the waiting unit", unitMember{label: "rack1", verdict: memberVerdict{State: stateComing, Coming: comingRunning}}, false},
+		{"coming with a blank label", unitMember{verdict: memberVerdict{State: stateComing, Coming: comingRepairing}}, true},
+		{"due under another unit", unitMember{label: "rack2", verdict: memberVerdict{State: stateDue}}, true},
+		{"due inside the waiting unit", unitMember{label: "rack1", verdict: memberVerdict{State: stateDue}}, false},
+		{"held by others", unitMember{label: "rack2", verdict: memberVerdict{State: stateHeldByOthers}}, true},
+		{"parked", unitMember{label: "rack2", verdict: memberVerdict{State: stateParked, Parked: parkedCanceled}}, true},
+		{"parked inside the waiting unit", unitMember{label: "rack1", verdict: memberVerdict{State: stateParked, Parked: parkedCanceled}}, false},
+		{"stranded", unitMember{label: "rack2", verdict: memberVerdict{State: stateStranded}}, false},
+		{"settled", unitMember{label: "rack2", verdict: memberVerdict{State: stateSettled}}, false},
+		{"moved on", unitMember{label: "rack2", verdict: memberVerdict{State: stateMovedOn}}, false},
+		{"ignored", unitMember{label: "rack2", verdict: memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff}}, false},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.member.hostname = "n1"
+			got, err := partnerExpected(waiting, []unitMember{tt.member})
+			if err != nil || got != tt.want {
+				t.Errorf("partnerExpected = (%v, %v), want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// a new member state must be placed in the partner check, never defaulted
+func TestPartnerExpectedIsTotal(t *testing.T) {
+	t.Parallel()
+	for _, state := range allMemberStates {
+		if _, err := partnerExpected([]string{"rack1"}, []unitMember{{hostname: "n1", label: "rack2", verdict: memberVerdict{State: state}}}); err != nil {
+			t.Errorf("state %s: %v, want an arm", state, err)
+		}
+	}
+	_, err := partnerExpected([]string{"rack1"}, []unitMember{{hostname: "n1", label: "rack2", verdict: memberVerdict{State: "invented"}}})
+	if err == nil || !strings.Contains(err.Error(), "the launch partner check") {
+		t.Errorf("unknown state error = %v, want the partner check's refusal", err)
+	}
+}
+
+// the reason names only facts that hold across ticks, its labels sorted
+func TestNoLaunchPartnerReason(t *testing.T) {
+	t.Parallel()
+	phase := phaseSpec{Name: "MRST", LaunchUnit: groupingUnitDomain, LaunchCombine: 3}
+	got := noLaunchPartnerReason(phase, []string{"rack2", "rack1"})
+	want := "MRST launches 3 domains at a time; 2 ready (rack1, rack2), 1 more needed and none is on its way"
+	if got != want {
+		t.Errorf("reason = %q, want %q", got, want)
+	}
+}

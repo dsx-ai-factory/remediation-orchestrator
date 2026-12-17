@@ -159,6 +159,15 @@ func publicationTestConfig() *sharedresultstore.Config {
 	return &sharedresultstore.Config{BaseURL: "https://store.example.com/documents", AuthProfile: "uploader", Format: "envelope"}
 }
 
+func publicationTestDestination(t *testing.T) sharedresultstore.ResolvedConfig {
+	t.Helper()
+	destination, err := publicationTestConfig().Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return destination
+}
+
 func TestDispatchValidationAndPublicationDoNotRequireObjectStorage(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("publishing=%t", enabled), func(t *testing.T) {
@@ -187,7 +196,7 @@ func TestDispatchValidationAndPublicationDoNotRequireObjectStorage(t *testing.T)
 					t.Fatalf("validation returned document bytes or a temporary file: %s", metadata)
 				}
 				if enabled {
-					_, err = activities.publishDispatch(t.Context(), publishDispatchArgs{RunID: "dispatch-run", Publication: *publicationTestConfig()})
+					_, err = activities.publishDispatch(t.Context(), publishDispatchArgs{RunID: "dispatch-run", Publication: publicationTestDestination(t)})
 					if err != nil || len(poster.bodies) != attempt+1 || poster.bodies[attempt] != contract {
 						t.Fatalf("publication changed the dispatch: bodies=%v, error=%v", poster.bodies, err)
 					}
@@ -229,7 +238,7 @@ func TestPublishDispatchReturnsDeliveryFailures(t *testing.T) {
 			}
 			activities := dispatchValidationTestActivities(testDispatchDocument(t, nil))
 			activities.publisher = publisher
-			_, err = activities.publishDispatch(t.Context(), publishDispatchArgs{RunID: "dispatch-run", Publication: *publicationTestConfig()})
+			_, err = activities.publishDispatch(t.Context(), publishDispatchArgs{RunID: "dispatch-run", Publication: publicationTestDestination(t)})
 			if test.canceled {
 				if !temporal.IsCanceledError(err) {
 					t.Fatalf("error = %v, want cancellation", err)
@@ -263,8 +272,9 @@ func TestPublishDispatchResultRequiresResultFile(t *testing.T) {
 			m := &Module{}
 			poster := &publicationTestPoster{}
 			configurePublicationTestModule(t, env, m, poster)
+			destination := publicationTestDestination(t)
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				return m.publishDispatchResult(ctx, publicationTestConfig(), testValidatedDispatch(), test.result)
+				return m.publishDispatchResult(ctx, &destination, testValidatedDispatch(), test.result)
 			})
 			err := env.GetWorkflowError()
 			if test.wantError == "" && err != nil || test.wantError != "" && (err == nil || !strings.Contains(err.Error(), test.wantError)) {

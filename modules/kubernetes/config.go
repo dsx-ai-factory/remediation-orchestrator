@@ -6,9 +6,11 @@ package kubernetes
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
+	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
@@ -19,6 +21,7 @@ type ModuleConfig struct {
 	CRStatusPollingInterval string   `toml:"cr_status_polling_interval" json:"cr_status_polling_interval,omitempty"`
 	DomainLabelKey          string   `toml:"domain_label_key" json:"domain_label_key,omitempty"`
 	ClusterNames            []string `toml:"cluster_names" json:"cluster_names,omitempty"`
+	DeniedAnnotationKeys    []string `toml:"denied_annotation_keys" json:"denied_annotation_keys,omitempty"`
 	IdleBlockerEnabled      bool     `toml:"idle_blocker_enabled" json:"idle_blocker_enabled,omitempty"`
 	IdleBlockerNamespace    string   `toml:"idle_blocker_namespace" json:"idle_blocker_namespace,omitempty"`
 }
@@ -43,6 +46,11 @@ func (mc ModuleConfig) Validate() error {
 			return fmt.Errorf("config cluster_names cannot include empty cluster names")
 		}
 	}
+	for _, key := range mc.DeniedAnnotationKeys {
+		if problems := utilvalidation.IsQualifiedName(strings.ToLower(key)); len(problems) != 0 {
+			return fmt.Errorf("invalid denied_annotation_keys entry %q: %v", key, problems)
+		}
+	}
 	return nil
 }
 
@@ -64,6 +72,9 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 					}},
 					{Fields: []modules.FormField{
 						{ID: "k8s-cluster-names", JSONPath: "cluster_names", Label: "Cluster Names", Type: "text_list", Placeholder: "e.g. alpha,beta", HelpText: "Optional kubeconfig context names to sync. Empty syncs all contexts."},
+					}},
+					{Fields: []modules.FormField{
+						{ID: "k8s-denied-annotation-keys", JSONPath: "denied_annotation_keys", Label: "Denied Annotation Keys", Type: "text_list", Placeholder: "e.g. example.com/retired-check", HelpText: "Reject nonempty writes to these exact annotation keys in update_cr_metadata. Empty values remain allowed for cleanup. Enforced by activities, including calls from existing workflows. Empty permits all keys."},
 					}},
 					{Fields: []modules.FormField{
 						{ID: "k8s-idle-blocker-enabled", JSONPath: "idle_blocker_enabled", Label: "Idle Blocker Enabled", Type: "checkbox", HelpText: "When enabled, Remediation Orchestrator maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods."},

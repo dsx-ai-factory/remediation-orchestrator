@@ -1276,3 +1276,45 @@ func TestParseSuiteInvocationCriterionThresholdValues(t *testing.T) {
 		})
 	}
 }
+
+func TestParseSuiteDispatchFramework(t *testing.T) {
+	tests := []struct {
+		name        string
+		framework   any
+		invocations bool
+		wantErr     bool
+	}{
+		{"trimmed name", " sample-framework ", true, false},
+		{"non-string", 7, true, true},
+		{"empty string", "", true, true},
+		{"whitespace only", " \t\n ", true, true},
+		{"without invocations", "sample-framework", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry := map[string]any{
+				"script_name": "st", "workflow_name": "dispatch",
+				"dispatch_framework": tt.framework,
+			}
+			if tt.invocations {
+				entry["invocations"] = []any{map[string]any{
+					"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"},
+				}}
+			}
+			got, err := parseSuite("e2e", "snst", entry)
+			if tt.wantErr {
+				const want = "dispatch_framework requires a nonempty string and invocations"
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want it to contain %q", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseSuite: %v", err)
+			}
+			if got.DispatchFramework != "sample-framework" {
+				t.Errorf("dispatch framework = %q, want %q", got.DispatchFramework, "sample-framework")
+			}
+		})
+	}
+}

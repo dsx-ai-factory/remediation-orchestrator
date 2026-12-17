@@ -30,6 +30,7 @@ type dispatchBuildInput struct {
 	Nodes           []NodeRef
 	Invocations     []specInvocation
 	FrameworkConfig json.RawMessage
+	FrameworkName   string
 }
 
 // contractInput is the builder input the serial path must hand over for this
@@ -39,6 +40,7 @@ func (in dispatchBuildInput) contractInput(nodes []NodeRef) sharedresultstore.Di
 		RunID: in.RunID, LaunchSequence: in.LaunchSequence, SentAt: in.SentAt, SuiteName: string(pipeline.PhaseSNST),
 		Sender: dispatchSenderTouchless, Nodes: dispatchNodes(nodes), Invocations: dispatchInvocations(in.Invocations),
 		FrameworkConfig: in.FrameworkConfig,
+		FrameworkName:   in.FrameworkName,
 	}
 }
 
@@ -88,6 +90,7 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 		input.Invocations,
 	)
 	action.FrameworkConfig = input.FrameworkConfig
+	action.DispatchFramework = input.FrameworkName
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetStartTime(input.SentAt)
@@ -164,6 +167,7 @@ func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	module := dispatchTestModule()
 	input := validDispatchBuildInput()
 	input.FrameworkConfig = json.RawMessage(`{"execution":{"parallelism":8}}`)
+	input.FrameworkName = "sample-framework"
 	message, contract := executeDispatchLaunch(t, module, input)
 	want, err := sharedresultstore.BuildDispatchContract(input.contractInput(input.Nodes))
 	if err != nil {
@@ -174,6 +178,9 @@ func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	}
 	if message.Kind != v3.DispatchKindTestInvocation || message.Sender != dispatchSenderTouchless {
 		t.Errorf("relayed envelope = kind %q sender %q", message.Kind, message.Sender)
+	}
+	if message.Framework == nil || message.Framework.Name != "sample-framework" {
+		t.Fatalf("framework = %+v", message.Framework)
 	}
 	if got := string(message.TestInvocation.FrameworkConfig); got != string(input.FrameworkConfig) {
 		t.Errorf("relayed framework_config = %s, want %s", got, input.FrameworkConfig)

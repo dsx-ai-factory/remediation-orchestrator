@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // runResponse is one screen test orchestration run.
@@ -63,7 +65,7 @@ type runsResponse = pageResponse[runResponse]
 func (m *Module) apiRuns(w http.ResponseWriter, r *http.Request) {
 	page, err := m.Runs(r.Context(), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, page)
