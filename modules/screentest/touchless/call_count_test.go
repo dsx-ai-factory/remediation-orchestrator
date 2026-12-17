@@ -365,7 +365,7 @@ func freshnessAcrossPhases(t *testing.T, cluster *fakeCluster, between []Planned
 	t.Helper()
 	got, err := freshnessAround(nil, liveScope(t), cluster, func(_ *Module, tick *TickContext) {
 		// a failed effect is the case under test, so the error is expected
-		_, _ = tick.exec.run(nil, tick.scope, tick.pipelineRunID, between, &launchPacing{})
+		_, _ = tick.exec.run(nil, tick.scope, tick.pipelineRunID, between)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +468,7 @@ func TestBatchedMoveMakesTheNextPhaseReadFresh(t *testing.T) {
 	cluster := freshnessCluster()
 	got, err := freshnessAround(nil, liveScope(t), cluster, func(module *Module, tick *TickContext) {
 		run := &tickRun{m: module, tick: tick, batches: []groupBatch{{label: "b1", actions: moveBatch("n1", "breakfix"), groups: []string{"b1"}}}}
-		run.runBatchActions(nil, &launchPacing{})
+		run.runBatchActions(nil)
 	})
 	if err != nil {
 		t.Fatal(err)

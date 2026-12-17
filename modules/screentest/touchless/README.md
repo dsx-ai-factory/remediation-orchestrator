@@ -516,7 +516,7 @@ wrapper reads the dry-run flag, so none can behave differently on a dry run.
 Grow the `screentestModule` interface (screentest_module.go) and add the
 exported method on `screentest.Module`. Shared arg/result structs live in
 the `pipeline` subpackage. The touchless package must not import the parent
-screentest package; screentest wires touchless in through `TouchlessSeam`. The launch pins live in `TouchlessSeam`
+screentest package; screentest wires touchless in through `TouchlessSeam`
 (`touchless.go` in the parent screentest module), whose `init` also registers
 the touchless module's constructor.
 

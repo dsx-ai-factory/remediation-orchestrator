@@ -20,7 +20,6 @@ import (
 	"go.temporal.io/sdk/activity"
 	temporalclient "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
-	"go.temporal.io/sdk/interceptor"
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
@@ -48,6 +47,7 @@ var retiredTickChangeIDs = []string{
 	"touchless_repairing_holds",
 	"touchless_phase_wide_records",
 	"touchless_pipeline_registration",
+	"touchless_batch_launch",
 }
 
 //go:embed testdata/*.json
@@ -55,12 +55,11 @@ var tickReplayHistories embed.FS
 
 // tickReplayObservation is what one run of the tick did, read after replay
 type tickReplayObservation struct {
-	runErr         error
-	phaseErrors    int
-	recordWrites   int
-	batchLaunches  int
-	serialLaunches int
-	moves          int
+	runErr        error
+	phaseErrors   int
+	recordWrites  int
+	batchLaunches int
+	moves         int
 }
 
 // replayBoundary stands in for the activity production schedules at each
@@ -74,7 +73,7 @@ func replayBoundary(ctx workflow.Context, name string) {
 var tickReplayBoundaries = []string{
 	"register_pipeline", "get_or_create_pipeline_run", "get_test_run_participants",
 	"get_pipeline_test_statuses", "get_node_last_transitions", "apply_transition_records",
-	"launch_screen_tests", "launch_screen_test", "send_pipeline_notifications",
+	"launch_screen_tests", "send_pipeline_notifications",
 	"list_node_ids", "get_all_nodes", "run_scontrol_updates",
 }
 
@@ -113,11 +112,6 @@ func (r replayScreentest) ApplyTransitionRecords(ctx workflow.Context, args pipe
 func (r replayScreentest) LaunchScreenTests(ctx workflow.Context, call pipeline.LaunchScreenTestsCall) []pipeline.LaunchScreenTestResult {
 	replayBoundary(ctx, "launch_screen_tests")
 	return r.fakeScreentest.LaunchScreenTests(ctx, call)
-}
-
-func (r replayScreentest) LaunchScreenTest(ctx workflow.Context, args ScreenTestLaunchArgs) (bool, string, []string, error) {
-	replayBoundary(ctx, "launch_screen_test")
-	return r.fakeScreentest.LaunchScreenTest(ctx, args)
 }
 
 func (r replayScreentest) SendPipelineNotifications(ctx workflow.Context, channel string, scope pipeline.PipelineScope, pipelineRunID int64, notifications []pipeline.PipelineNotification) error {
@@ -199,11 +193,10 @@ func tickReplayWorkflow(scope pipeline.ResolvedScope, seen *tickReplayObservatio
 		}
 		result, runErr := runPipelineDict(module, ctx, tickReplaySpec(), scope, false)
 		*seen = tickReplayObservation{
-			runErr:         runErr,
-			recordWrites:   screentestFake.writes,
-			batchLaunches:  len(screentestFake.batchCalls),
-			serialLaunches: len(screentestFake.started),
-			moves:          len(slurmFake.runs),
+			runErr:        runErr,
+			recordWrites:  screentestFake.writes,
+			batchLaunches: len(screentestFake.batchCalls),
+			moves:         len(slurmFake.runs),
 		}
 		if result != nil {
 			seen.phaseErrors = len(result.PhaseErrors)
@@ -270,14 +263,13 @@ func TestTickRecordedWithRetiredGatesReplays(t *testing.T) {
 	t.Parallel()
 	hist := loadTickHistory(t, "tick_history_retired_gates.json")
 	markers := versionMarkers(t, hist)
-	for _, id := range append(slices.Clone(retiredTickChangeIDs), touchlessBatchLaunchChangeID) {
+	for _, id := range retiredTickChangeIDs {
 		if !slices.Contains(markers, id) {
 			t.Fatalf("fixture markers = %v, want %s recorded", markers, id)
 		}
 	}
-	seen := replayTick(t, hist)
-	if seen.batchLaunches != 1 || seen.serialLaunches != 0 {
-		t.Errorf("replayed launches = %+v, want the one batch call the marker selects", seen)
+	if seen := replayTick(t, hist); seen.batchLaunches != 1 {
+		t.Errorf("replayed launches = %+v, want the one batch call the history recorded", seen)
 	}
 }
 
@@ -286,85 +278,26 @@ func TestTickRecordedWithRetiredGatesReplays(t *testing.T) {
 func TestTickRecordedWithoutRetiredGatesReplays(t *testing.T) {
 	t.Parallel()
 	hist := loadTickHistory(t, "tick_history.json")
-	markers := versionMarkers(t, hist)
-	for _, id := range retiredTickChangeIDs {
-		if slices.Contains(markers, id) {
-			t.Fatalf("fixture markers = %v, want no %s", markers, id)
-		}
+	if markers := versionMarkers(t, hist); len(markers) != 0 {
+		t.Fatalf("fixture markers = %v, want none", markers)
 	}
-	if !slices.Contains(markers, touchlessBatchLaunchChangeID) {
-		t.Fatalf("fixture markers = %v, want %s recorded", markers, touchlessBatchLaunchChangeID)
-	}
-	seen := replayTick(t, hist)
-	if seen.batchLaunches != 1 || seen.serialLaunches != 0 {
-		t.Errorf("replayed launches = %+v, want the one batch call the marker selects", seen)
+	if seen := replayTick(t, hist); seen.batchLaunches != 1 {
+		t.Errorf("replayed launches = %+v, want the one batch call the history recorded", seen)
 	}
 }
 
-// a tick recorded before batch launch has no marker for it, so its replay
-// takes the serial launch path it recorded. Delete it and its fixture with the
-// batch launch gate
-func TestTickRecordedBeforeBatchLaunchReplaysSerialLaunches(t *testing.T) {
-	t.Parallel()
-	hist := loadTickHistory(t, "tick_history_retired_gates_serial_launch.json")
-	markers := versionMarkers(t, hist)
-	if slices.Contains(markers, touchlessBatchLaunchChangeID) {
-		t.Fatalf("fixture markers = %v, want no %s", markers, touchlessBatchLaunchChangeID)
-	}
-	for _, id := range retiredTickChangeIDs {
-		if !slices.Contains(markers, id) {
-			t.Fatalf("fixture markers = %v, want %s recorded", markers, id)
-		}
-	}
-	seen := replayTick(t, hist)
-	if seen.batchLaunches != 0 || seen.serialLaunches == 0 {
-		t.Errorf("replayed launches = %+v, want the serial launches the history recorded", seen)
-	}
-}
-
-// withoutBatchLaunch answers the default version for the batch launch gate
-// without recording a marker, the way code from before that gate ran
-type withoutBatchLaunch struct {
-	interceptor.WorkerInterceptorBase
-}
-
-func (*withoutBatchLaunch) InterceptWorkflow(_ workflow.Context, next interceptor.WorkflowInboundInterceptor) interceptor.WorkflowInboundInterceptor {
-	return &withoutBatchLaunchInbound{WorkflowInboundInterceptorBase: interceptor.WorkflowInboundInterceptorBase{Next: next}}
-}
-
-type withoutBatchLaunchInbound struct {
-	interceptor.WorkflowInboundInterceptorBase
-}
-
-func (i *withoutBatchLaunchInbound) Init(outbound interceptor.WorkflowOutboundInterceptor) error {
-	return i.Next.Init(&withoutBatchLaunchOutbound{WorkflowOutboundInterceptorBase: interceptor.WorkflowOutboundInterceptorBase{Next: outbound}})
-}
-
-type withoutBatchLaunchOutbound struct {
-	interceptor.WorkflowOutboundInterceptorBase
-}
-
-func (o *withoutBatchLaunchOutbound) GetVersion(ctx workflow.Context, changeID string, minSupported, maxSupported workflow.Version) workflow.Version {
-	if changeID == touchlessBatchLaunchChangeID {
-		return workflow.DefaultVersion
-	}
-	return o.Next.GetVersion(ctx, changeID, minSupported, maxSupported)
-}
-
-// TestRecordTickHistories records the fixtures above against an in-process
-// Temporal server, writing tick_history.json and tick_history_serial_launch.json
-// into the test's undeclared outputs:
+// TestRecordTickHistories records tick_history.json against an in-process
+// Temporal server, writing it into the test's undeclared outputs:
 //
 //	bazel test //modules/screentest/touchless:touchless_test \
 //	  --test_filter=TestRecordTickHistories \
 //	  --test_env=TOUCHLESS_TICK_REPLAY_RECORD=1
 //
-// Only tick_history.json is copied into testdata. The retired_gates fixtures
-// are both files as this recorder wrote them on the code from before those
-// gates were retired, so they cannot be recorded again. A change behind a new
-// version gate still replays tick_history.json, so a failure there is a
-// command change without a gate, never a reason to record it again; record it
-// again only once a gate's retirement stops it replaying
+// tick_history_retired_gates.json is as this recorder wrote it on the code
+// from before those gates were retired, so it cannot be recorded again. A
+// change behind a new version gate still replays tick_history.json, so a
+// failure there is a command change without a gate, never a reason to record
+// it again; record it again only once a gate's retirement stops it replaying
 func TestRecordTickHistories(t *testing.T) {
 	if os.Getenv(tickReplayRecordEnvVar) == "" {
 		t.Skipf("set %s to record tick histories", tickReplayRecordEnvVar)
@@ -387,54 +320,47 @@ func TestRecordTickHistories(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	for _, tc := range []struct {
-		file         string
-		interceptors []interceptor.WorkerInterceptor
-	}{
-		{file: "tick_history.json"},
-		{file: "tick_history_serial_launch.json", interceptors: []interceptor.WorkerInterceptor{&withoutBatchLaunch{}}},
-	} {
-		queue := "touchless-tick-replay-" + tc.file
-		w := worker.New(client, queue, worker.Options{Identity: identity, Interceptors: tc.interceptors})
-		var seen tickReplayObservation
-		w.RegisterWorkflowWithOptions(tickReplayWorkflow(liveScope(t), &seen), workflow.RegisterOptions{Name: tickReplayWorkflowName})
-		w.RegisterActivityWithOptions(func(context.Context, printActivityArgs) error { return nil }, activity.RegisterOptions{Name: builtinsPrintActivity})
-		for _, name := range tickReplayBoundaries {
-			w.RegisterActivityWithOptions(func(context.Context) error { return nil }, activity.RegisterOptions{Name: "touchless_replay/" + name})
+	const file = "tick_history.json"
+	queue := "touchless-tick-replay-" + file
+	w := worker.New(client, queue, worker.Options{Identity: identity})
+	var seen tickReplayObservation
+	w.RegisterWorkflowWithOptions(tickReplayWorkflow(liveScope(t), &seen), workflow.RegisterOptions{Name: tickReplayWorkflowName})
+	w.RegisterActivityWithOptions(func(context.Context, printActivityArgs) error { return nil }, activity.RegisterOptions{Name: builtinsPrintActivity})
+	for _, name := range tickReplayBoundaries {
+		w.RegisterActivityWithOptions(func(context.Context) error { return nil }, activity.RegisterOptions{Name: "touchless_replay/" + name})
+	}
+	if err = w.Start(); err != nil {
+		t.Fatal(err)
+	}
+	run, err := client.ExecuteWorkflow(ctx, temporalclient.StartWorkflowOptions{ID: "touchless-tick-replay", TaskQueue: queue}, tickReplayWorkflowName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = run.Get(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	w.Stop()
+	if seen.runErr != nil || seen.phaseErrors > 0 {
+		t.Fatalf("recorded tick failed: %v, %d phase errors", seen.runErr, seen.phaseErrors)
+	}
+	hist := &historypb.History{}
+	iter := client.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		event, nextErr := iter.Next()
+		if nextErr != nil {
+			t.Fatal(nextErr)
 		}
-		if err := w.Start(); err != nil {
-			t.Fatal(err)
+		// the sticky queue is named for the recording machine, and replay never reads it
+		if queue := event.GetWorkflowTaskScheduledEventAttributes().GetTaskQueue(); queue.GetKind() == enumspb.TASK_QUEUE_KIND_STICKY {
+			queue.Name = queue.GetNormalName() + "-sticky"
 		}
-		run, err := client.ExecuteWorkflow(ctx, temporalclient.StartWorkflowOptions{ID: "touchless-tick-replay", TaskQueue: queue}, tickReplayWorkflowName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = run.Get(ctx, nil); err != nil {
-			t.Fatal(err)
-		}
-		w.Stop()
-		if seen.runErr != nil || seen.phaseErrors > 0 {
-			t.Fatalf("recorded tick failed: %v, %d phase errors", seen.runErr, seen.phaseErrors)
-		}
-		hist := &historypb.History{}
-		iter := client.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false, enumspb.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
-		for iter.HasNext() {
-			event, nextErr := iter.Next()
-			if nextErr != nil {
-				t.Fatal(nextErr)
-			}
-			// the sticky queue is named for the recording machine, and replay never reads it
-			if queue := event.GetWorkflowTaskScheduledEventAttributes().GetTaskQueue(); queue.GetKind() == enumspb.TASK_QUEUE_KIND_STICKY {
-				queue.Name = queue.GetNormalName() + "-sticky"
-			}
-			hist.Events = append(hist.Events, event)
-		}
-		data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(hist)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.WriteFile(filepath.Join(dir, tc.file), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		hist.Events = append(hist.Events, event)
+	}
+	data, err := temporalproto.CustomJSONMarshalOptions{Indent: "  "}.Marshal(hist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, file), data, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
