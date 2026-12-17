@@ -1,8 +1,10 @@
-# Process phase reset requests at the start of a pipeline tick
+# Serialize operator requests at the start of a pipeline tick
 
 ## Intent
 
-An operator requests a reset for specific nodes from a named phase onward. The next live tick for that pipeline applies the request before planning work. This keeps the reset from changing state underneath an executing tick. Ticks for the same pipeline already run serially. Different pipelines remain independent.
+Give each pipeline one ordered queue for operator requests that must take effect between ticks. The next live tick processes pending requests in submission order across all kinds before taking its planning snapshot. Ticks for the same pipeline already run serially. Different pipelines remain independent.
+
+The first and only kind in this change is `reset_from_phase`. It resets specific nodes from a named phase onward. Future commands can share the queue when their effects and outcome can commit together in PostgreSQL. A command that starts external work would need a separate design for reliable dispatch.
 
 The operator's request time determines which results lose credit. If a request arrives at 10:00, an in-flight test passes at 10:02, and the tick processes the request at 10:05, the pass counts. A result exactly at the cutoff also counts. Do not cancel running tests, wait for them, or guarantee a fresh launch. Keep the existing domain and domain-test resets unchanged.
 
@@ -14,40 +16,48 @@ request = screentest.pipeline_request_reset_from_phase(
     phase="MNST",
     node_list="node[01-04],node09",
 )
-result = screentest.pipeline_get_reset_from_phase_request(
+current = screentest.pipeline_get_request(
     request_id=request["request_id"],
 )
 ```
 
-Submission returns once PostgreSQL has stored the request. It does not start a tick. The getter reads one request by ID in the caller's tenant. A malformed ID or an unknown request is an input error. A request in another tenant looks unknown.
+Give each kind a typed submission function. The function chooses the kind and builds the payload after validating the operator's arguments. Scripts cannot enqueue arbitrary JSON. Submission returns once PostgreSQL has stored the request. It does not start a tick. The shared getter reads one request of any kind by ID in the caller's tenant. A malformed ID or an unknown request is an input error. A request in another tenant looks unknown.
 
 Both calls return a dictionary with the same keys. The following field names and representation are proposed defaults.
 
 | Key | Meaning |
 | --- | --- |
 | `request_id` | UUID string, stable across retries of the submission |
-| `pipeline`, `phase` | Submitted pipeline name and normalized starting phase |
-| `reset_hostnames` | Sorted unique hostnames selected at submission |
-| `domains` | One entry per selected domain, sorted by name, with `name`, `selected` and `total` |
+| `pipeline` | Submitted pipeline name |
+| `kind` | Command name, initially `reset_from_phase` |
+| `payload` | Operator-facing summary of the original inputs, or `None` if the stored input is malformed |
 | `status` | `pending`, `applied`, or `rejected` |
 | `requested_at`, `processed_at` | UTC RFC 3339 timestamps. Processing time is `None` while pending |
-| `phases` | Applied phase names in pass order, empty until applied |
+| `result` | Kind-specific output when applied, otherwise `None` |
 | `rejection_reason` | Operator-readable reason for rejection, otherwise `None` |
 
-The node list can span any number of domains. For example, if the first four nodes above belong to one domain and the fifth to another, both calls return the same selection summary.
+For a reset, both calls expose the normalized phase, sorted unique hostnames and domain counts in `payload`. Keep internal node IDs in storage. For example, if the first four nodes above belong to one domain and the fifth to another, the selection and eventual result look like this.
 
 ```python
-[
-    {"name": "domain01", "selected": 4, "total": 16},
-    {"name": "domain02", "selected": 1, "total": 8},
-]
+request["payload"] == {
+    "phase": "MNST",
+    "reset_hostnames": ["node01", "node02", "node03", "node04", "node09"],
+    "domains": [
+        {"name": "domain01", "selected": 4, "total": 16},
+        {"name": "domain02", "selected": 1, "total": 8},
+    ],
+}
+# After application, phases appear in pass order.
+current["result"] == {"phases": ["MNST", "E2E"]}
 ```
 
 These counts describe the request even if it is later rejected. A partial selection is valid. Reset only the selected nodes and leave quorum decisions to the pipeline.
 
+If the reader does not recognize the kind, return a retryable error identifying the unsupported kind. Never fall back to exposing raw stored JSON. For a known kind with a malformed payload, return the common fields so operators can still see the status and rejection reason.
+
 The initial response normally says `pending`. A retry may see a terminal result. There is no polling loop in the submitter. Listing, cancellation, UI changes, expiration and a background processor are outside this change. A paused pipeline accumulates requests. Requests remain pending if that scope never runs again.
 
-## Submission and identity
+## Reset submission and identity
 
 Resolve the registered name to the tenant, script name and entrypoint. Store that scope so a rename or reuse of the display name cannot redirect a request. Require a nonempty pipeline name and a syntactically valid phase other than `NONE`. Leave phase membership and successor resolution to the running tick.
 
@@ -61,13 +71,17 @@ Store the original requester in an immutable, nonempty `requested_by` column at 
 
 ## Approaches
 
+Use **one table with JSONB payloads and results**. Normal reads use the request ID or the pipeline's pending sequence. PostgreSQL can inspect command-specific fields for occasional investigations without dedicated indexes. A separate detail table per kind would allow more SQL constraints but require a migration and a join for each new kind. Typed Go code owns those field checks instead.
+
 We chose **one processing activity per live tick**. Each attempt queries pending requests once, then handles each request in its own transaction. This keeps individual outcomes in PostgreSQL and avoids a growing sequence of Temporal commands.
 
 The alternative was to list IDs in the workflow and schedule one activity per request. That makes each operation individually visible in Temporal and pins the list in workflow history, but adds scheduling overhead and more history. A separate coordinator workflow would duplicate the ordering already provided by non-overlapping ticks.
 
 ## Storage and ordering
 
-Add a reversible migration for `screentest_pipeline_phase_reset_requests` and include it in the schema build. Store tenant, stable request UUID, a database-assigned sequence, pipeline scope and submitted name, normalized target phase, immutable node selection and domain counts, `requested_by`, requested time, status, processed time, processing run ID, applied phase names and rejection reason. The `domains` JSONB array stores each domain's name, membership total and selected targets. Each target contains the hostname and datacenter node ID. Enforce unique tenant/request ID, valid status and consistent outcome fields. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
+Use `screentest_pipeline_requests` in this change's reversible migration and include it in the schema build. Keep tenant, request UUID, database-assigned sequence, script, entrypoint, submitted pipeline name, `kind`, requester, timestamps, status, processing run ID and rejection reason in ordinary columns. Enforce unique tenant/request ID, nonempty kind and requester, valid status and consistent outcomes. Only terminal rows have a processing time and run ID. Only rejected rows have a rejection reason. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
+
+Store the immutable `payload` as a JSONB object and the `result` as a JSONB object only for applied requests, otherwise SQL NULL. For `reset_from_phase`, the stored payload contains `phase` and `domains`. Each domain contains its name, membership total and selected targets with hostname and datacenter node ID. The result contains the nonempty ordered `phases` list. The Go reset handler validates these shapes and constructs the public summary from the frozen targets. Keep command-specific fields out of queue queries and indexes.
 
 Generate one request UUID per logical call using a replay-safe workflow side effect. Retry the enqueue activity with that same ID. On conflict return the original row without changing its selection, timestamp or outcome. An intentional second call gets a new ID. Use the database submission time at insertion, after validation, in UTC at PostgreSQL precision. Keep it unchanged on retry. The processing time never affects evidence.
 
@@ -75,7 +89,7 @@ Serialize the short enqueue writes for a scope by locking its registry row befor
 
 ## Tick integration and retries
 
-Use the shared `beginTick` path in `modules/screentest/touchless/tick.go` for both `run_pipeline` and scripts using the individual primitives. Register the spec and obtain the pipeline run ID as today. After preflight succeeds and before reading participation, routing, evidence or making plans, synchronously await `ProcessPendingPhaseResets`. Skip it for dry runs. Gate the new workflow command with the existing `changeVersion` pattern so recorded workflows replay without issuing a new command. Relay through the existing screen test capability and module activity boundary.
+Use the shared `beginTick` path in `modules/screentest/touchless/tick.go` for both `run_pipeline` and scripts using the individual primitives. Register the spec and obtain the pipeline run ID as today. After preflight succeeds and before reading participation, routing, evidence or making plans, synchronously await `ProcessPendingPipelineRequests`. Skip it for dry runs. Gate the new workflow command with the existing `changeVersion` pattern so recorded workflows replay without issuing a new command. Relay through the existing screen test capability and module activity boundary.
 
 Pass the run ID, resolved scope and the tick's encoded spec to the activity. If there is work, decode that spec once per attempt with `pipeline.DecodeSpecPhases`. Do not load a newer registry spec on retry or pin a spec at submission. The tick's spec determines the current validators and successors, including phases added since submission.
 
@@ -87,16 +101,22 @@ For example, tick 42 reads requests 101 and 102. Request 103 arrives while they 
 
 Ticks run serially per pipeline. For each ID in order, lock the tenant- and scope-matched request row in a fresh transaction and recheck its status. Skip terminal requests. Duplicate attempts must acquire rows in the same order and must not skip locked predecessors. Use the activity's run ID to record which tick processed the request. Check the activity context before querying, between requests and before committing. A committed request stands even if its tick later fails.
 
+The queue owns locking, ordering and recording outcomes. After locking a pending row, dispatch on `kind` in Go. Each handler decodes and validates its typed input, checks it against the running tick, then applies its effects using the queue's transaction. It returns a typed result or an error. Only the queue commits. Adding a kind requires a typed submitter, handler and public representation. It shares the existing pending query and tick activity.
+
 | Outcome | Transaction and tick behavior |
 | --- | --- |
-| Valid request | Call `pipeline.ResetNodesFromPhase` in the transaction with the stored targets, submitter, `ResetAt = requested_at`, scope and running spec. Save the actual ordered phases, processing run and `applied` result in the same commit. |
+| Valid reset | Call the store's `resetNodesFromPhase` helper in the transaction with the stored targets, submitter, `ResetAt = requested_at`, scope and running spec. Save the actual ordered phases, processing run and `applied` result in the same commit. |
 | Invalid request | If any selected node has a recorded outstanding breakfix handoff, reject the whole request and name the affected hosts. Reject a missing phase or other `ErrResetValidation` with a useful reason. Leave no reset effects. Record `rejected` and continue. |
+| Malformed payload for a known kind | Reject before any effects, record a reason that identifies the invalid field without copying the payload, and continue. Keep each kind's stored format compatible across workers. Use a new kind for incompatible changes. |
+| Unsupported kind | A worker may predate the submitter. Leave the row pending and stop processing before planning so a capable worker can retry in order. |
 | Infrastructure failure | Roll back the current request and propagate the error. Stop before planning. Each retry queries pending requests again. If retries are exhausted, the tick fails and the next live tick can pick up remaining pending rows. |
 
 Reuse the store helper's validation, pass traversal, evidence cutoffs, transition markers and conditional state rewind from #208. Have the store expose the resolved phase names from the same preparation that writes the cutoffs. Keep all request validation before the first reset write. Roll back the transaction if any write fails. Record terminal status and `processed_at` only for committed outcomes. A rejected request never becomes pending again. A fresh submission is required after breakfix returns.
 
 ## Verification and scope
 
+- Round-trip the typed reset payload and result through JSONB. Verify that submission and generic lookup expose the same public fields, omit internal IDs and return `None` for a pending or rejected result.
+- Exercise ordering across kinds with a test-only second kind. Verify that a malformed known request is rejected and processing continues. An unsupported kind stays pending, prevents later requests from overtaking it and returns a retryable lookup error.
 - Exercise submission and lookup through Starlark, including hostlist limits, partial misses, replacement hardware, name reuse, tenant isolation and enqueue retries.
 - Submit as one actor and process as another. Verify the original requester on the request, cutoffs and reset markers, including after retries. Check attribution on rejected requests and the default user when no identity is available.
 - Submit a partial selection spanning domains with duplicate hosts and multiple blocks per domain. Check sorted counts, placeholder exclusion and unchanged results after topology changes. Verify that only selected nodes receive reset markers.
