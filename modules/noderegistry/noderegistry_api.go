@@ -61,7 +61,18 @@ func (n *Module) registerAPIRoutes(mux *authz.AuthorizedMux) {
 // @Failure 500 {object} httpresponse.Body "Internal Server Error"
 // @Router /api/v1/noderegistry/nodes [get]
 func (n *Module) apiNodes(w http.ResponseWriter, r *http.Request) error {
-	page, err := n.Nodes(r.Context(), r.URL.Query())
+	// r.URL.Query drops a malformed pair, so a malformed filter would return all the nodes.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return &httpresponse.Error{
+			Status:     http.StatusBadRequest,
+			Message:    "invalid query string",
+			Cause:      err,
+			LogMessage: "invalid node registry query string",
+			LogLevel:   slog.LevelInfo,
+		}
+	}
+	page, err := n.Nodes(r.Context(), query)
 	if err != nil {
 		return err
 	}

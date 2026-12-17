@@ -198,6 +198,11 @@ func TestAPINodes(t *testing.T) {
 				`invalid sync_status: "bogus" must be current, stale, unknown or any`, "", asJSON)
 		})
 
+		t.Run("malformed query string is a 400 without the cause as JSON "+strconv.FormatBool(asJSON), func(t *testing.T) {
+			rec := serveAPINodes(t, module, "/api/v1/noderegistry/nodes?hostname=%ZZ", accept)
+			httpresponsetest.AssertError(t, rec, http.StatusBadRequest, "invalid query string", "", asJSON)
+		})
+
 		t.Run("store failure is a 500 without the cause as JSON "+strconv.FormatBool(asJSON), func(t *testing.T) {
 			rec := serveAPINodes(t, &Module{}, "/api/v1/noderegistry/nodes", accept)
 			httpresponsetest.AssertError(t, rec, http.StatusInternalServerError, "failed to list node registry records", "", asJSON)
