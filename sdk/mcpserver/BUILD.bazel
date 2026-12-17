@@ -18,6 +18,7 @@ go_library(
         "recidivist_check_tool.go",
         "server.go",
         "session_guard.go",
+        "validation_artifact_tools.go",
         "validation_metrics_tools.go",
         "validation_tools.go",
         "workflow_timeline_tool.go",

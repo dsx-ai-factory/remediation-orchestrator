@@ -4,6 +4,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -24,11 +25,15 @@ import (
 // jsonToolResult marshals v to JSON and returns an MCP CallToolResult with that text.
 // Tool handlers that return a JSON-serializable result can use this instead of building CallToolResult themselves.
 func jsonToolResult(v any) (*mcp.CallToolResult, any, error) {
-	text, err := json.Marshal(v)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// The text goes to the caller unchanged. With HTML escaping, the & in a
+	// presigned URL becomes \u0026, and a copy of the URL does not work.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return nil, nil, err
 	}
-	return textToolResult(text), nil, nil
+	return textToolResult(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))), nil, nil
 }
 
 func textToolResult(text []byte) *mcp.CallToolResult {
@@ -272,6 +277,8 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 		registerTool(server, &toolNames, nodeStatusTool, handleNodeStatus(o.nodeEventQuerier))
 	}
 	if o.validationReader != nil {
+		registerTool(server, &toolNames, validationArtifactDownloadURLTool, handleValidationArtifactDownloadURL(o.validationReader))
+		registerTool(server, &toolNames, validationArtifactsTool, handleValidationArtifacts(o.validationReader))
 		registerTool(server, &toolNames, validationMetricsCatalogTool, handleValidationMetricsCatalog(o.validationReader))
 		registerTool(server, &toolNames, validationMetricsDataTool, handleValidationMetricsData(o.validationReader))
 		registerTool(server, &toolNames, validationNodeGroupRunTool, handleValidationNodeGroupRun(o.validationReader))

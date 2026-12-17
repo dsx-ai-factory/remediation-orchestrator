@@ -157,6 +157,7 @@ exports_files([
     ".github/scripts/release.py",
     ".github/sla.toml",
     ".github/workflows/release.yml",
+    ".github/workflows/stable-release-tag.yml",
     ".nvmrc",
     "CONTRIBUTING.md",
     "LICENSE",

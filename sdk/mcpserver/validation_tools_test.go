@@ -9,7 +9,9 @@ import (
 	"errors"
 	"net/url"
 	"reflect"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +30,7 @@ type mockValidationReader struct {
 	err     error
 	catalog screentest.TestMetricCatalog
 	metrics results.MetricTrendResult
+	link    screentest.ArtifactDownloadLink
 }
 
 func (m *mockValidationReader) Runs(_ context.Context, query url.Values) (screentest.RunsPage, error) {
@@ -71,6 +74,16 @@ func (m *mockValidationReader) MetricsData(_ context.Context, query url.Values) 
 		return nil, m.err
 	}
 	return &m.metrics, nil
+}
+
+func (m *mockValidationReader) RunArtifacts(_ context.Context, workflowID string, query url.Values) (screentest.RunArtifactsPage, error) {
+	m.call = validationCall{method: "RunArtifacts", id: workflowID, query: query}
+	return screentest.RunArtifactsPage{TotalCount: 7, Page: 1, PageSize: 100}, m.err
+}
+
+func (m *mockValidationReader) ArtifactDownloadURL(_ context.Context, artifactID int64) (screentest.ArtifactDownloadLink, error) {
+	m.call = validationCall{method: "ArtifactDownloadURL", id: strconv.FormatInt(artifactID, 10)}
+	return m.link, m.err
 }
 
 func TestValidationTools(t *testing.T) {
@@ -175,6 +188,22 @@ func TestValidationTools(t *testing.T) {
 			},
 			wantCall: validationCall{method: "NodeGroupRun", id: "child-run"},
 			wantText: `{"workflow_id":"group-wf","child_run_id":"child-run"}`,
+		},
+		{
+			name: "artifacts sends the workflow and the page",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationArtifacts(r)(context.Background(), nil, &ValidationRunPageParams{WorkflowID: "orch-wf", Page: intPtr(2), PageSize: intPtr(50)})
+			},
+			wantCall: validationCall{method: "RunArtifacts", id: "orch-wf", query: url.Values{"page": {"2"}, "page_size": {"50"}}},
+			wantText: wantPage,
+		},
+		{
+			name: "artifact download URL returns the link",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationArtifactDownloadURL(r)(context.Background(), nil, &ValidationArtifactDownloadURLParams{ArtifactID: 7})
+			},
+			wantCall: validationCall{method: "ArtifactDownloadURL", id: "7"},
+			wantText: `{"artifact_id":7,"name":"nccl.log","url":"https://s3.example.com/presigned?X-Amz-Date=20261216T000000Z&X-Amz-Signature=abc","method":"GET","expires_at":"2026-12-16T01:00:00Z"}`,
 		},
 		{
 			name: "metrics catalog returns the catalog",
@@ -328,6 +357,20 @@ func TestValidationTools(t *testing.T) {
 			wantErr: "workflow_id is required",
 		},
 		{
+			name: "artifacts without workflow_id",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationArtifacts(r)(context.Background(), nil, &ValidationRunPageParams{})
+			},
+			wantErr: "workflow_id is required",
+		},
+		{
+			name: "artifact download URL without artifact_id",
+			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+				return handleValidationArtifactDownloadURL(r)(context.Background(), nil, &ValidationArtifactDownloadURLParams{})
+			},
+			wantErr: "artifact_id is required",
+		},
+		{
 			name: "node group run without run_id",
 			call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 				return handleValidationNodeGroupRun(r)(context.Background(), nil, &ValidationNodeGroupRunParams{})
@@ -341,6 +384,13 @@ func TestValidationTools(t *testing.T) {
 			reader := &mockValidationReader{
 				catalog: screentest.TestMetricCatalog{TestMetrics: map[string][]string{"nccl_all_reduce": {"busbw"}, "hpl": {"gflops"}}, LookbackDays: 30},
 				metrics: results.MetricTrendResult{Unit: "GB/s", Stats: results.MetricStats{Count: 2}},
+				link: screentest.ArtifactDownloadLink{
+					ArtifactID: 7,
+					Name:       "nccl.log",
+					URL:        "https://s3.example.com/presigned?X-Amz-Date=20261216T000000Z&X-Amz-Signature=abc",
+					Method:     "GET",
+					ExpiresAt:  time.Date(2026, 12, 16, 1, 0, 0, 0, time.UTC),
+				},
 			}
 			res, _, err := tt.call(reader)
 			if tt.wantErr != "" {
@@ -388,6 +438,12 @@ func TestValidationTools_ReaderError(t *testing.T) {
 		}},
 		{name: "node group run", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 			return handleValidationNodeGroupRun(r)(ctx, nil, &ValidationNodeGroupRunParams{RunID: "unknown"})
+		}},
+		{name: "artifacts", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationArtifacts(r)(ctx, nil, &ValidationRunPageParams{WorkflowID: "unknown"})
+		}},
+		{name: "artifact download URL", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationArtifactDownloadURL(r)(ctx, nil, &ValidationArtifactDownloadURLParams{ArtifactID: 7})
 		}},
 		{name: "metrics catalog", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 			return handleValidationMetricsCatalog(r)(ctx, nil, &ValidationMetricsCatalogParams{})
