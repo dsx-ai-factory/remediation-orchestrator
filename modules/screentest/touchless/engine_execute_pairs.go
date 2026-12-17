@@ -217,5 +217,6 @@ func planDispatch(phase phaseSpec, labels, groups []string, due map[string]*dueL
 	launch := newLaunchAction(phase.Name, tagUnit, cohort,
 		test.ScriptName, test.WorkflowName, label, floor, stagger, reasons, test.Tags, test.Invocations)
 	launch.FrameworkConfig = slices.Clone(test.FrameworkConfig)
+	launch.DispatchFramework = test.DispatchFramework
 	return newGroupBatch(label, []PlannedAction{launch}, groups)
 }

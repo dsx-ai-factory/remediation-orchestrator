@@ -1182,6 +1182,19 @@
           {
             "Fields": [
               {
+                "ID": "k8s-denied-annotation-keys",
+                "JSONPath": "denied_annotation_keys",
+                "Label": "Denied Annotation Keys",
+                "Type": "text_list",
+                "Placeholder": "e.g. example.com/retired-check",
+                "HelpText": "Reject nonempty writes to these exact annotation keys in update_cr_metadata. Empty values remain allowed for cleanup. Enforced by activities, including calls from existing workflows. Empty permits all keys.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
                 "ID": "k8s-idle-blocker-enabled",
                 "JSONPath": "idle_blocker_enabled",
                 "Label": "Idle Blocker Enabled",

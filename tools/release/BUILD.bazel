@@ -10,5 +10,6 @@ py_test(
     data = [
         "//:.github/scripts/release.py",
         "//:.github/workflows/release.yml",
+        "//:.github/workflows/stable-release-tag.yml",
     ],
 )

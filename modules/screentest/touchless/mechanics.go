@@ -159,13 +159,14 @@ type NodeRegistryCapability interface {
 
 // LaunchRequest is one test dispatch — the atomic unit the platform starts
 type LaunchRequest struct {
-	Nodes            []NodeRef
-	TestScriptName   string
-	TestWorkflowName string
-	Invocations      []specInvocation
-	FrameworkConfig  json.RawMessage
-	Phase            pipeline.PhaseType
-	Group            string
+	Nodes             []NodeRef
+	TestScriptName    string
+	TestWorkflowName  string
+	Invocations       []specInvocation
+	FrameworkConfig   json.RawMessage
+	DispatchFramework string `json:",omitempty"`
+	Phase             pipeline.PhaseType
+	Group             string
 	// RunTags are the plan-stated tags plus whatever the tick composed above;
 	// the wrapper adds only the pipeline's identity tag
 	RunTags []string
@@ -796,15 +797,16 @@ func unknownOutcome(hostnames []string, reason string) LaunchOutcome {
 
 func launchRequestOf(action PlannedAction) LaunchRequest {
 	return LaunchRequest{
-		Nodes:            action.Nodes,
-		TestScriptName:   action.TestScriptName,
-		TestWorkflowName: action.TestWorkflowName,
-		Invocations:      action.Invocations,
-		FrameworkConfig:  action.FrameworkConfig,
-		Phase:            action.Phase,
-		Group:            action.Group,
-		RunTags:          action.RunTags,
-		MinLaunchable:    action.MinLaunchable,
+		Nodes:             action.Nodes,
+		TestScriptName:    action.TestScriptName,
+		TestWorkflowName:  action.TestWorkflowName,
+		Invocations:       action.Invocations,
+		FrameworkConfig:   action.FrameworkConfig,
+		DispatchFramework: action.DispatchFramework,
+		Phase:             action.Phase,
+		Group:             action.Group,
+		RunTags:           action.RunTags,
+		MinLaunchable:     action.MinLaunchable,
 	}
 }
 
