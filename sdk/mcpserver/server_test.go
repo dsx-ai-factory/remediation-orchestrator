@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
@@ -223,6 +224,18 @@ func TestNodeRegistryModuleReplacesOption(t *testing.T) {
 	got := getNodeRegistryValue(reg, option)
 	if got == nodeRegistryReader(option) || got != nodeRegistryReader(module) {
 		t.Fatalf("backend = %T, want the noderegistry module instead of the option", got)
+	}
+}
+
+func TestNodeRegistryWrongModuleTypeKeepsOption(t *testing.T) {
+	option := &recordingNodeRegistry{}
+	reg := moduleRegistryStub{modules: map[string]any{
+		moduleNameNodeRegistry: &history.Module{},
+	}}
+
+	got := getNodeRegistryValue(reg, option)
+	if got != nodeRegistryReader(option) {
+		t.Fatalf("backend = %v (%T), want the option", got, got)
 	}
 }
 
