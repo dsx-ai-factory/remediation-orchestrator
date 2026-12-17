@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func TestPhaseResetRequestEvidence(t *testing.T) {
 }
 
 // Holding the first row gives us a deterministic boundary after the pending query.
-func (q *requestQueue) block(t *testing.T, r *Request) (pgx.Tx, <-chan error) {
+func (q *requestQueue) block(t *testing.T, r *Request, process func() error) (pgx.Tx, <-chan error) {
 	t.Helper()
 	tx, err := q.pool.Begin(q.ctx)
 	if err != nil {
@@ -156,7 +157,7 @@ func (q *requestQueue) block(t *testing.T, r *Request) (pgx.Tx, <-chan error) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- q.process() }()
+	go func() { done <- process() }()
 	waitForResetLocks(t, q.ctx, q.pool, tx, 1)
 	return tx, done
 }
@@ -171,7 +172,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	q.tick.Spec = spec
 	first := q.enqueue(t, PhaseMNST)
 	second := q.enqueue(t, PhaseMNST)
-	tx, done := q.block(t, first)
+	tx, done := q.block(t, first, q.process)
 	third := q.enqueue(t, PhaseMRST)
 	if got := q.get(t, second); got.Status != "pending" {
 		t.Fatal(got)
@@ -188,9 +189,17 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 		}
 	}
 	// Simulate a lost acknowledgement and a duplicate still running behind it.
-	tx, done = q.block(t, third)
+	// Marker inserts suppress duplicates, so count dispatches independently.
+	var calls atomic.Int32
+	process := func() error {
+		return processPendingRequests(q.ctx, q.pool, q.tick, func(ctx context.Context, tx pgx.Tx, r *Request, spec []SpecPhase) (requestOutcome, error) {
+			calls.Add(1)
+			return dispatchRequest(ctx, tx, r, spec)
+		})
+	}
+	tx, done = q.block(t, third, process)
 	duplicate := make(chan error, 1)
-	go func() { duplicate <- q.process() }()
+	go func() { duplicate <- process() }()
 	waitForResetLocks(t, q.ctx, q.pool, tx, 2)
 	if err := tx.Commit(q.ctx); err != nil {
 		t.Fatal(err)
@@ -200,6 +209,9 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	}
 	if err := <-duplicate; err != nil {
 		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("dispatched request %d times, want once", got)
 	}
 	if got := q.get(t, third); got.Status != "applied" {
 		t.Fatal(got)
@@ -294,6 +306,9 @@ func TestPipelineRequestFailures(t *testing.T) {
 	first := q.enqueue(t, PhaseMNST)
 	var invalid []*Request
 	for _, tc := range []struct{ kind, payload string }{
+		{RequestResetFromPhase, `{"phase":"MNST","domains":[{"name":"d","total":2,
+ "targets":[{"hostname":"one","datacenter_node_id":"one"}],
+ "Targets":[{"hostname":"two","datacenter_node_id":"two"}]}]}`},
 		{"future_command", `{"secret":"private-value"}`},
 		{RequestResetFromPhase, `{"phase":42,"domains":[]}`},
 		{RequestResetFromPhase, `{"phase":"MNST","domains":[{"name":"d","total":1,"targets":[{"hostname":"host","datacenter_node_id":"one"},{"hostname":"other","datacenter_node_id":"two"}]}]}`},
@@ -325,6 +340,7 @@ func TestPipelineRequestFailures(t *testing.T) {
 	}
 	for _, r := range invalid {
 		got, err := GetRequest(q.ctx, q.pool, r.RequestID)
+		q.checkEffects(t, r, 0, 0)
 		if err != nil || got.Status != "failed" || got.FailureReason == nil || strings.Contains(*got.FailureReason, "private-value") || got.Result != nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID {
 			t.Fatal(got, err)
 		}

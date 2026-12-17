@@ -8,9 +8,9 @@ CREATE TABLE screentest_pipeline_requests (
     script_name TEXT NOT NULL,
     entrypoint_name TEXT NOT NULL,
     pipeline TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (btrim(kind) <> ''),
+    kind TEXT NOT NULL CHECK (kind ~ '[^[:space:]]'),
     payload JSONB NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
-    requested_by TEXT NOT NULL CHECK (btrim(requested_by) <> ''),
+    requested_by TEXT NOT NULL CHECK (requested_by ~ '[^[:space:]]'),
     requested_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'applied', 'failed')),
     processed_at TIMESTAMPTZ,
@@ -25,7 +25,7 @@ CREATE TABLE screentest_pipeline_requests (
     CHECK ((status = 'pending') = (processing_run_id IS NULL)),
     CHECK ((status = 'applied') = (result IS NOT NULL)),
     CHECK ((status = 'failed') = (failure_reason IS NOT NULL)),
-    CHECK (btrim(failure_reason) <> '')
+    CHECK (failure_reason ~ '[^[:space:]]')
 );
 
 CREATE INDEX idx_screentest_pending_pipeline_requests

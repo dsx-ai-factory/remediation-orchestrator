@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
@@ -414,19 +415,24 @@ func TestLiveTickRegistersAnUncatalogedWorkflow(t *testing.T) {
 func TestLiveTickProcessesPipelineRequests(t *testing.T) {
 	for _, entry := range []string{"tick_one", "run_live"} {
 		t.Run(entry, func(t *testing.T) {
-			cluster := newFakeCluster().withRole("screening", "n1", "n2")
+			cluster := newFakeCluster().withRole("screening", "n1", "n2").seedParticipant("n1", "dom1", time.Unix(10, 0))
 			cluster.processRequests = func(args pipeline.ProcessPendingPipelineRequestsArgs) error {
-				if len(cluster.contractRoles) == 0 || cluster.snapshotReads != 0 || args.RunID != 7 || args.Scope != pipeline.TouchlessPipelineScope() || !bytes.Equal(args.Spec, cluster.registered[0].Spec) {
+				if len(cluster.contractRoles) == 0 || len(cluster.snapshotReads) != 0 || args.RunID != 7 || args.Scope != pipeline.TouchlessPipelineScope() || !bytes.Equal(args.Spec, cluster.registered[0].Spec) {
 					t.Fatalf("processing at wrong boundary: %+v, %v", args, cluster.calls)
 				}
 				return errors.New("processing unavailable")
 			}
-			if err := runLiveEntry(t, cluster, entry); err == nil || !strings.Contains(err.Error(), "processing unavailable") || cluster.snapshotReads != 0 || cluster.requestAttempts != 1 {
+			if err := runLiveEntry(t, cluster, entry); err == nil || !strings.Contains(err.Error(), "processing unavailable") || len(cluster.snapshotReads) != 0 || cluster.requestAttempts != 1 {
 				t.Fatalf("failed tick: %v, calls %v", err, cluster.calls)
 			}
 			cluster.processRequests = nil
-			if err := runLiveEntry(t, cluster, entry); err != nil || cluster.requestAttempts != 2 || cluster.snapshotReads != 1 {
+			if err := runLiveEntry(t, cluster, entry); err != nil || cluster.requestAttempts != 2 {
 				t.Fatalf("recovery tick: %v, calls %v", err, cluster.calls)
+			}
+			for _, read := range []string{"DynamicLaunchTags", "Standing", "ActiveThresholdOverrides", "RunParticipants", "RoutedNodes"} {
+				if !slices.Contains(cluster.snapshotReads, read) {
+					t.Fatalf("missing %s in snapshot reads %v", read, cluster.snapshotReads)
+				}
 			}
 		})
 	}

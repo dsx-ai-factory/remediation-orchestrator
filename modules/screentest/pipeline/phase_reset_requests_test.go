@@ -136,7 +136,7 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 	for set, code := range map[string]string{
 		"requested_at=@at": "23505", "requested_by=' '": "23514",
 		"status='applied'": "23514", "status='failed'": "23514", "status='other'": "23514",
-		"kind=' '": "23514", "payload='[]'": "23514", "payload='null'": "23514",
+		"kind=' '": "23514", "kind=E'\\t'": "23514", "requested_by=E'\\n'": "23514", "payload='[]'": "23514", "payload='null'": "23514",
 		"result='{}'": "23514", "failure_reason='broken'": "23514",
 	} {
 		params := pgx.NamedArgs{"at": first.RequestedAt, "tenant": tenant, "id": args.RequestID}

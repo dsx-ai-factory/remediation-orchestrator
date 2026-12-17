@@ -6,6 +6,7 @@ package pipeline
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"strings"
 
@@ -63,7 +64,8 @@ func (args EnqueuePhaseResetArgs) RequestArgs() (EnqueueRequestArgs, error) {
 // A damaged payload must never silently narrow a reset to a subset of the nodes.
 func DecodePhaseReset(raw json.RawMessage) (PhaseResetPayload, error) {
 	var input PhaseResetPayload
-	if err := json.Unmarshal(raw, &input); err != nil {
+	// A differently cased field must never overwrite the canonical targets.
+	if err := jsonv2.Unmarshal(raw, &input, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return PhaseResetPayload{}, errors.New("invalid reset_from_phase payload")
 	}
 	if !input.Phase.Valid() || input.Phase == PhaseNone {
