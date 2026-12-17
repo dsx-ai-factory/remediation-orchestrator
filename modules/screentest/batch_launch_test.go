@@ -994,6 +994,50 @@ func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 	}
 }
 
+// the contract names the request's framework when one is set and leaves the
+// framework out when none is, as the serial path's contract does
+func TestLaunchScreenTestsDispatchContractFramework(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name      string
+		framework string
+	}{
+		{name: "set", framework: "example-framework"},
+		{name: "empty"},
+	} {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newLaunchHarness(t)
+			h.gate = func(_ string, hostnames []string) ([]string, error) { return hostnames, nil }
+			request := launchTestRequest("snst", "node-a")
+			request.PhaseName = "snst"
+			request.Dispatch = &pipeline.LaunchScreenTestDispatch{
+				LaunchSequence: 1, DatacenterNodeIDs: []string{"registry-a"}, InvocationsKey: "snst", FrameworkName: tt.framework,
+			}
+			args := launchScreenTestsArgs{
+				RunID: "99999999-9999-4999-8999-999999999999", DispatchSender: "maestro/touchless",
+				DispatchInvocations: map[string][]sharedresultstore.DispatchInvocation{"snst": launchTestInvocations()},
+				Requests:            []pipeline.LaunchScreenTestRequest{request},
+			}
+			results, err := runLaunchActivity(t, h.launcher(singleTenantWorkflowExecutor()), nil, args)
+			if err != nil || len(results) != 1 || results[0].Kind != pipeline.LaunchScreenTestLaunched {
+				t.Fatalf("launch = (%+v, %v), want one launch", results, err)
+			}
+			var message v3.TestInvocationMessage
+			if decodeErr := json.Unmarshal([]byte(h.startArgs[0].LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)), &message); decodeErr != nil {
+				t.Fatalf("decode contract: %v", decodeErr)
+			}
+			switch {
+			case tt.framework == "" && message.Framework != nil:
+				t.Errorf("framework = %+v, want none", message.Framework)
+			case tt.framework != "" && (message.Framework == nil || message.Framework.Name != tt.framework):
+				t.Errorf("framework = %+v, want name %s", message.Framework, tt.framework)
+			}
+		})
+	}
+}
+
 func TestLaunchScreenTestsSlowGateFailsOnlyItsRequest(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
