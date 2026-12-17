@@ -28,8 +28,9 @@ type suite struct {
 	Tags []string
 	// Dispatch launches select their phase name on phase-scoped evidence reads; otherwise
 	// another suite using the same validator could satisfy this test.
-	Invocations     []specInvocation
-	FrameworkConfig json.RawMessage `json:",omitempty"`
+	Invocations       []specInvocation
+	FrameworkConfig   json.RawMessage `json:",omitempty"`
+	DispatchFramework string          `json:",omitempty"`
 }
 
 // recordedPhaseName is the phase name a run of s at phase is recorded under,

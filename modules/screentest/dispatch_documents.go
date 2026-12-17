@@ -23,8 +23,9 @@ import (
 )
 
 type validateDispatchContractArgs struct {
-	RunID string
-	Nodes []string
+	RunID             string
+	Nodes             []string
+	ExpectedFramework string `json:",omitempty"`
 }
 
 type publishDispatchArgs struct {
@@ -91,7 +92,10 @@ func (a *dispatchDocumentActivities) validateDispatchContract(ctx context.Contex
 	// Schema and receiver field names are exact; differently cased extension
 	// fields must not replace the targets checked against the node locks.
 	if decodeErr := jsonv2.Unmarshal([]byte(contract), &message); decodeErr != nil {
-		return nil, invalidDispatchPublication(fmt.Errorf("read dispatch invocations: %w", decodeErr))
+		return nil, invalidDispatchPublication(fmt.Errorf("read dispatch message: %w", decodeErr))
+	}
+	if framework := message.Framework; args.ExpectedFramework != "" && framework != nil && framework.Name != args.ExpectedFramework {
+		return nil, invalidDispatchPublication(fmt.Errorf("dispatch framework.name %q must match the validator framework %q", framework.Name, args.ExpectedFramework))
 	}
 	if targetsErr := matchDispatchTargets(message.TestInvocation.Invocations, args.Nodes); targetsErr != nil {
 		return nil, invalidDispatchPublication(targetsErr)

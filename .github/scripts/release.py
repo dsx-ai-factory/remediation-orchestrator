@@ -22,7 +22,6 @@ from pathlib import Path
 
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{VERSION}(?:-rc\.([1-9][0-9]*))?\Z")
-BRANCH = re.compile(rf"release/{VERSION}\Z")
 ARCHIVE = "nro-source.tar.gz"
 SBOM = "nro-source-sbom.cdx.json"
 PROVENANCE = "provenance.json"
@@ -165,16 +164,25 @@ def release_tags():
     return tags
 
 
-def verified_candidate_sha(api, tag):
+class UnverifiedCandidateTag(ValueError):
+    """The candidate tag is unavailable or lacks a verified signature for a commit."""
+
+
+def signed_candidate_sha(api, tag):
     ref = api.ref_object("tags/" + tag)
-    if ref is None or ref["type"] != "tag":
-        return None
-    annotated = api.request("GET", f"/git/tags/{ref['sha']}")
+    if not ref:
+        raise UnverifiedCandidateTag(f"candidate tag {tag} does not exist")
+    if ref["type"] != "tag":
+        raise UnverifiedCandidateTag(f"candidate tag {tag} must be a signed annotated tag")
+    annotated = api.request("GET", "/git/tags/" + ref["sha"])
     target = annotated["object"]
     if annotated["tag"] != tag or target["type"] != "commit":
-        return None
-    if (annotated.get("verification") or {}).get("verified") is not True:
-        return None
+        raise UnverifiedCandidateTag(f"candidate tag {tag} must have a matching name and point directly to a commit")
+    verification = annotated.get("verification") or {}
+    if verification.get("verified") is not True:
+        raise UnverifiedCandidateTag(
+            f"GitHub could not verify the signature on {tag}: {verification.get('reason', 'unknown')}"
+        )
     return target["sha"]
 
 
@@ -193,14 +201,16 @@ def validate_candidate(api, tag, *, sha):
 
 def prepare(api, tag):
     version, rc = parse_tag(tag)
-    sha = api.ref("tags/" + tag)
+    sha = api.ref("tags/" + tag) if rc is None else signed_candidate_sha(api, tag)
     if not sha:
         raise ValueError("the selected tag does not exist")
     if rc is not None:
         branch = "heads/release/" + version
         if api.ref(branch) is None:
             if rc != 1:
-                raise ValueError("the first release candidate must be rc.1")
+                raise ValueError(
+                    f"only v{version}-rc.1 can create release/{version}. See Retry and Recovery in RELEASE.md."
+                )
             if api.ref("tags/v" + version):
                 raise ValueError("cannot start a candidate branch for a stable version")
             main = api.ref("heads/main")
@@ -210,7 +220,13 @@ def prepare(api, tag):
         validate_candidate(api, tag, sha=sha)
         return {"tag": tag, "version": version, "sha": sha}
     for name, base, number in release_tags():
-        if base == version and number is not None and verified_candidate_sha(api, name) == sha:
+        if base != version or number is None:
+            continue
+        try:
+            candidate_sha = signed_candidate_sha(api, name)
+        except UnverifiedCandidateTag:
+            continue
+        if candidate_sha == sha:
             validate_candidate(api, name, sha=sha)
             return {"tag": tag, "version": version, "sha": sha, "candidate": name}
     raise ValueError(
@@ -387,10 +403,15 @@ def verify_tag(tag, sha, oid, signers):
     if not tag_object.startswith(expected_header):
         raise ValueError("stable tag name or commit does not match the triggering push")
     git(
-        "-c", "gpg.openpgp.program=false",
-        "-c", "gpg.x509.program=false",
-        "-c", f"gpg.ssh.allowedSignersFile={signers}",
-        "verify-tag", "--", oid,
+        "-c",
+        "gpg.openpgp.program=false",
+        "-c",
+        "gpg.x509.program=false",
+        "-c",
+        f"gpg.ssh.allowedSignersFile={signers}",
+        "verify-tag",
+        "--",
+        oid,
     )
 
 
@@ -425,8 +446,19 @@ def checksums(assets):
 def verify_manifest_signature(assets, signers):
     with (assets / CHECKSUMS).open("rb") as manifest:
         subprocess.run(
-            ["ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", SIGNER,
-             "-n", SIGNATURE_NAMESPACE, "-s", str(assets / SIGNATURE)],
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                str(signers),
+                "-I",
+                SIGNER,
+                "-n",
+                SIGNATURE_NAMESPACE,
+                "-s",
+                str(assets / SIGNATURE),
+            ],
             stdin=manifest,
             check=True,
             timeout=COMMAND_TIMEOUT,
@@ -475,14 +507,18 @@ def publish(api, tag, verified_tag_object, release_id, manifest_sha256, notes_sh
         raise ValueError("release assets changed during verification")
     if stable_tag_object(api, tag) != verified_tag_object:
         raise ValueError(f"stable tag {tag} changed before publication")
-    published = api.request("PATCH", path, {
-        "tag_name": tag,
-        "name": f"Release {tag}",
-        "body": body,
-        "draft": False,
-        "prerelease": False,
-        "make_latest": "legacy",
-    })
+    published = api.request(
+        "PATCH",
+        path,
+        {
+            "tag_name": tag,
+            "name": f"Release {tag}",
+            "body": body,
+            "draft": False,
+            "prerelease": False,
+            "make_latest": "legacy",
+        },
+    )
     if published.get("draft") is not False:
         raise ValueError(f"GitHub did not confirm publication of release {release_id}")
     if published.get("tag_name") != tag:
@@ -492,34 +528,6 @@ def publish(api, tag, verified_tag_object, release_id, manifest_sha256, notes_sh
         raise ValueError(f"published release {release_id} has different asset IDs than the verified draft")
     if stable_tag_object(api, tag) != verified_tag_object:
         raise ValueError(f"stable tag {tag} changed during publication of release {release_id}")
-
-
-def candidate(api, branch, sha):
-    if not BRANCH.fullmatch(branch):
-        raise ValueError("expected release/X.Y.Z branch")
-    version = branch.removeprefix("release/")
-    if api.ref("tags/v" + version):
-        return {}
-    first = api.ref(f"tags/v{version}-rc.1")
-    if not first:
-        return {}
-    if sha != first and ancestor(sha, first):
-        return {}
-    tip = api.ref("heads/" + branch)
-    if not tip or not ancestor(first, sha) or not ancestor(sha, tip):
-        raise ValueError("branch must be initialized by its rc.1 tag")
-    tags = [(name, number) for name, base, number in release_tags() if base == version and number is not None]
-    for name, _ in tags:
-        if api.ref("tags/" + name) == sha:
-            return {"tag": name}
-    latest = max(tags, key=lambda item: item[1])
-    previous_sha = api.ref("tags/" + latest[0])
-    if not ancestor(previous_sha, sha):
-        return {}
-    number = latest[1] + 1
-    tag = f"v{version}-rc.{number}"
-    api.ensure_ref("tags/" + tag, sha)
-    return {"tag": tag}
 
 
 def source_assets(sha, tag, trivy, assets):
@@ -594,6 +602,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["check", "candidate", "notes", "assets", "sign-assets", "publish"])
     args = parser.parse_args()
+    if args.command == "candidate":
+        # Old copies of release-candidate.yml skip candidate checks without a tag output.
+        return
     api = None if args.command in {"assets", "sign-assets"} else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
     if args.command == "check":
@@ -604,8 +615,10 @@ def main():
         )
     elif args.command == "assets":
         result = source_assets(
-            os.environ["SOURCE_SHA"], os.environ["RELEASE_CANDIDATE"],
-            os.environ["TRIVY_PATH"], Path(os.environ["ASSET_DIR"]),
+            os.environ["SOURCE_SHA"],
+            os.environ["RELEASE_CANDIDATE"],
+            os.environ["TRIVY_PATH"],
+            Path(os.environ["ASSET_DIR"]),
         )
     elif args.command == "sign-assets":
         assets = Path(os.environ["ASSET_DIR"])
@@ -613,12 +626,14 @@ def main():
         result = {"manifest_sha256": digest(assets / CHECKSUMS)}
     elif args.command == "publish":
         publish(
-            api, tag, os.environ["VERIFIED_TAG_OBJECT"], int(os.environ["DRAFT_ID"]),
-            os.environ["MANIFEST_SHA256"], os.environ["NOTES_SHA256"],
+            api,
+            tag,
+            os.environ["VERIFIED_TAG_OBJECT"],
+            int(os.environ["DRAFT_ID"]),
+            os.environ["MANIFEST_SHA256"],
+            os.environ["NOTES_SHA256"],
         )
         result = {}
-    else:
-        result = candidate(api, os.environ["RELEASE_BRANCH"], os.environ["SOURCE_SHA"])
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in result.items():
             print(f"{key}={value}", file=output)

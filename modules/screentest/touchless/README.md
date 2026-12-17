@@ -144,8 +144,12 @@ loads.
   run-tag length limit.
 - `suites` (top level): each named suite is one validator test dict
   (`script_name`, `workflow_name`, and optionally `advisory_on_failure`,
-  `tags`, `invocations`, `framework_config`). Every declared suite must be
-  named by a phase, and no suite runs at two phases.
+  `tags`, `invocations`, `framework_config`, `dispatch_framework`). Every
+  declared suite must be named by a phase, and no suite runs at two phases.
+- `dispatch_framework` (on a suite): an optional framework name for a suite
+  with `invocations`, copied to dispatch `framework.name`. A dispatch validator
+  can register `dispatch_framework` to reject a different declared name before
+  execution. Results report the version that ran.
 - `framework_config` (on a suite): an optional dict of run-wide settings for
   a suite with `invocations`. Touchless copies it to
   `test_invocation.framework_config` in each Dispatch message for that suite.
@@ -261,6 +265,21 @@ never finer than `grouping.unit`, so a group never splits across dispatches.
 that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
+
+A launch unit that waits for partners follows three rules
+(`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
+
+1. A set formed this tick: the waiting unit is the rotation's leftover and
+   stays silent.
+2. A partner is on its way: it stays silent. That is any member outside the
+   waiting units, at this phase or a phase that passes into it, that is
+   `coming`, `due`, `held_by_others`, or `parked`.
+3. Otherwise each waiting group raises `no_launch_partner`, which clears once
+   the unit launches or a partner appears.
+
+The check does not see a never-run node outside every testing role, and it
+raises nothing when a phase that passes into this one was not judged earlier
+in the tick.
 
 ### Bindings
 
@@ -437,7 +456,8 @@ from current facts, keeps it standing, or says nothing; `settleNotices`
 (gate_conditions.go) clears a standing notice no decider spoke for once its
 phase was judged or left the spec. `moves_blocked` also has a keep rule of
 its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
-is never cleared by the engine.
+is never cleared by the engine. `no_launch_partner`'s decider is the compose
+stage (`composeLaunches`, engine_execute_pairs.go).
 
 `conditionDispositions` (types.go) splits the vocabulary: a notified kind
 carries its one-sentence operator action, a data-only kind is tick data that

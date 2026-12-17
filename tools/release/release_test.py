@@ -42,39 +42,33 @@ class LocalGitHub(release.GitHub):
         )
         return result.stdout.strip() if result.returncode == 0 else None
 
+    def ref_object(self, name):
+        try:
+            oid = release.git("show-ref", "--verify", "--hash", "refs/" + name)
+        except subprocess.CalledProcessError:
+            return None
+        return {"sha": oid, "type": release.git("cat-file", "-t", oid)}
+
     def pages(self, path):
         if path == "/releases":
             return iter(self.releases)
         assert path == "/releases/1/assets"
-        return (
-            {"name": name, "id": index, "state": "uploaded"}
-            for index, name in enumerate(self.uploads, start=1)
-        )
+        return ({"name": name, "id": index, "state": "uploaded"} for index, name in enumerate(self.uploads, start=1))
 
     def download_asset(self, asset_id, output):
         path = list(self.uploads.values())[asset_id - 1]
         shutil.copyfile(path, output)
 
     def request(self, method, path, payload=None, missing_ok=False):
-        if method == "GET" and path.startswith("/git/ref/tags/"):
-            name = path.removeprefix("/git/ref/tags/")
-            result = subprocess.run(
-                ["git", "rev-parse", "--verify", f"refs/tags/{name}"],
-                text=True,
-                capture_output=True,
-            )
-            if result.returncode:
-                return None
-            oid = result.stdout.strip()
-            kind = release.git("cat-file", "-t", oid)
-            return {"object": {"type": kind, "sha": oid}}
         if method == "GET" and path.startswith("/git/tags/"):
             oid = path.removeprefix("/git/tags/")
-            target, kind, name = release.git("cat-file", "tag", oid).splitlines()[:3]
+            headers = release.git("cat-file", "tag", oid).splitlines()[:3]
+            fields = dict(line.split(" ", 1) for line in headers)
+            verified = oid in self.verified_tags
             return {
-                "object": {"type": kind.removeprefix("type "), "sha": target.removeprefix("object ")},
-                "tag": name.removeprefix("tag "),
-                "verification": {"verified": oid in self.verified_tags},
+                "tag": fields["tag"],
+                "object": {"sha": fields["object"], "type": fields["type"]},
+                "verification": {"verified": verified, "reason": "valid" if verified else "unknown_key"},
             }
         if (method, path) == ("GET", "/releases/1"):
             return self.releases[0]
@@ -95,11 +89,14 @@ class AssetDownloadTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.output = Path(directory.name) / "asset"
-        with patch.dict(os.environ, {
-            "GITHUB_REPOSITORY": "example/remediation-orchestrator",
-            "GITHUB_API_URL": "https://api.example.org",
-            "GH_TOKEN": "test-token",
-        }):
+        with patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": "example/remediation-orchestrator",
+                "GITHUB_API_URL": "https://api.example.org",
+                "GH_TOKEN": "test-token",
+            },
+        ):
             self.api = release.GitHub()
 
     def test_retry_replaces_an_incomplete_download(self):
@@ -130,10 +127,13 @@ class AssetDownloadTest(unittest.TestCase):
         response.status = 200
         with patch.object(release.urllib.request, "urlopen", side_effect=[account, response]) as fetch:
             self.assertEqual(self.api.ssh_signing_keys("1001"), ["example public key"])
-        self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], [
-            "https://api.example.org/user/1001",
-            "https://api.example.org/users/renamed-maintainer/ssh_signing_keys?per_page=100&page=1",
-        ])
+        self.assertEqual(
+            [call.args[0].full_url for call in fetch.call_args_list],
+            [
+                "https://api.example.org/user/1001",
+                "https://api.example.org/users/renamed-maintainer/ssh_signing_keys?per_page=100&page=1",
+            ],
+        )
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -156,10 +156,13 @@ class ReleaseNotesTest(unittest.TestCase):
         maintainer_public_key = self.maintainer_key.with_suffix(".pub").read_text()
         self.tag_pusher_id = "1001"
         self.api.account_signing_keys[self.tag_pusher_id] = [maintainer_public_key]
-        self.env = patch.dict(os.environ, {
-            "GITHUB_SERVER_URL": "https://github.com",
-            "GITHUB_RUN_ID": "123",
-        })
+        self.env = patch.dict(
+            os.environ,
+            {
+                "GITHUB_SERVER_URL": "https://github.com",
+                "GITHUB_RUN_ID": "123",
+            },
+        )
         self.env.start()
         self.addCleanup(self.env.stop)
 
@@ -192,8 +195,18 @@ class ReleaseNotesTest(unittest.TestCase):
         return key
 
     def signed_tag(self, tag, sha, *, key=None):
-        release.git("-c", "gpg.format=ssh", "-c", f"user.signingkey={key or self.maintainer_key}",
-                    "tag", "-s", "-m", f"Release {tag}", tag, sha)
+        release.git(
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            f"user.signingkey={key or self.maintainer_key}",
+            "tag",
+            "-s",
+            "-m",
+            f"Release {tag}",
+            tag,
+            sha,
+        )
         return tag
 
     def verified_candidate(self, tag, sha):
@@ -211,11 +224,14 @@ class ReleaseNotesTest(unittest.TestCase):
         for name in (release.ARCHIVE, release.SBOM, release.PROVENANCE):
             (assets / name).write_text(f"Fixture for {name}\n")
         (assets / release.CHECKSUMS).write_text(release.checksums(assets))
-        env = patch.dict(os.environ, {
-            "ASSET_DIR": str(assets),
-            "RELEASE_SIGNING_KEY": key.read_text(),
-            "RELEASE_SIGNING_PUBLIC_KEY": key.with_suffix(".pub").read_text(),
-        })
+        env = patch.dict(
+            os.environ,
+            {
+                "ASSET_DIR": str(assets),
+                "RELEASE_SIGNING_KEY": key.read_text(),
+                "RELEASE_SIGNING_PUBLIC_KEY": key.with_suffix(".pub").read_text(),
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         return assets
@@ -254,15 +270,66 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertFalse(Path("body.md").exists())
         self.assertEqual(self.api.requests, [])
 
-    def test_early_candidate_without_notes_still_starts_checks(self):
+    def test_verified_first_candidate_creates_branch_and_starts_checks(self):
         tag, sha = self.candidate(notes=None)
+        release.git("branch", "-D", "release/1.2.0")
         self.assertEqual(release.check_candidate(self.api, tag)["sha"], sha)
-        self.assertEqual(len(self.api.requests), 7)
-        for method, path, payload in self.api.requests:
+        self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
+        self.assertEqual(len(self.api.requests), 8)
+        for method, path, payload in self.api.requests[1:]:
             self.assertEqual(method, "POST")
             self.assertTrue(path.endswith("/dispatches"))
             self.assertEqual(payload, {"ref": tag})
         self.assertIsNone(self.api.ref("tags/v1.2.0"))
+
+    def test_unverified_candidate_stops_before_branch_creation_or_dispatch(self):
+        tag, sha = self.candidate()
+        release.git("branch", "-D", "release/1.2.0")
+        release.git("tag", "-f", "-a", "--no-sign", "-m", tag, tag, sha)
+        with self.assertRaisesRegex(ValueError, "could not verify the signature"):
+            release.check_candidate(self.api, tag)
+        release.git("tag", "-f", "--no-sign", tag, sha)
+        with self.assertRaisesRegex(ValueError, "must be a signed annotated tag"):
+            release.check_candidate(self.api, tag)
+        self.assertIsNone(self.api.ref("heads/release/1.2.0"))
+        self.assertEqual(self.api.requests, [])
+
+    def test_signed_first_candidate_can_replace_unsigned_tag_before_branch_creation(self):
+        sha = self.commit({"README.md": "Reviewed starting revision"})
+        first = "v1.2.0-rc.1"
+        release.git("tag", "--no-sign", first, sha)
+        second = "v1.2.0-rc.2"
+        self.verified_candidate(second, sha)
+
+        with self.assertRaisesRegex(ValueError, "only v1.2.0-rc.1 can create release/1.2.0"):
+            release.check_candidate(self.api, second)
+        self.assertIsNone(self.api.ref("heads/release/1.2.0"))
+        self.assertEqual(self.api.requests, [])
+
+        self.commit({"README.md": "Main advanced after the candidate was selected"})
+        release.git("tag", "-d", first)
+        self.verified_candidate(first, sha)
+        self.assertEqual(release.check_candidate(self.api, first)["sha"], sha)
+        self.assertEqual(self.api.ref("heads/release/1.2.0"), sha)
+        self.assertEqual(len(self.api.requests), 8)
+
+    def test_legacy_candidate_skips_github_and_workflow_output(self):
+        output = Path("github-output")
+        output.touch()
+        env = {
+            "GITHUB_OUTPUT": str(output),
+            "GH_TOKEN": "unused",
+            "RELEASE_BRANCH": "release/1.2.0",
+            "SOURCE_SHA": "0" * 40,
+        }
+        with (
+            patch("sys.argv", ["release.py", "candidate"]),
+            patch.dict(os.environ, env, clear=True),
+            patch.object(release, "GitHub") as github,
+        ):
+            release.main()
+        github.assert_not_called()
+        self.assertEqual(output.read_text(), "")
 
     def test_candidate_checks_reject_invalid_notes_before_dispatch(self):
         tag, _ = self.candidate(notes=" \n\t")
@@ -432,8 +499,16 @@ class ReleaseNotesTest(unittest.TestCase):
         annotation = self.scratch / "tag-message"
         annotation.write_bytes(b"Approved r\xe9vision\n")
         release.git(
-            "-c", "gpg.format=ssh", "-c", f"user.signingkey={self.maintainer_key}",
-            "tag", "-s", "-F", str(annotation), tag, sha,
+            "-c",
+            "gpg.format=ssh",
+            "-c",
+            f"user.signingkey={self.maintainer_key}",
+            "tag",
+            "-s",
+            "-F",
+            str(annotation),
+            tag,
+            sha,
         )
         self.assertIn(f"Matching release candidate: `{candidate}`", self.body(tag, sha))
 
@@ -497,14 +572,23 @@ class ReleaseNotesTest(unittest.TestCase):
             release.publish(self.api, tag, "0" * 40, 1, manifest_sha256, notes_sha256)
         self.assertEqual(self.api.requests, [])
         release.publish(*publish_args)
-        self.assertEqual(self.api.requests, [("PATCH", "/releases/1", {
-            "tag_name": "v1.2.0",
-            "name": "Release v1.2.0",
-            "body": notes,
-            "draft": False,
-            "prerelease": False,
-            "make_latest": "legacy",
-        })])
+        self.assertEqual(
+            self.api.requests,
+            [
+                (
+                    "PATCH",
+                    "/releases/1",
+                    {
+                        "tag_name": "v1.2.0",
+                        "name": "Release v1.2.0",
+                        "body": notes,
+                        "draft": False,
+                        "prerelease": False,
+                        "make_latest": "legacy",
+                    },
+                )
+            ],
+        )
 
     def test_publish_rechecks_the_patch_base_against_a_late_stable_tag(self):
         base = self.commit({"README.md": "Previous stable release"})
@@ -518,12 +602,23 @@ class ReleaseNotesTest(unittest.TestCase):
         oid = release.stable_tag_object(self.api, tag)
         assets = self.setup_signing()
         release.sign_manifest(assets)
-        self.api.releases.append({
-            "tag_name": tag, "name": f"Release {tag}", "draft": True, "prerelease": False, "body": notes,
-        })
+        self.api.releases.append(
+            {
+                "tag_name": tag,
+                "name": f"Release {tag}",
+                "draft": True,
+                "prerelease": False,
+                "body": notes,
+            }
+        )
         self.api.uploads = {name: assets / name for name in release.ASSETS}
         publish_args = (
-            self.api, tag, oid, 1, release.digest(assets / release.CHECKSUMS), release.digest(Path("body.md")),
+            self.api,
+            tag,
+            oid,
+            1,
+            release.digest(assets / release.CHECKSUMS),
+            release.digest(Path("body.md")),
         )
 
         remote = self.scratch / "origin.git"
@@ -555,15 +650,18 @@ class ReleaseNotesTest(unittest.TestCase):
             "#!/bin/sh\n"
             "test \"$(cat remediation-orchestrator/README.md)\" = 'Example source' || exit 1\n"
             "while [ \"$1\" != '--output' ]; do shift; done\n"
-            "printf '%s\\n' '{\"bomFormat\":\"CycloneDX\",\"components\":[{}],"
-            "\"metadata\":{\"component\":{}}}' > \"$2\"\n"
+            'printf \'%s\\n\' \'{"bomFormat":"CycloneDX","components":[{}],'
+            '"metadata":{"component":{}}}\' > "$2"\n'
         )
         trivy.chmod(0o755)
-        with patch.dict(os.environ, {
-            "GITHUB_REPOSITORY": self.api.repo,
-            "GITHUB_WORKFLOW_REF": "example/remediation-orchestrator/.github/workflows/release.yml@refs/heads/main",
-            "GITHUB_RUN_ATTEMPT": "1",
-        }):
+        with patch.dict(
+            os.environ,
+            {
+                "GITHUB_REPOSITORY": self.api.repo,
+                "GITHUB_WORKFLOW_REF": "example/remediation-orchestrator/.github/workflows/release.yml@refs/heads/main",
+                "GITHUB_RUN_ATTEMPT": "1",
+            },
+        ):
             release.source_assets(sha, tag, trivy, assets)
         provenance = json.loads((assets / release.PROVENANCE).read_text())
         self.assertEqual(provenance["commit"], sha)
