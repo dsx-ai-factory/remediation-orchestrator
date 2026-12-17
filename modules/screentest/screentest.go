@@ -1314,21 +1314,10 @@ func e2eDomainThresholdOverridePhases(phases []string) []pipeline.PhaseType {
 	return result
 }
 
-// e2eTouchlessEntrypointNames lists the registered e2e touchless entrypoints so
-// callers that pass an unknown one get told what is valid
-func e2eTouchlessEntrypointNames() []string {
-	names := make([]string, 0, 2)
-	for _, registered := range pipeline.RegisteredPipelines() {
-		if registered.Scope.ScriptName == pipeline.TouchlessPipelineScriptName {
-			names = append(names, registered.Scope.EntrypointName)
-		}
-	}
-	return names
-}
-
-// e2eTouchlessPipelineScope resolves an e2e touchless pipeline entrypoint name to
-// its registered scope, an empty name targets the production entrypoint
-func e2eTouchlessPipelineScope(entrypointName string) (pipeline.PipelineScope, error) {
+// e2eTouchlessPipelineScope resolves an e2e touchless pipeline entrypoint name
+// to a scope the tenant registered; an empty name targets the production
+// entrypoint without a read
+func (m *Module) e2eTouchlessPipelineScope(ctx workflow.Context, entrypointName string) (pipeline.PipelineScope, error) {
 	if entrypointName == "" {
 		return pipeline.TouchlessPipelineScope(), nil
 	}
@@ -1336,14 +1325,41 @@ func e2eTouchlessPipelineScope(entrypointName string) (pipeline.PipelineScope, e
 		ScriptName:     pipeline.TouchlessPipelineScriptName,
 		EntrypointName: entrypointName,
 	}
-	if !pipeline.IsRegisteredPipelineScope(scope) {
-		return pipeline.PipelineScope{}, fmt.Errorf(
-			"unknown pipeline entrypoint %q; valid entrypoints: %s",
-			entrypointName,
-			strings.Join(e2eTouchlessEntrypointNames(), ", "),
-		)
+	res, err := m.listPipelinesFn(ctx, pipeline.ListPipelinesArgs{}).Get(ctx)
+	if err != nil {
+		return pipeline.PipelineScope{}, fmt.Errorf("list registered pipelines: %w", err)
 	}
-	return scope, nil
+	var registered []string
+	for _, registration := range res.Pipelines {
+		if registration.Scope.ScriptName != pipeline.TouchlessPipelineScriptName {
+			continue
+		}
+		if registration.Scope == scope {
+			return scope, nil
+		}
+		registered = append(registered, registration.Scope.EntrypointName)
+	}
+	return pipeline.PipelineScope{}, fmt.Errorf(
+		"unknown pipeline entrypoint %q; registered entrypoints: %s",
+		entrypointName,
+		strings.Join(registered, ", "),
+	)
+}
+
+// resetScopeIsRegistered reports whether a reset's pipeline is one the tenant
+// registered. A registered pipeline groups by named domains and racks, so its
+// reset needs the topology to name them
+//
+// TODO: delete this once the reset APIs take a registered pipeline's name
+// instead of a script and entrypoint; a pipeline found by name is registered
+func (m *Module) resetScopeIsRegistered(ctx workflow.Context, scope pipeline.PipelineScope) (bool, error) {
+	res, err := m.listPipelinesFn(ctx, pipeline.ListPipelinesArgs{}).Get(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list registered pipelines: %w", err)
+	}
+	return slices.ContainsFunc(res.Pipelines, func(registration pipeline.PipelineRegistration) bool {
+		return registration.Scope == scope
+	}), nil
 }
 
 func resolveMaestroURL(hostname string) string {
@@ -2475,10 +2491,14 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				createdBy := resolveResetCreatedBy(ctx)
 
 				scope := pipeline.PipelineScope{ScriptName: pipelineScriptName, EntrypointName: pipelineEntrypointName}
+				registered, err := m.resetScopeIsRegistered(ctx, scope)
+				if err != nil {
+					return nil, err
+				}
 				domainRes, err := m.getHostnamesInDomainFn(ctx, getHostnamesInDomainArgs{
 					Hostname:          hostname,
-					RequireDomainName: pipeline.IsRegisteredPipelineScope(scope),
-					ResolveRacks:      pipeline.IsRegisteredPipelineScope(scope),
+					RequireDomainName: registered,
+					ResolveRacks:      registered,
 					RackName:          rackName,
 				}).Get(ctx)
 				if err != nil {
@@ -2573,9 +2593,13 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				createdBy := resolveResetCreatedBy(ctx)
 
 				scope := pipeline.PipelineScope{ScriptName: pipelineScriptName, EntrypointName: pipelineEntrypointName}
+				registered, err := m.resetScopeIsRegistered(ctx, scope)
+				if err != nil {
+					return nil, err
+				}
 				domainRes, err := m.getHostnamesInDomainFn(ctx, getHostnamesInDomainArgs{
 					Hostname:          hostname,
-					RequireDomainName: pipeline.IsRegisteredPipelineScope(scope),
+					RequireDomainName: registered,
 					RackName:          rackName,
 				}).Get(ctx)
 				if err != nil {
@@ -2695,7 +2719,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "Append result with previous/current filters, warnings, created_by, created_at, and reason."},
 			},
 			func(ctx workflow.Context, nodeIDFilter string, reason string, pipelineEntrypointName string) (*appendPipelineEligibleNodesFilterResult, error) {
-				scope, err := e2eTouchlessPipelineScope(pipelineEntrypointName)
+				scope, err := m.e2eTouchlessPipelineScope(ctx, pipelineEntrypointName)
 				if err != nil {
 					return nil, err
 				}
@@ -2721,7 +2745,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "Set result with previous/current filters, warnings, created_by, created_at, and reason."},
 			},
 			func(ctx workflow.Context, nodeIDFilter string, reason string, pipelineEntrypointName string) (*setPipelineEligibleNodesFilterResult, error) {
-				scope, err := e2eTouchlessPipelineScope(pipelineEntrypointName)
+				scope, err := m.e2eTouchlessPipelineScope(ctx, pipelineEntrypointName)
 				if err != nil {
 					return nil, err
 				}
@@ -2745,7 +2769,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "Persisted eligible-node filter with node_id_filter. Empty node_id_filter means no persisted row."},
 			},
 			func(ctx workflow.Context, pipelineEntrypointName string) (*pipelineEligibleNodesFilterResult, error) {
-				scope, err := e2eTouchlessPipelineScope(pipelineEntrypointName)
+				scope, err := m.e2eTouchlessPipelineScope(ctx, pipelineEntrypointName)
 				if err != nil {
 					return nil, err
 				}
@@ -2803,7 +2827,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "Created override rows."},
 			},
 			func(ctx workflow.Context, domainName string, phases []string, minNodes int, overrideReason string, pipelineEntrypointName string) (*createDomainThresholdOverrideResult, error) {
-				scope, err := e2eTouchlessPipelineScope(pipelineEntrypointName)
+				scope, err := m.e2eTouchlessPipelineScope(ctx, pipelineEntrypointName)
 				if err != nil {
 					return nil, err
 				}
@@ -2830,7 +2854,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "Currently active override rows."},
 			},
 			func(ctx workflow.Context, pipelineEntrypointName string) (*getActiveDomainThresholdOverridesResult, error) {
-				scope, err := e2eTouchlessPipelineScope(pipelineEntrypointName)
+				scope, err := m.e2eTouchlessPipelineScope(ctx, pipelineEntrypointName)
 				if err != nil {
 					return nil, err
 				}
@@ -2853,7 +2877,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "Override rows marked used."},
 			},
 			func(ctx workflow.Context, overrideIDs []int, pipelineEntrypointName string) (*markDomainThresholdOverridesUsedResult, error) {
-				scope, err := e2eTouchlessPipelineScope(pipelineEntrypointName)
+				scope, err := m.e2eTouchlessPipelineScope(ctx, pipelineEntrypointName)
 				if err != nil {
 					return nil, err
 				}

@@ -353,12 +353,10 @@ which binds no value, so the release takes the label and the fence off.
 A tick's pipeline scope is the script and workflow the call runs under
 (`pipeline.ResolveRunningScope`), never a name the script passes. Its one
 run-selection tag is the spec's `name`: every run the pipeline launches
-carries it, and its evidence reads select by it alone. A cataloged pipeline's
-name must equal its catalog entry's tag, since pages still select a cataloged
-pipeline's runs by the catalog's tag. Runs keep their tag forever, so renaming
-a pipeline resets its evidence, and a pipeline that takes a name another once
-held inherits that history; never reuse a name. Whether a tick is dry is its
-`dry_run` argument alone.
+carries it, and its evidence reads select by it alone. Runs keep their tag
+forever, so renaming a pipeline resets its evidence, and a pipeline that takes
+a name another once held inherits that history; never reuse a name. Whether a
+tick is dry is its `dry_run` argument alone.
 
 A live tick first records its pipeline in `screentest_pipelines` (keyed by
 script and workflow, named by the spec's `name`, which no other pipeline of
@@ -385,8 +383,7 @@ rack level for a rack-grouped phase, at the domain level otherwise; reads
 mark it dangling if its phase is absent from the active spec or uses a different level. A
 registered scope's transitions are held to its spec's phases and its resets
 require a domain and hostnames; an unregistered scope's transitions are held
-only to the phase token form. A tick recorded before registration still
-checks its spec's phases against the catalog.
+only to the phase token form.
 
 ## How a member is judged
 
