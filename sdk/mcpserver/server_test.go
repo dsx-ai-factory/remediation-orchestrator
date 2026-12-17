@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 )
@@ -210,6 +211,28 @@ func TestStreamableHTTPHandler_ToolsList_NodeRegistryBackend(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNodeRegistryModuleReplacesOption(t *testing.T) {
+	module := &noderegistry.Module{}
+	option := &recordingNodeRegistry{}
+	reg := moduleRegistryStub{modules: map[string]any{
+		moduleNameNodeRegistry: module,
+	}}
+
+	got := getNodeRegistryValue(reg, option)
+	if got == nodeRegistryReader(option) || got != nodeRegistryReader(module) {
+		t.Fatalf("backend = %T, want the noderegistry module instead of the option", got)
+	}
+}
+
+type moduleRegistryStub struct {
+	modules map[string]any
+}
+
+func (s moduleRegistryStub) GetModule(name string) (any, bool) {
+	mod, ok := s.modules[name]
+	return mod, ok
 }
 
 // TestNewMcpServer_WithNilRegistry_RegisterRoutes verifies that NewMcpServer(nil) and RegisterRoutes produce a server that serves MCP, and that with no module registry the tool list is empty: tools register only when their backend exists.
