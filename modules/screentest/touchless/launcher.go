@@ -213,7 +213,7 @@ func (l *screentestLauncher) LaunchAll(ctx workflow.Context, scope pipeline.Reso
 				DatacenterNodeIDs: idsOf(req.Nodes),
 				InvocationsKey:    string(req.Phase),
 				FrameworkConfig:   req.FrameworkConfig,
-				FrameworkName:     req.DispatchFramework,
+				FrameworkName:     req.FrameworkName,
 			}
 			if call.DispatchInvocations == nil {
 				call.DispatchInvocations = map[string][]sharedresultstore.DispatchInvocation{}

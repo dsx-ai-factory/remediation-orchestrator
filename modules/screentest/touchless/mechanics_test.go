@@ -520,16 +520,16 @@ func TestExecutorEffectFailureCarriesAction(t *testing.T) {
 // dispatch launches that ignore plan content
 func TestLaunchRequestFieldDecisionIsExplicit(t *testing.T) {
 	decided := map[string]string{
-		"Nodes":             "relayed from PlannedAction.Nodes",
-		"TestScriptName":    "relayed from PlannedAction.TestScriptName",
-		"TestWorkflowName":  "relayed from PlannedAction.TestWorkflowName",
-		"Invocations":       "relayed from PlannedAction.Invocations",
-		"FrameworkConfig":   "relayed from PlannedAction.FrameworkConfig",
-		"DispatchFramework": "relayed from PlannedAction.DispatchFramework",
-		"Phase":             "relayed from PlannedAction.Phase",
-		"Group":             "relayed from PlannedAction.Group",
-		"RunTags":           "relayed from PlannedAction.RunTags",
-		"MinLaunchable":     "relayed from PlannedAction.MinLaunchable",
+		"Nodes":            "relayed from PlannedAction.Nodes",
+		"TestScriptName":   "relayed from PlannedAction.TestScriptName",
+		"TestWorkflowName": "relayed from PlannedAction.TestWorkflowName",
+		"Invocations":      "relayed from PlannedAction.Invocations",
+		"FrameworkConfig":  "relayed from PlannedAction.FrameworkConfig",
+		"FrameworkName":    "relayed from PlannedAction.FrameworkName",
+		"Phase":            "relayed from PlannedAction.Phase",
+		"Group":            "relayed from PlannedAction.Group",
+		"RunTags":          "relayed from PlannedAction.RunTags",
+		"MinLaunchable":    "relayed from PlannedAction.MinLaunchable",
 	}
 	fields := reflect.TypeOf(LaunchRequest{})
 	for i := 0; i < fields.NumField(); i++ {
@@ -548,7 +548,7 @@ func TestExecutorRelaysDispatchInputsToLauncher(t *testing.T) {
 	action := newLaunchAction(pipeline.PhaseSNST, groupingUnitNode, input.Nodes,
 		"screen.star", "screen_contract_dispatch_phase",
 		"rack-a", 1, 0, nil, nil, input.Invocations)
-	action.DispatchFramework = "sample-framework"
+	action.FrameworkName = "sample-framework"
 	if _, err := newExecutor(cluster.deps()).run(nil, liveScope(t), 42, []PlannedAction{action}, &launchPacing{}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestExecutorRelaysDispatchInputsToLauncher(t *testing.T) {
 		t.Fatalf("launch requests = %d, want 1", len(cluster.launchRequests))
 	}
 	req := cluster.launchRequests[0]
-	if req.DispatchFramework != action.DispatchFramework || req.Phase != action.Phase || !reflect.DeepEqual(req.Invocations, action.Invocations) {
+	if req.FrameworkName != action.FrameworkName || req.Phase != action.Phase || !reflect.DeepEqual(req.Invocations, action.Invocations) {
 		t.Errorf("launch request = %+v, want phase and invocations from the action", req)
 	}
 }

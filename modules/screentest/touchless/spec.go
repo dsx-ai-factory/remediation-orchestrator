@@ -24,7 +24,7 @@ import (
 
 var (
 	rootSpecKeys       = []string{"name", "suites", "phases", "hold_policy", "bindings"}
-	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations", "framework_config", "dispatch_framework"}
+	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations", "framework_config", "framework_name"}
 	invocationKeys     = []string{"test_entry_point", "criteria"}
 	testEntryPointKeys = []string{"reference", "test_type"}
 	// metric and resolved_from stay out: a criterion going down in a dispatch
@@ -661,11 +661,11 @@ func parseSuite(spec, suiteName string, raw any) (suite, error) {
 		return suite{}, err
 	}
 	var framework string
-	if raw, present := dict["dispatch_framework"]; present {
+	if raw, present := dict["framework_name"]; present {
 		value, ok := raw.(string)
 		framework = strings.TrimSpace(value)
 		if !ok || framework == "" || len(invocations) == 0 {
-			return suite{}, fmt.Errorf("%s: dispatch_framework requires a nonempty string and invocations", context)
+			return suite{}, fmt.Errorf("%s: framework_name requires a nonempty string and invocations", context)
 		}
 	}
 	config, hasConfig, err := optionalDict(dict, "framework_config", context)
@@ -684,7 +684,7 @@ func parseSuite(spec, suiteName string, raw any) (suite, error) {
 	}
 	return suite{
 		ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory,
-		Tags: tags, Invocations: invocations, FrameworkConfig: frameworkConfig, DispatchFramework: framework,
+		Tags: tags, Invocations: invocations, FrameworkConfig: frameworkConfig, FrameworkName: framework,
 	}, nil
 }
 

@@ -142,7 +142,7 @@ func PhaseRunnerWorkflow_v1(ctx workflow.Context, m *Module, input PhaseRunInput
 	}
 	var resultPublication *dispatchResultPublication
 	if *declaredContract == ContractDispatch && sharedStoreExecutionEnabled(ctx) {
-		expectedFramework, err := scriptrt.GetOptionalEntrypointOpt[string](validationEntrypoint, screenTestDispatchFrameworkOptionsKey)
+		expectedFramework, err := scriptrt.GetOptionalEntrypointOpt[string](validationEntrypoint, screenTestFrameworkNameOptionsKey)
 		if err != nil {
 			dispatchPreflightFailed = true
 			return PhaseRunResult{}, newDispatchPreflightFailure(err)

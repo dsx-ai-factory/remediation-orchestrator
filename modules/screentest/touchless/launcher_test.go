@@ -554,11 +554,11 @@ func TestLauncherLaunchAllBuildsTheBatchCall(t *testing.T) {
 }
 
 // the batch path carries the configured framework the serial path names in its contract
-func TestLauncherLaunchAllCarriesTheDispatchFramework(t *testing.T) {
+func TestLauncherLaunchAllCarriesTheFrameworkName(t *testing.T) {
 	t.Parallel()
 	fake := dispatchFake()
 	request := dispatchRequest()
-	request.DispatchFramework = "example-framework"
+	request.FrameworkName = "example-framework"
 	launchAllInWorkflow(t, newScreentestLauncher(fake, validBindings()), []LaunchRequest{request})
 
 	req := fake.batchCalls[0].Requests[0]

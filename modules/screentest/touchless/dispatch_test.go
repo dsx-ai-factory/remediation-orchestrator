@@ -90,7 +90,7 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 		input.Invocations,
 	)
 	action.FrameworkConfig = input.FrameworkConfig
-	action.DispatchFramework = input.FrameworkName
+	action.FrameworkName = input.FrameworkName
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetStartTime(input.SentAt)
