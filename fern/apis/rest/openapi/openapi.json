@@ -2625,25 +2625,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -2787,25 +2787,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
