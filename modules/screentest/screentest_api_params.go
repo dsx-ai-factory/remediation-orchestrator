@@ -60,16 +60,6 @@ func hasMorePages(page, pageSize, returned, total, maxPage int) bool {
 	return page < maxPage && (page-1)*pageSize+returned < total
 }
 
-// ensureOrchestrationExists reports whether workflowID names an orchestration
-// this tenant can see, writing the 404 or 500 itself when it does not.
-func (m *Module) ensureOrchestrationExists(w http.ResponseWriter, r *http.Request, workflowID string) bool {
-	if err := m.checkOrchestrationExists(r.Context(), workflowID); err != nil {
-		httpresponse.WriteError(w, r, m.logger, err)
-		return false
-	}
-	return true
-}
-
 // checkOrchestrationExists returns a 404 *httpresponse.Error when workflowID names no
 // orchestration this tenant can see. Without it an unknown ID reads exactly
 // like one that has produced nothing yet.

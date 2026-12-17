@@ -26,6 +26,8 @@ type validationReader interface {
 	NodeGroupRun(ctx context.Context, runID string) (screentest.NodeGroupRunIDs, error)
 	MetricsCatalog(ctx context.Context) (screentest.TestMetricCatalog, error)
 	MetricsData(ctx context.Context, query url.Values) (*results.MetricTrendResult, error)
+	RunArtifacts(ctx context.Context, workflowID string, query url.Values) (screentest.RunArtifactsPage, error)
+	ArtifactDownloadURL(ctx context.Context, artifactID int64) (screentest.ArtifactDownloadLink, error)
 }
 
 const validationPagingHint = " When has_more is true, increase page by 1 to get the next page."

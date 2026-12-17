@@ -32,6 +32,8 @@ var expectedMCPToolNames = []string{
 	"node_status",
 	"recidivist_check",
 	"recidivist_check_batch",
+	"validation_artifact_download_url",
+	"validation_artifacts",
 	"validation_metrics_catalog",
 	"validation_metrics_data",
 	"validation_node_group_run",

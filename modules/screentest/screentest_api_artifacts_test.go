@@ -190,8 +190,10 @@ func TestAPIRunArtifactDownloadURL(t *testing.T) {
 
 	t.Run("invalid artifact ID returns 400", func(t *testing.T) {
 		m := &Module{logger: logger, resultsStore: &stubResultsStore{}, presignedURLProvider: mustNotSign}
-		if rec := serveRunArtifacts(m, "/api/v1/screen-test/run-artifacts/abc/download-url"); rec.Code != http.StatusBadRequest {
-			t.Errorf("status = %d, want 400", rec.Code)
+		for _, id := range []string{"abc", "0", "-7"} {
+			if rec := serveRunArtifacts(m, "/api/v1/screen-test/run-artifacts/"+id+"/download-url"); rec.Code != http.StatusBadRequest {
+				t.Errorf("artifact ID %s: status = %d, want 400", id, rec.Code)
+			}
 		}
 	})
 

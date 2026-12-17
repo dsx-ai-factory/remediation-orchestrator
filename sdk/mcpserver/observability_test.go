@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -50,13 +51,33 @@ func (h *recordingHandler) Enabled(context.Context, slog.Level) bool { return tr
 func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
 	attrs := make(map[string]string)
 	r.Attrs(func(a slog.Attr) bool {
-		attrs[a.Key] = a.Value.String()
+		attrs[a.Key] = attrText(a.Value)
 		return true
 	})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.records = append(h.records, capturedRecord{level: r.Level, msg: r.Message, attrs: attrs})
 	return nil
+}
+
+// attrText writes a value as the production JSON handler does: an error as its
+// message and another object as JSON. With String, a nested pointer prints as
+// an address and hides the data in it.
+func attrText(v slog.Value) string {
+	v = v.Resolve()
+	if v.Kind() != slog.KindAny {
+		return v.String()
+	}
+	if err, ok := v.Any().(error); ok {
+		if _, marshaler := err.(json.Marshaler); !marshaler {
+			return err.Error()
+		}
+	}
+	encoded, err := json.Marshal(v.Any())
+	if err != nil {
+		return v.String()
+	}
+	return string(encoded)
 }
 
 func (h *recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }

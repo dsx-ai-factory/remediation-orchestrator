@@ -226,6 +226,8 @@ The validation tools read the screen test data of the `screentest` module. They 
 | `validation_run_failures` | `GET /api/v1/screen-test/runs/{workflow_id}/failures` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
 | `validation_node_groups` | `GET /api/v1/screen-test/runs/{workflow_id}/node-groups` | `workflow_id` (required), `phase_number`, `page`, `page_size` (1 to 200) |
 | `validation_node_group_run` | `GET /api/v1/screen-test/node-group-runs/{run_id}` | `run_id` (required) |
+| `validation_artifacts` | `GET /api/v1/screen-test/runs/{workflow_id}/artifacts` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
+| `validation_artifact_download_url` | `GET /api/v1/screen-test/run-artifacts/{artifact_id}/download-url` | `artifact_id` (required) |
 | `validation_metrics_catalog` | `GET /api/v1/screen-test/metrics/catalog` | `names_only`, `test_name` |
 | `validation_metrics_data` | `GET /api/v1/screen-test/metrics/data` | `test_name`, `metric_name`, `from`, `to` (required), `node_filter`, `tags` (list), `hw_config`, `sw_config`, `include` (list), `max_scatter_points` (1 to 5000) |
 
@@ -233,7 +235,9 @@ The tool sends a list parameter to the route as one comma-separated value. A lis
 
 ### Response
 
-`validation_node_group_run` returns `workflow_id` and `child_run_id`. The metrics tools return the fields in the next paragraphs. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
+`validation_node_group_run` returns `workflow_id` and `child_run_id`. `validation_artifact_download_url` returns `artifact_id`, `name`, `url`, `method` and `expires_at`. The metrics tools return the fields in the next paragraphs. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
+
+The `url` of `validation_artifact_download_url` is a presigned bearer credential for one object. It is valid for one hour. The tool-call logs do not contain it. The tool does not download the artifact. The computer that downloads the artifact must have access to the object-store host.
 
 An empty page from `validation_test_results`, `validation_run_summaries` or `validation_run_failures` does not show that an orchestration was healthy. A validator that fails during setup records its error only on the node groups.
 
