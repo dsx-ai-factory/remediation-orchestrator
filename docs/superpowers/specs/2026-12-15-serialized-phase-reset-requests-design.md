@@ -2,7 +2,7 @@
 
 ## Intent
 
-Give each pipeline one ordered queue for operator requests that must take effect between ticks. The next live tick processes pending requests in submission order across all kinds before taking its planning snapshot. Ticks for the same pipeline already run serially. Different pipelines remain independent.
+Give each pipeline one ordered queue for operator requests that must take effect between ticks. Processing the queue is a required step of every live tick. Before taking its planning snapshot, the tick must reach a committed outcome for every request in its batch, in submission order across all kinds. Ticks for the same pipeline already run serially. Different pipelines remain independent.
 
 The first and only kind in this change is `reset_from_phase`. It resets specific nodes from a named phase onward. Future commands can share the queue when their effects and outcome can commit together in PostgreSQL. A command that starts external work would need a separate design for reliable dispatch.
 
@@ -30,11 +30,11 @@ Both calls return a dictionary with the same keys. The following field names and
 | `request_id` | UUID string, stable across retries of the submission |
 | `pipeline` | Submitted pipeline name |
 | `kind` | Command name, initially `reset_from_phase` |
-| `payload` | Operator-facing summary of the original inputs, or `None` if the stored input is malformed |
-| `status` | `pending`, `applied`, or `rejected` |
+| `payload` | Operator-facing summary of the original inputs, or `None` for an unsupported kind or malformed input |
+| `status` | `pending`, `applied`, or `failed` |
 | `requested_at`, `processed_at` | UTC RFC 3339 timestamps. Processing time is `None` while pending |
 | `result` | Kind-specific output when applied, otherwise `None` |
-| `rejection_reason` | Operator-readable reason for rejection, otherwise `None` |
+| `failure_reason` | Operator-readable reason for a failed command, otherwise `None` |
 
 For a reset, both calls expose the normalized phase, sorted unique hostnames and domain counts in `payload`. Keep internal node IDs in storage. For example, if the first four nodes above belong to one domain and the fifth to another, the selection and eventual result look like this.
 
@@ -51,9 +51,9 @@ request["payload"] == {
 current["result"] == {"phases": ["MNST", "E2E"]}
 ```
 
-These counts describe the request even if it is later rejected. A partial selection is valid. Reset only the selected nodes and leave quorum decisions to the pipeline.
+These counts describe the request even if the reset later fails. A partial selection is valid. Reset only the selected nodes and leave quorum decisions to the pipeline.
 
-If the reader does not recognize the kind, return a retryable error identifying the unsupported kind. Never fall back to exposing raw stored JSON. For a known kind with a malformed payload, return the common fields so operators can still see the status and rejection reason.
+If the reader cannot decode the kind or payload, return the common fields, including status and failure reason, with `payload` and `result` set to `None`. Never expose raw stored JSON. Invalid arguments caught before enqueue remain submission errors and create no request.
 
 The initial response normally says `pending`. A retry may see a terminal result. There is no polling loop in the submitter. Listing, cancellation, UI changes, expiration and a background processor are outside this change. A paused pipeline accumulates requests. Requests remain pending if that scope never runs again.
 
@@ -67,7 +67,7 @@ Use one topology hierarchy snapshot at submission to place the selected hosts an
 
 Freeze the datacenter node ID, hostname and domain for each target. Do not resolve replacements during the tick. Lookups happen through existing workflow-safe providers and activities. The enqueue activity writes only the request.
 
-Store the original requester in an immutable, nonempty `requested_by` column at submission. Use the propagated actor ID, falling back to the workflow identity and then `store.DefaultUser` under the existing reset rules. Scripts cannot supply this value. Retries and rejection preserve it. When applying a request, the tick passes the stored `requested_by` as `ResetNodesFromPhaseArgs.CreatedBy` so cutoffs and reset markers identify the requester even when the tick runs as a different actor.
+Store the original requester in an immutable, nonempty `requested_by` column at submission. Use the propagated actor ID, falling back to the workflow identity and then `store.DefaultUser` under the existing reset rules. Scripts cannot supply this value. Retries and command failures preserve it. When applying a request, the tick passes the stored `requested_by` as `ResetNodesFromPhaseArgs.CreatedBy` so cutoffs and reset markers identify the requester even when the tick runs as a different actor.
 
 ## Approaches
 
@@ -79,7 +79,7 @@ The alternative was to list IDs in the workflow and schedule one activity per re
 
 ## Storage and ordering
 
-Use `screentest_pipeline_requests` in this change's reversible migration and include it in the schema build. Keep tenant, request UUID, database-assigned sequence, script, entrypoint, submitted pipeline name, `kind`, requester, timestamps, status, processing run ID and rejection reason in ordinary columns. Enforce unique tenant/request ID, nonempty kind and requester, valid status and consistent outcomes. Only terminal rows have a processing time and run ID. Only rejected rows have a rejection reason. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
+Use `screentest_pipeline_requests` in this change's reversible migration and include it in the schema build. Keep tenant, request UUID, database-assigned sequence, script, entrypoint, submitted pipeline name, `kind`, requester, timestamps, status, processing run ID and `failure_reason` in ordinary columns. Enforce unique tenant/request ID, nonempty kind and requester, valid status and consistent outcomes. Only terminal rows have a processing time and run ID. Require a nonblank `failure_reason` exactly when the status is `failed`. Index pending rows by tenant, scope and sequence. Filter every read and mutation by tenant.
 
 Store the immutable `payload` as a JSONB object and the `result` as a JSONB object only for applied requests, otherwise SQL NULL. For `reset_from_phase`, the stored payload contains `phase` and `domains`. Each domain contains its name, membership total and selected targets with hostname and datacenter node ID. The result contains the nonempty ordered `phases` list. The Go reset handler validates these shapes and constructs the public summary from the frozen targets. Keep command-specific fields out of queue queries and indexes.
 
@@ -103,26 +103,32 @@ Ticks run serially per pipeline. For each ID in order, lock the tenant- and scop
 
 The queue owns locking, ordering and recording outcomes. After locking a pending row, dispatch on `kind` in Go. Each handler decodes and validates its typed input, checks it against the running tick, then applies its effects using the queue's transaction. It returns a typed result or an error. Only the queue commits. Adding a kind requires a typed submitter, handler and public representation. It shares the existing pending query and tick activity.
 
+### Command failures and tick failures
+
+A command either applies or fails on its first completed attempt. There is no per-command retry counter. A failed command has a durable outcome, so the tick can process the next request. An infrastructure error prevents the tick from establishing an outcome and must propagate to the tick.
+
 | Outcome | Transaction and tick behavior |
 | --- | --- |
-| Valid reset | Call the store's `resetNodesFromPhase` helper in the transaction with the stored targets, submitter, `ResetAt = requested_at`, scope and running spec. Save the actual ordered phases, processing run and `applied` result in the same commit. |
-| Invalid request | If any selected node has a recorded outstanding breakfix handoff, reject the whole request and name the affected hosts. Reject a missing phase or other `ErrResetValidation` with a useful reason. Leave no reset effects. Record `rejected` and continue. |
-| Malformed payload for a known kind | Reject before any effects, record a reason that identifies the invalid field without copying the payload, and continue. Keep each kind's stored format compatible across workers. Use a new kind for incompatible changes. |
-| Unsupported kind | A worker may predate the submitter. Leave the row pending and stop processing before planning so a capable worker can retry in order. |
-| Infrastructure failure | Roll back the current request and propagate the error. Stop before planning. Each retry queries pending requests again. If retries are exhausted, the tick fails and the next live tick can pick up remaining pending rows. |
+| Applied | Commit the command effects together with `applied`, the typed result, processing time and run ID. Continue in order. |
+| Command failure | An unsupported kind, malformed payload, business rule violation or other command-specific error fails that request. Discard all its effects, commit `failed` with a useful reason, processing time and run ID, then continue. An operator can submit a new request after resolving the cause. |
+| Infrastructure failure | If the database is unavailable, the activity is interrupted or the queue cannot reliably read, roll back or persist an outcome, stop immediately and return the error. Do not process later requests or take the planning snapshot. |
 
-Reuse the store helper's validation, pass traversal, evidence cutoffs, transition markers and conditional state rewind from #208. Have the store expose the resolved phase names from the same preparation that writes the cutoffs. Keep all request validation before the first reset write. Roll back the transaction if any write fails. Record terminal status and `processed_at` only for committed outcomes. A rejected request never becomes pending again. A fresh submission is required after breakfix returns.
+Keep the request row locked while discarding command effects. For handlers that can fail after writes, take a savepoint after locking the row and roll back to it before recording `failed`. A handler that detects all command failures before its first write needs no savepoint. Propagate infrastructure errors through the activity error path. Never turn a failed outcome write into a command failure.
+
+Use the existing activity retry policy for infrastructure errors. If retries are exhausted, fail the tick. Each attempt rereads pending rows, so an interrupted commit is resolved from durable state. Previously committed outcomes stand, and uncommitted requests remain pending for recovery. A failure in the tick's own preflight or spec decoding also fails the tick before planning.
+
+For `reset_from_phase`, call the store's `resetNodesFromPhase` helper with the frozen targets, requester, `ResetAt = requested_at`, scope and running spec. Save the ordered phases it returns. Keep validation before the first write. A missing phase or other `ErrResetValidation` fails the whole command. For an outstanding breakfix handoff, name the affected hosts in the reason. Preserve the helper's pass traversal, evidence cutoffs, transition markers and conditional state rewind.
 
 ## Verification and scope
 
-- Round-trip the typed reset payload and result through JSONB. Verify that submission and generic lookup expose the same public fields, omit internal IDs and return `None` for a pending or rejected result.
-- Exercise ordering across kinds with a test-only second kind. Verify that a malformed known request is rejected and processing continues. An unsupported kind stays pending, prevents later requests from overtaking it and returns a retryable lookup error.
+- Round-trip the typed reset payload and result through JSONB. Verify that submission and generic lookup expose the same public fields, omit internal IDs and return `None` for `result` while pending or failed.
+- Exercise ordering across kinds with a test-only second kind. Place an unsupported kind and a malformed payload between valid requests. Verify that both failures are visible by ID, expose no raw payload and allow the next command to run before planning.
 - Exercise submission and lookup through Starlark, including hostlist limits, partial misses, replacement hardware, name reuse, tenant isolation and enqueue retries.
-- Submit as one actor and process as another. Verify the original requester on the request, cutoffs and reset markers, including after retries. Check attribution on rejected requests and the default user when no identity is available.
+- Submit as one actor and process as another. Verify the original requester on the request, cutoffs and reset markers, including after retries. Check attribution on failed requests and the default user when no identity is available.
 - Submit a partial selection spanning domains with duplicate hosts and multiple blocks per domain. Check sorted counts, placeholder exclusion and unchanged results after topology changes. Verify that only selected nodes receive reset markers.
-- Use database tests for ordered overlapping requests, an invalid request between two valid ones, transactional rollback and duplicate attempts. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
+- Use database tests for ordered overlapping requests and duplicate attempts. Verify a command failure leaves no partial effects and records its reason. Force an infrastructure error while recording that failure and verify the tick stops with the request still pending. Cover the 101–103 example both with and without a retry, including a retry after an empty first query.
 - Test request-time evidence before, at and after the cutoff. Preserve earlier passes and newer node transitions. Cover changed successors, a removed target and an outstanding handoff affecting only one selected node.
-- Verify live tick ordering, dry runs, pre-change replay, processing failure before planning and the next tick's ability to recover. Exercise both shared tick entry paths.
+- Verify live tick ordering, dry runs, pre-change replay, planning after a command failure, and tick failure before planning on exhausted infrastructure retries followed by recovery on the next live tick. Exercise both shared tick entry paths.
 - Regenerate the Starlark reference and module catalog, run the relevant Bazel tests and build docs. Keep the existing synchronous reset APIs and task schedules unchanged.
 
 The builder can choose private type names, SQL query layout, timeout values and fixture organization.
