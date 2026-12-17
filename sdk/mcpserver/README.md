@@ -131,7 +131,7 @@ The tool sends a list parameter to the route as one comma-separated value. A lis
 
 ### Response
 
-One page: `data`, `total_count`, `page`, `page_size` and `has_more`. Each item in `data` has the fields of a `node_registry_lookup` record. When `has_more` is `true`, increase `page` by 1 to get the next page.
+One page: `data`, `total_count`, `page`, `page_size` and `has_more`. Each item in `data` is one node registry record: the node fields, `identifiers` and `sync`. When `has_more` is `true`, increase `page` by 1 to get the next page.
 
 `stale` nodes are nodes that the most recent registry sync did not report. The registry keeps them. The registry has only the nodes that the registry sync of the tenant reports, so it can have fewer nodes than Slurm. An empty result with no filter can show that the registry sync did not run on the tenant.
 

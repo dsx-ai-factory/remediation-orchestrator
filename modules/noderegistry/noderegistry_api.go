@@ -45,15 +45,15 @@ func (n *Module) registerAPIRoutes(mux *authz.AuthorizedMux) {
 
 // apiNodes lists the node registry records of the tenant.
 // @Summary List node registry records
-// @Description Returns the latest record of each node in the node registry, sorted by hostname. By default only the nodes that the most recent registry sync reported (sync_status current) are returned. With sync_status any, current nodes come first.
+// @Description Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status current). With sync_status any, current nodes come first.
 // @Tags registry
 // @Produce json
 // @Param hostname query string false "Comma-separated hostnames (exact match)"
 // @Param datacenter_node_id query string false "Comma-separated datacenter node IDs (exact match)"
 // @Param system_name query string false "System name of the system_node_id values, for example slurm. Requires system_node_id."
 // @Param system_node_id query string false "Comma-separated node IDs in the system that system_name identifies (exact match). Requires system_name."
-// @Param tags query string false "Comma-separated tags, matching nodes which carry all of the provided tags"
-// @Param categories query string false "Comma-separated categories, matching nodes which carry any of the provided categories"
+// @Param tags query string false "Comma-separated tags. A node matches when it has all of these tags."
+// @Param categories query string false "Comma-separated categories. A node matches when it has one or more of these categories."
 // @Param sync_status query string false "Sync status filter" Enums(current, stale, unknown, any) default(current)
 // @Param page query int false "1-based page number" default(1) minimum(1) maximum(10000)
 // @Param page_size query int false "Records per page" default(100) minimum(1) maximum(200)

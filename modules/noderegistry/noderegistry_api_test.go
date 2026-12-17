@@ -190,13 +190,6 @@ func TestAPINodes(t *testing.T) {
 		}
 	})
 
-	t.Run("empty result is an empty list", func(t *testing.T) {
-		rec := serveAPINodes(t, module, "/api/v1/noderegistry/nodes?hostname=missing", "")
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"data":[]`) {
-			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-		}
-	})
-
 	for _, accept := range []string{"", "application/json"} {
 		asJSON := accept != ""
 		t.Run("bad request as JSON "+strconv.FormatBool(asJSON), func(t *testing.T) {

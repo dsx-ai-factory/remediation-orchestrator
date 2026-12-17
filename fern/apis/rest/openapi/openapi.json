@@ -2607,7 +2607,7 @@
     },
     "/api/v1/noderegistry/nodes": {
       "get": {
-        "description": "Returns the latest record of each node in the node registry, sorted by hostname. By default only the nodes that the most recent registry sync reported (sync_status current) are returned. With sync_status any, current nodes come first.",
+        "description": "Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status current). With sync_status any, current nodes come first.",
         "parameters": [
           {
             "description": "Comma-separated hostnames (exact match)",
@@ -2634,13 +2634,13 @@
             "type": "string"
           },
           {
-            "description": "Comma-separated tags, matching nodes which carry all of the provided tags",
+            "description": "Comma-separated tags. A node matches when it has all of these tags.",
             "in": "query",
             "name": "tags",
             "type": "string"
           },
           {
-            "description": "Comma-separated categories, matching nodes which carry any of the provided categories",
+            "description": "Comma-separated categories. A node matches when it has one or more of these categories.",
             "in": "query",
             "name": "categories",
             "type": "string"
