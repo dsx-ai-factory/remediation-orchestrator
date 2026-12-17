@@ -11,14 +11,13 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
 )
 
 const (
@@ -45,7 +44,7 @@ func (n *Module) registerAPIRoutes(mux *authz.AuthorizedMux) {
 
 // apiNodes lists the node registry records of the tenant.
 // @Summary List node registry records
-// @Description Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status current). With sync_status any, current nodes come first.
+// @Description Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status "current"). When sync_status is "any", the result has the current nodes first, sorted by hostname, and then the stale and unknown nodes, sorted by hostname.
 // @Tags registry
 // @Produce json
 // @Param hostname query string false "Comma-separated hostnames (exact match)"
@@ -79,11 +78,11 @@ func (n *Module) Nodes(ctx context.Context, query url.Values) (NodesPage, error)
 		return NodesPage{}, badRequest(err)
 	}
 
-	page, err := parsePositiveIntParam(query, "page", 1, apiNodesMaxPage)
+	page, err := queryparam.PositiveInt(query, "page", 1, apiNodesMaxPage)
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
-	pageSize, err := parsePositiveIntParam(query, "page_size", apiNodesDefaultPageSize, apiNodesMaxPageSize)
+	pageSize, err := queryparam.PositiveInt(query, "page_size", apiNodesDefaultPageSize, apiNodesMaxPageSize)
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
@@ -93,23 +92,23 @@ func (n *Module) Nodes(ctx context.Context, query url.Values) (NodesPage, error)
 		return NodesPage{}, badRequest(err)
 	}
 
-	hostnames, err := parseCSVParam(query, "hostname")
+	hostnames, err := queryparam.CSV(query, "hostname")
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
-	datacenterNodeIDs, err := parseCSVParam(query, "datacenter_node_id")
+	datacenterNodeIDs, err := queryparam.CSV(query, "datacenter_node_id")
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
-	systemNodeIDs, err := parseCSVParam(query, "system_node_id")
+	systemNodeIDs, err := queryparam.CSV(query, "system_node_id")
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
-	tags, err := parseCSVParam(query, "tags")
+	tags, err := queryparam.CSV(query, "tags")
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
-	categories, err := parseCSVParam(query, "categories")
+	categories, err := queryparam.CSV(query, "categories")
 	if err != nil {
 		return NodesPage{}, badRequest(err)
 	}
@@ -207,35 +206,4 @@ func validateQueryParams(query url.Values, allowed ...string) error {
 			strings.Join(empty, ", "))
 	}
 	return nil
-}
-
-// parseCSVParam splits a comma-separated parameter, rejecting one that is present
-// but yields no entries, such as ",," — the store would read that as no filter.
-func parseCSVParam(query url.Values, name string) ([]string, error) {
-	raw := query.Get(name)
-	values := sliceutil.SplitAndTrim(raw)
-	if raw != "" && len(values) == 0 {
-		return nil, fmt.Errorf("invalid %s: no values", name)
-	}
-	return values, nil
-}
-
-// parsePositiveIntParam reads a 1-or-greater integer query parameter, returning
-// defaultValue when absent and rejecting anything above maxValue.
-func parsePositiveIntParam(query url.Values, name string, defaultValue, maxValue int) (int, error) {
-	raw := strings.TrimSpace(query.Get(name))
-	if raw == "" {
-		return defaultValue, nil
-	}
-	parsed, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, fmt.Errorf("invalid %s: must be an integer between 1 and %d", name, maxValue)
-	}
-	if parsed < 1 {
-		return 0, fmt.Errorf("invalid %s: must be at least 1", name)
-	}
-	if parsed > maxValue {
-		return 0, fmt.Errorf("invalid %s: %d exceeds the maximum of %d", name, parsed, maxValue)
-	}
-	return parsed, nil
 }

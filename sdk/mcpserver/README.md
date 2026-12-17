@@ -111,7 +111,7 @@ The registry returns the latest matching record, including system identifiers an
 
 ## Tool: `node_registry_list`
 
-List the nodes in the node registry of the caller’s tenant, sorted by `hostname`. With `sync_status` `any`, the current nodes come first. The tool reads the same data as `GET /api/v1/noderegistry/nodes`, with the same parameters, limits and errors.
+List the nodes in the node registry of the caller’s tenant, sorted by `hostname`. When `sync_status` is `any`, the result has the current nodes first, sorted by `hostname`, and then the `stale` and `unknown` nodes, sorted by `hostname`. The tool reads the same data as `GET /api/v1/noderegistry/nodes`, with the same parameters, limits and errors.
 
 ### Request (MCP arguments)
 

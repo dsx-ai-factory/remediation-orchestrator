@@ -179,6 +179,7 @@ go_library(
         "//sdk/identity",
         "//sdk/indexer",
         "//sdk/knowledge",
+        "//sdk/queryparam",
         "//sdk/router",
         "//sdk/scriptrt",
         "//sdk/sliceutil",

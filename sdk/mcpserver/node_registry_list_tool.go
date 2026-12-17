@@ -13,11 +13,12 @@ import (
 var nodeRegistryListTool = &mcp.Tool{
 	Name: "node_registry_list",
 	Description: "Get the node registry records of the tenant, sorted by hostname. Each record has the system identifiers and the sync status of the node. " +
-		"By default, the result has only the nodes that the most recent registry sync reported (sync_status current). " +
-		"Use sync_status any to also get the nodes that the most recent registry sync did not report (stale) and the nodes with no sync status (unknown). The current nodes come first. " +
+		"By default, the result has only the nodes that the most recent registry sync reported (sync_status \"current\"). " +
+		"Set sync_status to \"any\" to also get the nodes that the most recent registry sync did not report (stale) and the nodes with no sync status (unknown). " +
+		"Then the result has the current nodes first, sorted by hostname, and then the stale and unknown nodes, sorted by hostname. " +
 		"The registry has only the nodes that the registry sync of the tenant reports. " +
 		"If the result is empty and you supplied no filter, the registry sync possibly did not run on this tenant. " +
-		"While a registry sync runs, the result for sync_status current can be incomplete." + validationPagingHint,
+		"While a registry sync runs, the result for sync_status \"current\" can be incomplete." + validationPagingHint,
 }
 
 type nodeRegistryListParams struct {

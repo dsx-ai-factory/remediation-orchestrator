@@ -2607,7 +2607,7 @@
     },
     "/api/v1/noderegistry/nodes": {
       "get": {
-        "description": "Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status current). With sync_status any, current nodes come first.",
+        "description": "Returns the latest record of each node in the node registry, sorted by hostname. By default, the result has only the nodes that the most recent registry sync reported (sync_status \"current\"). When sync_status is \"any\", the result has the current nodes first, sorted by hostname, and then the stale and unknown nodes, sorted by hostname.",
         "parameters": [
           {
             "description": "Comma-separated hostnames (exact match)",
