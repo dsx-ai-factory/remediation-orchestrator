@@ -728,7 +728,7 @@ var conditionDispositions = map[notificationConditionKind]conditionDisposition{
 	conditionParticipantOverdue:  {notified: true, action: "the repair outlived its wait and the group proceeded without the node; chase the repair or route the node out of the pipeline"},
 	conditionMoveFailed:          {notified: true, operatorCleared: true, action: "a node move failed at the named step; check these nodes' reservations and drain, and put back by hand any node left in no reservation — the pipeline cannot see it until then"},
 	conditionMovesBlocked:        {notified: true, action: "no node move can start; check the platform's placement host and Maestro's node registry and database — the next tick replans the moves automatically"},
-	conditionNoLaunchPartner:     {notified: true, action: "supply a partner: reset a unit that already passed this phase with screentest.pipeline_reset_from_phase naming its hosts, then move it back into the phase's testing role if it has left — the pipeline pairs the units itself and never takes nodes out of a graduation target"},
+	conditionNoLaunchPartner:     {notified: true, action: "supply a partner: reset a unit that already passed this phase back to it, naming its hosts, then move it back into the phase's testing role if it has left — the pipeline pairs the units itself and never takes nodes out of a graduation target"},
 	conditionCohortThinned:       {notified: false},
 	conditionNodesIneligible:     {notified: false},
 	conditionUnregisteredNodes:   {notified: false},
