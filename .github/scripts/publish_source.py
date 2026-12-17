@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-from release import GitHub, git, parse_tag, release_tags, signed_candidate_sha
+from release import GitHub, git, parse_tag, previous_stable_tag, release_tags, signed_candidate_sha
 
 
 def require_ancestor(api, base, tip):
@@ -62,11 +62,11 @@ def select(api, event, ref, workflow_sha, tag, sha):
     if not branch["protected"] or branch["name"] != "release/" + version:
         raise ValueError("expected a protected release branch")
     first = api.ref(f"tags/v{version}-rc.1")
-    major, minor, patch = version.split(".")
-    if patch == "0":
+    previous_tag = previous_stable_tag(version)
+    if previous_tag is None:
         require_ancestor(api, first, api.ref("heads/main"))
     else:
-        require_ancestor(api, stable_release(api, f"v{major}.{minor}.{int(patch) - 1}"), first)
+        require_ancestor(api, api.ref("tags/" + previous_tag), first)
     require_ancestor(api, first, sha)
     require_ancestor(api, sha, branch["commit"]["sha"])
     if rc > 1:

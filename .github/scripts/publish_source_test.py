@@ -45,7 +45,7 @@ class SourceTest(unittest.TestCase):
             }
         if path == "/branches/" + self.branch["name"].replace("/", "%2F"):
             return self.branch
-        if path == "/releases/tags/v1.2.0":
+        if path == "/releases/tags/" + self.release["tag_name"]:
             return self.release
         if path.startswith("/compare/"):
             base, tip = path.split("?")[0].removeprefix("/compare/").split("...")
@@ -119,10 +119,32 @@ class SourceTest(unittest.TestCase):
     def test_maintenance_candidate_descends_from_previous_stable(self):
         self.branch.update(name="release/1.2.1", commit={"sha": OTHER})
         self.refs["tags/v1.2.1-rc.1"] = OTHER
-        with self.assertRaises(ValueError):
-            self.dispatch("v1.2.1-rc.1", OTHER)
-        self.history.add((BACKPORT, OTHER))
-        self.assertEqual(self.dispatch("v1.2.1-rc.1", OTHER), "1.2.1-rc.1")
+        with patch.object(release, "release_tags", return_value=[("v1.2.0", "1.2.0", None)]):
+            with self.assertRaises(ValueError):
+                self.dispatch("v1.2.1-rc.1", OTHER)
+            self.history.add((BACKPORT, OTHER))
+            self.assertEqual(self.dispatch("v1.2.1-rc.1", OTHER), "1.2.1-rc.1")
+
+    def test_skipped_patch_uses_latest_lower_stable_tag_without_a_release(self):
+        self.branch.update(name="release/1.2.4", commit={"sha": OTHER})
+        self.release["tag_name"] = "v1.2.4"
+        self.refs.update({"tags/v1.2.2": FIRST, "tags/v1.2.4-rc.1": OTHER, "tags/v1.2.4": OTHER})
+        self.history.add((FIRST, OTHER))
+        tags = [
+            ("v1.2.0", "1.2.0", None),
+            ("v1.2.2", "1.2.2", None),
+            ("v1.2.3-rc.1", "1.2.3", 1),
+            ("v1.2.4-rc.1", "1.2.4", 1),
+            ("v1.2.4", "1.2.4", None),
+        ]
+        with (
+            patch.object(release, "release_tags", return_value=tags),
+            patch.object(publish_source, "release_tags", return_value=tags),
+            patch.object(publish_source, "git", return_value=OTHER),
+        ):
+            for tag in ("v1.2.4-rc.1", "v1.2.4"):
+                with self.subTest(tag=tag):
+                    self.assertEqual(self.dispatch(tag, OTHER), tag[1:])
 
     def test_promotion_requires_published_release_and_matching_candidate(self):
         for key in ("draft", "prerelease"):
