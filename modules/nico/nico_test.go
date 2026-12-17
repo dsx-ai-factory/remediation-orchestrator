@@ -926,10 +926,14 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 		ipxeScript        string
 		subnetID          string
 		vpcPrefixID       string
+		ipFamilies        []string
+		physicalInterface bool
 	}{
 		{name: "subnet", operatingSystemID: "os-1", subnetID: "subnet-1"},
 		{name: "VPC prefix", operatingSystemID: "os-1", vpcPrefixID: "prefix-1"},
 		{name: "iPXE script", ipxeScript: "#!ipxe\nboot", vpcPrefixID: "prefix-1"},
+		{name: "prefix picked by NICo from the VPC", operatingSystemID: "os-1", ipFamilies: []string{"IPv4"}},
+		{name: "physical port", operatingSystemID: "os-1", ipFamilies: []string{"IPv4"}, physicalInterface: true},
 	}
 
 	for _, tt := range tests {
@@ -968,6 +972,10 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 					len(request.Interfaces) != 1 ||
 					request.Interfaces[0].SubnetID != tt.subnetID ||
 					request.Interfaces[0].VPCPrefixID != tt.vpcPrefixID ||
+					!slices.Equal(request.Interfaces[0].IPFamilies, tt.ipFamilies) ||
+					(len(tt.ipFamilies) > 0) != (request.Interfaces[0].VPCID == "vpc-1") ||
+					request.Interfaces[0].IsPhysical != tt.physicalInterface ||
+					strings.Contains(string(body), "isPhysical") != tt.physicalInterface ||
 					!request.AllowUnhealthyMachine {
 					t.Errorf("create request = %#v", request)
 					w.WriteHeader(http.StatusBadRequest)
@@ -989,6 +997,8 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 				IPXEScript:        tt.ipxeScript,
 				SubnetID:          tt.subnetID,
 				VPCPrefixID:       tt.vpcPrefixID,
+				IPFamilies:        tt.ipFamilies,
+				PhysicalInterface: tt.physicalInterface,
 				DataHall:          "dh1",
 			})
 			if err != nil {
@@ -1008,12 +1018,15 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 func TestCreateRepairInstanceActivityReusesMatchingInstance(t *testing.T) {
 	existing := matchingRepairInstanceFixture()
 	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test/nico/machine/machine-1" {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
-			return
 		}
-		writeJSON(t, w, &Machine{ID: "machine-1", Instance: existing})
 	})
 	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
@@ -1032,9 +1045,11 @@ func TestCreateRepairInstanceActivityReconcilesUncertainCreate(t *testing.T) {
 			getCount++
 			machine := &Machine{ID: "machine-1"}
 			if getCount > 1 {
-				machine.Instance = existing
+				machine = machineWithInstanceSummary(existing)
 			}
 			writeJSON(t, w, machine)
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
 		case r.Method == http.MethodPost && r.URL.Path == "/v2/org/test/nico/instance":
 			w.WriteHeader(http.StatusConflict)
 		default:
@@ -1073,6 +1088,57 @@ func executeCreateRepairInstanceActivity(t *testing.T, activities *activities) *
 	return &result
 }
 
+// machineWithInstanceSummary is the machine reply as NICo sends it: the
+// instance ID plus a summary that has only the ID, name and status.
+func machineWithInstanceSummary(instance *Instance) *Machine {
+	return &Machine{
+		ID:         "machine-1",
+		InstanceID: instance.ID,
+		Instance:   &Instance{ID: instance.ID, Name: instance.Name, Status: instance.Status},
+	}
+}
+
+// When NICo picked the prefix, the existing instance is reused if its
+// interface sits in the requested VPC.
+func TestCreateRepairInstanceActivityReusesAnInstanceWhosePrefixNICoPicked(t *testing.T) {
+	existing := matchingRepairInstanceFixture()
+	existing.Interfaces = []InstanceInterface{{VPCID: "vpc-1", VPCPrefixID: "prefix-picked"}}
+	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(activities.CreateRepairInstanceActivity)
+	encoded, err := env.ExecuteActivity(activities.CreateRepairInstanceActivity, CreateRepairInstanceArgs{
+		MachineID:         "machine-1",
+		TenantID:          "tenant-1",
+		VPCID:             "vpc-1",
+		OperatingSystemID: "os-1",
+		IPFamilies:        []string{"IPv4"},
+		DataHall:          "dh1",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteActivity returned error: %v", err)
+	}
+	var result CreateRepairInstanceResult
+	if err := encoded.Get(&result); err != nil {
+		t.Fatalf("decode activity result: %v", err)
+	}
+	if !result.Success || result.Instance == nil || result.Instance.ID != "instance-1" {
+		t.Fatalf("result = %#v, want the existing instance reused", result)
+	}
+}
+
 func matchingRepairInstanceFixture() *Instance {
 	return &Instance{
 		ID:                "instance-1",
@@ -1103,6 +1169,11 @@ func TestValidateCreateRepairInstanceArgs(t *testing.T) {
 			args.SubnetID = ""
 			args.VPCPrefixID = "prefix-1"
 		}},
+		{name: "valid address families", mutate: func(args *CreateRepairInstanceArgs) {
+			args.SubnetID = ""
+			args.IPFamilies = []string{"IPv4"}
+		}},
+		{name: "address families with a subnet", mutate: func(args *CreateRepairInstanceArgs) { args.IPFamilies = []string{"IPv4"} }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
 		{name: "missing machine", mutate: func(args *CreateRepairInstanceArgs) { args.MachineID = "" }, wantErr: "machine_id is required"},
 		{name: "missing tenant", mutate: func(args *CreateRepairInstanceArgs) { args.TenantID = "" }, wantErr: "tenant_id is required"},
 		{name: "missing VPC", mutate: func(args *CreateRepairInstanceArgs) { args.VPCID = "" }, wantErr: "vpc_id is required"},
@@ -1112,8 +1183,8 @@ func TestValidateCreateRepairInstanceArgs(t *testing.T) {
 		}},
 		{name: "missing boot source", mutate: func(args *CreateRepairInstanceArgs) { args.OperatingSystemID = "" }, wantErr: "exactly one of operating_system_id or ipxe_script is required"},
 		{name: "both boot sources", mutate: func(args *CreateRepairInstanceArgs) { args.IPXEScript = "#!ipxe\nboot" }, wantErr: "exactly one of operating_system_id or ipxe_script is required"},
-		{name: "missing network selector", mutate: func(args *CreateRepairInstanceArgs) { args.SubnetID = "" }, wantErr: "exactly one of subnet_id or vpc_prefix_id is required"},
-		{name: "both network selectors", mutate: func(args *CreateRepairInstanceArgs) { args.VPCPrefixID = "prefix-1" }, wantErr: "exactly one of subnet_id or vpc_prefix_id is required"},
+		{name: "missing network selector", mutate: func(args *CreateRepairInstanceArgs) { args.SubnetID = "" }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
+		{name: "both network selectors", mutate: func(args *CreateRepairInstanceArgs) { args.VPCPrefixID = "prefix-1" }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
 	}
 
 	for _, tt := range tests {
