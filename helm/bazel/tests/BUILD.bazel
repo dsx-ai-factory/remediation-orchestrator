@@ -93,7 +93,6 @@ nro_charts_with_image_bundle(
 
 nro_charts_with_image_bundle(
     name = "bundle_flat",
-    flat_registry = True,
     image = ":image_index",
     stamp = 0,
 )

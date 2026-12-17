@@ -102,10 +102,9 @@ nro_charts_with_image_bundle(
     visibility = ["//visibility:public"],
 )
 
-# Keep the original bundle contract for consumers using separate chart paths.
+# Publication uses the source chart names under a single registry prefix.
 nro_charts_with_image_bundle(
     name = "flat_registry_bundle",
-    flat_registry = True,
     image = "//cmd/maestro:maestro.image.index",
     image_acquisition = "local-build-target",
     tags = [

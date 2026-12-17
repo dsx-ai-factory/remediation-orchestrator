@@ -307,18 +307,15 @@ All repositories sit directly below the configured private prefix.
 | Repository | Contents |
 | --- | --- |
 | `remediation-orchestrator-image` | Linux amd64 and arm64 image index |
-| `remediation-orchestrator-chart` | Server chart |
+| `remediation-orchestrator` | Server chart |
 | `remediation-orchestrator-bootstrap` | Bootstrap chart |
 
 Use explicit versions. Keep the same Helm release name, namespace and naming
-overrides during upgrades. The server package name and `helm.sh/chart` label
-change. The default resource names and selectors stay the same. Update chart
-dependencies and any rules matching the package name or chart label.
-Both charts record the source SHA and pin the image index digest. Set
+overrides during upgrades. Both charts record the source SHA and pin the image
+index digest. Set
 `image.repository` to `<prefix>/remediation-orchestrator-image` and keep the packaged
 digest and empty tag. Version stamping can change the digest between a
-candidate and its promotion. The publisher leaves the legacy
-`<prefix>/remediation-orchestrator` repository untouched.
+candidate and its promotion.
 
 Before enabling publication, restrict the `dsx-publish` environment to the
 `main` branch, secure creation and updates of release refs, and verify that

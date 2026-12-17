@@ -36,7 +36,7 @@ class BundleTest(unittest.TestCase):
         self.registry = {}
         self.log = io.StringIO()
 
-    def build(self, *, arches=("amd64", "arm64"), pin=None, alias=None, revision=SHA, legacy=False):
+    def build(self, *, arches=("amd64", "arm64"), pin=None, alias=None, revision=SHA, wrong_name=False):
         image = oci.Layout(self.root / "image")
         manifests = [image_fixture.image(image.blobs, arch)[0] for arch in arches]
         index = image.add_bytes(
@@ -44,7 +44,7 @@ class BundleTest(unittest.TestCase):
         )
         image.finish(index, self.root / "image.digest")
         charts = []
-        names = {"remediation-orchestrator", "remediation-orchestrator-bootstrap"} if legacy else pb.CHARTS
+        names = {"wrong-chart", "remediation-orchestrator-bootstrap"} if wrong_name else pb.CHARTS
         for name in sorted(names):
             metadata = {"name": name, "version": VERSION, "appVersion": VERSION, "annotations": {pb.REVISION: revision}}
             values = {"image": {"tag": "", "digest": pin or index["digest"]}}
@@ -114,7 +114,7 @@ class BundleTest(unittest.TestCase):
             set(self.registry),
             {
                 f"{REGISTRY}/remediation-orchestrator-image:{VERSION}",
-                f"{REGISTRY}/remediation-orchestrator-chart:{VERSION}",
+                f"{REGISTRY}/remediation-orchestrator:{VERSION}",
                 f"{REGISTRY}/remediation-orchestrator-bootstrap:{VERSION}",
             },
         )
@@ -126,9 +126,9 @@ class BundleTest(unittest.TestCase):
         self.assertNotIn(REGISTRY, text)
         self.assertNotIn(KEY, text)
 
-    def test_legacy_chart_at_same_version_is_untouched(self):
+    def test_previous_chart_version_is_untouched(self):
         self.build()
-        old = f"{REGISTRY}/remediation-orchestrator:{VERSION}"
+        old = f"{REGISTRY}/remediation-orchestrator:1.1.0"
         self.registry[old] = "sha256:" + "a" * 64
         self.invoke()
         self.assertEqual(self.registry[old], "sha256:" + "a" * 64)
@@ -138,7 +138,7 @@ class BundleTest(unittest.TestCase):
         self.build()
         for path in (
             "remediation-orchestrator-image",
-            "remediation-orchestrator-chart",
+            "remediation-orchestrator",
             "remediation-orchestrator-bootstrap",
         ):
             with self.subTest(path=path):
@@ -151,7 +151,7 @@ class BundleTest(unittest.TestCase):
 
     def test_invalid_outputs_prevent_authentication(self):
         for options in [
-            {"legacy": True},
+            {"wrong_name": True},
             {"arches": ("amd64",)},
             {"arches": ("amd64", "amd64")},
             {"revision": "b" * 40},

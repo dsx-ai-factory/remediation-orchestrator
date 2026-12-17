@@ -27,7 +27,7 @@ import publish
 from oci_spec import ROLE, SEMVER, TITLE, VERSION
 
 IMAGE = "remediation-orchestrator-image"
-CHARTS = {"remediation-orchestrator-chart", "remediation-orchestrator-bootstrap"}
+CHARTS = {"remediation-orchestrator", "remediation-orchestrator-bootstrap"}
 REVISION = "org.opencontainers.image.revision"
 REGISTRY = re.compile(r"nvcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*")
 

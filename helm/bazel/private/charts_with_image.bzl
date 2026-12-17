@@ -9,7 +9,7 @@ load(":oci.bzl", "nro_helm_oci", "nro_oci_bundle")
 
 visibility("//...")
 
-def nro_charts_with_image_bundle(name, image, image_acquisition = "supplied", stamp = -1, flat_registry = False, **kwargs):
+def nro_charts_with_image_bundle(name, image, image_acquisition = "supplied", stamp = -1, **kwargs):
     """Declares an nro_oci_bundle of both NRO charts, pinned to the image it carries.
 
     Also declares `<name>_<chart>_package` and `<name>_<chart>_oci` for each chart. `tags`,
@@ -24,7 +24,6 @@ def nro_charts_with_image_bundle(name, image, image_acquisition = "supplied", st
         nro_helm_package(
             name = package,
             srcs = [Label("//charts:" + chart + "_package_srcs")],
-            chart_name = "remediation-orchestrator-chart" if flat_registry and chart == "remediation_orchestrator" else "",
             chart_root = root,
             image = image,
             stamp = stamp,
