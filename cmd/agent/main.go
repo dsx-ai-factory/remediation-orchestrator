@@ -92,6 +92,7 @@ type listenerConfig struct {
 	restAddress    string
 	grpcAddress    string
 	metricsAddress string
+	healthAddress  string
 	serverTLS      serverTLSFiles
 }
 
@@ -160,7 +161,8 @@ func main() {
 	flags := flag.NewFlagSet("agent", flag.ExitOnError)
 	flags.StringVar(&cfg.listeners.restAddress, "listen-address", ":8443", "TLS listen address")
 	flags.StringVar(&cfg.listeners.grpcAddress, "grpc-listen-address", ":9443", "gRPC TLS listen address")
-	flags.StringVar(&cfg.listeners.metricsAddress, "metrics-listen-address", ":9090", "Metrics and health listen address")
+	flags.StringVar(&cfg.listeners.metricsAddress, "metrics-listen-address", ":9090", "Prometheus metrics listen address")
+	flags.StringVar(&cfg.listeners.healthAddress, "health-listen-address", ":8080", "Health listen address")
 	flags.StringVar(&cfg.nicoREST.baseURL, "nico-rest-base-url", "", "Local NICo REST base URL")
 	flags.StringVar(&cfg.nicoGRPC.address, "nico-grpc-address", "", "Local NICo gRPC address")
 	flags.StringVar(&cfg.nicoGRPC.authority, "nico-grpc-authority", "", "TLS server name for local NICo gRPC")
@@ -258,11 +260,18 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	}
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.HandlerFor(metricsRegistry, promhttp.HandlerOpts{}))
-	var ready atomic.Bool
-	registerHealthChecks(metricsMux, &ready)
 	metricsServer := &http.Server{
 		Addr:              cfg.listeners.metricsAddress,
 		Handler:           metricsMux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+	}
+	var ready atomic.Bool
+	healthMux := http.NewServeMux()
+	registerHealthChecks(healthMux, &ready)
+	healthServer := &http.Server{
+		Addr:              cfg.listeners.healthAddress,
+		Handler:           healthMux,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 	}
@@ -319,11 +328,21 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 		return fmt.Errorf("listen for agent REST at %s: %w", cfg.listeners.restAddress, err)
 	}
 	defer restListener.Close()
+	metricsListener, err := net.Listen("tcp", cfg.listeners.metricsAddress)
+	if err != nil {
+		return fmt.Errorf("listen for agent metrics at %s: %w", cfg.listeners.metricsAddress, err)
+	}
+	defer metricsListener.Close()
+	healthListener, err := net.Listen("tcp", cfg.listeners.healthAddress)
+	if err != nil {
+		return fmt.Errorf("listen for agent health at %s: %w", cfg.listeners.healthAddress, err)
+	}
+	defer healthListener.Close()
 
 	stopSignals := make(chan os.Signal, 1)
 	signal.Notify(stopSignals, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(stopSignals)
-	serveErrors := make(chan error, 4)
+	serveErrors := make(chan error, 5)
 	callHomeCtx, stopCallHome := context.WithCancel(ctx)
 	defer stopCallHome()
 	go func() {
@@ -332,9 +351,12 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	go func() {
 		serveErrors <- grpcServer.Serve(grpcListener)
 	}()
+	go func() {
+		serveErrors <- metricsServer.Serve(metricsListener)
+	}()
 	ready.Store(true)
 	go func() {
-		serveErrors <- metricsServer.ListenAndServe()
+		serveErrors <- healthServer.Serve(healthListener)
 	}()
 	if callHomeClient != nil {
 		go func() {
@@ -345,6 +367,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	logger.Info("agent REST relay listening", slog.String("address", cfg.listeners.restAddress))
 	logger.Info("agent gRPC relay listening", slog.String("address", cfg.listeners.grpcAddress))
 	logger.Info("agent metrics listening", slog.String("address", cfg.listeners.metricsAddress))
+	logger.Info("agent health listener ready", slog.String("address", cfg.listeners.healthAddress))
 	if tunnel != nil {
 		logger.Info("agent SSH tunnel enabled",
 			slog.String("allowed_cidrs", cfg.tunnel.allowedCIDRs),
@@ -372,6 +395,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	shutdownErr := restServer.Shutdown(shutdownCtx)
 	shutdownErr = errors.Join(shutdownErr, metricsServer.Shutdown(shutdownCtx))
 	gracefulStopGRPC(shutdownCtx, grpcServer)
+	shutdownErr = errors.Join(shutdownErr, healthServer.Shutdown(shutdownCtx))
 	if serveErr != nil {
 		return fmt.Errorf("serve agent: %w", serveErr)
 	}

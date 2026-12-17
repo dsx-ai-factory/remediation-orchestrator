@@ -78,8 +78,11 @@ def test_agent_image_and_existing_flag_environment_contract():
     check.eq(pod["automountServiceAccountToken"], False)
     check.eq(pod["securityContext"]["runAsUser"], 65532)
     check.eq(app["securityContext"]["readOnlyRootFilesystem"], True)
-    check.eq(app["readinessProbe"], {"httpGet": {"path": "/readyz", "port": "metrics"}})
-    check.eq(app["livenessProbe"], {"httpGet": {"path": "/livez", "port": "metrics"}})
+    check.eq(app["readinessProbe"], {"httpGet": {"path": "/readyz", "port": "health"}})
+    check.eq(app["livenessProbe"], {"httpGet": {"path": "/livez", "port": "health"}})
+    for health_port, health_app in ((8080, app), (18080, container(helm({"health": {"port": 18080}})))):
+        check.true(f"--health-listen-address=:{health_port}" in health_app["args"])
+        check.true({"name": "health", "containerPort": health_port, "protocol": "TCP"} in health_app["ports"])
     check.eq(sorted(doc["kind"] for doc in docs), ["Deployment", "Service", "ServiceMonitor"])
     service = one(docs, "Service")
     check.eq(service["spec"]["selector"], one(docs, "Deployment")["spec"]["selector"]["matchLabels"])
