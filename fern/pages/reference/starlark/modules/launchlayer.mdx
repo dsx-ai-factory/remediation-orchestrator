@@ -93,8 +93,8 @@ Submit a lifecycle action. Acceptance starts an asynchronous operation. Use get\
 <StarlarkParams label="Parameters">
 <StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
 <StarlarkParam name="operation_id" type="string">Caller-chosen retry key. Reuse it with the same action and reason after an uncertain submission.</StarlarkParam>
-<StarlarkParam name="action" type="string">RESTART, ENTER\_MAINTENANCE, EXIT\_MAINTENANCE, or POWER\_CYCLE. VMs support RESTART only.</StarlarkParam>
-<StarlarkParam name="reason" type="string" optional>Required for maintenance and power actions.</StarlarkParam>
+<StarlarkParam name="action" type="string">RESTART or POWER\_CYCLE. VMs support RESTART only.</StarlarkParam>
+<StarlarkParam name="reason" type="string" optional>Required for POWER\_CYCLE.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

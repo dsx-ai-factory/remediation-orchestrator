@@ -14,6 +14,7 @@ A provider observation of instance health.
 ## Members
 
 - [observed_at](#observed_at)
+- [provider_state](#provider_state)
 - [reason_code](#reason_code)
 - [state](#state)
 
@@ -21,6 +22,12 @@ A provider observation of instance health.
 
 <StarlarkMember signature="launchlayer.InstanceHealth.observed_at" type="string">
 Timestamp of the last successful provider observation.
+</StarlarkMember>
+
+## provider_state
+
+<StarlarkMember signature="launchlayer.InstanceHealth.provider_state" type="string">
+Underlying provider state, such as Ready or Provisioning, when available.
 </StarlarkMember>
 
 ## reason_code

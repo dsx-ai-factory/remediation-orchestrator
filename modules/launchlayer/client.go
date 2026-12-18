@@ -166,17 +166,12 @@ func (args operationRequest) validate() error {
 	if len(args.Reason) > 1024 {
 		return errors.New("reason must be at most 1024 bytes")
 	}
-	reasonLength := len(strings.TrimSpace(args.Reason))
 	switch args.Action {
 	case "RESTART":
 		return nil
-	case "ENTER_MAINTENANCE":
-		if reasonLength < 5 || reasonLength > 256 {
-			return errors.New("ENTER_MAINTENANCE requires a trimmed reason of 5 to 256 bytes")
-		}
-	case "EXIT_MAINTENANCE", "POWER_CYCLE":
-		if reasonLength == 0 {
-			return fmt.Errorf("%s requires a reason", args.Action)
+	case "POWER_CYCLE":
+		if strings.TrimSpace(args.Reason) == "" {
+			return errors.New("POWER_CYCLE requires a reason")
 		}
 	default:
 		return errors.New("unsupported LaunchLayer breakfix action")

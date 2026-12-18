@@ -108,8 +108,8 @@ func (m *module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				instanceID,
 				operationID,
-				{Name: "action", Doc: "RESTART, ENTER_MAINTENANCE, EXIT_MAINTENANCE, or POWER_CYCLE. VMs support RESTART only."},
-				{Name: "reason", Doc: "Required for maintenance and power actions.", Optional: true, Default: ""},
+				{Name: "action", Doc: "RESTART or POWER_CYCLE. VMs support RESTART only."},
+				{Name: "reason", Doc: "Required for POWER_CYCLE.", Optional: true, Default: ""},
 			},
 			operation,
 			func(ctx workflow.Context, id, key, action, reason string) (*Operation, error) {

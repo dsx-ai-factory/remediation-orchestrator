@@ -50,8 +50,8 @@ For example, inject the client secret with a Secret reference:
 
 The worker uses the execution tenant UUID to select its settings and rejects a
 call without a valid profile. Keep the environment and any mounted secret
-files under deployment-operator control. Both the token endpoint and Compute
-gateway reject redirects.
+files under deployment-operator control. The worker rejects redirects from both the token endpoint and the Compute
+gateway.
 
 ## Workflow API
 
@@ -72,6 +72,8 @@ print(state.status, terminal.status, terminal.error_code, terminal.retryable)
 
 `resolve_instance` also accepts `machine_id` instead of `serial`. It rejects ambiguous and terminating allocations.
 
-Supported actions are `RESTART`, `POWER_CYCLE`, `ENTER_MAINTENANCE`, and `EXIT_MAINTENANCE`. Virtual machines support `RESTART`. Maintenance and power actions require a reason and a compatible bare-metal provider.
+`instance.instance_type` is the Settings catalog name. To distinguish bare metal from a VM, look up the catalog entry and check its machine type.
 
-Keep and reuse the same operation ID and body after an uncertain submission. `wait_for_operation` returns on `SUCCEEDED`, `FAILED`, or `NEEDS_ATTENTION`. `NEEDS_ATTENTION` means the outcome is unconfirmed and needs operator review. `POWER_CYCLE` success means the provider accepted the command. Check fresh instance health before proceeding with work that requires a recovered node. The provider's optional `retryable` hint appears as `None` when absent.
+Supported actions are `RESTART` and `POWER_CYCLE`. Virtual machines support `RESTART`. `POWER_CYCLE` requires a reason and a compatible bare-metal provider.
+
+Keep and reuse the same operation ID and body after an uncertain submission. `wait_for_operation` returns on `SUCCEEDED`, `FAILED`, or `NEEDS_ATTENTION`. `NEEDS_ATTENTION` means the outcome is unconfirmed and needs operator review. `POWER_CYCLE` success means the provider accepted the command. Check fresh instance health before proceeding with work that requires a recovered node. The health observation includes `provider_state` when LaunchLayer reports it. For example, a host can be `Ready` while its health state is `DEGRADED`. The provider's optional `retryable` hint appears as `None` when absent.

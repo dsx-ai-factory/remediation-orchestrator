@@ -184,7 +184,7 @@ func TestComputeLifecycleContractWithSSA(t *testing.T) {
 		requests <- r.Method + " " + r.URL.RequestURI()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == instanceURL:
-			io.WriteString(w, `{"instance_id":"instance-123","machine_id":"machine-42","serial":"SN-42","status":"RUNNING","health":{"state":"HEALTHY","observed_at":"2026-09-28T14:05:00Z"},"health_stale":false,"owner":{"org_id":"test-org"}}`)
+			io.WriteString(w, `{"instance_id":"instance-123","machine_id":"machine-42","serial":"SN-42","instance_type":"test-compute-shape","status":"RUNNING","health":{"state":"DEGRADED","provider_state":"Ready","observed_at":"2026-09-28T14:05:00Z"},"health_stale":false,"owner":{"org_id":"test-org"}}`)
 		case r.Method == http.MethodPut:
 			var payload map[string]string
 			want := map[string]string{"action": "RESTART", "reason": "kernel hang"}
@@ -225,8 +225,16 @@ func TestComputeLifecycleContractWithSSA(t *testing.T) {
 
 	instance, err := getInstance(ctx, instanceArgs{InstanceID: instanceID})
 	if err != nil || instance.Serial != "SN-42" || instance.MachineID != "machine-42" ||
-		instance.Health == nil || instance.Health.State != "HEALTHY" || instance.HealthStale {
+		instance.Health == nil || instance.Health.State != "DEGRADED" || instance.HealthStale {
 		t.Fatalf("getInstance() = %+v, %v", instance, err)
+	}
+	instanceType, err := instance.Attrs()["instance_type"].ToStarValue(nil, "instance_type")
+	if err != nil || instanceType.String() != `"test-compute-shape"` {
+		t.Errorf("instance_type = %v, %v, want test-compute-shape", instanceType, err)
+	}
+	providerState, err := instance.Health.Attrs()["provider_state"].ToStarValue(nil, "provider_state")
+	if err != nil || providerState.String() != `"Ready"` {
+		t.Errorf("provider_state = %v, %v, want Ready", providerState, err)
 	}
 	healthStale, err := instance.Attrs()["health_stale"].ToStarValue(nil, "health_stale")
 	if err != nil || healthStale.String() != "False" {
@@ -390,6 +398,18 @@ func TestInvalidOperationDoesNotContactCompute(t *testing.T) {
 			name: "missing power action reason",
 			call: func(ctx context.Context) (*Operation, error) {
 				return api.submitOperation(ctx, submitArgs{Operation: args, Request: operationRequest{Action: "POWER_CYCLE", Reason: "  "}})
+			},
+		},
+		{
+			name: "enter maintenance is outside breakfix scope",
+			call: func(ctx context.Context) (*Operation, error) {
+				return api.submitOperation(ctx, submitArgs{Operation: args, Request: operationRequest{Action: "ENTER_MAINTENANCE", Reason: "hardware fault"}})
+			},
+		},
+		{
+			name: "exit maintenance is outside breakfix scope",
+			call: func(ctx context.Context) (*Operation, error) {
+				return api.submitOperation(ctx, submitArgs{Operation: args, Request: operationRequest{Action: "EXIT_MAINTENANCE", Reason: "repair complete"}})
 			},
 		},
 		{

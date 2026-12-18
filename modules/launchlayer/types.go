@@ -7,38 +7,42 @@ import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 
 // Instance carries the identifiers and health needed to match a workflow node to its Compute instance.
 type Instance struct {
-	InstanceID  string          `json:"instance_id"`
-	MachineID   string          `json:"machine_id"`
-	Serial      string          `json:"serial"`
-	Status      string          `json:"status"`
-	Health      *InstanceHealth `json:"health"`
-	HealthStale bool            `json:"health_stale"`
+	InstanceID   string          `json:"instance_id"`
+	InstanceType string          `json:"instance_type"`
+	MachineID    string          `json:"machine_id"`
+	Serial       string          `json:"serial"`
+	Status       string          `json:"status"`
+	Health       *InstanceHealth `json:"health"`
+	HealthStale  bool            `json:"health_stale"`
 }
 
 func (i *Instance) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
-		"instance_id":  scriptrt.MakeStarValue("Compute instance ID.", i.InstanceID),
-		"machine_id":   scriptrt.MakeStarValue("NICo machine ID when available.", i.MachineID),
-		"serial":       scriptrt.MakeStarValue("Chassis serial when available.", i.Serial),
-		"status":       scriptrt.MakeStarValue("Compute instance status.", i.Status),
-		"health":       scriptrt.MakeStarValue("Last provider health observation, or None.", i.Health),
-		"health_stale": scriptrt.MakeStarValue("Whether the provider health is stale or absent.", i.HealthStale || i.Health == nil),
+		"instance_id":   scriptrt.MakeStarValue("Compute instance ID.", i.InstanceID),
+		"instance_type": scriptrt.MakeStarValue("Settings catalog name for the instance type.", i.InstanceType),
+		"machine_id":    scriptrt.MakeStarValue("NICo machine ID when available.", i.MachineID),
+		"serial":        scriptrt.MakeStarValue("Chassis serial when available.", i.Serial),
+		"status":        scriptrt.MakeStarValue("Compute instance status.", i.Status),
+		"health":        scriptrt.MakeStarValue("Last provider health observation, or None.", i.Health),
+		"health_stale":  scriptrt.MakeStarValue("Whether the provider health is stale or absent.", i.HealthStale || i.Health == nil),
 	}
 }
 
 // InstanceHealth keeps the provider observation distinct from the instance lifecycle status.
 type InstanceHealth struct {
-	State      string `json:"state"`
-	ReasonCode string `json:"reason_code"`
-	ObservedAt string `json:"observed_at"`
+	State         string `json:"state"`
+	ReasonCode    string `json:"reason_code"`
+	ProviderState string `json:"provider_state"`
+	ObservedAt    string `json:"observed_at"`
 }
 
 // Attrs makes the observation timestamp available for workflow decisions about freshness.
 func (h *InstanceHealth) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
-		"state":       scriptrt.MakeStarValue("Observed provider health state.", h.State),
-		"reason_code": scriptrt.MakeStarValue("Machine-readable cause of the health state.", h.ReasonCode),
-		"observed_at": scriptrt.MakeStarValue("Timestamp of the last successful provider observation.", h.ObservedAt),
+		"state":          scriptrt.MakeStarValue("Observed provider health state.", h.State),
+		"reason_code":    scriptrt.MakeStarValue("Machine-readable cause of the health state.", h.ReasonCode),
+		"provider_state": scriptrt.MakeStarValue("Underlying provider state, such as Ready or Provisioning, when available.", h.ProviderState),
+		"observed_at":    scriptrt.MakeStarValue("Timestamp of the last successful provider observation.", h.ObservedAt),
 	}
 }
 
