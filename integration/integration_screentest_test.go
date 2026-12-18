@@ -1666,6 +1666,104 @@ screentest.validator(validator)
 	}
 }
 
+// A failed group keeps each host's own verdict: the validator names one bad
+// host and two passing hosts, and leaves the fourth without a verdict.
+func TestScreenTest_Failed_With_Passed_Nodes_History(t *testing.T) {
+	t.Parallel()
+
+	script := `
+def validate_group(node_group):
+	"""
+	Validate a group of nodes.
+
+	Args:
+		node_group: screentest.NodeGroup, The group of nodes to validate.
+
+	Returns:
+		dict: containing the result of the validation
+	"""
+
+	return {
+		"result": False,
+		"failure_reason": "one host could not start its test",
+		"failed_test": "",
+		"repro_cmd": "",
+		"log_path": "/tmp/test.log",
+		"known_bad_nodes": {"failed_with_passed_nodes_node01": "bad node fake failure"},
+		"passed_nodes": ["failed_with_passed_nodes_node03", "failed_with_passed_nodes_node02"],
+		"non_fatal_errors": [],
+	}
+
+validator = register_workflow(validate_group)
+screentest.validator(validator)
+	`
+
+	env := setupScreenTestEnv(t, "failed_with_passed_nodes_screen_test.star", script, ``)
+
+	nodes := []string{
+		"failed_with_passed_nodes_node01", "failed_with_passed_nodes_node02",
+		"failed_with_passed_nodes_node03", "failed_with_passed_nodes_node04",
+	}
+	SeedRegistryNodes(t, env, nodes...)
+
+	workflowRun := env.RunDefaultTenantNativeWorkflow(screentest.ScreenTestOrchestrationWorkflowName, screentest.ScreenTestOptions{
+		NodeSelection:  &screentest.NodeSelectionConfig{ExplicitNodes: nodes},
+		EntrypointName: "screen_test_validate_group",
+		ScriptName:     "failed_with_passed_nodes_screen_test.star",
+		FixedPhaseConfigs: []screentest.FixedPhaseConfig{{
+			PhaseName:     "single_group_phase",
+			PhaseType:     "single", // one group with all four nodes
+			PhaseSettings: map[string]any{},
+		}},
+		Tags: []string{"test"},
+	})
+	if err := workflowRun.Get(env.Context(), nil); err != nil {
+		t.Fatalf("Workflow failed: %v", err)
+	}
+
+	rows, err := env.Pool.Query(context.Background(), `
+		SELECT hostname, event_type
+		FROM screentest_history
+		WHERE hostname = ANY($1) AND event_type != 'RUNNING'
+	`, nodes)
+	if err != nil {
+		t.Fatalf("failed querying screentest_history: %v", err)
+	}
+	got := map[string]string{}
+	for rows.Next() {
+		var host, eventType string
+		if scanErr := rows.Scan(&host, &eventType); scanErr != nil {
+			rows.Close()
+			t.Fatalf("scan error: %v", scanErr)
+		}
+		// A second final row for a host would make the comparison depend on row order.
+		if previous, repeated := got[host]; repeated {
+			rows.Close()
+			t.Fatalf("host %s has two final events: %s and %s", host, previous, eventType)
+		}
+		got[host] = eventType
+	}
+	rows.Close()
+	if rowsErr := rows.Err(); rowsErr != nil {
+		t.Fatalf("reading screentest_history: %v", rowsErr)
+	}
+
+	want := map[string]string{
+		"failed_with_passed_nodes_node01": "FAILED",
+		"failed_with_passed_nodes_node02": "PASSED",
+		"failed_with_passed_nodes_node03": "PASSED",
+		"failed_with_passed_nodes_node04": "UNKNOWN",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("final history rows = %v, want one per host", got)
+	}
+	for host, expected := range want {
+		if got[host] != expected {
+			t.Errorf("%s => %s, want %s", host, got[host], expected)
+		}
+	}
+}
+
 func TestScreenTest_Failed_With_No_Bad_Nodes_History(t *testing.T) {
 	t.Parallel()
 

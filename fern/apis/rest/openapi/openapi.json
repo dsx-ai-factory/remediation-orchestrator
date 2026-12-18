@@ -1646,6 +1646,12 @@
           },
           "type": "array"
         },
+        "passed_nodes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "repro_cmd": {
           "type": "string"
         },
