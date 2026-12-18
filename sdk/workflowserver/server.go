@@ -262,16 +262,24 @@ func (s *Server) setWorkflowPause(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req workflowPauseRequest
-	body := http.MaxBytesReader(w, r.Body, maxWorkflowPauseRequestBytes)
-	decodeErr := json.NewDecoder(body).Decode(&req)
-	// Decode can stop after the first value. Count the rest before changing state.
-	if _, err := io.Copy(io.Discard, body); err != nil {
-		decodeErr = err
+	var decodeErr error
+	if r.ContentLength > maxWorkflowPauseRequestBytes {
+		decodeErr = &http.MaxBytesError{Limit: maxWorkflowPauseRequestBytes}
+	} else {
+		body := http.MaxBytesReader(w, r.Body, maxWorkflowPauseRequestBytes)
+		decodeErr = json.NewDecoder(body).Decode(&req)
+		if decodeErr == nil {
+			// Decode can stop at the first value. Check trailing bytes before changing state.
+			_, decodeErr = io.Copy(io.Discard, body)
+		}
 	}
 	if decodeErr != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(decodeErr, &maxBytesErr) {
-			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
+		if sizeErr, ok := errors.AsType[*http.MaxBytesError](decodeErr); ok {
+			// HTTP/1 can otherwise wait for unread body bytes before sending 413.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", sizeErr.Limit), http.StatusRequestEntityTooLarge)
 			return
 		}
 		http.Error(w, "invalid request body", http.StatusBadRequest)

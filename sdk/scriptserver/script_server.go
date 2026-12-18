@@ -123,16 +123,24 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 	user := router.UserFromRequest(r)
 
 	var req AddNewScriptsBatchRequest
-	body := http.MaxBytesReader(w, r.Body, maxBatchRequestBytes)
-	decodeErr := json.NewDecoder(body).Decode(&req)
-	// Decode can stop after the first value. Count the rest before applying scripts.
-	if _, err := io.Copy(io.Discard, body); err != nil {
-		decodeErr = err
+	var decodeErr error
+	if r.ContentLength > maxBatchRequestBytes {
+		decodeErr = &http.MaxBytesError{Limit: maxBatchRequestBytes}
+	} else {
+		body := http.MaxBytesReader(w, r.Body, maxBatchRequestBytes)
+		decodeErr = json.NewDecoder(body).Decode(&req)
+		if decodeErr == nil {
+			// Decode can stop at the first value. Check trailing bytes before changing state.
+			_, decodeErr = io.Copy(io.Discard, body)
+		}
 	}
 	if decodeErr != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(decodeErr, &maxBytesErr) {
-			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
+		if sizeErr, ok := errors.AsType[*http.MaxBytesError](decodeErr); ok {
+			// HTTP/1 can otherwise wait for unread body bytes before sending 413.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", sizeErr.Limit), http.StatusRequestEntityTooLarge)
 			return
 		}
 		http.Error(w, fmt.Sprintf("invalid JSON: %v", decodeErr), http.StatusBadRequest)
@@ -143,8 +151,8 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	contentsByName := make(map[string]string, len(req.Scripts))
-	deps := make(map[string][]string, len(req.Scripts))
+	contentsByName := make(map[string]string)
+	deps := make(map[string][]string)
 	for _, s := range req.Scripts {
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
@@ -619,9 +627,12 @@ func (ss *ScriptServer) addNewScript(w http.ResponseWriter, r *http.Request) {
 
 	starlarkCodeBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScriptRequestBytes))
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", maxBytesErr.Limit), http.StatusRequestEntityTooLarge)
+		if sizeErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			// A wrapped writer can leave HTTP/1 waiting for the rest of the upload before sending 413.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", sizeErr.Limit), http.StatusRequestEntityTooLarge)
 			return
 		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -632,7 +633,8 @@ func TestSetWorkflowPause_InvalidJSON(t *testing.T) {
 	server := NewServer(ms, nil, slogt.New(t), nil)
 	sm := setupWorkflowPauseMux(t, server)
 
-	r := httptest.NewRequest("POST", "/api/v1/workflows/workflow_pause?tenant=default", strings.NewReader("not json"))
+	tail := strings.NewReader("more")
+	r := httptest.NewRequest("POST", "/api/v1/workflows/workflow_pause?tenant=default", io.MultiReader(strings.NewReader("!"), tail))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	sm.ServeHTTP(w, r)
@@ -642,6 +644,26 @@ func TestSetWorkflowPause_InvalidJSON(t *testing.T) {
 	}
 	if w.Body.String() != "invalid request body\n" {
 		t.Errorf("expected invalid request body error, got %q", w.Body.String())
+	}
+	if tail.Len() != len("more") {
+		t.Error("read past invalid JSON")
+	}
+}
+
+func TestSetWorkflowPause_OversizedContentLength(t *testing.T) {
+	ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+	server := NewServer(ms, nil, slogt.New(t), nil)
+	mux := setupWorkflowPauseMux(t, server)
+	body := strings.NewReader("!")
+	r := httptest.NewRequest("POST", "/api/v1/workflows/workflow_pause?tenant=default", body)
+	r.ContentLength = maxWorkflowPauseRequestBytes + 1
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge || body.Len() != 1 {
+		t.Errorf("status = %d, unread bytes = %d, want 413 without reading the body", w.Code, body.Len())
+	}
+	if got := w.Header().Get("Connection"); got != "close" {
+		t.Errorf("Connection = %q, want close", got)
 	}
 }
 
