@@ -243,6 +243,32 @@ func setupSpecPairsEnv(t *testing.T, sim *specSimCluster) *TestEnvironment {
 	})
 }
 
+// specPairsBorrowEngineStarlark is the pairs engine with MRST borrowing a
+// domain whose latest pass is MRST or WLST
+var specPairsBorrowEngineStarlark = strings.Replace(specPairsEngineStarlark,
+	`"suite": "mrst",
+            "grouping": {"unit": "domain"},
+            "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},`,
+	`"suite": "mrst",
+            "grouping": {"unit": "domain"},
+            "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2, "borrow_passed": ["MRST", "WLST"]},`, 1)
+
+// setupSpecPairsBorrowEnv is setupSpecPairsEnv over the borrowing engine
+func setupSpecPairsBorrowEnv(t *testing.T, sim *specSimCluster) *TestEnvironment {
+	t.Helper()
+	if specPairsBorrowEngineStarlark == specPairsEngineStarlark {
+		t.Fatal("the borrowing engine script found no MRST launch block to extend")
+	}
+	return setupSpecSimEnv(t, sim, specSimHarness{
+		config: specSimPipelineConfig(t, "screening", "multirack", "breakfix", "healthy"),
+		scripts: []specSimScript{
+			{name: specPairsEngineScript, source: specPairsBorrowEngineStarlark},
+			{name: specSimNodeSuiteScript, source: specSimNodeSuiteStarlark},
+			{name: specSimGroupSuiteScript, source: specPairsGroupSuiteStarlark},
+		},
+	})
+}
+
 func specPairsRunTick(t *testing.T, env *TestEnvironment, launched, withheld, raised []string) {
 	t.Helper()
 	if launched == nil {
@@ -608,6 +634,91 @@ func TestMCSSpecPipelinePairsPassedDomainNeverBorrowed(t *testing.T) {
 	for _, node := range specPairsUnion(passed1, passed2) {
 		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseStarted, "MRST"); got != 0 {
 			t.Errorf("passed-domain node %s was borrowed into an MRST launch: %d PHASE_STARTED rows", node, got)
+		}
+	}
+}
+
+// TestMCSSpecPipelinePairsPullsBackPassedDomain pins the pull-back under a
+// spec whose MRST borrows MRST and WLST passes: a lone MRST candidate with no
+// partner on its way, and a domain that passed MRST idle at WLST with no
+// partner of its own there. The tick resets the passed
+// domain back to MRST instead of raising no_launch_partner, launches nothing,
+// and raises the pull-back's notice; the next tick seats both domains in one
+// MRST dispatch
+func TestMCSSpecPipelinePairsPullsBackPassedDomain(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	passed := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	candidate := addSpecSimDomain(t, sim, "nvl72rack3", specSimResMultirack, specSimMinNodes)
+	all := specPairsUnion(passed, candidate)
+	env := setupSpecPairsBorrowEnv(t, sim)
+	SeedRegistryNodes(t, env, all...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range all {
+		seedSpecPassedThrough(t, env, []string{node}, specSimDomainOf(node), passedAt, specSimSNST, specSimMNST)
+	}
+	seedSpecPassedThrough(t, env, passed, "nvl72rack1", passedAt, specSimMRST)
+
+	// WLST holds the pulled domain as coming back to MRST, naming no wait on it
+	specPairsRunTick(t, env, nil, []string{"WLST:nvl72rack1", "WLST:nvl72rack3"}, []string{"launch_partner_pulled_back/MRST/nvl72rack1"})
+	if sets := specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}); len(sets) != 0 {
+		t.Errorf("MRST dispatched the tick the reset landed: %v, want none", sets)
+	}
+	for _, node := range passed {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionReset, "MRST"); got != 1 {
+			t.Errorf("pulled-back node %s: RESET rows at MRST = %d, want 1", node, got)
+		}
+	}
+	for _, node := range candidate {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionReset, "MRST"); got != 0 {
+			t.Errorf("waiting node %s: RESET rows at MRST = %d, want 0", node, got)
+		}
+	}
+	for _, node := range passed {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseSkipped, "WLST"); got != 0 {
+			t.Errorf("pulled-back node %s: WLST PHASE_SKIPPED rows = %d, want 0 after its reset", node, got)
+		}
+	}
+
+	specPairsRunTick(t, env, all, []string{"WLST:nvl72rack1", "WLST:nvl72rack3"}, nil)
+	awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
+	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}), [][]string{all})
+	// the reset is each pulled node's newest story, so the pair's receipts land on both domains
+	for _, node := range all {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseStarted, "MRST"); got != 1 {
+			t.Errorf("node %s: MRST PHASE_STARTED rows = %d, want 1", node, got)
+		}
+	}
+}
+
+// TestMCSSpecPipelinePairsBusyPassedDomainNotPulledBack pins that a passed
+// domain with a member running WLST is never reset from under its run: the
+// lone candidate raises no_launch_partner as before
+func TestMCSSpecPipelinePairsBusyPassedDomainNotPulledBack(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	busy := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	candidate := addSpecSimDomain(t, sim, "nvl72rack3", specSimResMultirack, specSimMinNodes)
+	all := specPairsUnion(busy, candidate)
+	env := setupSpecPairsBorrowEnv(t, sim)
+	SeedRegistryNodes(t, env, all...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range all {
+		seedSpecPassedThrough(t, env, []string{node}, specSimDomainOf(node), passedAt, specSimSNST, specSimMNST)
+	}
+	seedSpecPassedThrough(t, env, busy, "nvl72rack1", passedAt, specSimMRST)
+	running := busy[0]
+	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimWLST, []string{running}, "nvl72rack1", screentesthistory.EventTypeRunning, passedAt.Add(time.Minute), 1)
+	sim.setSlurmState(t, running, "ALLOCATED")
+
+	specPairsRunTick(t, env, nil, []string{"WLST:nvl72rack1", "WLST:nvl72rack3"}, []string{"no_launch_partner/MRST/nvl72rack3"})
+	for _, node := range busy {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionReset, "MRST"); got != 0 {
+			t.Errorf("busy node %s: RESET rows at MRST = %d, want 0", node, got)
 		}
 	}
 }

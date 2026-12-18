@@ -96,6 +96,9 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	if err = validateDeclaredPassMechanisms(spec.Phases); err != nil {
 		return nil, err
 	}
+	if err = validateBorrowPassed(spec); err != nil {
+		return nil, err
+	}
 	if err = parseHoldPolicy(raw, spec, failureDestinations); err != nil {
 		return nil, err
 	}
@@ -283,7 +286,7 @@ var (
 		"launch", "stagger_seconds", "on_pass", "on_fail",
 	}
 	groupingKeys      = []string{"unit"}
-	launchKeys        = []string{"unit", "mode", "combine"}
+	launchKeys        = []string{"unit", "mode", "combine", "borrow_passed"}
 	onPassKeys        = []string{"to", "via", "to_role", "fitness_policy"}
 	fitnessPolicyKeys = []string{"policy_id", "policy_version"}
 	onFailEntryKeys   = []string{"to_role", "on_return"}
@@ -436,6 +439,9 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, string, error) {
 		if spec.LaunchCombine < 2 {
 			return spec, "", fmt.Errorf("phase %q: launch.combine %d must be at least 2; omit it to dispatch each launch unit alone", spec.Name, spec.LaunchCombine)
 		}
+	}
+	if spec.BorrowPassed, err = parseBorrowPassed(launch, spec); err != nil {
+		return spec, "", err
 	}
 	// a group split across two dispatches would wait, hold and rerun as one
 	// while its members run apart, so no verdict could speak for the group
@@ -1016,6 +1022,56 @@ func stringSlice(raw map[string]any, key string, context string) ([]string, erro
 		out = append(out, text)
 	}
 	return out, nil
+}
+
+// parseBorrowPassed reads launch.borrow_passed as a set of phase names; which
+// phases it may name is a pass-chain question, checked once the chain exists
+// (validateBorrowPassed)
+func parseBorrowPassed(launch map[string]any, spec phaseSpec) ([]pipeline.PhaseType, error) {
+	entries, err := stringSlice(launch, "borrow_passed", fmt.Sprintf("phase %q: launch", spec.Name))
+	if err != nil || len(entries) == 0 {
+		return nil, err
+	}
+	// only a phase that waits for partners can borrow one
+	if spec.LaunchCombine < 2 {
+		return nil, fmt.Errorf("phase %q: launch.borrow_passed needs launch.combine of at least 2; a phase launching each unit alone never waits for a partner", spec.Name)
+	}
+	borrowed := make([]pipeline.PhaseType, 0, len(entries))
+	for _, entry := range entries {
+		name := pipeline.NormalizePhaseToken(entry)
+		if slices.Contains(borrowed, name) {
+			return nil, fmt.Errorf("phase %q: launch.borrow_passed lists %s twice", spec.Name, name)
+		}
+		borrowed = append(borrowed, name)
+	}
+	return borrowed, nil
+}
+
+// validateBorrowPassed holds each borrow_passed entry to a declared phase at
+// or after its own on the pass chain: a unit that passed an earlier phase
+// still owes this one and is no partner to reset
+func validateBorrowPassed(spec *pipelineSpec) error {
+	for _, phase := range spec.Phases {
+		if len(phase.BorrowPassed) == 0 {
+			continue
+		}
+		var chain []pipeline.PhaseType
+		for later, err := range spec.passChainFrom(phase.Name) {
+			if err != nil {
+				return err
+			}
+			chain = append(chain, later.Name)
+		}
+		for _, borrowed := range phase.BorrowPassed {
+			if _, err := spec.phaseByName(borrowed); err != nil {
+				return fmt.Errorf("phase %q: launch.borrow_passed names %s, which the spec does not declare", phase.Name, borrowed)
+			}
+			if !slices.Contains(chain, borrowed) {
+				return fmt.Errorf("phase %q: launch.borrow_passed names %s, which is neither %s nor a phase after it on its pass chain", phase.Name, borrowed, phase.Name)
+			}
+		}
+	}
+	return nil
 }
 
 func intOr(raw map[string]any, key string, fallback int, phase pipeline.PhaseType) (int, error) {

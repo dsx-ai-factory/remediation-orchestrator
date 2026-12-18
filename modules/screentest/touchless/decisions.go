@@ -455,6 +455,9 @@ const (
 	comingRepairing comingReason = "repairing"
 	// comingUpstream: it is due at an earlier phase
 	comingUpstream comingReason = "upstream"
+	// comingResetBack: an earlier phase reset its test history back this tick,
+	// so its evidence here predates the reset and says nothing it still owes
+	comingResetBack comingReason = "reset_back"
 )
 
 // parkedReason says why only an operator moves a parked member on, since
@@ -575,6 +578,9 @@ type memberFacts struct {
 	// PeerPassedOn says a peer of the member's wider-than-node group was
 	// passed on past the phase the member owes without it
 	PeerPassedOn bool
+	// ResetBackTo is the earlier phase this tick reset the member back to, set
+	// only where the judged phase is later than it
+	ResetBackTo pipeline.PhaseType
 }
 
 // ourWorkInFlight says a run, a dispatch this tick, or our lock holds the
@@ -691,6 +697,11 @@ func (w workAt) parks() parkedReason {
 func judgeWork(f memberFacts, w workAt, now time.Time) (memberVerdict, error) {
 	if f.vanished() {
 		return memberVerdict{State: stateIgnored, Ignored: ignoredVanished, Owed: w.phase}, nil
+	}
+	if f.ResetBackTo != "" {
+		// the tick's walk predates the reset, so every later rung would judge
+		// work the member no longer owes
+		return memberVerdict{State: stateComing, Coming: comingResetBack, Owed: f.ResetBackTo}, nil
 	}
 	if w.superseded {
 		return memberVerdict{State: stateMovedOn, Owed: w.phase}, nil

@@ -295,6 +295,28 @@ func (l *screentestLauncher) ResetPhaseTest(ctx workflow.Context, scope pipeline
 	})
 }
 
+// ResetFromPhase stamps the attribution and clock a planner may not read; the
+// store refuses a node with no domain, so the domain rides each node
+func (l *screentestLauncher) ResetFromPhase(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetFromPhaseRequest) error {
+	hostnames := make(map[string]string, len(req.Nodes))
+	domains := make(map[string]string, len(req.Nodes))
+	for _, node := range req.Nodes {
+		hostnames[node.DatacenterNodeID] = node.Hostname
+		domains[node.Hostname] = node.Domain
+	}
+	return l.screentest.ResetPipelineFromPhase(ctx, pipeline.ResetPipelineFromPhaseArgs{
+		Scope: scope.Scope(),
+		Reset: pipeline.ResetNodesFromPhaseArgs{
+			Phase:                   req.Phase,
+			DomainByHostname:        domains,
+			DatacenterNodeIDs:       idsOf(req.Nodes),
+			DatacenterNodeHostnames: hostnames,
+			CreatedBy:               touchlessEngineIdentity,
+			ResetAt:                 workflow.Now(ctx),
+		},
+	})
+}
+
 // runTags joins the pipeline's identity tag with the plan-stated ones.
 // The join happens here, not in the planner: plans must be portable across
 // pipelines, so only this wrapper stamps whose launch it is

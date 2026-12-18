@@ -55,6 +55,11 @@ type TickContext struct {
 	// touchless_no_launch_partner replay gate: false only on a tick recorded
 	// before it, which raises no partner notice; deleted with the gate
 	noLaunchPartnerChange bool
+	// launchPartnerPullBackChange is the tick's one answer to the
+	// touchless_launch_partner_pull_back replay gate: false only on a tick
+	// recorded before it, whose later phases still judge a node its test
+	// reset sent back; deleted with the gate
+	launchPartnerPullBackChange bool
 	// memo holds the tick's lazily filled reads and derived verdicts
 	memo tickMemo
 	log  tickLog
@@ -87,8 +92,6 @@ type tickMemo struct {
 	// dedup's view — read once so the orphaned-condition sweep judges the
 	// same snapshot at every phase
 	standing []NotificationCondition
-	// launchedThisTick collects every hostname any phase dispatched this tick
-	launchedThisTick map[string]bool
 	// remediation memoizes the breakfix-attestation read per hostname: the
 	// on_return fold's remediation input, read once per hostname per tick
 	// like everything else here
@@ -190,25 +193,41 @@ type retestMarkKey struct {
 	datacenterNodeID string
 }
 
-// noteLaunches records dispatched hostnames for the later gates of the same
-// tick
-func (t *TickContext) noteLaunches(hostnames []string) {
-	if len(hostnames) == 0 {
-		return
-	}
-	if t.memo.launchedThisTick == nil {
-		t.memo.launchedThisTick = map[string]bool{}
-	}
-	for _, hostname := range hostnames {
-		t.memo.launchedThisTick[hostname] = true
-	}
-}
-
 // launchedAnywhere reports whether any phase dispatched the hostname this
 // tick — the launch fact itself, so read ordering cannot decide whether a
 // member's work reads as coming
 func (t *TickContext) launchedAnywhere(hostname string) bool {
-	return t.memo.launchedThisTick[hostname]
+	for _, acted := range t.actedOn(hostname) {
+		if acted.kind == ActionLaunch {
+			return true
+		}
+	}
+	return false
+}
+
+// resetBackTo is the phase a reset this tick sent the node back to, when the
+// judged phase comes after it; a test reset counts only under the
+// touchless_launch_partner_pull_back replay gate, which a tick recorded before
+// it never had
+func (t *TickContext) resetBackTo(hostname string, judged pipeline.PhaseType) pipeline.PhaseType {
+	for _, acted := range t.actedOn(hostname) {
+		switch {
+		case acted.kind == ActionResetPhaseTest && !t.launchPartnerPullBackChange:
+		case acted.kind != ActionResetFromPhase && acted.kind != ActionResetPhaseTest:
+		case t.spec.phaseAdvancesTo(acted.phase, judged):
+			return acted.phase
+		}
+	}
+	return ""
+}
+
+// actedOn is what the tick's executor performed on the node that later
+// phases are told of by memory
+func (t *TickContext) actedOn(hostname string) []actedOn {
+	if t.exec == nil {
+		return nil
+	}
+	return t.exec.actedOn[hostname]
 }
 
 // repairNow reads the phase's clock once, so every repair window a phase
@@ -351,6 +370,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	tick.participation = map[string]runParticipant{}
 	tick.repairingHoldsChange = changeVersion(ctx, repairingHoldsChangeID) != workflow.DefaultVersion
 	tick.noLaunchPartnerChange = changeVersion(ctx, noLaunchPartnerChangeID) != workflow.DefaultVersion
+	tick.launchPartnerPullBackChange = changeVersion(ctx, launchPartnerPullBackChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {
 		participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, phase.Name, phase.Suite)
 		if readErr != nil {

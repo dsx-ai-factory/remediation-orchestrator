@@ -354,6 +354,65 @@ func TestActivitiesResetPipelineDomain_CreatedBy(t *testing.T) {
 	}
 }
 
+// the reset from a phase follows the scope's registered spec, attributes the
+// reset like every reset activity, and refuses as non-retryable what no retry
+// can fix: a scope no tick registered and a node with no domain
+func TestActivitiesResetPipelineFromPhase(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	phases := []SpecPhase{{Name: PhaseMNST, ScopeLevel: ScopeLevelDomain, Validator: Validator{ScriptName: "test.star", WorkflowName: "mnst"}}}
+	tests := []struct {
+		name       string
+		register   bool
+		domain     string
+		wantReject string
+	}{
+		{name: "registered scope resets", register: true, domain: "dom1"},
+		{name: "unregistered scope is refused", domain: "dom1", wantReject: "no registered spec"},
+		{name: "a node with no domain is refused", register: true, wantReject: "missing topology domain"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tenantUUID := uuid.New()
+			ctx := identity.WithIdentity(ctxWithTenant(t, tenantUUID), identity.ForUser("some-user", ""))
+			scope := PipelineScope{ScriptName: "pull_back.star", EntrypointName: "pull_back"}
+			if tt.register {
+				registerTestPipeline(t, ctx, pool, scope, phases)
+			}
+			_, err := NewActivities(pool, nil, nil).ResetPipelineFromPhase(ctx, ResetPipelineFromPhaseArgs{
+				Scope: scope,
+				Reset: ResetNodesFromPhaseArgs{
+					Phase: PhaseMNST, DatacenterNodeIDs: []string{"d-n1"},
+					DatacenterNodeHostnames: map[string]string{"d-n1": "n1"}, DomainByHostname: map[string]string{"n1": tt.domain},
+					CreatedBy: "touchless-engine", ResetAt: time.Now().UTC().Truncate(time.Microsecond),
+				},
+			})
+			if tt.wantReject != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantReject) {
+					t.Fatalf("err = %v, want a refusal naming %q", err, tt.wantReject)
+				}
+				assertNonRetryable(t, err)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ResetPipelineFromPhase: %v", err)
+			}
+			var createdBy, domain string
+			if err := pool.QueryRow(ctx, `
+				SELECT created_by, domain_name FROM screentest_pipeline_node_transitions
+				WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = 'd-n1' AND transition_type = 'RESET'`,
+				pgx.NamedArgs{"tenant_uuid": tenantUUID}).Scan(&createdBy, &domain); err != nil {
+				t.Fatalf("reset marker: %v", err)
+			}
+			if createdBy != "some-user" || domain != "dom1" {
+				t.Errorf("marker = %s in %s, want the context identity in dom1", createdBy, domain)
+			}
+		})
+	}
+}
+
 // The activity holds phases to token well-formedness only, like the store: a
 // phase the run's current spec no longer lists is an in-flight older run's, and
 // a malformed token is still refused before any hostname resolution

@@ -266,7 +266,21 @@ that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
 
-A launch unit that waits for partners follows three rules
+`launch.borrow_passed` (a list of phase names, optional) lets a combining
+phase reset a whole unit back to itself to pair with a waiting one, when the
+unit's latest pass is at a listed phase and it was neither released nor
+handed off. Absent or empty, the phase never borrows. The list is a set:
+its order means nothing. Loading refuses it without `launch.combine`, with an
+entry listed twice, naming a phase the spec does not declare, or naming a
+phase before this one on its pass chain (`parseBorrowPassed`,
+`validateBorrowPassed`, spec.go). The phase itself and the terminal phase are
+allowed. Listing the terminal phase lets a unit that passed it and was not
+yet released be reset back instead of released, which delays its delivery.
+A waiting unit that keeps failing can pull the same unit back on each retry
+until its own attempts run out (`max_test_runs`), since each reset clears the
+borrowed unit's runs from this phase on.
+
+A launch unit that waits for partners follows four rules
 (`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
 
 1. A set formed this tick: the waiting unit is the rotation's leftover and
@@ -274,12 +288,30 @@ A launch unit that waits for partners follows three rules
 2. A partner is on its way: it stays silent. That is any member outside the
    waiting units, at this phase or a phase that passes into it, that is
    `coming`, `due`, `held_by_others`, or `parked`.
-3. Otherwise each waiting group raises `no_launch_partner`, which clears once
-   the unit launches or a partner appears.
+3. Otherwise a phase with `borrow_passed` pulls a partner back
+   (`pullBackUnits`, launch.go): it resets a unit back to this one, the
+   nearest latest pass first, and raises `launch_partner_pulled_back` once
+   the reset lands. A unit qualifies only whole: every member either due at
+   the phase after a listed pass or settled at a listed terminal phase, or
+   written off, overdue, returned late, excluded or vanished; at least one of
+   the first kind; and never from a phase that could seat a set of its own
+   this tick. A member running, dispatched this tick, held, parked, stranded,
+   handed off or released keeps the unit. Only the first kind resets.
+4. With fewer qualifying units than the wait needs, or a reset that fails,
+   each waiting group raises `no_launch_partner`, which clears once the unit
+   launches or a partner appears.
 
 The check does not see a never-run node outside every testing role, and it
 raises nothing when a phase that passes into this one was not judged earlier
-in the tick.
+in the tick. A unit judged at a later phase is judged there by the facts that
+phase's own build sets (`owedVerdict`, engine_select.go).
+
+The tick's evidence reads predate a reset, so the executor remembers each
+reset and launch it performs (`laterPhaseLearns`, mechanics.go). A later
+phase reads a member reset back to an earlier phase this tick as `coming`
+(`reset_back`), and settles, records and moves nothing for it. The retest
+reset joins this rule only under the `touchless_launch_partner_pull_back`
+replay gate. A dry tick performs nothing, so it remembers nothing.
 
 ### Bindings
 
@@ -456,8 +488,9 @@ from current facts, keeps it standing, or says nothing; `settleNotices`
 (gate_conditions.go) clears a standing notice no decider spoke for once its
 phase was judged or left the spec. `moves_blocked` also has a keep rule of
 its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
-is never cleared by the engine. `no_launch_partner`'s decider is the compose
-stage (`composeLaunches`, engine_execute_pairs.go).
+is never cleared by the engine. `no_launch_partner`'s and
+`launch_partner_pulled_back`'s decider is the compose stage
+(`composeLaunches`, engine_execute_pairs.go).
 
 `conditionDispositions` (types.go) splits the vocabulary: a notified kind
 carries its one-sentence operator action, a data-only kind is tick data that
@@ -500,7 +533,7 @@ is never sent.
 4. Emit it from a planner through its own constructor in types.go, like the
    existing ones (`newRecordAction`,
    `newMoveAction`, `newResumeAction`, `newResetPhaseTestAction`,
-   `newLaunchAction`) so required fields stay explicit.
+   `newLaunchAction`, `newResetFromPhaseAction`) so required fields stay explicit.
 
 ### A new capability
 

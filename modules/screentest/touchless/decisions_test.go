@@ -521,6 +521,8 @@ func TestClassifyMemberStates(t *testing.T) {
 		{"written off by its route at the terminal phase", "WLST", present(owing("WLST", dispositionSettledExhausted), dispositionSettledExhausted), memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff, Owed: "WLST"}},
 		{"graduated and gone", "WLST", memberFacts{Walk: owedWork{Graduated: true}}, memberVerdict{State: stateIgnored, Ignored: ignoredVanished}},
 		{"due upstream", "WLST", at("r1", owing("SNST", dispositionFirstLaunch)), memberVerdict{State: stateComing, Coming: comingUpstream, Owed: "SNST"}},
+		// precedence: a reset back this tick outranks the settled pass the tick's walk still reads
+		{"reset back by an earlier phase this tick", "WLST", with(present(owedWork{Graduated: true, Phase: phase("WLST")}, dispositionSettledPass), func(f *memberFacts) { f.ResetBackTo = "SNST" }), memberVerdict{State: stateComing, Coming: comingResetBack, Owed: "SNST"}},
 		{"parked upstream", "WLST", at("r1", owing("MNST", dispositionSettledExhausted)), memberVerdict{State: stateParked, Parked: parkedUnrouted, Owed: "MNST"}},
 		// its route acts only in the owed role, so an exhaustion found in
 		// another testing role parks for review instead of reading as written off
@@ -554,7 +556,7 @@ func TestClassifyMemberStates(t *testing.T) {
 			t.Errorf("state %s has no row; a new state needs its cases here", state)
 		}
 	}
-	for _, reason := range []comingReason{comingRunning, comingInFlight, comingRouted, comingRetest, comingRepairing, comingUpstream} {
+	for _, reason := range []comingReason{comingRunning, comingInFlight, comingRouted, comingRetest, comingRepairing, comingUpstream, comingResetBack} {
 		if !seenComing[reason] {
 			t.Errorf("coming reason %s has no row", reason)
 		}

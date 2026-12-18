@@ -5,6 +5,7 @@ package touchless
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -706,5 +707,82 @@ func TestRetestFactsStayOutOfCreditPipelines(t *testing.T) {
 	runRetestRound(t, cluster, engineCreditDict(), func(now time.Time) { retestFailedUnit(cluster, now) })
 	if len(cluster.retestMarkReads) != 0 || len(cluster.resetCalls) != 0 {
 		t.Errorf("retest marks reads = %+v resets = %+v, want credit untouched by the retest facts", cluster.retestMarkReads, cluster.resetCalls)
+	}
+}
+
+// a retest reset sweeps the returnee's settled mates back to SNST, so the
+// phase after SNST, judging the same tick from the walk it read before the
+// reset, records and launches nothing for them; a tick recorded before the
+// replay gate keeps its old writes
+func TestRetestResetLeavesTheNextPhaseSilentForSweptMates(t *testing.T) {
+	t.Parallel()
+	for _, gateOn := range []bool{true, false} {
+		gateOn := gateOn
+		t.Run(fmt.Sprintf("gate on %v", gateOn), func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster()
+			module := New(cluster.deps())
+			spec, err := module.resolveSpec(engineRetestDict())
+			if err != nil {
+				t.Fatalf("resolveSpec: %v", err)
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			if !gateOn {
+				env.OnGetVersion(launchPartnerPullBackChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			wf := func(ctx workflow.Context) error {
+				retestUnit(cluster, workflow.Now(ctx))
+				tick, err := module.beginTick(ctx, spec, liveScope(t), false)
+				if err != nil {
+					return err
+				}
+				for _, name := range []pipeline.PhaseType{"SNST", "MNST"} {
+					phase, err := spec.phaseByName(name)
+					if err != nil {
+						return err
+					}
+					discovered, _, err := module.discoverAndClassify(ctx, tick, phase)
+					if err != nil {
+						return err
+					}
+					selected, _, err := module.selectReady(ctx, tick, phase, discovered)
+					if err != nil {
+						return err
+					}
+					if _, _, err := module.reconcilePlacement(ctx, tick, phase, discovered); err != nil {
+						return err
+					}
+					if _, _, err := module.executeTestRounds(ctx, tick, phase, discovered, selected); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow: %v", err)
+			}
+			if len(cluster.resetCalls) != 1 || !slices.Contains(hostnamesOf(cluster.resetCalls[0].Nodes), "n2") {
+				t.Fatalf("resets = %+v, want the SNST reset sweeping n2 and n3", cluster.resetCalls)
+			}
+			var written []string
+			for _, record := range cluster.recorded {
+				if record.Phase == "MNST" && slices.ContainsFunc(hostnamesOf(record.Nodes), func(h string) bool { return h == "n2" || h == "n3" }) {
+					written = append(written, fmt.Sprintf("%s %q", record.TransitionType, record.Reason))
+				}
+			}
+			for _, call := range launchCalls(cluster) {
+				if strings.Contains(call, "mnst") {
+					written = append(written, call)
+				}
+			}
+			if gateOn && len(written) != 0 {
+				t.Errorf("MNST wrote %v for the swept mates after the SNST reset, want nothing", written)
+			}
+			if !gateOn && len(written) == 0 {
+				t.Error("MNST wrote nothing for the swept mates, want the old tick's hold rows replayed")
+			}
+		})
 	}
 }

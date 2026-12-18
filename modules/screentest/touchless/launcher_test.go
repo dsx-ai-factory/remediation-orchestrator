@@ -400,6 +400,42 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	}
 }
 
+// the reset from a phase stamps the engine's identity and the workflow clock,
+// and carries each node's domain, which the store requires
+func TestLauncherResetFromPhaseStampsAttributionAndDomains(t *testing.T) {
+	t.Parallel()
+	fake := &fakeScreentest{}
+	launcher := newScreentestLauncher(fake, validBindings())
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	var resetErr error
+	wf := func(ctx workflow.Context) error {
+		resetErr = launcher.ResetFromPhase(ctx, liveScope(t), ResetFromPhaseRequest{
+			Phase: pipeline.PhaseMRST,
+			Nodes: []NodeRef{
+				{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1"},
+				{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1"},
+			},
+		})
+		return nil
+	}
+	env.RegisterWorkflow(wf)
+	env.ExecuteWorkflow(wf)
+	if err := env.GetWorkflowError(); err != nil || resetErr != nil {
+		t.Fatalf("reset: %v / %v", err, resetErr)
+	}
+	if len(fake.storeFromPhaseResets) != 1 {
+		t.Fatalf("resets = %+v, want one", fake.storeFromPhaseResets)
+	}
+	got := fake.storeFromPhaseResets[0]
+	if got.Scope != liveScope(t).Scope() || got.Reset.Phase != pipeline.PhaseMRST || got.Reset.CreatedBy != touchlessEngineIdentity || got.Reset.ResetAt.IsZero() {
+		t.Errorf("reset = %+v, want MRST under the tick's scope, the engine's identity and the workflow clock", got)
+	}
+	if !slices.Equal(got.Reset.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.Reset.DatacenterNodeHostnames["d-n2"] != "n2" ||
+		got.Reset.DomainByHostname["n1"] != "dom1" || got.Reset.DomainByHostname["n2"] != "dom1" {
+		t.Errorf("reset = %+v, want the unit's ids, hostnames and domains", got.Reset)
+	}
+}
+
 // launchAllInWorkflow resolves every request's test, then sends each batch
 // as its own LaunchAll call within one tick
 func launchAllInWorkflow(t *testing.T, l *screentestLauncher, batches ...[]LaunchRequest) [][]LaunchAnswer {

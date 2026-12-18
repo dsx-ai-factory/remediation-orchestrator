@@ -106,6 +106,8 @@ type fakeScreentest struct {
 	pipelineRunErr error
 
 	storeResetCalls []pipeline.ResetPipelineTestsArgs
+	// storeFromPhaseResets logs every ResetPipelineFromPhase call
+	storeFromPhaseResets []pipeline.ResetPipelineFromPhaseArgs
 
 	storeRetestMarks    []pipeline.PipelineRetestMarks
 	storeRetestMarksErr error
@@ -228,6 +230,11 @@ func (f *fakeScreentest) GetOrCreatePipelineRun(_ workflow.Context, _ pipeline.P
 
 func (f *fakeScreentest) ResetPipelineTests(_ workflow.Context, args pipeline.ResetPipelineTestsArgs) error {
 	f.storeResetCalls = append(f.storeResetCalls, args)
+	return nil
+}
+
+func (f *fakeScreentest) ResetPipelineFromPhase(_ workflow.Context, args pipeline.ResetPipelineFromPhaseArgs) error {
+	f.storeFromPhaseResets = append(f.storeFromPhaseResets, args)
 	return nil
 }
 
@@ -491,6 +498,10 @@ type fakeCluster struct {
 	resetCalls  []ResetPhaseTestRequest
 	resetScopes []pipeline.PipelineScope
 	resetErr    error
+	// fromPhaseResets logs every ResetFromPhase request; fromPhaseResetErr
+	// fails each one
+	fromPhaseResets   []ResetFromPhaseRequest
+	fromPhaseResetErr error
 	// retestMarks seeds RetestMarks' answer, keyed by
 	// datacenter node id; retestMarkReads logs each read's phase and ids
 	retestMarks     map[string]time.Time
@@ -1132,6 +1143,12 @@ func (f *fakeCluster) ResetPhaseTest(_ workflow.Context, scope pipeline.Resolved
 	f.resetCalls = append(f.resetCalls, req)
 	f.resetScopes = append(f.resetScopes, scope.Scope())
 	return f.resetErr
+}
+
+func (f *fakeCluster) ResetFromPhase(_ workflow.Context, _ pipeline.ResolvedScope, req ResetFromPhaseRequest) error {
+	f.log("reset_from:" + strings.Join(hostnamesOf(req.Nodes), ",") + ":" + string(req.Phase))
+	f.fromPhaseResets = append(f.fromPhaseResets, req)
+	return f.fromPhaseResetErr
 }
 
 type retestMarkRead struct {

@@ -80,6 +80,47 @@ func (a *Activities) ResetPipelineTests(ctx context.Context, args ResetPipelineT
 	return &ResetPipelineTestsResult{FlippedDatacenterNodeIDs: flipped}, nil
 }
 
+// ResetPipelineFromPhaseArgs is one reset back to a phase under a scope; the
+// phases it cuts follow the scope's registered spec
+type ResetPipelineFromPhaseArgs struct {
+	Scope PipelineScope
+	Reset ResetNodesFromPhaseArgs
+}
+
+type ResetPipelineFromPhaseResult struct{}
+
+// ResetPipelineFromPhase wraps the store-level reset from a phase. The
+// registered spec is the store's word on the scope's phases, as for a test
+// reset, so a scope no tick registered is refused
+func (a *Activities) ResetPipelineFromPhase(ctx context.Context, args ResetPipelineFromPhaseArgs) (*ResetPipelineFromPhaseResult, error) {
+	args.Reset.CreatedBy = resolveResetCreatedBy(ctx, args.Reset.CreatedBy)
+	err := resetPipelineFromPhase(ctx, a.pool, args)
+	if errors.Is(err, ErrResetValidation) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ResetPipelineFromPhaseResult{}, nil
+}
+
+func resetPipelineFromPhase(ctx context.Context, db txBeginner, args ResetPipelineFromPhaseArgs) error {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("reset pipeline from phase: %w", err)
+	}
+	phases, err := specPhases(ctx, db, tenantUUID, args.Scope)
+	if err != nil {
+		return fmt.Errorf("reset pipeline from phase: %w", err)
+	}
+	if phases == nil {
+		return fmt.Errorf("reset pipeline from phase: %w: pipeline %s/%s has no registered spec", ErrResetValidation, args.Scope.ScriptName, args.Scope.EntrypointName)
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		return ResetNodesFromPhase(ctx, tx, args.Reset, args.Scope, phases)
+	})
+}
+
 // ApplyNodeTransitionArgs carries the caller-supplied transition fact and the resulting
 // node_state projection. Both come from Starlark — derivation lives there now
 type ApplyNodeTransitionArgs struct {

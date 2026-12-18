@@ -72,6 +72,10 @@ type phaseSpec struct {
 	// LaunchCombine is how many launch units one dispatch joins; 1 dispatches
 	// each alone
 	LaunchCombine int
+	// BorrowPassed is the set of phases, this one or later on its pass chain,
+	// whose latest pass lets a unit be reset back here to pair; empty never
+	// borrows. Order means nothing
+	BorrowPassed []pipeline.PhaseType
 	// LaunchMode is the phase's partial-cohort launch semantics
 	LaunchMode pipeline.LaunchMode
 	Stagger    time.Duration

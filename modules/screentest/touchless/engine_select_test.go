@@ -3182,3 +3182,102 @@ func TestPhaseMembersReindexAfterRegrouping(t *testing.T) {
 		t.Errorf("inGroup(g2) = %v after regrouping, want b", got)
 	}
 }
+
+// graduatedPeer puts n1's domain peer n2 through the terminal phase and out
+// to the graduation target, so a phase n1 does not owe marks n1's peer passed on
+func graduatedPeer(f *fakeCluster) {
+	passed := nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}
+	f.withRole("healthy", "n2").seedParticipant("n2", "dom1", time.Now().Add(-time.Hour))
+	for _, test := range []string{"st/snst", "st/mnst", "st/mrst"} {
+		f.withTestStatus(test, "d-n2", passed)
+	}
+	f.groups["n2"] = "dom1"
+}
+
+// a phase judging a member its walk carried past it reads the member's state
+// at the owed phase from its own facts, and that state is the one the owed
+// phase's own build gives the same node
+func TestOwedVerdictMatchesTheOwedPhase(t *testing.T) {
+	t.Parallel()
+	passed := nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}
+	tests := []struct {
+		name     string
+		role     string
+		judgedAt pipeline.PhaseType
+		owed     pipeline.PhaseType
+		seed     func(*fakeCluster)
+	}{
+		{"due at the next phase", "multirack", "MNST", "MRST", nil},
+		{"due two phases past", "multirack", "SNST", "MRST", nil},
+		{"due at the next phase in the same role", "screening", "SNST", "MNST", nil},
+		{"running at the next phase", "multirack", "MNST", "MRST", func(f *fakeCluster) {
+			f.withTestStatus("st/mrst", "d-n1", nodeTestStatus{LatestEvent: EventRunning, NumberOfRuns: 1})
+		}},
+		{"locked at the next phase", "multirack", "MNST", "MRST", func(f *fakeCluster) {
+			f.lockedByHost["n1"] = lockHolder{WorkflowID: "wf-1"}
+		}},
+		{"parked at the next phase", "multirack", "MNST", "MRST", func(f *fakeCluster) {
+			f.withTestStatus("st/mrst", "d-n1", nodeTestStatus{LatestEvent: EventCanceled, NumberOfRuns: 1})
+		}},
+		{"graduated and moved out", "healthy", "MNST", "MRST", func(f *fakeCluster) { f.withTestStatus("st/mrst", "d-n1", passed) }},
+		{"graduated with its move still owed", "multirack", "MNST", "MRST", func(f *fakeCluster) { f.withTestStatus("st/mrst", "d-n1", passed) }},
+		{"due beside a peer passed on past its phase", "multirack", "MNST", "MRST", graduatedPeer},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster().withRole(tt.role, "n1").
+				withTestStatus("st/snst", "d-n1", passed).
+				seedParticipant("n1", "dom1", time.Now().Add(-time.Hour))
+			if tt.owed == "MRST" {
+				cluster.withTestStatus("st/mnst", "d-n1", passed)
+			}
+			cluster.groups["n1"] = "dom1"
+			if tt.seed != nil {
+				tt.seed(cluster)
+			}
+			module := New(cluster.deps())
+			spec, err := module.resolveSpec(multiPhaseRootDict())
+			if err != nil {
+				t.Fatalf("resolveSpec: %v", err)
+			}
+			tick := mustTick(t, module, spec)
+			build := func(name pipeline.PhaseType) *phaseMembers {
+				t.Helper()
+				phase, phaseErr := spec.phaseByName(name)
+				if phaseErr != nil {
+					t.Fatalf("phaseByName(%s): %v", name, phaseErr)
+				}
+				discovered, _, discoverErr := module.discoverAndClassify(nil, tick, phase)
+				if discoverErr != nil {
+					t.Fatalf("discoverAndClassify(%s): %v", name, discoverErr)
+				}
+				members, membersErr := module.members(nil, tick, phase, discovered)
+				if membersErr != nil {
+					t.Fatalf("members(%s): %v", name, membersErr)
+				}
+				return members
+			}
+			judged := build(tt.judgedAt)
+			if got := judged.facts["n1"].Walk.Phase.Name; got != tt.owed {
+				t.Fatalf("walk owes %s, want %s", got, tt.owed)
+			}
+			// the peer rows are vacuous unless the judging phase marked the peer
+			if marked := judged.facts["n1"].PeerPassedOn; marked != strings.Contains(tt.name, "beside a peer") {
+				t.Fatalf("peer passed on at %s = %v", tt.judgedAt, marked)
+			}
+			want, err := build(tt.owed).verdict(spec, "n1")
+			if err != nil {
+				t.Fatalf("verdict at %s: %v", tt.owed, err)
+			}
+			got, err := judged.owedVerdict(spec, "n1")
+			if err != nil {
+				t.Fatalf("owedVerdict from %s: %v; %s's own verdict is %+v", tt.judgedAt, err, tt.owed, want)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("owedVerdict from %s = %+v, want %s's own %+v", tt.judgedAt, got, tt.owed, want)
+			}
+		})
+	}
+}

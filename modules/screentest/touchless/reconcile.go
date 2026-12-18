@@ -96,7 +96,7 @@ func planStrayActions(phase phaseSpec, stray strayFacts) ([]PlannedAction, []Not
 		// returned one included; anything else coming back records its wait
 		// while work here remains
 		switch verdict.Coming {
-		case comingRunning, comingInFlight, comingRouted, comingRetest:
+		case comingRunning, comingInFlight, comingRouted, comingRetest, comingResetBack:
 			return nil, nil, strayLeft, nil
 		case comingRepairing, comingUpstream:
 			return held(pipeline.ReasonCodeNone, fmt.Sprintf("held elsewhere: %s while %s work remains", where, phase.Name))

@@ -72,7 +72,13 @@ func (t *tickRun) judgeMember(snapshot nodePhaseSnapshot, read testRead, groupOw
 			judgment.actions = late
 			return judgment, nil
 		}
-	case stateDue, stateComing, stateParked:
+	case stateComing:
+		if verdict.Coming == comingResetBack {
+			// its evidence here predates this tick's reset, so settling it would
+			// write a story the reset already took back
+			return judgment, nil
+		}
+	case stateDue, stateParked:
 	default:
 		return judgment, refuseState(snapshot.Hostname, verdict, "settlement")
 	}

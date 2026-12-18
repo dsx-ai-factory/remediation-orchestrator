@@ -112,6 +112,8 @@ type tickRun struct {
 	// outcome data, never as the primitive's error
 	failures    []error
 	stageCursor int
+	// pullBack is the compose stage's planned pull-back, raised once performed
+	pullBack pullBackPlan
 }
 
 type tickStage string
@@ -253,15 +255,13 @@ func (m *Module) executeTestRounds(
 		// nothing was attempted, so no refusal can be derived; the plan-time
 		// conditions still surface
 		t.raiseFailureCap()
+		t.raisePullBack()
 		t.printPhase(ctx, discovered, selected)
 		return t.outcome, t.conditions, nil
 	}
 	if err := t.performBatches(ctx); err != nil {
 		return nil, nil, err
 	}
-	// the same tick's later gates judge over these dispatches whether or not
-	// their evidence reads can see them yet
-	t.tick.noteLaunches(t.outcome.Launched)
 	// a node routed away this tick sits in no reservation before the next
 	// phase's placement read, which only the routing record can account for
 	for _, execution := range t.outcome.Executions {

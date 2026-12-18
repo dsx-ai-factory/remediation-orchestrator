@@ -493,6 +493,7 @@ func (t *tickRun) deriveTickConditions(selected *SelectResult) error {
 		}
 	}
 	t.raiseFailureCap()
+	t.raisePullBack()
 	return nil
 }
 

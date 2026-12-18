@@ -125,6 +125,10 @@ type screentestModule interface {
 	// ResetPipelineTests resets the given screen tests for the given nodes in one transaction
 	ResetPipelineTests(ctx workflow.Context, args pipeline.ResetPipelineTestsArgs) error
 
+	// ResetPipelineFromPhase sends nodes back to a phase of the scope's
+	// registered spec in one transaction
+	ResetPipelineFromPhase(ctx workflow.Context, args pipeline.ResetPipelineFromPhaseArgs) error
+
 	// GetPipelineRetestMarks reads each node's newest reset at one phase and its newest routing out of it
 	GetPipelineRetestMarks(ctx workflow.Context, args pipeline.GetPipelineRetestMarksArgs) (*pipeline.GetPipelineRetestMarksResult, error)
 

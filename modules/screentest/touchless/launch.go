@@ -72,7 +72,7 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 				// a member under repair holds its group as an away one does; the flag
 				// is the touchless_repairing_holds replay gate's answer
 				coming = coming || repairingHoldsChange
-			case comingInFlight, comingUpstream:
+			case comingInFlight, comingUpstream, comingResetBack:
 			default:
 				return nil, nil, refuseState(snapshot.Hostname, verdict, "launch planning")
 			}
@@ -273,11 +273,13 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 
 // unitMember is one member of a launch unit as the partner check sees it:
 // label is the unit it would join at this phase, verdict its state at the
-// phase that judged it, and hostname names it in a refusal
+// phase that judged it, and hostname names it in a refusal. ref places it at
+// any other phase's launch unit
 type unitMember struct {
 	hostname string
 	label    string
 	verdict  memberVerdict
+	ref      NodeRef
 }
 
 // partnerExpected reports whether a launch unit outside the waiting ones is
@@ -328,6 +330,150 @@ func noLaunchPartnerReason(phase phaseSpec, waiting []string) string {
 	labels := slices.Sorted(slices.Values(waiting))
 	return fmt.Sprintf("%s launches %d %ss at a time; %d ready (%s), %d more needed and none is on its way",
 		phase.Name, phase.LaunchCombine, phase.LaunchUnit, len(labels), strings.Join(labels, ", "), phase.LaunchCombine-len(labels))
+}
+
+// pulledUnit is one launch unit reset back to a combining phase to pair: its
+// members the reset takes back, and the phase the farthest of them came from
+type pulledUnit struct {
+	label string
+	from  pipeline.PhaseType
+	nodes []NodeRef
+}
+
+// pullBackUnits picks the units the combining phase resets back to it so its
+// waiting units can pair. chain is the pass chain from the phase, the phase
+// first; each member's verdict is its state at the phase its walk owes. A
+// member is taken when its latest pass is one the phase borrows: due at the
+// phase after it, or settled at the terminal phase it passed and not yet
+// released from. A unit qualifies only whole: every member taken or out of
+// the work for a reason the reset does not touch, at least one taken. A unit
+// is never taken from a phase that can seat a set of its own this tick.
+// Nearest latest pass first, since the reset erases every phase from this one
+// on; fewer qualifying units than the wait needs pull none, since a partial
+// pull pairs nobody
+//
+//workflowcheck:ignore map ranges only collect units that are sorted before use
+func pullBackUnits(phase phaseSpec, chain []phaseSpec, waiting []string, members []unitMember) ([]pulledUnit, error) {
+	need := phase.LaunchCombine - len(waiting)
+	if len(waiting) == 0 || need < 1 {
+		return nil, fmt.Errorf("phase %s pull-back got %d waiting units for combine %d; refusing a producer bug", phase.Name, len(waiting), phase.LaunchCombine)
+	}
+	if len(chain) == 0 || chain[0].Name != phase.Name {
+		return nil, fmt.Errorf("phase %s pull-back got a pass chain that does not start at it; refusing a producer bug", phase.Name)
+	}
+	position := make(map[pipeline.PhaseType]int, len(chain))
+	for i, step := range chain {
+		position[step.Name] = i
+	}
+	borrows := func(passed int) bool {
+		return passed >= 0 && slices.Contains(phase.BorrowPassed, chain[passed].Name)
+	}
+	waits := make(map[string]bool, len(waiting))
+	for _, label := range waiting {
+		waits[label] = true
+	}
+	type candidate struct {
+		pulledUnit
+		farthest     int
+		owes         map[pipeline.PhaseType]bool
+		disqualified bool
+	}
+	units := map[string]*candidate{}
+	// dueAt counts, per phase, the units at its own launch unit with due work
+	// there: the sets that phase could seat this tick
+	dueAt := map[pipeline.PhaseType]map[string]bool{}
+	for _, member := range members {
+		unit := units[member.label]
+		if unit == nil {
+			unit = &candidate{pulledUnit: pulledUnit{label: member.label}, farthest: -1, owes: map[pipeline.PhaseType]bool{}}
+			units[member.label] = unit
+		}
+		at, onChain := position[member.verdict.Owed]
+		// the latest pass behind the member's state: the phase before the one
+		// it is due at, or the one it settled at
+		passed := -1
+		switch member.verdict.State {
+		case stateDue:
+			if onChain && at > 0 {
+				passed = at - 1
+				if label := groupOf(member.ref, chain[at].LaunchUnit); label != "" {
+					if dueAt[member.verdict.Owed] == nil {
+						dueAt[member.verdict.Owed] = map[string]bool{}
+					}
+					dueAt[member.verdict.Owed][label] = true
+				}
+				unit.owes[member.verdict.Owed] = true
+			}
+		case stateSettled:
+			// at the phase its walk owes, only a pass at the terminal phase
+			// settles: the walk moves past any other
+			if onChain {
+				passed = at
+			}
+		case stateIgnored:
+			switch member.verdict.Ignored {
+			case ignoredHandedOff:
+				// a unit is never pulled back in part from under a graduated member
+				unit.disqualified = true
+			case ignoredWrittenOff, ignoredOverdue, ignoredReturnedLate, ignoredVanished, ignoredExcluded:
+				// out of the work wherever the unit goes, so the reset leaves it be
+			default:
+				return nil, refuseState(member.hostname, member.verdict, "the launch pull-back")
+			}
+			continue
+		case stateMovedOn, stateComing, stateHeldByOthers, stateParked, stateStranded:
+			// released, busy, or waiting on its own story: taking the unit would
+			// cut work the pipeline still has for it
+			unit.disqualified = true
+			continue
+		default:
+			return nil, refuseState(member.hostname, member.verdict, "the launch pull-back")
+		}
+		if !borrows(passed) {
+			unit.disqualified = true
+			continue
+		}
+		unit.nodes = append(unit.nodes, member.ref)
+		if passed > unit.farthest {
+			unit.farthest, unit.from = passed, member.verdict.Owed
+		}
+	}
+	eligible := make([]*candidate, 0, len(units))
+	for _, unit := range units {
+		if unit.label == "" || waits[unit.label] || unit.disqualified || len(unit.nodes) == 0 {
+			continue
+		}
+		seats := false
+		for owed := range unit.owes {
+			seats = seats || len(dueAt[owed]) >= chain[position[owed]].LaunchCombine
+		}
+		if !seats {
+			eligible = append(eligible, unit)
+		}
+	}
+	if len(eligible) < need {
+		return nil, nil
+	}
+	slices.SortFunc(eligible, func(a, b *candidate) int {
+		if a.farthest != b.farthest {
+			return a.farthest - b.farthest
+		}
+		return strings.Compare(a.label, b.label)
+	})
+	pulled := make([]pulledUnit, 0, need)
+	for _, unit := range eligible[:need] {
+		slices.SortFunc(unit.nodes, func(a, b NodeRef) int { return strings.Compare(a.Hostname, b.Hostname) })
+		pulled = append(pulled, unit.pulledUnit)
+	}
+	return pulled, nil
+}
+
+// pulledBackReason names the pull-back from facts that hold still across
+// ticks, since the notice's dedup hashes its reason
+func pulledBackReason(phase phaseSpec, waiting []string, unit pulledUnit) string {
+	labels := slices.Sorted(slices.Values(waiting))
+	return fmt.Sprintf("%s launches %d %ss at a time; %s was reset back from %s to pair with %s",
+		phase.Name, phase.LaunchCombine, phase.LaunchUnit, unit.label, unit.from, strings.Join(labels, ", "))
 }
 
 // testNeedsRun says whether any cohort member still owes this test a run. An

@@ -929,6 +929,7 @@ type Module struct {
 	getLatestHistoryEventsByRunFn              temporalutil.ExecuteActivityFunc[history.GetLatestHistoryEventsByRunArgs, history.GetLatestHistoryEventsByRunResult]
 	resetPipelineDomainFn                      temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineDomainArgs, pipeline.ResetPipelineDomainResult]
 	resetPipelineTestsFn                       temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineTestsArgs, pipeline.ResetPipelineTestsResult]
+	resetPipelineFromPhaseFn                   temporalutil.ExecuteActivityFunc[pipeline.ResetPipelineFromPhaseArgs, pipeline.ResetPipelineFromPhaseResult]
 	applyNodeTransitionFn                      temporalutil.ExecuteActivityFunc[pipeline.ApplyNodeTransitionArgs, pipeline.ApplyNodeTransitionResult]
 	batchApplyNodeTransitionFn                 temporalutil.ExecuteActivityFunc[pipeline.BatchApplyNodeTransitionArgs, pipeline.BatchApplyNodeTransitionResult]
 	applyTransitionRecordsFn                   temporalutil.ExecuteActivityFunc[pipeline.ApplyTransitionRecordsArgs, pipeline.ApplyTransitionRecordsResult]
@@ -1666,6 +1667,8 @@ func NewModule(
 		pipelineActivities.ResetPipelineDomain, temporalutil.DefaultFastTimeout)
 	hm.resetPipelineTestsFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_domain_test",
 		pipelineActivities.ResetPipelineTests, temporalutil.DefaultFastTimeout)
+	hm.resetPipelineFromPhaseFn = temporalutil.RegisterActivity(w, "screentest", "reset_pipeline_from_phase",
+		pipelineActivities.ResetPipelineFromPhase, temporalutil.DefaultFastTimeout)
 	hm.applyNodeTransitionFn = temporalutil.RegisterActivity(w, "screentest", "apply_node_transition",
 		pipelineActivities.ApplyNodeTransition, temporalutil.DefaultFastTimeout)
 	hm.batchApplyNodeTransitionFn = temporalutil.RegisterActivity(w, "screentest", "batch_apply_node_transition",
@@ -5420,6 +5423,13 @@ func (m *Module) RegisterPipeline(ctx workflow.Context, args pipeline.RegisterPi
 func (m *Module) ResetPipelineTests(ctx workflow.Context, args pipeline.ResetPipelineTestsArgs) error {
 	// the store already prefixes its errors
 	_, err := m.resetPipelineTestsFn(ctx, args).Get(ctx)
+	return err
+}
+
+// ResetPipelineFromPhase sends nodes back to a phase of the scope's registered spec in one transaction
+func (m *Module) ResetPipelineFromPhase(ctx workflow.Context, args pipeline.ResetPipelineFromPhaseArgs) error {
+	// the store already prefixes its errors
+	_, err := m.resetPipelineFromPhaseFn(ctx, args).Get(ctx)
 	return err
 }
 
