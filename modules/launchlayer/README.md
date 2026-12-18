@@ -55,19 +55,23 @@ gateway.
 
 ## Workflow API
 
-```python
-instance = launchlayer.resolve_instance(serial="example-chassis-serial")
-instance = launchlayer.get_instance(instance.instance_id)
+Use `resolve_instance` to look up the target if you have its hardware ID.
+Pass the target's instance ID and a caller-supplied operation ID to the restart function. Use a new operation ID for each intended
+restart. If submission is uncertain, retry with the same instance ID, operation
+ID, action, and reason. LaunchLayer can return the previous result when you
+reuse an operation ID for that instance with the same action and reason.
 
-submitted = launchlayer.submit_operation(
-    instance.instance_id,
-    "restart-001",
-    "RESTART",
-    "Restart requested by operator",
-)
-state = launchlayer.get_operation(instance.instance_id, submitted.operation_id)
-terminal = launchlayer.wait_for_operation(instance.instance_id, submitted.operation_id)
-print(state.status, terminal.status, terminal.error_code, terminal.retryable)
+```python
+def restart_instance(instance_id, operation_id):
+    submitted = launchlayer.submit_operation(
+        instance_id,
+        operation_id,
+        "RESTART",
+        "Restart requested by operator",
+    )
+    state = launchlayer.get_operation(instance_id, submitted.operation_id)
+    terminal = launchlayer.wait_for_operation(instance_id, submitted.operation_id)
+    print(state.status, terminal.status, terminal.error_code, terminal.retryable)
 ```
 
 `resolve_instance` also accepts `machine_id` instead of `serial`. It rejects ambiguous and terminating allocations.
@@ -76,4 +80,4 @@ print(state.status, terminal.status, terminal.error_code, terminal.retryable)
 
 Supported actions are `RESTART` and `POWER_CYCLE`. Virtual machines support `RESTART`. `POWER_CYCLE` requires a reason and a compatible bare-metal provider.
 
-Keep and reuse the same operation ID and body after an uncertain submission. `wait_for_operation` returns on `SUCCEEDED`, `FAILED`, or `NEEDS_ATTENTION`. `NEEDS_ATTENTION` means the outcome is unconfirmed and needs operator review. `POWER_CYCLE` success means the provider accepted the command. Check fresh instance health before proceeding with work that requires a recovered node. The health observation includes `provider_state` when LaunchLayer reports it. For example, a host can be `Ready` while its health state is `DEGRADED`. The provider's optional `retryable` hint appears as `None` when absent.
+`wait_for_operation` returns on `SUCCEEDED`, `FAILED`, or `NEEDS_ATTENTION`. `NEEDS_ATTENTION` means the outcome is unconfirmed and needs operator review. `POWER_CYCLE` success means the provider accepted the command. Check fresh instance health before proceeding with work that requires a recovered node. The health observation includes `provider_state` when LaunchLayer reports it. For example, a host can be `Ready` while its health state is `DEGRADED`. The provider's optional `retryable` hint appears as `None` when absent.

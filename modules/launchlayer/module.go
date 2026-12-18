@@ -80,7 +80,7 @@ func (*module) StarTypes() []scriptrt.StarType {
 
 func (m *module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
 	instanceID := scriptrt.Param{Name: "instance_id", Doc: "LaunchLayer Compute instance ID."}
-	operationID := scriptrt.Param{Name: "operation_id", Doc: "Caller-chosen retry key. Reuse it with the same action and reason after an uncertain submission."}
+	operationID := scriptrt.Param{Name: "operation_id", Doc: "Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason."}
 	operation := []scriptrt.Return{{Name: "operation", Doc: "Current lifecycle operation state."}}
 
 	return scriptrt.StarDict{

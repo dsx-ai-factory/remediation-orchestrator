@@ -60,7 +60,7 @@ Read an operation by its retry key. NEEDS\_ATTENTION means the provider outcome 
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
-<StarlarkParam name="operation_id" type="string">Caller-chosen retry key. Reuse it with the same action and reason after an uncertain submission.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -92,7 +92,7 @@ Submit a lifecycle action. Acceptance starts an asynchronous operation. Use get\
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
-<StarlarkParam name="operation_id" type="string">Caller-chosen retry key. Reuse it with the same action and reason after an uncertain submission.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
 <StarlarkParam name="action" type="string">RESTART or POWER\_CYCLE. VMs support RESTART only.</StarlarkParam>
 <StarlarkParam name="reason" type="string" optional>Required for POWER\_CYCLE.</StarlarkParam>
 </StarlarkParams>
@@ -110,7 +110,7 @@ Poll an existing operation until SUCCEEDED, FAILED, or NEEDS\_ATTENTION. Inspect
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
-<StarlarkParam name="operation_id" type="string">Caller-chosen retry key. Reuse it with the same action and reason after an uncertain submission.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
 <StarlarkParam name="timeout" type="string" optional>Total wait budget, including status read retries.</StarlarkParam>
 </StarlarkParams>
 
