@@ -1095,10 +1095,47 @@ func TestServer_BulkSkipIndexing(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunsGrafanaMenu(t *testing.T) {
+	start := time.UnixMilli(1700000000000)
+	end := start.Add(time.Minute)
+	row := map[string]any{
+		"workflow_id":  "example/workflow & retry",
+		"run_id":       "run?attempt=1",
+		"started_at":   start,
+		"completed_at": &end,
+	}
+	for _, action := range createWorkflowRunsContextMenuActions("https://metrics.example/d/logs", "example") {
+		if action.Label != "Grafana Logs" {
+			continue
+		}
+		if action.HiddenFromTable || action.DisableReason(row) != "" {
+			t.Fatal("Grafana Logs should be available for an indexed run")
+		}
+		link, err := url.Parse(action.Href(row))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if link.Host != "metrics.example" || link.Path != "/d/logs" {
+			t.Fatalf("unexpected Grafana destination: %s", link)
+		}
+		want := url.Values{
+			"var-WorkflowID": {"example/workflow & retry"},
+			"var-RunID":      {"run?attempt=1"},
+			"from":           {"1699999700000"},
+			"to":             {"1700001860000"},
+		}
+		if link.Query().Encode() != want.Encode() {
+			t.Errorf("Grafana query = %q, want %q", link.RawQuery, want.Encode())
+		}
+		return
+	}
+	t.Fatal("missing Grafana Logs menu action")
+}
+
 func TestWorkflowRunActionLinksIncludeTenant(t *testing.T) {
 	for _, tenantID := range []string{"fleet-demo", "other&ops", ""} {
 		t.Run(tenantID, func(t *testing.T) {
-			actions := append(createWorkflowRunsInlineActions("https://temporal.example/", tenantID), createWorkflowRunsContextMenuActions(tenantID)...)
+			actions := append(createWorkflowRunsInlineActions("https://temporal.example/", tenantID), createWorkflowRunsContextMenuActions("https://metrics.example/d/logs", tenantID)...)
 			for _, runID := range []string{"run-id", ""} {
 				row := map[string]any{"workflow_id": "workflow/id", "run_id": runID}
 				for _, action := range actions {
