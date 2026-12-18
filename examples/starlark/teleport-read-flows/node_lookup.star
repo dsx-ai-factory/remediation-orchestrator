@@ -23,7 +23,7 @@ NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
 # number with {"extra_reads": N} under kv collection "teleport_read_flows", key "lookup_settings".
 EXTRA_READS = 8
 
-# The two commands below are part of the program on purpose: a command never comes from a stored
+# The commands below are part of the program on purpose: a command never comes from a stored
 # setting or from the model. A deployment that needs another one changes its copy of the program.
 #
 # The cluster manager's device record and power state, read on the Slurm control host; {node}
@@ -34,12 +34,20 @@ CLUSTER_MANAGER_COMMAND = 'cmsh -c "device use {node}; status; power status"'
 # is not offered.
 HEALTH_CHECK_COMMAND = ""
 
+# The node's management controller (BMC), read on the node itself: the hardware event log and the
+# chassis status. ipmitool needs root, and a login with access to the IPMI device could also power
+# the node off, so the safe grant is one sudoers line for exactly the two read commands. A site
+# that has it sets, for example, "sudo -n ipmitool sel elist last 30" and
+# "sudo -n ipmitool chassis status". Empty: the tool is not offered.
+BMC_EVENT_LOG_COMMAND = ""
+BMC_CHASSIS_COMMAND = ""
+
 # The outcome options: the agent must end with exactly one of them.
 OUTCOMES = {
     "IN_SERVICE": "The node is in service (it runs jobs or is ready for them) and nothing read points at a problem on it.",
-    "IN_SERVICE_DEGRADED": "The node is in service, but a read shows a problem on it: a failed health check, a GPU, a fabric port, a file system or a service.",
-    "OUT_PLANNED": "The node is out of service on purpose: a person drained it for planned work, or a maintenance reservation holds it, and nothing read points at a fault. This holds however healthy the node looks.",
-    "OUT_FAULT": "The node is out of service and the reads show a fault on it that is still there.",
+    "IN_SERVICE_DEGRADED": "The node is in service, but a read shows a problem on it: a failed health check, a GPU, a fabric port, a file system, a service or a hardware event.",
+    "OUT_PLANNED": "The node is out of service on purpose: a person drained it for planned work, or a maintenance reservation holds it, and nothing read points at a fault. This holds however healthy the node looks. A drain whose reason names a failed check or an error is not planned work, whoever set it.",
+    "OUT_FAULT": "The node is out of service and the reads show a fault on it that is still there. It does not matter who took the node out: a person, root or an automated check.",
     "OUT_RECOVERED": "A fault or an event nobody planned took the node out of service (it restarted, it stopped answering, a check failed), and the reads show that this is over and the node is healthy again. Never for a planned drain or a maintenance reservation. Returning it to service is a person's decision.",
     "UNREACHABLE": "The node is down or did not answer, so its own state could not be read.",
     "NOT_ALLOWED": "Teleport refused the read-only identity on this node, so its own state could not be read.",
@@ -216,12 +224,44 @@ def read_job_queue_again():
     return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
 
 def read_health_check():
-    """Run the site's own node health check on the node, in the mode that only reports. One line per area (GPU, fabric, storage, services) with PASS or FAIL. Use it when the cluster manager's record says a health check failed, or when the node is out of service and nothing read so far says why. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    """Run the site's own node health check on the node, in the mode that only reports. One line per area (GPU, fabric, storage, services, hardware) with PASS or FAIL. Use it when the cluster manager's record says a health check failed, or when the node is out of service and nothing read so far says why. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
     r = ssh.execute(
         param("target", "node"),
         param("checks", "health_check_command"),
         maximum_attempts = 2,
         activity_timeout = "5m",
+        teleport_identity = param("teleport", "identity"),
+        allowed_hosts = param("teleport", "bound"),
+        maestro = {"use_result": True},
+    )
+    if r.is_err():
+        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
+    v = r.unwrap()
+    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
+
+def read_bmc_event_log():
+    """Read the last entries of the hardware event log that the node's management controller (BMC) keeps (ipmitool sel elist): power supply, fan, temperature, memory and bus errors and restarts, each with its time. Use it when the cluster manager's record or the health check points at hardware, when the node restarted or went down and nothing read so far says why, or to date a hardware fault. An error such as 'a password is required' or 'must be superuser' means this login may not read the controller on this node: say that the hardware log could not be read. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    r = ssh.execute(
+        param("target", "node"),
+        param("checks", "bmc_event_log_command"),
+        maximum_attempts = 2,
+        activity_timeout = "2m",
+        teleport_identity = param("teleport", "identity"),
+        allowed_hosts = param("teleport", "bound"),
+        maestro = {"use_result": True},
+    )
+    if r.is_err():
+        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
+    v = r.unwrap()
+    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[-3000:], "teleport_session_id": v.teleport_session_id}
+
+def read_bmc_chassis_status():
+    """Read the chassis status from the node's management controller (ipmitool chassis status): power state, power, cooling and drive faults, and the last power event. Use it beside the hardware event log when a power or cooling problem is in question. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    r = ssh.execute(
+        param("target", "node"),
+        param("checks", "bmc_chassis_command"),
+        maximum_attempts = 2,
+        activity_timeout = "2m",
         teleport_identity = param("teleport", "identity"),
         allowed_hosts = param("teleport", "bound"),
         maestro = {"use_result": True},
@@ -457,7 +497,7 @@ def _prompt(node, cluster, question, facts, extra_reads):
         "3. You may spend at most %d reads. Stop as soon as the evidence is enough." % extra_reads,
         "4. Whether the node is in service is not yours to judge: the fact 'service' says it, from the Slurm state (a drained, draining or down node and one in a maintenance reservation are out of service, whatever else is up). IN_SERVICE and IN_SERVICE_DEGRADED are only for a node that is in service; OUT_PLANNED, OUT_FAULT and OUT_RECOVERED only for one that is out of service.",
         "5. A sign of trouble on a node that is in service, such as a failed health check in the cluster manager's record or a job that failed on it, deserves a look before you call the node healthy.",
-        "6. OUT_RECOVERED is only for a node that an unplanned fault or event took out of service, and only when that is over: for a restart, the node is up, its Slurm daemon runs, and the reads that match the recorded reason are clean. One read that looks fine is not enough. A node drained for planned work or held by a maintenance reservation is OUT_PLANNED however healthy it is: whether that work is done or still needed is not something the reads show, so do not judge it.",
+        "6. OUT_RECOVERED is only for a node that an unplanned fault or event took out of service, and only when that is over: for a restart, the node is up, its Slurm daemon runs, and the reads that match the recorded reason are clean. One read that looks fine is not enough. A node drained for planned work or held by a maintenance reservation is OUT_PLANNED however healthy it is: whether that work is done or still needed is not something the reads show, so do not judge it. A node drained because a check failed or an error occurred was not drained for planned work: it is OUT_FAULT while a read still shows the fault, and OUT_RECOVERED once the reads are clean.",
         "7. The GPU diagnostic loads the GPUs: never run it on a node that has a job.",
         "8. A read that fails with 'access denied by Teleport' means the read-only identity is not allowed on that host: choose NOT_ALLOWED and say so. One that fails with 'no tunnel connection', a refused connection or a timeout means the node did not answer: choose UNREACHABLE, and say what Slurm and the cluster manager report about it.",
         "",
@@ -516,11 +556,27 @@ def node_lookup(node, question = ""):
     extra_reads = _extra_reads()
     facts = _baseline(login, node, cluster, bound, reads)
 
-    tools = [read_node_uptime, read_slurmd_service, read_failed_services, read_kernel_log, read_slurmd_log, read_gpu_state, read_gpu_diagnostic, read_partition_overview, read_recent_jobs, read_job_queue_again, read_lustre_state, read_filesystems, read_fabric_ports]
-    names = ["read_node_uptime", "read_slurmd_service", "read_failed_services", "read_kernel_log", "read_slurmd_log", "read_gpu_state", "read_gpu_diagnostic", "read_partition_overview", "read_recent_jobs", "read_job_queue_again", "read_lustre_state", "read_filesystems", "read_fabric_ports"]
-    if HEALTH_CHECK_COMMAND:
-        tools.append(read_health_check)
-        names.append("read_health_check")
+    # The catalog, in the order operators use these kinds of read. A tool whose command is empty is not offered.
+    catalog = [
+        (read_node_uptime, "read_node_uptime", True),
+        (read_slurmd_service, "read_slurmd_service", True),
+        (read_failed_services, "read_failed_services", True),
+        (read_kernel_log, "read_kernel_log", True),
+        (read_slurmd_log, "read_slurmd_log", True),
+        (read_gpu_state, "read_gpu_state", True),
+        (read_gpu_diagnostic, "read_gpu_diagnostic", True),
+        (read_partition_overview, "read_partition_overview", True),
+        (read_recent_jobs, "read_recent_jobs", True),
+        (read_job_queue_again, "read_job_queue_again", True),
+        (read_health_check, "read_health_check", HEALTH_CHECK_COMMAND != ""),
+        (read_bmc_event_log, "read_bmc_event_log", BMC_EVENT_LOG_COMMAND != ""),
+        (read_bmc_chassis_status, "read_bmc_chassis_status", BMC_CHASSIS_COMMAND != ""),
+        (read_lustre_state, "read_lustre_state", True),
+        (read_filesystems, "read_filesystems", True),
+        (read_fabric_ports, "read_fabric_ports", True),
+    ]
+    tools = [entry[0] for entry in catalog if entry[2]]
+    names = [entry[1] for entry in catalog if entry[2]]
 
     wrapped = agent.execute(
         _prompt(node, cluster, question, facts, extra_reads),
@@ -529,7 +585,11 @@ def node_lookup(node, question = ""):
         {
             "target": {"node": node, "login": login},
             "teleport": {"identity": TELEPORT_IDENTITY, "bound": bound},
-            "checks": {"health_check_command": HEALTH_CHECK_COMMAND or "true"},
+            "checks": {
+                "health_check_command": HEALTH_CHECK_COMMAND or "true",
+                "bmc_event_log_command": BMC_EVENT_LOG_COMMAND or "true",
+                "bmc_chassis_command": BMC_CHASSIS_COMMAND or "true",
+            },
         },
         label = "node-lookup",
         debug_metadata = {"node": node, "cluster": cluster},

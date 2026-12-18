@@ -13,7 +13,7 @@ Neither program asks a policy engine or a person before a read. What keeps them 
    every `ssh.execute`). Its role allows one login that has no sudo, on the cluster's login node and compute nodes, with
    short-lived certificates and no forwarding or file copy. A command that would change something is refused by the
    host, and a host outside the role is refused by Teleport.
-2. **The catalog.** The lookup's agent chooses among fourteen named read tools. It never names a host and never writes a
+2. **The catalog.** The lookup's agent chooses among up to sixteen named read tools. It never names a host and never writes a
    command: the program binds the node into every tool through `tool_params`. The watch's model maps the text to a
    list of check kinds; the commands behind each kind are fixed in the program.
 3. **The program's own checks.** The node must be in the node registry. Every node, job, reservation and service in a
@@ -86,9 +86,11 @@ The catalog the agent chooses from:
 | `read_recent_jobs` | `sacct` for the node, the last two days, ended jobs included | control host |
 | `read_job_queue_again` | `squeue` for the node | control host |
 | `read_lustre_state` | `lfs df -h`: usage per storage target, inactive targets | node |
+| `read_health_check` | the site's own health check in its report-only mode; offered only when the program names one | node |
+| `read_bmc_event_log` | the hardware event log of the node's management controller (`ipmitool sel elist`); offered only when the program names the command | node |
+| `read_bmc_chassis_status` | power state, power and cooling faults, the last power event (`ipmitool chassis status`); offered only when the program names the command | node |
 | `read_filesystems` | `df -hT`, the shared file systems included | node |
 | `read_fabric_ports` | `ibstat` | node |
-| `read_health_check` | the site's own health check in its report-only mode; offered only when the program names one | node |
 
 The catalog starts with the reads operators use most widely (service and host state, logs) and ends with the ones
 used least.
@@ -117,8 +119,16 @@ Settings, at the top of the program: `EXTRA_READS` (how many catalog reads the a
 deployment may override the number with `{"extra_reads": N}` under kv collection `teleport_read_flows`, key
 `lookup_settings`), `CLUSTER_MANAGER_COMMAND` (default `cmsh -c "device use {node}; status; power status"`; empty
 skips the record) and `HEALTH_CHECK_COMMAND` (empty by default; set it to the site's health check in a mode that only
-reports). The two commands are part of the program on purpose: a command never comes from a stored setting or from
-the model.
+reports), `BMC_EVENT_LOG_COMMAND` and `BMC_CHASSIS_COMMAND` (empty by default). The commands are part of the program
+on purpose: a command never comes from a stored setting or from the model.
+
+The two reads of the management controller need a grant on the node. `ipmitool` needs root, and a login with access
+to the IPMI device could also power the node off, so the safe grant is one sudoers line for exactly the two read
+commands, and the program then names them with `sudo -n`:
+
+```
+svc-read ALL=(root) NOPASSWD: /usr/bin/ipmitool sel elist last 30, /usr/bin/ipmitool chassis status
+```
 
 What the read-only login needs on the hosts for these reads: no sudo; read access to the journal (membership in the
 group that may read it); on the control host, a cluster manager profile that can read device state.
