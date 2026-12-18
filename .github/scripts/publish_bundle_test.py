@@ -194,17 +194,55 @@ class BundleTest(unittest.TestCase):
 
     def test_registry_errors_report_only_safe_context(self):
         self.build()
-        for message, reason in (
-            ("401: Unauthorized", "registry authentication failed"),
-            ("403: denied", "registry access denied"),
-            ("insufficient_scope", "registry access denied"),
-            ("unrecognized error", "registry operation failed"),
+        ref = f"{REGISTRY}/timeout/denied/unauthorized:401"
+        head = f'oras resolve {ref} failed: Error response from registry: HEAD "https://{ref}"'
+        for problem, reason in (
+            (publish.Refused(f"{head}: response status code 401: Unauthorized"), "HTTP 401 Unauthorized"),
+            (publish.Refused(f"{head}: response status code 403: Forbidden"), "HTTP 403 Forbidden"),
+            (publish.Refused(f"{head}: response status code 409: Conflict"), "HTTP 409 Conflict"),
+            (publish.Refused(f"{head}: response status code 429: {KEY}"), "HTTP 429 Too Many Requests"),
+            (publish.Refused(f"{head}: response status code 500: denied"), "HTTP 500 Internal Server Error"),
+            (publish.Refused(f"{head}: response status code 504: Gateway Timeout"), "HTTP 504 Gateway Timeout"),
+            (publish.Refused(f"{head}: response status code 599: {KEY}"), "registry operation failed"),
+            (publish.Refused(f"oras resolve {ref} failed: unknown {KEY}"), "registry operation failed"),
+            (PermissionError(f"Permission denied: {KEY}"), "local permission denied"),
+            (FileNotFoundError(f"missing {KEY}"), "local file or executable missing"),
+            (OSError(f"unavailable: {KEY}"), "local OS error"),
         ):
-            problem = publish.Refused(f"{message} {REGISTRY} {KEY}")
-            with patch.object(publish, "preflight", side_effect=problem), self.assertRaises(SystemExit) as error:
-                self.invoke()
-            self.assertEqual(str(error.exception), f"Publication failed during preflight for server image: {reason}.")
-            self.assertFalse(self.copies)
+            with self.subTest(reason=reason):
+                with patch.object(publish, "preflight", side_effect=problem), self.assertRaises(SystemExit) as error:
+                    self.invoke()
+                self.assertEqual(
+                    str(error.exception), f"Publication failed during preflight for server image: {reason}."
+                )
+                self.assertFalse(self.copies)
+
+    def test_oras_errors_use_only_the_reported_status_or_code(self):
+        ref = f"{REGISTRY}/denied:timeout"
+        resolve = f"oras resolve {ref} failed: Error response from registry: "
+        copy = f'oras cp to {ref} failed: Error from destination registry for "{ref}": '
+        fetch = f"oras manifest fetch {ref} failed: Error response from registry: "
+        transport = f'oras resolve {ref} failed: Error: failed to resolve digest: Head "https://{ref}": '
+        for message, expected in (
+            (
+                resolve + f'GET "https://example.org/token?scope={KEY}": response status code 403: Forbidden',
+                "HTTP 403 Forbidden",
+            ),
+            (copy + "unauthorized: access to the requested resource is denied", "registry reported UNAUTHORIZED"),
+            (copy + "insufficient_scope: authorization failed", "registry reported INSUFFICIENT_SCOPE"),
+            (copy + "manifest invalid: tag already exists", "registry reported MANIFEST_INVALID"),
+            (fetch + "denied: denied: /private/path", "registry reported DENIED"),
+            (fetch + "forbidden: forbidden", "registry reported FORBIDDEN"),
+            (fetch + "unknown: response status code 403: Forbidden", "registry operation failed"),
+            (fetch + "unknown: after the copy", "registry operation failed"),
+            (transport + "context deadline exceeded", "registry request timed out"),
+            (transport + "dial tcp: i/o timeout", "registry request timed out"),
+            (transport + "connection refused", "registry operation failed"),
+            (f"{ref} resolves to None after the copy, not sha256:123", "registry digest verification failed"),
+            (f"{ref} serves bytes that do not match its digest", "registry digest verification failed"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(pb.registry_failure(publish.Refused(message)), expected)
 
     def test_destinations_redaction_and_idempotent_retry(self):
         self.build()
@@ -383,13 +421,25 @@ class BundleTest(unittest.TestCase):
                 ):
                     pb.run(self.args)
 
+            registry.failures[agent_chart] = 403
+            with self.assertRaises(SystemExit) as error:
+                invoke()
+            self.assertEqual(
+                str(error.exception), "Publication failed during preflight for maestro-relay-agent: HTTP 403 Forbidden."
+            )
+            self.assertFalse(any(method in ("POST", "PATCH", "PUT", "DELETE") for method, _ in registry.requests))
+            registry.failures.clear()
+
             # A late relay chart copy fails after server artifacts and the agent
             # image were copied. The rerun completes only the missing chart.
             registry.write_failures[agent_chart] = 500
             with self.assertRaises(SystemExit) as error:
                 invoke()
-            self.assertNotIn(prefix, str(error.exception))
-            self.assertNotIn(KEY, str(error.exception))
+            # The fixture sends HTTP 500 with OCI DENIED. ORAS only exposes the OCI code.
+            self.assertEqual(
+                str(error.exception),
+                "Publication failed during copy and verify for maestro-relay-agent: registry reported DENIED.",
+            )
             self.assertEqual(sum(bool(r["tags"]) for r in registry.repositories.values()), 4)
             registry.write_failures.clear()
             registry.requests.clear()
