@@ -258,3 +258,43 @@ func TestConfigDescriptorTopologySource(t *testing.T) {
 		t.Errorf("empty payload TopologySource = %q, want empty (resolved as %q)", empty.TopologySource, TopologySourceSlurm)
 	}
 }
+
+func TestPublishFactTypeConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		toml    string
+		payload string
+		want    bool
+	}{
+		{name: "omitted", payload: `{}`},
+		{name: "disabled", toml: "publish_fact_type = false", payload: `{"publish_fact_type":false}`},
+		{name: "enabled", toml: "publish_fact_type = true", payload: `{"publish_fact_type":true}`, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := modules.ParseModuleTOMLInput("slurm", tt.toml)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var formConfig ModuleConfig
+			if err := json.Unmarshal([]byte(tt.payload), &formConfig); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.(*ModuleConfig).PublishFactType != tt.want || formConfig.PublishFactType != tt.want {
+				t.Fatalf("TOML=%+v form=%+v, want publish_fact_type=%t", parsed, formConfig, tt.want)
+			}
+		})
+	}
+	for _, group := range (ModuleConfig{}).ConfigDescriptor().FieldGroups {
+		for _, row := range group.Rows {
+			for _, field := range row.Fields {
+				if field.JSONPath == "publish_fact_type" {
+					if field.Type != "checkbox" || field.Required || field.Placeholder != "" {
+						t.Fatalf("experimental publication must default to an optional unchecked checkbox: %+v", field)
+					}
+					return
+				}
+			}
+		}
+	}
+	t.Fatal("missing publish_fact_type onboarding field")
+}
