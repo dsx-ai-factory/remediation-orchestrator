@@ -48,13 +48,9 @@ const (
 // tests can shorten it.
 var sshContactBudget = 30 * time.Minute
 
-// Cleanup failures recorded on this side; the remote script only prints
-// sshexec.Outcome* values.
-const (
-	sshCleanupOutcomeConnectionFailure  = "connection_failure"
-	sshCleanupOutcomeExecutionFailure   = "execution_failure"
-	sshCleanupOutcomeTerminationFailure = "termination_failure"
-)
+// A failed dial never reaches sshexec.RunCleanup, which records every other
+// label on this counter.
+const sshCleanupOutcomeConnectionFailure = "connection_failure"
 
 // Outcomes for the maestro_nico_ssh_dials_total counter. "exhausted" means
 // the Agent's tunnel cap is smaller than the current fan-out.
@@ -447,24 +443,13 @@ func (a *activities) CancelSSHBashActivity(ctx context.Context, args CancelSSHBa
 	defer closeClient()
 
 	executor := &sshexec.Executor{Client: client, Logger: activity.GetLogger(ctx), RetryWait: a.sshConfig.commandRetryWait()}
-	outcome, kind, err := sshexec.RunCleanup(tunnelCtx, executor, managementDirectory, args.KeepDescendantsAlive, 0)
-	switch kind {
-	case sshexec.CleanupFailureNone:
-		// Success continues below the switch, where the outcome is recorded.
-	case sshexec.CleanupFailureExecute:
-		a.recordSSHCleanup(ctx, sshCleanupOutcomeExecutionFailure)
-		return nil, fmt.Errorf("execute SSH cancellation cleanup: %w", err)
-	case sshexec.CleanupFailureExitStatus:
-		a.recordSSHCleanup(ctx, sshCleanupOutcomeTerminationFailure)
-		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup failed", nicoSSHCleanupFailedErrorType, err)
-	default:
-		// default, not CleanupFailureInvalidOutcome: a kind added later must
-		// fail the activity instead of being recorded as an outcome.
-		a.recordSSHCleanup(ctx, sshCleanupOutcomeExecutionFailure)
-		return nil, temporal.NewNonRetryableApplicationError(
-			"remote command cancellation cleanup returned an invalid outcome", nicoSSHCleanupFailedErrorType, err)
+	outcome, err := sshexec.RunCleanup(tunnelCtx, executor, sshexec.CleanupOptions{
+		ManagementDirectory:   managementDirectory,
+		KeepDescendantsAlive:  args.KeepDescendantsAlive,
+		NonRetryableErrorType: nicoSSHCleanupFailedErrorType,
+	}, func(label string) { a.recordSSHCleanup(ctx, label) })
+	if err != nil {
+		return nil, err
 	}
-	a.recordSSHCleanup(ctx, outcome)
 	return &CancelSSHBashResult{Outcome: outcome}, nil
 }

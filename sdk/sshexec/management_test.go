@@ -5,6 +5,7 @@ package sshexec
 
 import (
 	"bufio"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
@@ -13,13 +14,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/temporal"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -388,71 +392,115 @@ type cleanupReply struct {
 	dropSession bool
 }
 
+// consultedContext records whether its Done channel was requested. Executor is
+// a concrete type, so a test cannot intercept the context RunCleanup hands it.
+// The executor requests Done once a session is open, so a context whose Done
+// was never requested is not the one the executor ran under.
+type consultedContext struct {
+	context.Context
+	consulted atomic.Bool
+}
+
+func (c *consultedContext) Done() <-chan struct{} {
+	c.consulted.Store(true)
+	return c.Context.Done()
+}
+
 func TestRunCleanupClassifiesTheScriptResult(t *testing.T) {
+	const errorType = "TestCleanupFailedError"
 	tests := []struct {
 		name        string
 		reply       cleanupReply
 		wantOutcome string
-		wantKind    CleanupFailureKind
-		wantErr     string
+		wantLabel   string
+		// wantMessage and wantCause are the non-retryable application error's;
+		// a failure without them must stay retryable.
+		wantMessage string
+		wantCause   string
 	}{
 		{
 			name:        "printed outcome is returned without its newline",
 			reply:       cleanupReply{stdout: "terminated\n"},
 			wantOutcome: OutcomeTerminated,
-			wantKind:    CleanupFailureNone,
+			wantLabel:   OutcomeTerminated,
 		},
 		{
-			name:     "non-zero exit carries the script's stderr",
-			reply:    cleanupReply{stderr: "ssh_cancel_cleanup_missing_pid\n", exitStatus: 1},
-			wantKind: CleanupFailureExitStatus,
-			wantErr:  "cleanup exited with status 1: ssh_cancel_cleanup_missing_pid",
+			name:        "non-zero exit carries the script's stderr",
+			reply:       cleanupReply{stderr: "ssh_cancel_cleanup_missing_pid\n", exitStatus: 1},
+			wantLabel:   "termination_failure",
+			wantMessage: "remote command cancellation cleanup failed",
+			wantCause:   "cleanup exited with status 1: ssh_cancel_cleanup_missing_pid",
 		},
 		{
-			name:     "non-zero exit wins over a printed outcome",
-			reply:    cleanupReply{stdout: "terminated\n", exitStatus: 1},
-			wantKind: CleanupFailureExitStatus,
-			wantErr:  "cleanup exited with status 1: ",
+			name:        "non-zero exit wins over a printed outcome",
+			reply:       cleanupReply{stdout: "terminated\n", exitStatus: 1},
+			wantLabel:   "termination_failure",
+			wantMessage: "remote command cancellation cleanup failed",
+			wantCause:   "cleanup exited with status 1: ",
 		},
 		{
-			name:     "clean exit without an outcome",
-			reply:    cleanupReply{stdout: "stopped\n"},
-			wantKind: CleanupFailureInvalidOutcome,
-			wantErr:  "invalid cleanup outcome",
+			name:        "clean exit without an outcome",
+			reply:       cleanupReply{stdout: "stopped\n"},
+			wantLabel:   "execution_failure",
+			wantMessage: "remote command cancellation cleanup returned an invalid outcome",
+			wantCause:   "invalid cleanup outcome",
 		},
 		{
-			name:     "session lost before the script reports",
-			reply:    cleanupReply{dropSession: true},
-			wantKind: CleanupFailureExecute,
+			name:      "session lost before the script reports",
+			reply:     cleanupReply{dropSession: true},
+			wantLabel: "execution_failure",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			executor, commands := startCleanupServer(t, tt.reply)
+			ctx := &consultedContext{Context: t.Context()}
+			var labels []string
 
-			outcome, kind, err := RunCleanup(t.Context(), executor, "/tmp/run", true, 12*time.Second)
+			outcome, err := RunCleanup(ctx, executor, CleanupOptions{
+				ManagementDirectory:   "/tmp/run",
+				KeepDescendantsAlive:  true,
+				GracePeriod:           12 * time.Second,
+				NonRetryableErrorType: errorType,
+			}, func(label string) { labels = append(labels, label) })
 
-			if outcome != tt.wantOutcome || kind != tt.wantKind {
-				t.Errorf("RunCleanup() = (%q, %q), want (%q, %q)", outcome, kind, tt.wantOutcome, tt.wantKind)
+			if outcome != tt.wantOutcome {
+				t.Errorf("RunCleanup() outcome = %q, want %q", outcome, tt.wantOutcome)
 			}
+			if !slices.Equal(labels, []string{tt.wantLabel}) {
+				t.Errorf("RunCleanup() recorded %q, want only %q", labels, tt.wantLabel)
+			}
+			// A type assertion, as Temporal uses: a wrapped application error
+			// would be retried.
+			applicationErr, isApplicationErr := err.(*temporal.ApplicationError)
 			switch {
-			case tt.wantKind == CleanupFailureNone:
+			case tt.wantOutcome != "":
 				if err != nil {
 					t.Errorf("RunCleanup() error = %v, want nil", err)
 				}
-			case tt.wantKind == CleanupFailureExecute:
-				// Callers wrap this error themselves, so its chain must survive.
+			case tt.wantMessage == "":
 				var missing *ssh.ExitMissingError
-				if !errors.As(err, &missing) {
-					t.Errorf("RunCleanup() error = %v, want the executor's error", err)
+				if isApplicationErr || !errors.As(err, &missing) || !strings.HasPrefix(err.Error(), "execute SSH cancellation cleanup: ") {
+					t.Errorf("RunCleanup() error = %T %v, want the executor's error wrapped as a plain, retryable one", err, err)
 				}
-			case err == nil || err.Error() != tt.wantErr:
-				t.Errorf("RunCleanup() error = %v, want %q", err, tt.wantErr)
+			case !isApplicationErr:
+				t.Errorf("RunCleanup() error = %T %v, want a *temporal.ApplicationError", err, err)
+			default:
+				if applicationErr.Message() != tt.wantMessage || applicationErr.Type() != errorType || !applicationErr.NonRetryable() {
+					t.Errorf("RunCleanup() error = (%q, type %q, non-retryable %t), want (%q, type %q, non-retryable true)",
+						applicationErr.Message(), applicationErr.Type(), applicationErr.NonRetryable(), tt.wantMessage, errorType)
+				}
+				if cause := errors.Unwrap(applicationErr); cause == nil || cause.Error() != tt.wantCause {
+					t.Errorf("RunCleanup() cause = %v, want %q", cause, tt.wantCause)
+				}
 			}
 			select {
 			case command := <-commands:
 				if command != TerminationCommand("/tmp/run", true, 12*time.Second) {
 					t.Errorf("RunCleanup() ran a script that differs from TerminationCommand for the same arguments")
+				}
+				if !ctx.consulted.Load() {
+					t.Errorf("RunCleanup() ran the script under a context other than the one it was given")
 				}
 			default:
 				t.Errorf("RunCleanup() ran no command")

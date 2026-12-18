@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/temporal"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/execartifacts"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/shellquote"
@@ -265,53 +266,70 @@ exit 1
 `, quotedDirectory, pidFileName, processIdentityFileName, exitCodeFileName, cancellationRequestedFileName, target, probe, graceAttempts)
 }
 
-// CleanupFailureKind says which step of RunCleanup failed. Callers choose
-// their metric label and whether to retry from the kind rather than from the
-// error text: the kinds are finer than the labels callers record, and only
-// CleanupFailureExecute means no exit status came back from the host.
-type CleanupFailureKind string
-
+// Labels RunCleanup records when the cleanup fails. A successful one is
+// recorded under the Outcome constant the script printed.
 const (
-	// CleanupFailureNone accompanies a nil error.
-	CleanupFailureNone CleanupFailureKind = ""
-	// CleanupFailureExecute means no exit status came back: the script may not
-	// have started, or may still be running. It is the only kind callers retry.
-	CleanupFailureExecute CleanupFailureKind = "execute"
-	// CleanupFailureExitStatus means the remote shell ended with a non-zero
-	// status: the script refused or failed to stop the process, or was itself
-	// killed. The process may still be running.
-	CleanupFailureExitStatus CleanupFailureKind = "exit_status"
-	// CleanupFailureInvalidOutcome means the shell exited 0 but its trimmed
-	// stdout is not one of the Outcome constants.
-	CleanupFailureInvalidOutcome CleanupFailureKind = "invalid_outcome"
+	// CleanupLabelExecutionFailure means the script gave no usable answer: no
+	// exit status came back, or it exited 0 without printing a known outcome.
+	CleanupLabelExecutionFailure = "execution_failure"
+	// CleanupLabelTerminationFailure means the script exited non-zero: it
+	// refused or failed to stop the process, or was itself killed. The process
+	// may still be running.
+	CleanupLabelTerminationFailure = "termination_failure"
 )
 
-// RunCleanup runs the termination script for managementDirectory through
-// executor and classifies the result. A nil error comes with the outcome the
-// script printed, one of the Outcome constants; otherwise kind names the step
-// that failed and err is its cause. Recording the metric and building the
-// Temporal error stay with the callers: each module has its own counter and
-// its own error type. See TerminationCommand for keepDescendantsAlive and
-// gracePeriod.
-func RunCleanup(
-	ctx context.Context,
-	executor *Executor,
-	managementDirectory string,
-	keepDescendantsAlive bool,
-	gracePeriod time.Duration,
-) (outcome string, kind CleanupFailureKind, err error) {
-	result, err := executor.ExecuteDirectly(ctx, TerminationCommand(managementDirectory, keepDescendantsAlive, gracePeriod))
+// CleanupOptions describes one cleanup run.
+type CleanupOptions struct {
+	ManagementDirectory string
+	// KeepDescendantsAlive and GracePeriod reach TerminationCommand unchanged;
+	// a zero GracePeriod keeps its default.
+	KeepDescendantsAlive bool
+	GracePeriod          time.Duration
+	// NonRetryableErrorType is the Temporal application error type of the
+	// non-retryable errors RunCleanup returns. Each module passes its own so
+	// its workflow histories keep the type they already record.
+	NonRetryableErrorType string
+}
+
+// RunCleanup runs the termination script for opts.ManagementDirectory through
+// executor and returns the outcome it printed, one of the Outcome constants.
+// The whole sequence lives here so the modules sharing it cannot drift apart
+// in which failures they retry or how they label them.
+//
+// record must not be nil. It receives the metric label of the branch taken,
+// exactly once: the outcome, or a CleanupLabel constant on failure.
+//
+// When no exit status came back, the script may not have started or may still
+// be running, so the error is a plain one and stays retryable. Once the remote
+// shell has exited, a non-zero status or an unknown outcome comes back as a
+// non-retryable application error of opts.NonRetryableErrorType. Callers must
+// return the error unwrapped: Temporal reads the non-retryable flag from the
+// outermost error only.
+func RunCleanup(ctx context.Context, executor *Executor, opts CleanupOptions, record func(label string)) (string, error) {
+	result, err := executor.ExecuteDirectly(ctx, TerminationCommand(opts.ManagementDirectory, opts.KeepDescendantsAlive, opts.GracePeriod))
 	if err != nil {
-		return "", CleanupFailureExecute, err
+		record(CleanupLabelExecutionFailure)
+		return "", fmt.Errorf("execute SSH cancellation cleanup: %w", err)
 	}
 	if result.ExitCode != 0 {
-		return "", CleanupFailureExitStatus, fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr))
+		record(CleanupLabelTerminationFailure)
+		return "", temporal.NewNonRetryableApplicationError(
+			"remote command cancellation cleanup failed",
+			opts.NonRetryableErrorType,
+			fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr)),
+		)
 	}
 	// The script ends every outcome with a newline, which IsCleanupOutcome
 	// rejects.
-	outcome = strings.TrimSpace(result.Stdout)
+	outcome := strings.TrimSpace(result.Stdout)
 	if !IsCleanupOutcome(outcome) {
-		return "", CleanupFailureInvalidOutcome, errors.New("invalid cleanup outcome")
+		record(CleanupLabelExecutionFailure)
+		return "", temporal.NewNonRetryableApplicationError(
+			"remote command cancellation cleanup returned an invalid outcome",
+			opts.NonRetryableErrorType,
+			errors.New("invalid cleanup outcome"),
+		)
 	}
-	return outcome, CleanupFailureNone, nil
+	record(outcome)
+	return outcome, nil
 }
