@@ -84,6 +84,7 @@ func (q *requestQueue) checkEffects(t *testing.T, r *Request, markers, cutoffs i
 }
 
 func TestProcessPendingPipelineRequests(t *testing.T) {
+	t.Parallel()
 	q := newRequestQueue(t)
 	first := q.enqueue(t, PhaseMNST)
 	middle := q.enqueue(t, "REMOVED")
@@ -114,6 +115,7 @@ func TestProcessPendingPipelineRequests(t *testing.T) {
 }
 
 func TestPhaseResetRequestEvidence(t *testing.T) {
+	t.Parallel()
 	q := newRequestQueue(t)
 	r := q.enqueue(t, PhaseMNST)
 	seedNodeState(t, q.ctx, q.pool, q.tenant, q.tick.Scope, "one", "MRST", "PASSED", "NONE", r.RequestedAt.Add(time.Minute))
@@ -163,6 +165,7 @@ func (q *requestQueue) block(t *testing.T, r *Request, process func() error) (pg
 }
 
 func TestPhaseResetAttemptBoundary(t *testing.T) {
+	t.Parallel()
 	q := newRequestQueue(t)
 	spec := q.tick.Spec
 	q.tick.Spec = nil
@@ -222,6 +225,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 }
 
 func TestPhaseResetAttemptFailure(t *testing.T) {
+	t.Parallel()
 	q := newRequestQueue(t)
 	first := q.enqueue(t, PhaseMNST)
 	middle := q.enqueue(t, PhaseMRST)
@@ -285,6 +289,7 @@ func TestPhaseResetRejectsEmptySelection(t *testing.T) {
 }
 
 func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
+	t.Parallel()
 	q := newRequestQueue(t)
 	q.submit.Domains = append(q.submit.Domains, PhaseResetDomain{
 		Name: "z", Total: 1, Targets: []PhaseResetTarget{{Hostname: " ", DatacenterNodeID: "invalid"}},
