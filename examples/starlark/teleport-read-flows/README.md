@@ -143,7 +143,8 @@ curl -X POST "$NRO/api/v1/script/kube_node_lookup.star/kube_node_lookup" -H 'Con
 
 The fixed reads, through the Kubernetes module: the cluster's nodes (ready, cordon, taints, GPUs), this node's
 conditions, the pods scheduled on it across namespaces with the state of their containers (ready count, restarts,
-the waiting or termination reason, how the most restarted container last ended), and the node's newest events.
+the waiting or termination reason, how the most restarted container last ended), and the node's newest twenty
+events. An event that says the node was not ready or was rebooted becomes a fact of its own, `went_not_ready`.
 Whether the node is in service is computed from them: it is ready, not cordoned, and holds no taint that keeps pods
 away.
 
@@ -161,9 +162,18 @@ this node, at most four, and the module refuses a pod that is not scheduled on t
 
 The outcome options are the eight of `node_lookup.star`, read for Kubernetes: a workload pod that fails for its own
 reasons (its command, its image name) leaves the node `IN_SERVICE`; a failing agent of the node, a pressure
-condition or missing GPUs make it `IN_SERVICE_DEGRADED`; a cordoned node without a fault is `OUT_PLANNED`, and the
-answer says that Kubernetes does not record who cordoned it or why; a node whose ready condition is Unknown is
-`UNREACHABLE`. `REFUSED` comes from the program: the name is not a node name, or the cluster has no such node.
+condition or missing GPUs make it `IN_SERVICE_DEGRADED`; a node whose ready condition is Unknown is `UNREACHABLE`.
+A cordon or a taint says that a node is out of service, not why, so a node that is out is sorted in this order: a
+fault that is still there (a condition that is not as it should be, a taint that Kubernetes set for one, an
+unhealthy agent of the node) is `OUT_FAULT`; a node whose events show a time in which it was not ready or did not
+report, and that is healthy again, is `OUT_RECOVERED`; a node with neither is `OUT_PLANNED`, and the answer says
+that Kubernetes does not record who cordoned it or why. `REFUSED` comes from the program: the name is not a node
+name, or the cluster has no such node.
+
+The program checks the agent's outcome against four facts and corrects an outcome that contradicts one of them:
+whether the node is in service, whether it reports at all (a ready condition of Unknown), whether one of its own
+agents is unhealthy, and whether its events show a time in which it was not ready. The agent's own choice stays in
+the result, and the program's reason is added to the end of the answer.
 
 The program uses four functions this branch adds to the Kubernetes module, each bounded and each returning values
 instead of a file: `kubernetes.list_node_workload(node)`, `kubernetes.read_node_events(node)`,

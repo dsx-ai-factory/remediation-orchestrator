@@ -38,9 +38,12 @@ CONTROL_PLANE_TAINTS = ["node-role.kubernetes.io/control-plane", "node-role.kube
 # (network, proxy, device plugins): one of them failing is a problem of the node.
 SYSTEM_NAMESPACES = ["kube-system"]
 
+# An event of the node with one of these reasons says that it was not ready or did not report for a time.
+NOT_READY_REASONS = ["NodeNotReady", "Rebooted"]
+
 # Bounds on what goes into the prompt.
 MAX_UNHEALTHY_IN_FACTS = 12
-MAX_EVENTS_IN_FACTS = 8
+MAX_EVENTS_IN_FACTS = 20
 PODS_READ_BY_A_TOOL = 4
 LOG_LINES = 25
 LOG_BYTES = 1500
@@ -49,9 +52,9 @@ LOG_BYTES = 1500
 OUTCOMES = {
     "IN_SERVICE": "The node is in service (ready and schedulable) and nothing read points at a problem of the node. A workload pod that fails for its own reasons, such as its command or its image name, does not make the node unhealthy: mention it.",
     "IN_SERVICE_DEGRADED": "The node is in service, but a read shows a problem of the node itself: a pressure condition, one of the node's own agents (a DaemonSet pod or a pod in a system namespace) not running, fewer GPUs allocatable than the node has, or pods failing for a reason that lies with the node.",
-    "OUT_PLANNED": "The node is out of service on purpose: someone cordoned it or put a taint on it, and nothing read points at a fault. This holds however healthy the node looks. Kubernetes does not record who cordoned a node or why: say so unless a taint or a label names the reason.",
-    "OUT_FAULT": "The node is out of service and the reads show a fault that is still there: a condition that is not as it should be, a taint that Kubernetes itself set for one, or a cordoned node whose own agents fail.",
-    "OUT_RECOVERED": "The events show that something nobody planned took the node out of service (it restarted, it stopped reporting), and the reads show that this is over: the node is ready, its conditions are clear and its own agents run, but it is still cordoned or tainted. Never for a node that was only cordoned. Returning it to service is a person's decision.",
+    "OUT_PLANNED": "The node is out of service on purpose: someone cordoned it or put a taint on it, and nothing read points at a fault or at an outage: its conditions are as they should be, none of its own agents is unhealthy, and the facts hold no went_not_ready. This holds however healthy the node looks. Kubernetes does not record who cordoned a node or why: say so unless a taint or a label names the reason.",
+    "OUT_FAULT": "The node reports and is out of service, and the reads show a fault that is still there: its ready condition is False, another condition is not as it should be, a taint that Kubernetes itself set for one, or a cordoned node with an unhealthy agent of its own (unhealthy_agents_of_the_node is not empty), whatever makes that agent fail. Not for a node whose ready condition is Unknown.",
+    "OUT_RECOVERED": "The node was not ready or did not report for a time (went_not_ready in the facts, or the node's events), and that is over: the node is ready, its conditions are clear and none of its own agents is unhealthy, but it is still cordoned or tainted. Never for a node whose events show no such time. Kubernetes does not record whether that time was part of planned work: say so. Returning it to service is a person's decision.",
     "UNREACHABLE": "The node does not report to the cluster (its ready condition is Unknown), or the cluster did not answer, so what is wrong on the node could not be read.",
     "NOT_ALLOWED": "Teleport or the cluster refused this identity, so the node could not be read.",
     "UNCLEAR": "The reads do not settle why the node is in its state.",
@@ -60,6 +63,9 @@ OUTCOMES = {
 # Whether the node is in service is a fact of the node object, not a judgment: it is in service
 # when it is ready, not cordoned and holds no taint that keeps pods away. The agent is told, and
 # an outcome that contradicts the fact is corrected below, with the agent's own choice kept.
+# Three more facts are checked the same way (_contradicted): a ready condition of Unknown, which
+# means the node does not report; an unhealthy agent of the node and a time in which the node was
+# not ready, both of which rule out "out of service on purpose".
 CORRECTED = {
     "in service": {"OUT_FAULT": "IN_SERVICE_DEGRADED", "OUT_PLANNED": "UNCLEAR", "OUT_RECOVERED": "UNCLEAR"},
     "out of service": {"IN_SERVICE_DEGRADED": "OUT_FAULT", "IN_SERVICE": "UNCLEAR"},
@@ -221,6 +227,25 @@ def _service(ready, cordoned, taints):
             return "out of service"
     return "in service"
 
+def _contradicted(facts, verdict):
+    """Returns the outcome the facts require in place of verdict and the reason, or an empty outcome when they agree."""
+    if facts["ready"] == "Unknown" and verdict in ("OUT_FAULT", "OUT_PLANNED", "OUT_RECOVERED"):
+        return "UNREACHABLE", "The node's ready condition is Unknown: it does not report, which the outcome %s contradicts." % verdict
+    by_service = CORRECTED.get(facts["service"], {}).get(verdict)
+    if by_service:
+        return by_service, "The node is %s, which the outcome %s contradicts." % (facts["service"], verdict)
+    agents = facts["pods"].get("unhealthy_agents_of_the_node", [])
+    if agents and verdict == "IN_SERVICE":
+        return "IN_SERVICE_DEGRADED", "An agent of the node is unhealthy (%s), which the outcome IN_SERVICE contradicts." % agents[0]
+    if verdict != "OUT_PLANNED":
+        return "", ""
+    if agents:
+        return "OUT_FAULT", "An agent of the node is unhealthy (%s), which the outcome OUT_PLANNED contradicts." % agents[0]
+    off = [c for c in facts["conditions"] if "reason" in c]
+    if "went_not_ready" in facts and facts["ready"] == "True" and not off:
+        return "OUT_RECOVERED", "The events show that the node was not ready at %s, which the outcome OUT_PLANNED contradicts." % facts["went_not_ready"]["last_seen"]
+    return "", ""
+
 def _baseline(node, detail, cluster, peers, reads):
     facts = {
         "read_at": str(time.now()),
@@ -283,6 +308,10 @@ def _baseline(node, detail, cluster, peers, reads):
     else:
         reads.append({"read": "the node's events", "ok": True})
         facts["events"] = [_event(e) for e in events.unwrap().events]
+        # Kubernetes keeps events for about an hour, so this is a recent time. The events come newest first.
+        gone = [e for e in events.unwrap().events if e.reason in NOT_READY_REASONS]
+        if gone:
+            facts["went_not_ready"] = {"last_seen": str(gone[0].last_seen), "event": gone[0].reason + ": " + _short(gone[0].message, 160)}
     return facts
 
 def _prompt(node, cluster, question, facts, extra_reads):
@@ -300,10 +329,10 @@ def _prompt(node, cluster, question, facts, extra_reads):
         "2. If they leave open why the node is in its state, or whether something is wrong with it, read more: one tool at a time, each chosen from what the facts and the earlier reads show. Take the read that can confirm or rule out the most likely cause first. Do not repeat a read.",
         "3. You may spend at most %d reads. Stop as soon as the evidence is enough." % extra_reads,
         "4. Whether the node is in service is not yours to judge: the fact 'service' says it, from the ready condition, the cordon and the taints. IN_SERVICE and IN_SERVICE_DEGRADED are only for a node that is in service; OUT_PLANNED, OUT_FAULT and OUT_RECOVERED only for one that is out of service.",
-        "5. An unhealthy pod is a sign, not a verdict. Do not decide whose problem it is from its state alone: read its events or its log first (one read covers all unhealthy pods of the node). A pod that fails because of its own command, configuration or image name is a problem of that workload, and the node is healthy. A failing agent of the node (unhealthy_agents_of_the_node), a pressure condition, missing GPUs, or pods that fail because of a device, a mount or the network of the node are problems of the node.",
-        "6. Kubernetes does not record who cordoned a node or why. A cordoned node with no fault is OUT_PLANNED: say that the reason is not recorded, unless a taint or a label names it. Do not judge whether planned work is finished.",
-        "7. OUT_RECOVERED is only for a node that the events show went out of service without a plan, and only when that is over: it is ready, no condition reports a problem and its own agents run. One read that looks fine is not enough.",
-        "8. A read that fails with 'access denied' or 'forbidden' means this identity may not read it: choose NOT_ALLOWED and say so. A ready condition of Unknown means the node stopped reporting: choose UNREACHABLE, and say since when and what the events show.",
+        "5. An unhealthy pod is a sign, not a verdict. Do not decide whose problem it is from its state alone: read its events or its log first (one read covers all unhealthy pods of the node). A pod that fails because of its own command, configuration or image name is a problem of that workload, and the node is healthy. An unhealthy agent of the node (unhealthy_agents_of_the_node) is a problem of the node whatever makes it fail, because the node does its work through its agents. A pressure condition, missing GPUs, or pods that fail because of a device, a mount or the network of the node are problems of the node as well.",
+        "6. A node whose ready condition is Unknown does not report: rule 8 applies and none of the following. For every other node that is out of service: a cordon or a taint says that it is out, not why, so go through these three in order and take the first that holds. (a) A fault that is still there: the ready condition is False, another condition is not as it should be, a pressure taint is set, or unhealthy_agents_of_the_node is not empty: OUT_FAULT, and read the agent's events or log so that the answer says why it fails. (b) went_not_ready is in the facts and the node is ready again: OUT_RECOVERED, see rule 7. (c) Neither: OUT_PLANNED; say that Kubernetes does not record who cordoned it or why, unless a taint or a label names the reason. Do not judge whether planned work is finished.",
+        "7. OUT_RECOVERED needs both: the events show a time in which the node was not ready or did not report (went_not_ready), and that is over: it is ready, no condition reports a problem and none of its own agents is unhealthy. Say when it was not ready, since when it is ready again, and that Kubernetes does not record whether that was part of planned work.",
+        "8. A read that fails with 'access denied' or 'forbidden' means this identity may not read it: choose NOT_ALLOWED and say so. A ready condition of Unknown means the node stopped reporting, whatever taints it holds: choose UNREACHABLE, and say since when and what the events show.",
         "",
         "Conclude with choose(CHOICE, DESCRIPTION). DESCRIPTION is the answer the operator reads: at most six short sentences in plain words,",
         "covering the state and the reason, since when, what runs on the node, what the further reads showed, and what could not be determined.",
@@ -389,11 +418,13 @@ def kube_node_lookup(node, question = ""):
         verdict = result.choice
         answer = result.description
         agent_summary = {"iterations": result.iterations_to_choice, "errors": result.total_errors, "max_iterations_reached": result.max_iterations_reached}
-        corrected = CORRECTED.get(facts["service"], {}).get(verdict)
+        corrected, because = _contradicted(facts, verdict)
         if corrected:
             agent_summary["chose"] = verdict
-            agent_summary["corrected_because"] = "The node is %s, which the outcome %s contradicts." % (facts["service"], verdict)
+            agent_summary["corrected_because"] = because
             verdict = corrected
+            # the answer was written for the agent's own choice: say so where the operator reads it
+            answer = answer + " [Checked by the program: " + because + " The outcome is " + corrected + ".]"
 
     return {
         "node": node,
