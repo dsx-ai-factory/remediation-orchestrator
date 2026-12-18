@@ -119,11 +119,13 @@ spec:
                   name: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName | quote }}
                   key: {{ .Values.ssa.clientIDKey | quote }}
           readinessProbe:
-            tcpSocket:
-              port: https
+            httpGet:
+              path: /status/readyz
+              port: metrics
           livenessProbe:
-            tcpSocket:
-              port: https
+            httpGet:
+              path: /status/livez
+              port: metrics
           volumeMounts:
             - name: relay-server-tls
               mountPath: {{ .Values.tls.mountPath }}

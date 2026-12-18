@@ -66,7 +66,7 @@ func ValidateFactSelector(fact *knowledge.Fact) error {
 func StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
 		scriptrt.MakeStarTypeWithName("A named Knowledge Graph selector.", &factValue{}, "knowledge.Fact"),
-		scriptrt.MakeStarType("A provider's named Knowledge Graph selectors.", &FactCatalog{}),
+		scriptrt.MakeStarType("A provider's named Knowledge Graph selectors. Each provider supplies catalog members at runtime; see that module's facts attribute for available selector names. Runtime selectors are not listed in the generated Members section.", &FactCatalog{}),
 	}
 }
 

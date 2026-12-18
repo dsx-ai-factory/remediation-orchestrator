@@ -19,21 +19,21 @@ import (
 
 // a pair dispatch in available mode has floor one over the combined cohort
 func TestPlanDispatchPairFloor(t *testing.T) {
-	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2}
-	tests := []suite{{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}}
+	phase := phaseSpec{
+		Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2,
+		Suite: suite{ScriptName: "st", WorkflowName: "mnst"},
+	}
 	first := &dueLaunches{
 		cohort:        []NodeRef{{Hostname: "n1"}, {Hostname: "n2"}},
-		testNames:     map[string]bool{tests[0].name(): true},
 		launchReasons: map[string]string{"n1": "retry"},
 	}
 	second := &dueLaunches{
 		cohort:        []NodeRef{{Hostname: "n3"}},
-		testNames:     map[string]bool{tests[0].name(): true},
 		launchReasons: map[string]string{"n3": "first launch"},
 	}
 
 	due := map[string]*dueLaunches{"g1": first, "g2": second}
-	batch, err := planDispatch(phase, tests, []string{"g1", "g2"}, []string{"g1", "g2"}, due, 30)
+	batch, err := planDispatch(phase, []string{"g1", "g2"}, []string{"g1", "g2"}, due, 30)
 	if err != nil {
 		t.Fatalf("planDispatch: %v", err)
 	}
@@ -56,23 +56,6 @@ func TestPlanDispatchPairFloor(t *testing.T) {
 		if action.LaunchReasons["n1"] != "retry" || action.LaunchReasons["n3"] != "first launch" {
 			t.Errorf("launch reasons = %v, want both groups' reasons merged", action.LaunchReasons)
 		}
-	}
-}
-
-// a test neither partner owes never launches for the pair
-func TestPlanDispatchPairSkipsUnownedTest(t *testing.T) {
-	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2}
-	tests := []suite{{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}}
-	first := &dueLaunches{cohort: []NodeRef{{Hostname: "n1"}}, testNames: map[string]bool{}}
-	second := &dueLaunches{cohort: []NodeRef{{Hostname: "n2"}}, testNames: map[string]bool{}}
-
-	due := map[string]*dueLaunches{"g1": first, "g2": second}
-	batch, err := planDispatch(phase, tests, []string{"g1", "g2"}, []string{"g1", "g2"}, due, 0)
-	if err != nil {
-		t.Fatalf("planDispatch: %v", err)
-	}
-	if len(batch.actions) != 0 {
-		t.Errorf("actions = %d, want none when neither partner owes the test", len(batch.actions))
 	}
 }
 
@@ -159,6 +142,84 @@ func TestExecuteTestRoundsPairWaitSkipsSettledPeer(t *testing.T) {
 	if countSkipsWithReason(cluster.recorded, "d-n1", "too few partner groups ready") != 1 ||
 		countSkipsWithReason(cluster.recorded, "d-n2", "too few partner groups ready") != 0 {
 		t.Errorf("recorded = %+v, want the partner wait on retrying n1 alone", cluster.recorded)
+	}
+}
+
+// a lone due group with no partner on its way raises the notice on its due
+// members alone, and a repeat tick restates it byte for byte so the dedup
+// holds
+func TestExecuteTestRoundsPartnerlessWaitRaisesNotice(t *testing.T) {
+	t.Parallel()
+	cluster := newFakeCluster().
+		withTestStatus("st/snst", "d-n1", nodeTestStatus{LatestEvent: EventFailed, NumberOfRuns: 1}).
+		withTestStatus("st/snst", "d-n2", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1})
+	module, tick, phase, discovered, selected := pairFixture(t, cluster, map[string][]string{"dom-a": {"n1", "n2"}})
+	_, first, err := module.executeTestRounds(nil, tick, phase, discovered, selected)
+	if err != nil {
+		t.Fatalf("tick 1: %v", err)
+	}
+	notices := conditionsByKind(first, conditionNoLaunchPartner)
+	want := raiseCondition(conditionNoLaunchPartner, phase.Name, "dom-a", []string{"n1"},
+		"SNST launches 2 domains at a time; 1 ready (dom-a), 1 more needed and none is on its way")
+	if len(notices) != 1 || !reflect.DeepEqual(notices[0], want) {
+		t.Fatalf("notices = %+v, want %+v", notices, want)
+	}
+	_, second, err := module.executeTestRounds(nil, retick(t, module, tick), phase, discovered, selected)
+	if err != nil {
+		t.Fatalf("tick 2: %v", err)
+	}
+	if again := conditionsByKind(second, conditionNoLaunchPartner); len(again) != 1 || !reflect.DeepEqual(again[0], notices[0]) {
+		t.Errorf("tick 2 notices = %+v, want the identical %+v", again, notices[0])
+	}
+}
+
+// the notice stays silent whenever the wait ends by itself: a partner is
+// running, a set formed and the waiter is the rotation's leftover, or the
+// pair launched; and a tick recorded before the replay gate never raises it
+func TestExecuteTestRoundsPartnerlessNoticeSilentCases(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		groups  map[string][]string
+		running string
+		gateOff bool
+		// waits says a partner wait is recorded, so the silence is the notice's own
+		waits    bool
+		launches bool
+	}{
+		{"a partner group runs", map[string][]string{"dom-a": {"n1", "n2"}, "dom-b": {"n3", "n4"}}, "d-n3", false, true, false},
+		{"a leftover beside a formed set", map[string][]string{"dom-a": {"n1"}, "dom-b": {"n2"}, "dom-c": {"n3"}}, "", false, true, true},
+		{"a pair launches", map[string][]string{"dom-a": {"n1", "n2"}, "dom-b": {"n3", "n4"}}, "", false, false, true},
+		{"the replay gate is off", map[string][]string{"dom-a": {"n1", "n2"}}, "", true, true, false},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster()
+			if tt.running != "" {
+				cluster.withTestStatus("st/snst", tt.running, nodeTestStatus{LatestEvent: EventRunning, NumberOfRuns: 1})
+			}
+			module, tick, phase, discovered, selected := pairFixture(t, cluster, tt.groups)
+			tick.noLaunchPartnerChange = !tt.gateOff
+			_, conditions, err := module.executeTestRounds(nil, tick, phase, discovered, selected)
+			if err != nil {
+				t.Fatalf("executeTestRounds: %v", err)
+			}
+			if notices := conditionsByKind(conditions, conditionNoLaunchPartner); len(notices) != 0 {
+				t.Errorf("notices = %+v, want none", notices)
+			}
+			waited := 0
+			for _, id := range []string{"d-n1", "d-n2", "d-n3"} {
+				waited += countSkipsWithReason(cluster.recorded, id, "too few partner groups ready")
+			}
+			if (waited > 0) != tt.waits {
+				t.Errorf("partner wait records = %d, want any: %v", waited, tt.waits)
+			}
+			if launched := len(cluster.launched()) > 0; launched != tt.launches {
+				t.Errorf("launches = %v, want any: %v", cluster.launched(), tt.launches)
+			}
+		})
 	}
 }
 
@@ -327,13 +388,15 @@ func TestExecuteTestRoundsLateNodeDispatchesAlone(t *testing.T) {
 // composition reads labels only: a rack-labeled launch unit batches and
 // pairs through the same step with no unit named anywhere
 func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
-	tests := []suite{{SuiteName: "fast_in_rack", ScriptName: "st", WorkflowName: "fast_in_rack"}}
 	due := map[string]*dueLaunches{}
 	for _, group := range []string{"g1", "g2", "g3"} {
-		due[group] = &dueLaunches{cohort: []NodeRef{{Hostname: "h-" + group, Rack: "rk-" + group}}, testNames: map[string]bool{tests[0].name(): true}}
+		due[group] = &dueLaunches{cohort: []NodeRef{{Hostname: "h-" + group, Rack: "rk-" + group}}}
 	}
 	labelOf := map[string]string{"g1": "rack-r1", "g2": "rack-r1", "g3": "rack-r2"}
-	phase := phaseSpec{Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack, Suites: tests}
+	phase := phaseSpec{
+		Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack,
+		Suite: suite{ScriptName: "st", WorkflowName: "fast_in_rack"},
+	}
 
 	batches, waiting, err := planDispatches(phase, []string{"g3", "g2", "g1"}, labelOf, due, 1)
 	if err != nil {
@@ -366,11 +429,11 @@ func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
 	}
 }
 
-// a batched test runs only on the groups owing it, so batching never reruns
-// a settled test; a paired test still runs over the whole pair
-func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
-	tests := []suite{{
-		SuiteName: "SNST", ScriptName: "st", WorkflowName: "dispatch",
+// a dispatch carries the phase suite's invocations over every due group it
+// batches or pairs
+func TestPlanDispatchCarriesThePhaseInvocations(t *testing.T) {
+	test := suite{
+		ScriptName: "st", WorkflowName: "dispatch",
 		Invocations: []specInvocation{
 			{
 				TestEntryPoint: v3.TestEntryPoint{Reference: "node-check:extended", TestType: "SNST"},
@@ -380,14 +443,14 @@ func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
 			},
 			{TestEntryPoint: v3.TestEntryPoint{Reference: "node-check:baseline", TestType: "SNST"}},
 		},
-	}}
+	}
 	due := map[string]*dueLaunches{
-		"a": {cohort: []NodeRef{{Hostname: "a"}}, testNames: map[string]bool{}},
-		"b": {cohort: []NodeRef{{Hostname: "b"}}, testNames: map[string]bool{tests[0].name(): true}},
+		"a": {cohort: []NodeRef{{Hostname: "a"}}},
+		"b": {cohort: []NodeRef{{Hostname: "b"}}},
 	}
 	cohort := func(combine int) []string {
-		phase := phaseSpec{Name: "SNST", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: combine}
-		batch, err := planDispatch(phase, tests, []string{"dom-a"}, []string{"a", "b"}, due, 0)
+		phase := phaseSpec{Name: "SNST", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: combine, Suite: test}
+		batch, err := planDispatch(phase, []string{"dom-a"}, []string{"a", "b"}, due, 0)
 		if err != nil {
 			t.Fatalf("planDispatch combine %d: %v", combine, err)
 		}
@@ -395,13 +458,13 @@ func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
 			t.Fatalf("combine %d actions = %d, want 1", combine, len(batch.actions))
 		}
 		action := batch.actions[0]
-		if !reflect.DeepEqual(action.Invocations, tests[0].Invocations) {
-			t.Errorf("combine %d invocations = %#v, want %#v", combine, action.Invocations, tests[0].Invocations)
+		if !reflect.DeepEqual(action.Invocations, test.Invocations) {
+			t.Errorf("combine %d invocations = %#v, want %#v", combine, action.Invocations, test.Invocations)
 		}
 		return hostnamesOf(action.Nodes)
 	}
-	if got := cohort(1); !slices.Equal(got, []string{"b"}) {
-		t.Errorf("single cohort = %v, want b alone", got)
+	if got := cohort(1); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("batched cohort = %v, want both due groups", got)
 	}
 	if got := cohort(2); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("pair cohort = %v, want the whole pair", got)
@@ -436,5 +499,91 @@ func TestLaunchLabel(t *testing.T) {
 				t.Errorf("launchLabel = (%q, %v), want %q", got, err, tt.want)
 			}
 		})
+	}
+}
+
+// combiningPipelineDict is the three-phase pipeline with MRST combining
+// domains in twos
+func combiningPipelineDict() map[string]any {
+	dict := multiPhaseRootDict()
+	mrst := dict["phases"].([]any)[2].(map[string]any)
+	mrst["launch"] = map[string]any{"unit": "domain", "combine": 2}
+	return dict
+}
+
+// a lone due domain at MRST, with a never-run node of entryDomain sitting in
+// the entry phase's role: the node is not MRST's member, only SNST's
+func partnerUpstreamCluster(entryDomain string) *fakeCluster {
+	cluster := newFakeCluster().
+		withRole("multirack", "n1").
+		withRole("screening", "n2").
+		withTestStatus("st/snst", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}).
+		withTestStatus("st/mnst", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1})
+	cluster.nodeIDs = map[string]string{"n1": "d-n1", "n2": "d-n2"}
+	cluster.groups = map[string]string{"n1": "dom1", "n2": entryDomain}
+	return cluster
+}
+
+// the partner check reads the phases before the combining one: a unit still
+// at the entry phase under another label is on its way, while one under the
+// waiting label is the waiter's own and brings no partner
+func TestPartnerlessNoticeSeesEarlierPhases(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		entryDomain string
+		wantNotice  bool
+	}{
+		{"a never-run domain waits at the entry phase", "dom2", false},
+		{"the never-run node belongs to the waiting domain", "dom1", true},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := partnerUpstreamCluster(tt.entryDomain)
+			inWorkflow(t, func(ctx workflow.Context) error {
+				_, err := runPipelineDict(New(cluster.deps()), ctx, combiningPipelineDict(), liveScope(t), false)
+				return err
+			})
+			if got := countConditionSends(cluster.sentConditions, conditionNoLaunchPartner, "dom1", false) > 0; got != tt.wantNotice {
+				t.Errorf("notice sent = %v, want %v; sent %+v", got, tt.wantNotice, cluster.sentConditions)
+			}
+		})
+	}
+}
+
+// a combining phase judged without its earlier phases this tick cannot rule
+// a partner out, so it stays silent rather than risk a false notice
+func TestPartnerlessNoticeSilentWithoutEarlierPhases(t *testing.T) {
+	t.Parallel()
+	cluster := partnerUpstreamCluster("dom1")
+	module := New(cluster.deps())
+	spec, err := module.resolveSpec(combiningPipelineDict())
+	if err != nil {
+		t.Fatalf("resolveSpec: %v", err)
+	}
+	phase, err := spec.phaseByName("MRST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	tick := mustTick(t, module, spec)
+	discovered, _, err := module.discoverAndClassify(nil, tick, phase)
+	if err != nil {
+		t.Fatalf("discoverAndClassify: %v", err)
+	}
+	selected, _, err := module.selectReady(nil, tick, phase, discovered)
+	if err != nil {
+		t.Fatalf("selectReady: %v", err)
+	}
+	_, conditions, err := module.executeTestRounds(nil, tick, phase, discovered, selected)
+	if err != nil {
+		t.Fatalf("executeTestRounds: %v", err)
+	}
+	if countSkipsWithReason(cluster.recorded, "d-n1", "too few partner groups ready") != 1 {
+		t.Fatalf("recorded = %+v, want dom1's partner wait", cluster.recorded)
+	}
+	if notices := conditionsByKind(conditions, conditionNoLaunchPartner); len(notices) != 0 {
+		t.Errorf("notices = %+v, want none while SNST and MNST are unjudged", notices)
 	}
 }

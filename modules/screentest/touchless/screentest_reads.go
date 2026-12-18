@@ -80,21 +80,21 @@ func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline
 			ApplyResets: true,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("read statuses for test %s: %w", test.name(), err)
+			return nil, fmt.Errorf("read statuses for test %s: %w", test.name(phase), err)
 		}
 		if result == nil {
-			return nil, fmt.Errorf("status read for test %s returned no result; refusing a producer bug", test.name())
+			return nil, fmt.Errorf("status read for test %s returned no result; refusing a producer bug", test.name(phase))
 		}
 		for _, status := range result.Statuses {
 			if status.DatacenterNodeID == "" {
-				return nil, fmt.Errorf("test %s status carries no datacenter node id; refusing a producer bug", test.name())
+				return nil, fmt.Errorf("test %s status carries no datacenter node id; refusing a producer bug", test.name(phase))
 			}
 			event, runs, err := mapTestEvent(status.EventType, status.NumberOfRuns)
 			if err != nil {
-				return nil, fmt.Errorf("test %s status for node %s: %w", test.name(), hostnameByID[status.DatacenterNodeID], err)
+				return nil, fmt.Errorf("test %s status for node %s: %w", test.name(phase), hostnameByID[status.DatacenterNodeID], err)
 			}
 			if _, dup := statuses[status.DatacenterNodeID]; dup {
-				return nil, fmt.Errorf("test %s status names node %s twice; refusing a producer bug", test.name(), hostnameByID[status.DatacenterNodeID])
+				return nil, fmt.Errorf("test %s status names node %s twice; refusing a producer bug", test.name(phase), hostnameByID[status.DatacenterNodeID])
 			}
 			runsByEvent := make(map[history.EventType]int, len(status.NumberOfRunsByEventType))
 			for eventType, count := range status.NumberOfRunsByEventType {
@@ -158,18 +158,7 @@ func (e *pipelineEvidence) RecordedStories(ctx workflow.Context, scope pipeline.
 func (e *pipelineEvidence) RoutedNodes(ctx workflow.Context, scope pipeline.ResolvedScope, datacenterNodeIDs []string) (map[string]bool, error) {
 	routed := map[string]bool{}
 	for chunk := range slices.Chunk(datacenterNodeIDs, readChunkSize) {
-		result, err := e.screentest.GetNodeLastTransitions(ctx, pipeline.GetNodeLastTransitionsArgs{
-			Scope:             scope.Scope(),
-			DatacenterNodeIDs: chunk,
-			// a routing a reset disowned must not nominate the node
-			ApplyResets: true,
-			// a hold or wait row written after the routing must not end the
-			// nomination; only a later handoff does
-			TransitionTypes: []pipeline.NodeTransitionType{
-				pipeline.NodeTransitionRoutedToBreakfix, pipeline.NodeTransitionRoutedToUnhealthy,
-				pipeline.NodeTransitionMovedToHealthy, pipeline.NodeTransitionMovedToNextPhaseReservation,
-			},
-		})
+		result, err := e.screentest.GetNodeLastTransitions(ctx, pipeline.LatestHandoffArgs(scope.Scope(), chunk))
 		if err != nil {
 			return nil, fmt.Errorf("read routed nodes among %d nodes: %w", len(chunk), err)
 		}
@@ -196,7 +185,7 @@ func (e *pipelineEvidence) RunParticipants(ctx workflow.Context, scope pipeline.
 		Scope:        scope.Scope(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("read run participants for test %s: %w", test.name(), err)
+		return nil, fmt.Errorf("read run participants for test %s: %w", test.name(phase), err)
 	}
 	participants := make([]runParticipant, 0, len(rows))
 	seen := make(map[string]bool, len(rows))

@@ -547,7 +547,10 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 	run, err := l.executor.Execute(startCtx, l.temporalClient(ctx), workflowexec.TenantStartRequest{
 		ID: workflowexec.LogicalID(workflowID),
 		Options: client.StartWorkflowOptions{
-			TaskQueue: l.taskQueue,
+			// a module built by a tenant runtime holds a worker that names no
+			// queue, so the start runs on the queue this activity was scheduled
+			// on, the one the calling workflow runs on
+			TaskQueue: cmp.Or(l.taskQueue, activity.GetInfo(ctx).TaskQueue),
 			Memo: map[string]any{
 				MemoKeyScriptName:     options.ScriptName,
 				MemoKeyEntrypointName: options.EntrypointName,
@@ -583,13 +586,15 @@ func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestR
 		nodes[i] = sharedresultstore.DispatchNode{Hostname: hostname, DatacenterNodeID: nodeIDs[hostname]}
 	}
 	return sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID:          args.RunID,
-		LaunchSequence: req.Dispatch.LaunchSequence,
-		SentAt:         sentAt,
-		SuiteName:      req.PhaseName,
-		Sender:         args.DispatchSender,
-		Nodes:          nodes,
-		Invocations:    args.DispatchInvocations[req.Dispatch.InvocationsKey],
+		RunID:           args.RunID,
+		LaunchSequence:  req.Dispatch.LaunchSequence,
+		SentAt:          sentAt,
+		SuiteName:       req.PhaseName,
+		Sender:          args.DispatchSender,
+		Nodes:           nodes,
+		Invocations:     args.DispatchInvocations[req.Dispatch.InvocationsKey],
+		FrameworkConfig: req.Dispatch.FrameworkConfig,
+		FrameworkName:   req.Dispatch.FrameworkName,
 	})
 }
 

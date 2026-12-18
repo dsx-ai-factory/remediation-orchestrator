@@ -13,6 +13,7 @@
 package touchless
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -161,8 +162,9 @@ type LaunchRequest struct {
 	Nodes            []NodeRef
 	TestScriptName   string
 	TestWorkflowName string
-	SuiteName        string
 	Invocations      []specInvocation
+	FrameworkConfig  json.RawMessage
+	FrameworkName    string `json:",omitempty"`
 	Phase            pipeline.PhaseType
 	Group            string
 	// RunTags are the plan-stated tags plus whatever the tick composed above;
@@ -174,7 +176,7 @@ type LaunchRequest struct {
 
 // suite is the declared suite the request launches
 func (r LaunchRequest) suite() suite {
-	return suite{SuiteName: r.SuiteName, ScriptName: r.TestScriptName, WorkflowName: r.TestWorkflowName, Invocations: r.Invocations}
+	return suite{ScriptName: r.TestScriptName, WorkflowName: r.TestWorkflowName, Invocations: r.Invocations}
 }
 
 // LaunchOutcome reports what one dispatch did: the started run and the
@@ -202,10 +204,10 @@ type LaunchAnswer struct {
 
 // ScreenTestCapability dispatches and resets planned tests
 type ScreenTestCapability interface {
-	// ResolveTests resolves a phase's tests before any node work, so a test
+	// ResolveTest resolves a phase's test before any node work, so a test
 	// the spec names but no script registers refuses the tick up front.
 	// Launch dispatches only tests resolved this way
-	ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suite) error
+	ResolveTest(ctx workflow.Context, phase pipeline.PhaseType, test suite) error
 
 	Launch(ctx workflow.Context, scope pipeline.ResolvedScope, req LaunchRequest) (*LaunchOutcome, error)
 
@@ -222,14 +224,14 @@ type ScreenTestCapability interface {
 	// record and notify under
 	GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.ResolvedScope) (int64, error)
 
-	// ResetPhaseTest clears a phase's tests for a grouping unit; the wrapper owns attribution and the clock
+	// ResetPhaseTest clears a phase's test for a grouping unit; the wrapper owns attribution and the clock
 	ResetPhaseTest(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error
 }
 
 // ResetPhaseTestRequest is one unit-wide test reset
 type ResetPhaseTestRequest struct {
 	Phase      pipeline.PhaseType
-	Tests      []suite
+	Test       suite
 	Nodes      []NodeRef
 	DomainName string
 	RackName   string
@@ -680,22 +682,15 @@ func validatePlan(actions []PlannedAction) error {
 			if action.Kind == ActionMove && action.ToRole == "" {
 				return fmt.Errorf("move action for phase %s names no role; a placement action always names the role it targets", action.Phase)
 			}
-			if action.Kind == ActionResetPhaseTest {
-				if len(action.ResetTests) == 0 {
-					return fmt.Errorf("reset action for phase %s names no tests; refusing a producer bug", action.Phase)
-				}
-				for _, test := range action.ResetTests {
-					if test.ScriptName == "" || test.WorkflowName == "" {
-						return fmt.Errorf("reset action for phase %s does not name the test to reset; refusing a producer bug", action.Phase)
-					}
-				}
+			if action.Kind == ActionResetPhaseTest && (action.ResetTest.ScriptName == "" || action.ResetTest.WorkflowName == "") {
+				return fmt.Errorf("reset action for phase %s does not name the test to reset; refusing a producer bug", action.Phase)
 			}
 			if action.Kind == ActionLaunch {
 				if action.TestScriptName == "" || action.TestWorkflowName == "" {
 					return fmt.Errorf("launch action for phase %s does not name the test to dispatch; a launch is exactly one script/workflow", action.Phase)
 				}
-				if action.SuiteName == "" {
-					return fmt.Errorf("launch action for phase %s names no suite; messages group launches by it", action.Phase)
+				if action.Phase == "" {
+					return fmt.Errorf("launch action of %s/%s names no phase; refusing a producer bug", action.TestScriptName, action.TestWorkflowName)
 				}
 				if len(action.RunTags) == 0 {
 					return fmt.Errorf("launch action for phase %s carries no run tags; an untagged run is attributable to nothing", action.Phase)
@@ -805,8 +800,9 @@ func launchRequestOf(action PlannedAction) LaunchRequest {
 		Nodes:            action.Nodes,
 		TestScriptName:   action.TestScriptName,
 		TestWorkflowName: action.TestWorkflowName,
-		SuiteName:        action.SuiteName,
 		Invocations:      action.Invocations,
+		FrameworkConfig:  action.FrameworkConfig,
+		FrameworkName:    action.FrameworkName,
 		Phase:            action.Phase,
 		Group:            action.Group,
 		RunTags:          action.RunTags,
@@ -815,7 +811,7 @@ func launchRequestOf(action PlannedAction) LaunchRequest {
 }
 
 func launchFailure(action PlannedAction, err error) error {
-	return fmt.Errorf("launch %s (%s/%s) for group %s: %w", action.SuiteName, action.TestScriptName, action.TestWorkflowName, action.Group, err)
+	return fmt.Errorf("launch %s (%s/%s) for group %s: %w", action.Phase, action.TestScriptName, action.TestWorkflowName, action.Group, err)
 }
 
 func (e *executor) takeEffected() bool {
@@ -851,6 +847,9 @@ const (
 	// a phase's launches go out as one batch call, and every run's workflow ID
 	// names the pipeline
 	touchlessBatchLaunchChangeID = "touchless_batch_launch"
+	// a launch unit left waiting with no partner on its way raises
+	// no_launch_partner, a send a tick recorded before it never made
+	noLaunchPartnerChangeID = "touchless_no_launch_partner"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
@@ -951,10 +950,11 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 			effectErr = moveEffectError(request, e.moveGroups(ctx, []moveRequest{request})[0])
 		case ActionResetPhaseTest:
 			if err := e.deps.ScreenTest.ResetPhaseTest(ctx, scope, ResetPhaseTestRequest{
-				Phase: action.Phase, Tests: action.ResetTests, Nodes: action.Nodes,
+				Phase: action.Phase, Test: action.ResetTest, Nodes: action.Nodes,
 				DomainName: action.DomainName, RackName: action.RackName,
 			}); err != nil {
-				effectErr = fmt.Errorf("reset %d test(s) for phase %s: %w", len(action.ResetTests), action.Phase, err)
+				// worded as when a reset could carry several tests, so action-failed text stays stable
+				effectErr = fmt.Errorf("reset 1 test(s) for phase %s: %w", action.Phase, err)
 			}
 		case ActionLaunch:
 			// stagger paces successive launches; only the tick's first launch
@@ -973,7 +973,7 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 				// world mutations are never performed on trust: a wrapper
 				// answering neither an outcome nor an error is a bug, and
 				// dereferencing it would kill the workflow instead of the tick
-				err = fmt.Errorf("launch of %s returned neither an outcome nor an error; refusing a producer bug", action.SuiteName)
+				err = fmt.Errorf("launch of %s returned neither an outcome nor an error; refusing a producer bug", action.Phase)
 			}
 			if err != nil {
 				effectErr = launchFailure(action, err)

@@ -8,7 +8,15 @@
 
 import { useMemo } from 'react'
 import { Bar } from 'react-chartjs-2'
-import type { ChartOptions } from 'chart.js'
+import {
+    Chart as ChartJS,
+    BarController,
+    BarElement,
+    CategoryScale,
+    LinearScale,
+    Tooltip,
+    type ChartOptions,
+} from 'chart.js'
 import { ChartCard } from './ChartCard'
 import type { ChartCardProps } from './ChartCard'
 import type { BarDataset } from './chart-types'
@@ -23,6 +31,8 @@ import { ChartLegend } from './ChartLegend'
 import { useChartLegend } from './useChartLegend'
 import './crosshair-plugin'
 import { useChartTooltip } from './chart-tooltip'
+
+ChartJS.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip)
 
 type BarChartProps = Omit<ChartCardProps, 'children' | 'legend'> & {
     datasets: BarDataset[]

@@ -37,7 +37,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -48,7 +48,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -58,7 +58,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "multirack",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "combine": 2},
             "min_nodes": 2,
@@ -68,7 +68,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "multirack",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -194,6 +194,13 @@ func TestEngineScriptNVL72FullProcess(t *testing.T) {
 		}
 	}
 
+	// tick 1's runs name the nodes later phases see upstream, as the store's
+	// run rows would; n4 stays out, since this scenario counts it gone
+	launchedAt := time.Now().Add(-time.Minute)
+	for _, hostname := range []string{"n3", "n5", "n6"} {
+		cluster.seedParticipant(hostname, cluster.groups[hostname], launchedAt)
+	}
+
 	// results: dom1 and n3 pass; n4 fails at its cap; dom3 stays mid-run for
 	// the whole scenario, so it can never be borrowed into a pair
 	cluster.withTestStatus("st/snst", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}).
@@ -251,6 +258,11 @@ func TestEngineScriptNVL72FullProcess(t *testing.T) {
 	}
 	if countSkipsWithReason(cluster.recorded, "d-n1", "too few partner groups ready") != 1 {
 		t.Fatalf("recorded = %+v, want the pair wait not re-recorded", cluster.recorded)
+	}
+	// dom2 is still upstream of MRST on ticks 3 and 4, a partner on its way,
+	// so dom1's wait asks nothing of an operator
+	if countConditionSends(cluster.sentConditions, conditionNoLaunchPartner, "dom1", false) != 0 {
+		t.Fatalf("conditions = %+v, want no partner notice while dom2 is on its way", cluster.sentConditions)
 	}
 	if len(cluster.consumed) != 0 {
 		t.Fatalf("consumed = %v, want the threshold override unconsumed until the pass it admitted", cluster.consumed)
@@ -396,13 +408,13 @@ SPEC = {
     },
     "phases": [
         {
-            "name": "SNST", "role": "screening", "suites": ["snst"],
+            "name": "SNST", "role": "screening", "suite": "snst",
             "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
             "on_fail": {"node": {"to_role": "breakfix", "on_return": "credit"}},
             "on_pass": {"to": "MNST", "via": "history"},
         },
         {
-            "name": "MNST", "role": "screening", "suites": ["mnst"],
+            "name": "MNST", "role": "screening", "suite": "mnst",
             "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
             "on_pass": {"to_role": "screening"},
         },

@@ -45,6 +45,21 @@
       },
       "type": "object"
     },
+    "ErrorBody": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "log_correlation_id": {
+          "description": "LogCorrelationID is a lookup key for the server log line of this error. It\nis present only when that line was logged, and the line may still be lost\nto sampling or retention.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "FixedPhaseConfig": {
       "properties": {
         "name": {
@@ -189,7 +204,7 @@
           "type": "array"
         },
         "data_hall": {
-          "description": "DataHall is a selection mode of its own: every node currently claimed\ninto this data hall's break-fix VPC (DSX), hostnames resolved from the\nnode registry by serial. It is mutually exclusive with every other mode.",
+          "description": "DataHall is a selection mode of its own: every node currently claimed\ninto this data hall's break-fix VPC (DSX), hostnames resolved from the\nnode registry by NICo machine ID. It is mutually exclusive with every\nother mode.",
           "type": "string"
         },
         "explicit_nodes": {
@@ -2610,25 +2625,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -2772,25 +2787,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -2960,25 +2975,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },
@@ -3074,25 +3089,25 @@
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "404": {
             "description": "Not Found",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "503": {
             "description": "Service Unavailable",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },

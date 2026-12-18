@@ -1,0 +1,36 @@
+---
+title: "screentestfact.Fact"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A named Knowledge Graph selector.
+
+## Members
+
+- [name](#name)
+- [properties](#properties)
+- [system](#system)
+
+## name
+
+<StarlarkMember signature="screentestfact.Fact.name" type="string">
+Catalog label retained in run metadata.
+</StarlarkMember>
+
+## properties
+
+<StarlarkMember signature="screentestfact.Fact.properties" type="dict[string:list[string]]">
+Fixed property values required by this selector.
+</StarlarkMember>
+
+## system
+
+<StarlarkMember signature="screentestfact.Fact.system" type="string">
+Provider publishing matching observations.
+</StarlarkMember>

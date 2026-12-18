@@ -151,7 +151,7 @@ func StartBulkReindexHandler(tenantWorkflowExecutor *workflowexec.TenantExecutor
 			}
 			target := target
 			checks.Go(func() error {
-				if err := describeReindexTarget(checkCtx, targetClient, target.WorkflowID, target.RunID); errors.Is(err, core.ErrWorkflowNotInTenant) {
+				if err := describeReindexTarget(checkCtx, targetClient, target.WorkflowID, target.RunID); err != nil && !core.IsUnresolvedWorkflowTarget(err) {
 					return err
 				}
 				return nil

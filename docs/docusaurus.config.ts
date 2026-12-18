@@ -170,6 +170,22 @@ const config: Config = {
                 },
             }
         },
+        function contentHashFix() {
+            return {
+                name: 'content-hash-fix',
+                configureWebpack() {
+                    return {
+                        optimization: {
+                            // realContentHash rewrites every occurrence of each
+                            // asset's interim hash in every asset. Long digit
+                            // runs in bundled code can contain an interim
+                            // hash, and the rewrite then corrupts the code.
+                            realContentHash: false,
+                        },
+                    }
+                },
+            }
+        },
         [
             'docusaurus-plugin-openapi-docs',
             {

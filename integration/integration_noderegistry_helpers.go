@@ -5,7 +5,11 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -56,8 +60,62 @@ func seedRegistryNodeIDs(t *testing.T, ctx context.Context, env *TestEnvironment
 	nrStore := noderegistry.NewNodeRegistryStore(env.Pool, nil)
 	if _, err := nrStore.SetNodeIdentifiers(ctx, noderegistry.SetNodeIdentifiersArgs{
 		Nodes:      nodes,
-		SyncSource: "integration-test-seed",
+		SyncSource: registrySeedSource,
 	}); err != nil {
 		t.Fatalf("Failed to seed node registry: %v", err)
+	}
+}
+
+const registrySeedSource = "integration-test-seed"
+
+// requireSeededRegistryRecord fails the test unless body is an MCP tool result
+// whose only content is the registry record that seedRegistryNodeIDs wrote for
+// the tenant. The database sets the two times, so they only have to be set.
+func requireSeededRegistryRecord(t *testing.T, body string, tenantUUID uuid.UUID, hostname, datacenterNodeID string) {
+	t.Helper()
+	// The JSON-RPC message arrives alone or as the data of one SSE event.
+	start := strings.Index(body, "{")
+	if start < 0 {
+		t.Fatalf("no JSON-RPC message in body %s", body)
+	}
+	var rpc struct {
+		Error  json.RawMessage `json:"error"`
+		Result struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(strings.NewReader(body[start:])).Decode(&rpc); err != nil {
+		t.Fatalf("decode JSON-RPC message: %v, body %s", err, body)
+	}
+	content := rpc.Result.Content
+	if rpc.Error != nil || rpc.Result.IsError || len(content) != 1 || content[0].Type != "text" {
+		t.Fatalf("want one text result, got body %s", body)
+	}
+
+	var got noderegistry.DatacenterNode
+	record := json.NewDecoder(strings.NewReader(content[0].Text))
+	record.DisallowUnknownFields()
+	if err := record.Decode(&got); err != nil {
+		t.Fatalf("decode registry record: %v, text %s", err, content[0].Text)
+	}
+	if got.UpdatedAt.IsZero() || got.Sync.LastSyncedAt == nil || got.Sync.LastSyncedAt.IsZero() {
+		t.Fatalf("registry record has unset times: %s", content[0].Text)
+	}
+	got.UpdatedAt, got.Sync.LastSyncedAt = time.Time{}, nil
+	want := noderegistry.DatacenterNode{
+		TenantUUID:       tenantUUID,
+		DatacenterNodeID: datacenterNodeID,
+		Hostname:         hostname,
+		Identifiers:      map[string]*noderegistry.SystemNodeIdentifier{},
+		Tags:             []string{},
+		Categories:       []string{},
+		Sync:             noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent, SyncedBy: registrySeedSource},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("registry record = %+v, want %+v, text %s", got, want, content[0].Text)
 	}
 }

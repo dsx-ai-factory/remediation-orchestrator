@@ -4,10 +4,13 @@
 package core
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
 	"go.temporal.io/api/common/v1"
+	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/sdk/temporal"
 
@@ -68,6 +71,29 @@ func TestWorkflowExecutionMatchesTenant(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := WorkflowExecutionMatchesTenant(tc.execution, tc.tenantUUID); got != tc.want {
 				t.Fatalf("WorkflowExecutionMatchesTenant() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsUnresolvedWorkflowTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"not found", serviceerror.NewNotFound("missing"), true},
+		{"wrapped not found", fmt.Errorf("describe: %w", serviceerror.NewNotFound("missing")), true},
+		{"invalid run ID", serviceerror.NewInvalidArgument("Invalid RunId."), true},
+		{"other invalid argument", serviceerror.NewInvalidArgument("Namespace name too long."), false},
+		{"other tenant", ErrWorkflowNotInTenant, false},
+		{"unavailable", serviceerror.NewUnavailable("frontend unavailable"), false},
+		{"deadline", context.DeadlineExceeded, false},
+		{"nil", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsUnresolvedWorkflowTarget(tc.err); got != tc.want {
+				t.Fatalf("IsUnresolvedWorkflowTarget(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
 	}

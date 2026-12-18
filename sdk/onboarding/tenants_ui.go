@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,10 +94,12 @@ func (s *Server) createTenantsTable() (*htmlutil.Table, error) {
 				return ""
 			}
 			return template.HTML(fmt.Sprintf(
-				`<a href="/tenants?tenant=%s" nve-text="link" onclick="sessionStorage.setItem('selectedTenantUUID','%s');sessionStorage.setItem('selectedTenantID','%s')">Switch</a>`,
+				`<a href="/tenants?tenant=%s" nve-text="link" onclick="%s">Switch</a>`,
 				template.HTMLEscapeString(m["id"]),
-				template.HTMLEscapeString(m["uuid"]),
-				template.HTMLEscapeString(m["id"]),
+				template.HTMLEscapeString(fmt.Sprintf(
+					"sessionStorage.setItem('selectedTenantUUID',%s);sessionStorage.setItem('selectedTenantID',%s)",
+					strconv.Quote(m["uuid"]), strconv.Quote(m["id"]),
+				)),
 			))
 		},
 		"status": func(value any) template.HTML {

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -111,9 +110,7 @@ type Session struct {
 
 	script *Script
 
-	additionalBuiltinModules []Module
-	additionalNamedModules   map[string]Module
-	depScriptLoader          *dependencyScriptLoader
+	depScriptLoader *dependencyScriptLoader
 
 	execLock sync.Mutex
 
@@ -441,15 +438,6 @@ func WithMetadataValidationSession() SessionOption {
 	}
 }
 
-// WithAdditionalNamedModules adds named modules to the session that will be
-// available in addition to the runtime's named modules. These modules can
-// override runtime modules with the same name.
-func WithAdditionalNamedModules(modules map[string]Module) SessionOption {
-	return func(s *Session) {
-		s.additionalNamedModules = modules
-	}
-}
-
 // LoadScript creates a new runtime session for a script and loads its globals.
 func (rt *Runtime) LoadScript(script *Script, opts ...SessionOption) (*Session, error) {
 	if !rt.programs().hasKey(script.Name, script.Contents) {
@@ -485,13 +473,6 @@ func (rt *Runtime) LoadScript(script *Script, opts ...SessionOption) (*Session, 
 
 func (s *Session) Runtime() *Runtime {
 	return s.rt
-}
-
-// ModuleLoaded includes session-specific modules when validating provider
-// references, including modules supplied only for configuration validation.
-func (s *Session) ModuleLoaded(name string) bool {
-	_, additional := s.additionalNamedModules[name]
-	return additional || s.rt.ModuleLoaded(name)
 }
 
 func (s *Session) Logger() *slog.Logger {
@@ -589,7 +570,7 @@ func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
 	s.rt.moduleMu.RLock()
 	defer s.rt.moduleMu.RUnlock()
 
-	for _, m := range append(s.rt.builtinModules, s.additionalBuiltinModules...) {
+	for _, m := range s.rt.builtinModules {
 		constructed := m.ToStarDict(s, s.logger)
 		for name, val := range wfutil.Iterate(constructed) {
 			starVal, err := val.ToStarValue(s.rt, name)
@@ -600,21 +581,7 @@ func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
 		}
 	}
 
-	// Combine runtime and session-level modules (session-level can override runtime)
-	allNamedModules := maps.Clone(s.rt.namedModules)
-	maps.Copy(allNamedModules, s.additionalNamedModules)
-
-	// Register star types for session-level modules so their custom types
-	// can be converted to/from Starlark values.
-	for moduleName, module := range wfutil.Iterate(s.additionalNamedModules) {
-		if hasStarTypes, ok := module.(HasStarTypes); ok {
-			for _, starType := range hasStarTypes.StarTypes() {
-				s.rt.registerStarType(moduleName, starType)
-			}
-		}
-	}
-
-	for moduleName, module := range wfutil.Iterate(allNamedModules) {
+	for moduleName, module := range wfutil.Iterate(s.rt.namedModules) {
 		constructed := module.ToStarDict(s, s.logger)
 		starDict := starlark.StringDict{}
 

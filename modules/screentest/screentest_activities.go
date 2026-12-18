@@ -712,34 +712,41 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 		return nil, invalidNodeSelectionError("categories not allowed for node selection: %s", strings.Join(ignoredCats, ", "))
 	}
 
-	// On a claim-scoped deployment the serials claimed across every hall are
-	// pushed down into the registry query, so the intersection happens in SQL
-	// and the cap applies to the joined result rather than the
+	// On a claim-scoped deployment the NICo machine IDs claimed across every
+	// hall are pushed down into the registry query, so the intersection
+	// happens in SQL and the cap applies to the joined result rather than the
 	// datacenter-wide match count.
-	var claimedSerials []string
+	var claimedMachineIDs []string
+	claimedHostnameByMachineID := map[string]string{}
 	if sta.module.claimScoped() {
 		claimed, claimedErr := sta.module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
 		if claimedErr != nil {
 			return nil, claimedErr
 		}
 		for _, claim := range claimed {
-			claimedSerials = append(claimedSerials, claim.Serial)
+			claimedMachineIDs = append(claimedMachineIDs, claim.MachineID)
+			claimedHostnameByMachineID[claim.MachineID] = claim.Hostname
 		}
 		// Zero claims means nothing to test; an empty filter would read as
 		// unfiltered and escape the claimed set.
-		if len(claimedSerials) == 0 {
+		if len(claimedMachineIDs) == 0 {
 			sta.module.logger.Info("screentest: no nodes are currently claimed; category selection is empty")
 			return &fetchCandidateNodesResult{}, nil
 		}
 	}
 
+	// With no claimed IDs the filter is empty and applies no filtering, which
+	// is what a deployment without claim scoping wants.
 	result, err := sta.module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		Categories:                   availableCats,
-		ExactHostnamesFilter:         nodeSelection.ExplicitNodes,
-		ExactDatacenterNodeIDsFilter: claimedSerials,
-		Page:                         1,
-		PageSize:                     nodeSelectionPageSize + 1,
-		SyncStatus:                   noderegistry.SyncStatusCurrent,
+		Categories:           availableCats,
+		ExactHostnamesFilter: nodeSelection.ExplicitNodes,
+		SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
+			SystemName:         nicoIdentifierSystemName,
+			ExactSystemNodeIDs: claimedMachineIDs,
+		},
+		Page:       1,
+		PageSize:   nodeSelectionPageSize + 1,
+		SyncStatus: noderegistry.SyncStatusCurrent,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch nodes from noderegistry by category: %w", err)
@@ -748,11 +755,33 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	if len(result.Nodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("category node fetch matched more than the maximum of %d nodes; narrow your category selection to proceed", nodeSelectionPageSize)
 	}
-	if claimedSerials != nil {
+	nodes := result.Nodes
+	if claimedMachineIDs != nil {
+		nodes = sta.module.keepRowsMatchingClaims(nodes, claimedHostnameByMachineID)
 		sta.module.logger.Info("screentest: scoped category selection to the claimed set",
-			"claimed", len(claimedSerials), "selected", len(result.Nodes))
+			"claimed", len(claimedMachineIDs), "selected", len(nodes))
 	}
-	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(result.Nodes)}, nil
+	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(nodes)}, nil
+}
+
+// keepRowsMatchingClaims drops a registry row whose hostname is not the one
+// its claim resolved to. That only happens when the registry changes between
+// the claimed-node listing and the category query.
+func (m *Module) keepRowsMatchingClaims(nodes []*noderegistry.DatacenterNode, claimedHostnameByMachineID map[string]string) []*noderegistry.DatacenterNode {
+	kept := make([]*noderegistry.DatacenterNode, 0, len(nodes))
+	for _, node := range nodes {
+		machineID := ""
+		if identifier := node.Identifiers[nicoIdentifierSystemName]; identifier != nil {
+			machineID = identifier.SystemNodeID
+		}
+		if hostname, ok := claimedHostnameByMachineID[machineID]; !ok || hostname != node.Hostname {
+			m.logger.Warn("screentest: dropped a category match that is not the node registry row its claim resolved to",
+				"machine_id", machineID, "hostname", node.Hostname, "datacenter_node_id", node.DatacenterNodeID)
+			continue
+		}
+		kept = append(kept, node)
+	}
+	return kept
 }
 
 // dedupeHostnames extracts hostnames from registry rows, dropping duplicates
@@ -773,11 +802,10 @@ func dedupeHostnames(nodes []*noderegistry.DatacenterNode) []string {
 }
 
 // fetchCandidateNodesByHostnames resolves an explicit hostname list. On a
-// claim-scoped deployment the names resolve against the validated claimed
-// set, whose hostnames come from the node registry joined on each claim's
-// serial; elsewhere every hostname must resolve to a current registry node.
-// Either way an unmatched name fails loudly rather than silently testing a
-// subset.
+// claim-scoped deployment the names resolve through the node registry and
+// must map to a claimed NICo machine ID; elsewhere every hostname must
+// resolve to a current registry node. Either way an unmatched name fails
+// loudly rather than silently testing a subset.
 func (sta *screentestActivities) fetchCandidateNodesByHostnames(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
 	if len(nodeSelection.ExplicitNodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("too many explicit nodes (%d requested, maximum %d)", len(nodeSelection.ExplicitNodes), nodeSelectionPageSize)

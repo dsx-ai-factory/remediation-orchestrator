@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
@@ -728,58 +727,23 @@ func scopeSpecSimPipelineForScope(t *testing.T, env *TestEnvironment, scope pipe
 	}
 }
 
-// specSimStandInPhases stand in for the scenario's spec until its first tick
-// registers the real one: every phase at the level a spec groups it at, so an
-// override filed before that tick finds its phase
-var specSimStandInPhases = []map[string]any{
-	{"name": string(pipeline.PhaseSNST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseMNST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseMRST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseWLST), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseFastInRack), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelRack)}},
-	{"name": string(pipeline.PhaseFastInDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-	{"name": string(pipeline.PhaseFastCrossDomain), "grouping": map[string]any{"unit": string(pipeline.ScopeLevelDomain)}},
-}
-
-// registerSpecSimPipeline registers scope under the uploaded engine script the
-// way a tick does, since the store refuses pipeline-scoped writes for a scope
-// no tick has registered. A scope a tick or an earlier call already registered
-// is left alone: the tick's spec row is the newest under the same script, and
-// a later stand-in row would replace it
+// Run the scenario's first live tick while its unset filter selects no nodes.
+// Later filter updates can use the spec that tick registered.
 func registerSpecSimPipeline(t *testing.T, env *TestEnvironment, scope pipeline.PipelineScope) {
 	t.Helper()
-	ctx := specSimTenantContext(t)
-	var registered bool
-	var scriptID uuid.UUID
-	if err := env.Pool.QueryRow(ctx, `
-		SELECT
-			EXISTS (SELECT 1 FROM screentest_pipeline_specs
-			        WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name),
-			(SELECT id FROM tenant_visible_scripts WHERE tenant_uuid = @tenant_uuid AND name = @script_name)`,
-		pgx.NamedArgs{"tenant_uuid": tenant.DefaultTenantUUID, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName},
-	).Scan(&registered, &scriptID); err != nil {
-		t.Fatalf("read pipeline %s/%s registration: %v", scope.ScriptName, scope.EntrypointName, err)
-	}
-	if registered {
-		return
-	}
-	var name string
-	for _, entry := range pipeline.RegisteredPipelines() {
-		if entry.Scope == scope && len(entry.RunSelectionTags) == 1 {
-			name = entry.RunSelectionTags[0]
-		}
-	}
-	if name == "" {
-		t.Fatalf("pipeline %s/%s has no one-tag catalog entry to name it", scope.ScriptName, scope.EntrypointName)
-	}
-	spec, err := pipeline.EncodeSpec(map[string]any{"name": name, "phases": specSimStandInPhases})
+	phases, err := pipeline.RegisteredSpecPhases(specSimTenantContext(t), env.Pool, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = pipeline.RegisterPipeline(ctx, env.Pool, pipeline.RegisterPipelineArgs{
-		Scope: scope, ScriptID: scriptID, Name: name, Spec: spec,
-	}); err != nil {
-		t.Fatalf("register pipeline %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
+	if phases != nil {
+		return
+	}
+	run := env.RunWorkflow(scope.ScriptName, scope.EntrypointName, map[string]any{"entry": "run_tick", "args": map[string]any{}})
+	if run == nil {
+		t.Fatalf("initial tick for %s/%s was rejected", scope.ScriptName, scope.EntrypointName)
+	}
+	if err := run.Get(env.Context(), nil); err != nil {
+		t.Fatalf("initial tick for %s/%s: %v", scope.ScriptName, scope.EntrypointName, err)
 	}
 }
 
@@ -985,7 +949,10 @@ var specSimEngineEntryPattern = regexp.MustCompile(`(?m)^register_workflow\((\w+
 // begin_tick resolves its scope from the running workflow, so a tick must run as
 // the registered workflow to judge under the live scope
 func specSimLiveEngineSource(source string) string {
-	var entries []string
+	entries := []string{`"run_tick": run_tick`}
+	if strings.Contains(source, "def run_tick(stagger_seconds):") {
+		entries[0] = `"run_tick": lambda: run_tick(stagger_seconds = 1)`
+	}
 	for _, match := range specSimEngineEntryPattern.FindAllStringSubmatch(source, -1) {
 		entries = append(entries, fmt.Sprintf("%q: %s", match[1], match[1]))
 	}
@@ -1247,10 +1214,12 @@ func requireSpecSimExcludedProjection(t *testing.T, env *TestEnvironment, node s
 	}
 }
 
-// specSimDispatch is one live launch row: who rode it and what it was tagged
+// specSimDispatch identifies one live run and the nodes and tags it launched with.
 type specSimDispatch struct {
-	Nodes []string
-	Tags  []string
+	WorkflowID string
+	RunID      string
+	Nodes      []string
+	Tags       []string
 }
 
 // specSimNewDispatches returns every live dispatch of the test not yet in
@@ -1259,13 +1228,13 @@ type specSimDispatch struct {
 func specSimNewDispatches(t *testing.T, env *TestEnvironment, test specSimTest, seedRunPrefix string, seen map[string]bool) []specSimDispatch {
 	t.Helper()
 	rows, err := env.Pool.Query(specSimTenantContext(t), `
-		SELECT r.run_id, r.node_selection,
+		SELECT r.workflow_id, r.run_id, r.node_selection,
 		       COALESCE(array_agg(tag.value ORDER BY tag.value) FILTER (WHERE tag.value IS NOT NULL), '{}')
 		FROM screentest_runs r
 		LEFT JOIN screentest_run_tag link ON link.tenant_uuid = r.tenant_uuid AND link.run_id = r.run_id
 		LEFT JOIN screentest_tags tag ON tag.tenant_uuid = link.tenant_uuid AND tag.id = link.tag_id
 		WHERE r.tenant_uuid = $1 AND r.entrypoint_name = $2 AND r.run_id NOT LIKE $3
-		GROUP BY r.run_id, r.node_selection, r.created_at
+		GROUP BY r.workflow_id, r.run_id, r.node_selection, r.created_at
 		ORDER BY r.created_at, r.run_id`,
 		tenant.DefaultTenantUUID, testnames.NormalizeTestWorkflowName(test.workflow), seedRunPrefix+"%")
 	if err != nil {
@@ -1274,25 +1243,24 @@ func specSimNewDispatches(t *testing.T, env *TestEnvironment, test specSimTest, 
 	defer rows.Close()
 	dispatches := make([]specSimDispatch, 0)
 	for rows.Next() {
-		var runID string
+		var dispatch specSimDispatch
 		var raw []byte
-		var tags []string
-		if err := rows.Scan(&runID, &raw, &tags); err != nil {
+		if err := rows.Scan(&dispatch.WorkflowID, &dispatch.RunID, &raw, &dispatch.Tags); err != nil {
 			t.Fatalf("scan %s dispatch: %v", test.workflow, err)
 		}
-		if seen[runID] {
+		if seen[dispatch.RunID] {
 			continue
 		}
-		seen[runID] = true
+		seen[dispatch.RunID] = true
 		var selection struct {
 			ExplicitNodes []string `json:"explicit_nodes"`
 		}
 		if err := json.Unmarshal(raw, &selection); err != nil {
 			t.Fatalf("decode %s dispatch node selection: %v", test.workflow, err)
 		}
-		nodes := slices.Clone(selection.ExplicitNodes)
-		slices.Sort(nodes)
-		dispatches = append(dispatches, specSimDispatch{Nodes: nodes, Tags: tags})
+		dispatch.Nodes = selection.ExplicitNodes
+		slices.Sort(dispatch.Nodes)
+		dispatches = append(dispatches, dispatch)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("read %s dispatches: %v", test.workflow, err)

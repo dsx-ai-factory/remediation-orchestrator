@@ -26,6 +26,19 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
 
+func TestFormatArray(t *testing.T) {
+	const badge = `<span class="inline-flex items-center px-1.5 py-0.5 nv-badge nv-badge--color-gray">`
+	want := badge + "plain</span> " + badge + "&lt;node&gt;</span> " + badge + "A&amp;B</span>"
+	if got := string(FormatArray([]string{"plain", "<node>", "A&B"})); got != want {
+		t.Errorf("FormatArray returned %q, want %q", got, want)
+	}
+	for _, items := range [][]string{nil, {}} {
+		if got := FormatArray(items); got != "" {
+			t.Errorf("FormatArray(%#v) = %q, want empty output", items, got)
+		}
+	}
+}
+
 func TestWriteStatusPage(t *testing.T) {
 	tests := []struct {
 		status      int
@@ -297,6 +310,15 @@ func TestWriteStatusPagePreservesNonBrowserResponses(t *testing.T) {
 				t.Errorf("Content-Type = %q, want empty", got)
 			}
 		})
+	}
+}
+
+func TestShouldRenderStatusPageReadsEveryAcceptLine(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	r.Header.Add("Accept", "application/json")
+	r.Header.Add("Accept", "text/html")
+	if !shouldRenderStatusPage(r) {
+		t.Error("shouldRenderStatusPage(text/html on the second Accept line) = false, want true")
 	}
 }
 

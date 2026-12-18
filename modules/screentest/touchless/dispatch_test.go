@@ -24,20 +24,23 @@ const (
 
 // dispatchBuildInput is one dispatch launch in touchless types
 type dispatchBuildInput struct {
-	RunID          string
-	LaunchSequence uint64
-	SentAt         time.Time
-	SuiteName      string
-	Nodes          []NodeRef
-	Invocations    []specInvocation
+	RunID           string
+	LaunchSequence  uint64
+	SentAt          time.Time
+	Nodes           []NodeRef
+	Invocations     []specInvocation
+	FrameworkConfig json.RawMessage
+	FrameworkName   string
 }
 
 // contractInput is the builder input the serial path must hand over for this
 // launch, so its contract can be compared byte for byte with the builder's
 func (in dispatchBuildInput) contractInput(nodes []NodeRef) sharedresultstore.DispatchContractInput {
 	return sharedresultstore.DispatchContractInput{
-		RunID: in.RunID, LaunchSequence: in.LaunchSequence, SentAt: in.SentAt, SuiteName: in.SuiteName,
+		RunID: in.RunID, LaunchSequence: in.LaunchSequence, SentAt: in.SentAt, SuiteName: string(pipeline.PhaseSNST),
 		Sender: dispatchSenderTouchless, Nodes: dispatchNodes(nodes), Invocations: dispatchInvocations(in.Invocations),
+		FrameworkConfig: in.FrameworkConfig,
+		FrameworkName:   in.FrameworkName,
 	}
 }
 
@@ -46,7 +49,6 @@ func validDispatchBuildInput() dispatchBuildInput {
 		RunID:          dispatchTestRunID,
 		LaunchSequence: 1,
 		SentAt:         time.Date(2026, time.October, 16, 12, 34, 56, 123000000, time.FixedZone("PDT", -7*60*60)),
-		SuiteName:      "snst",
 		Nodes: []NodeRef{
 			{Hostname: "node-b", DatacenterNodeID: "registry-b"},
 			{Hostname: "node-a", DatacenterNodeID: "registry-a"},
@@ -80,7 +82,6 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 		input.Nodes,
 		"screen.star",
 		"screen_contract_dispatch_phase",
-		input.SuiteName,
 		"rack-a",
 		1,
 		0,
@@ -88,16 +89,17 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 		nil,
 		input.Invocations,
 	)
+	action.FrameworkConfig = input.FrameworkConfig
+	action.FrameworkName = input.FrameworkName
 
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.SetStartTime(input.SentAt)
 	testWorkflow := func(ctx workflow.Context) error {
 		workflow.GetInfo(ctx).WorkflowExecution.RunID = dispatchTestRunID
 		launcher := newScreentestLauncher(module, validBindings())
-		if err := launcher.ResolveTests(ctx, action.Phase, []suite{{
-			SuiteName: action.SuiteName, ScriptName: action.TestScriptName,
-			WorkflowName: action.TestWorkflowName, Invocations: action.Invocations,
-		}}); err != nil {
+		if err := launcher.ResolveTest(ctx, action.Phase, suite{
+			ScriptName: action.TestScriptName, WorkflowName: action.TestWorkflowName, Invocations: action.Invocations,
+		}); err != nil {
 			return err
 		}
 		deps := newFakeCluster().deps()
@@ -129,7 +131,7 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 }
 
 func TestDispatchLaunchArgsLeavesLegacyLaunchUnchanged(t *testing.T) {
-	args, err := dispatchLaunchArgs(nil, LaunchRequest{SuiteName: "legacy"}, nil, 0)
+	args, err := dispatchLaunchArgs(nil, LaunchRequest{Phase: pipeline.PhaseSNST}, nil, 0)
 	if err != nil || args != nil {
 		t.Errorf("dispatchLaunchArgs legacy = %v, %v; want nil, nil", args, err)
 	}
@@ -164,6 +166,8 @@ func TestDispatchLaunchableNodesRefusesInvalidGateResults(t *testing.T) {
 func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	module := dispatchTestModule()
 	input := validDispatchBuildInput()
+	input.FrameworkConfig = json.RawMessage(`{"execution":{"parallelism":8}}`)
+	input.FrameworkName = "sample-framework"
 	message, contract := executeDispatchLaunch(t, module, input)
 	want, err := sharedresultstore.BuildDispatchContract(input.contractInput(input.Nodes))
 	if err != nil {
@@ -174,6 +178,12 @@ func TestExecutorBuildsDispatchContractLaunchArgument(t *testing.T) {
 	}
 	if message.Kind != v3.DispatchKindTestInvocation || message.Sender != dispatchSenderTouchless {
 		t.Errorf("relayed envelope = kind %q sender %q", message.Kind, message.Sender)
+	}
+	if message.Framework == nil || message.Framework.Name != "sample-framework" {
+		t.Fatalf("framework = %+v", message.Framework)
+	}
+	if got := string(message.TestInvocation.FrameworkConfig); got != string(input.FrameworkConfig) {
+		t.Errorf("relayed framework_config = %s, want %s", got, input.FrameworkConfig)
 	}
 	if len(message.TestInvocation.Invocations) != len(input.Invocations) {
 		t.Errorf("relayed invocations = %d, want %d", len(message.TestInvocation.Invocations), len(input.Invocations))
@@ -207,12 +217,10 @@ func TestLauncherDispatchSequenceCountsAttemptsButNotLegacyLaunches(t *testing.T
 				req := launchRequest()
 				req.TestScriptName = "screen.star"
 				req.TestWorkflowName = "screen_contract_dispatch_phase"
-				req.SuiteName = "suite-a"
 				req.Invocations = validDispatchBuildInput().Invocations
-				if err := launcher.ResolveTests(ctx, req.Phase, []suite{{
-					SuiteName: req.SuiteName, ScriptName: req.TestScriptName,
-					WorkflowName: req.TestWorkflowName, Invocations: req.Invocations,
-				}}); err != nil {
+				if err := launcher.ResolveTest(ctx, req.Phase, suite{
+					ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName, Invocations: req.Invocations,
+				}); err != nil {
 					return err
 				}
 				switch firstAttempt {
@@ -236,9 +244,9 @@ func TestLauncherDispatchSequenceCountsAttemptsButNotLegacyLaunches(t *testing.T
 				}
 				module.launchable, module.launchErr = nil, nil
 				legacy := launchRequest()
-				if err := launcher.ResolveTests(ctx, legacy.Phase, []suite{{
+				if err := launcher.ResolveTest(ctx, legacy.Phase, suite{
 					ScriptName: legacy.TestScriptName, WorkflowName: legacy.TestWorkflowName,
-				}}); err != nil {
+				}); err != nil {
 					return err
 				}
 				if _, err := launcher.Launch(ctx, liveScope(t), legacy); err != nil {
