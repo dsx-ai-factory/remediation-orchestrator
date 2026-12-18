@@ -404,8 +404,7 @@ rack level for a rack-grouped phase, at the domain level otherwise; reads
 mark it dangling if its phase is absent from the active spec or uses a different level. A
 registered scope's transitions are held to its spec's phases and its resets
 require a domain and hostnames; an unregistered scope's transitions are held
-only to the phase token form. A tick recorded before registration still
-checks its spec's phases against the catalog.
+only to the phase token form.
 
 ## How a member is judged
 
@@ -517,7 +516,7 @@ wrapper reads the dry-run flag, so none can behave differently on a dry run.
 Grow the `screentestModule` interface (screentest_module.go) and add the
 exported method on `screentest.Module`. Shared arg/result structs live in
 the `pipeline` subpackage. The touchless package must not import the parent
-screentest package; screentest wires touchless in through `TouchlessSeam`. The launch pins live in `TouchlessSeam`
+screentest package; screentest wires touchless in through `TouchlessSeam`
 (`touchless.go` in the parent screentest module), whose `init` also registers
 the touchless module's constructor.
 
