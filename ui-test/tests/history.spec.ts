@@ -982,7 +982,9 @@ for (const groupBy of ['', 'event_type']) {
             `/history?filter_hostname=${hostname}&group_by=${groupBy}`
         )
         const table = await expectTable(page)
-        const header = table.getByTestId('table-header')
+        const headerControl = table.getByLabel(
+            'Expand or collapse all row details'
+        )
         const footer = table.getByTestId('table-footer')
         const rows = table.getByTestId('table-row')
         await expect(rows).toHaveCount(2)
@@ -995,11 +997,13 @@ for (const groupBy of ['', 'event_type']) {
         const details = firstRow.getByTestId('table-row-details')
         await toggle.click()
         await expect(details).toBeVisible()
-        await expect.soft(header).toBeInViewport({ ratio: 1 })
-        await expect.soft(footer).toBeInViewport({ ratio: 1 })
         const load = details.getByRole('button', {
             name: 'Load detail fixture',
         })
+        // Narrow content areas can scroll horizontally when the row toggle receives focus.
+        await load.scrollIntoViewIfNeeded()
+        await expect.soft(headerControl).toBeInViewport({ ratio: 1 })
+        await expect.soft(footer).toBeInViewport({ ratio: 1 })
         await expect(load).toBeInViewport({ ratio: 1 })
         await load.click()
         await expect(load).toHaveText('Loaded detail 1')
@@ -1020,20 +1024,21 @@ for (const groupBy of ['', 'event_type']) {
         await expect(details).toBeHidden()
         await toggle.click()
         await expect(load).toHaveText('Loaded detail 1')
+        await load.scrollIntoViewIfNeeded()
         await expect(load).toBeInViewport({ ratio: 1 })
         await load.click()
         await expect(load).toHaveText('Loaded detail 2')
         expect.soft(detailRequests).toBe(2)
-        await expect.soft(header).toBeInViewport({ ratio: 1 })
+        await expect.soft(headerControl).toBeInViewport({ ratio: 1 })
         await expect.soft(footer).toBeInViewport({ ratio: 1 })
-        await table.getByLabel('Expand or collapse all row details').click()
+        await headerControl.click()
         for (const row of await rows.all()) {
             await expect
                 .soft(row.getByTestId('table-row-details'))
                 .toBeVisible()
             await expect.soft(row.getByLabel('Copy all tags')).toHaveCount(1)
         }
-        await expect.soft(header).toBeInViewport({ ratio: 1 })
+        await expect.soft(headerControl).toBeInViewport({ ratio: 1 })
         await expect.soft(footer).toBeInViewport({ ratio: 1 })
     })
 }

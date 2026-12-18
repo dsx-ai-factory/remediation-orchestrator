@@ -184,8 +184,7 @@ func (ui *slurmUI) registerAuthorizedRoutes(mux *authz.AuthorizedMux) {
 func (ui *slurmUI) slurmRacksEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !rackNamingConfigFromContext(r.Context()).Validate() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		htmlutil.RenderTemplate(r.Context(), templateFS, "templates/slurm_racks_overview.html", w, htmlutil.MapPage{
+		htmlutil.RenderTemplate(r, templateFS, "templates/slurm_racks_overview.html", w, htmlutil.MapPage{
 			"Title":        "Racks in Slurm",
 			"ConfigError":  true,
 			"ErrorMessage": "Rack naming pattern is not configured. Please configure all fields in [modules.slurm.rack_naming_pattern].",

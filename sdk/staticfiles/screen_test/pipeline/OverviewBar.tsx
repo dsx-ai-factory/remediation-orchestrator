@@ -91,7 +91,7 @@ export function OverviewBar({ stats, missingLogHref }: OverviewBarProps) {
     return (
         <section
             aria-label="Pipeline overview"
-            nve-layout="row gap:xl align:center"
+            nve-layout="row gap:xl align:center align:wrap"
             style={{
                 padding: 'var(--spacing-md) var(--spacing-lg)',
                 borderBottom: '1px solid var(--separator-color)',

@@ -11,9 +11,10 @@ func (m *Module) RegisterUI() *tenant.ModuleUI {
 		NavItems: []tenant.NavItem{{
 			ID:    tenant.NavGroupBreakFix,
 			Label: tenant.NavGroupBreakFixLabel,
+			Icon:  "wrench",
 			Order: tenant.NavGroupBreakFixOrder,
 			Children: []tenant.NavItem{
-				{ID: "monitor-overview", Label: "Nodes in Break/Fix", Path: "/monitor", Order: 10},
+				{ID: "monitor-overview", Label: "Nodes in Break/Fix", Icon: "server", Path: "/monitor", Order: 10},
 			},
 		}},
 	}

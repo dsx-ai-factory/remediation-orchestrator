@@ -168,7 +168,7 @@ func (h *Handler) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 		Error:             r.URL.Query().Get("error"),
 	}
 
-	htmlutil.RenderTemplate(r.Context(), authtemplates.FS, "login.html", w, data)
+	htmlutil.RenderTemplate(r, authtemplates.FS, "login.html", w, data)
 }
 
 func (h *Handler) handleLoginRedirect(w http.ResponseWriter, r *http.Request) {

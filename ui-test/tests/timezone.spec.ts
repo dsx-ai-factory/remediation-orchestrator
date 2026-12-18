@@ -13,7 +13,9 @@ test('changing timezone updates timestamps and persists after refresh', async ({
     const lastUpdatedText = page.getByText(/Last updated:/).first()
     await expect(lastUpdatedText).toBeVisible()
 
-    const profileButton = page.getByRole('button', { name: 'Profile' })
+    const profileButton = page.getByRole('button', {
+        name: 'Profile and settings',
+    })
     await profileButton.click()
     const timezoneSelect = page.getByRole('combobox', { name: 'Timezone' })
 

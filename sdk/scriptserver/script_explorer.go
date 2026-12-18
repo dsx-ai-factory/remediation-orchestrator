@@ -92,7 +92,7 @@ func (ss *ScriptServer) getScripts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/script_explorer.html", w, data)
+	htmlutil.RenderTemplate(r, templateFS, "templates/script_explorer.html", w, data)
 }
 
 func getLatestScriptFromStore(ctx context.Context, store store.Store, scriptNames []string) ([]*scriptrt.Script, error) {
@@ -204,7 +204,7 @@ func (ss *ScriptServer) getScriptVersions(w http.ResponseWriter, r *http.Request
 		htmlutil.WriteInternalServerError(w, r, "Failed to load scripts")
 		return
 	}
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/script_explorer.html", w, data)
+	htmlutil.RenderTemplate(r, templateFS, "templates/script_explorer.html", w, data)
 }
 
 func (ss *ScriptServer) getScriptByVersion(w http.ResponseWriter, r *http.Request) {
@@ -288,7 +288,7 @@ func (ss *ScriptServer) getScriptByVersion(w http.ResponseWriter, r *http.Reques
 		htmlutil.WriteInternalServerError(w, r, "Failed to build explorer shell")
 		return
 	}
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/script_explorer.html", w, data)
+	htmlutil.RenderTemplate(r, templateFS, "templates/script_explorer.html", w, data)
 }
 
 func redirectScriptPage(w http.ResponseWriter, r *http.Request, target string) {
