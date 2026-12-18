@@ -1,0 +1,57 @@
+---
+title: "kubernetes.ObjectEvent"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A Kubernetes event about a node or a pod
+
+## Members
+
+- [count](#count)
+- [last_seen](#last_seen)
+- [message](#message)
+- [reason](#reason)
+- [source](#source)
+- [type](#type)
+
+## count
+
+<StarlarkMember signature="kubernetes.ObjectEvent.count" type="int">
+How many times the event occurred.
+</StarlarkMember>
+
+## last_seen
+
+<StarlarkMember signature="kubernetes.ObjectEvent.last_seen" type="time">
+When the event last occurred.
+</StarlarkMember>
+
+## message
+
+<StarlarkMember signature="kubernetes.ObjectEvent.message" type="string">
+The event's message, shortened to a fixed length.
+</StarlarkMember>
+
+## reason
+
+<StarlarkMember signature="kubernetes.ObjectEvent.reason" type="string">
+Machine-readable reason, e.g. NodeNotReady or BackOff.
+</StarlarkMember>
+
+## source
+
+<StarlarkMember signature="kubernetes.ObjectEvent.source" type="string">
+The component that reported the event.
+</StarlarkMember>
+
+## type
+
+<StarlarkMember signature="kubernetes.ObjectEvent.type" type="string">
+Normal or Warning.
+</StarlarkMember>

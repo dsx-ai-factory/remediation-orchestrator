@@ -1,0 +1,29 @@
+---
+title: "kubernetes.ObjectEventList"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+Events returned by read_node_events and read_pod_events
+
+## Members
+
+- [events](#events)
+- [truncated](#truncated)
+
+## events
+
+<StarlarkMember signature="kubernetes.ObjectEventList.events" type="list[kubernetes.ObjectEvent]">
+The events, newest first.
+</StarlarkMember>
+
+## truncated
+
+<StarlarkMember signature="kubernetes.ObjectEventList.truncated" type="bool">
+True when older events were left out.
+</StarlarkMember>

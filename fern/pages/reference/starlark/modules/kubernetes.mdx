@@ -69,6 +69,7 @@ This module provides functionality for interacting with Kubernetes clusters.
 - [list_idle_blocker_pods](#list_idle_blocker_pods)
 - [list_node_details](#list_node_details)
 - [list_node_pods](#list_node_pods)
+- [list_node_workload](#list_node_workload)
 - [list_nodes](#list_nodes)
 - [list_pods](#list_pods)
 - [mark_cr_complete](#mark_cr_complete)
@@ -78,6 +79,9 @@ This module provides functionality for interacting with Kubernetes clusters.
 - [on_external_remediation_all_configured_clusters](#on_external_remediation_all_configured_clusters)
 - [on_taint](#on_taint)
 - [pod_handle](#pod_handle)
+- [read_node_events](#read_node_events)
+- [read_pod_events](#read_pod_events)
+- [read_pod_log_tail](#read_pod_log_tail)
 - [remove_node_label](#remove_node_label)
 - [remove_node_status_condition](#remove_node_status_condition)
 - [remove_taint](#remove_taint)
@@ -534,6 +538,22 @@ List all Remediation Orchestrator session pods on a specific node.
 
 </StarlarkMember>
 
+## list_node_workload
+
+<StarlarkMember signature="kubernetes.list_node_workload(node, limit?)">
+List the pods scheduled on one node, across namespaces, with the state of their containers in words: ready count, restarts, the waiting or termination reason of a container at fault, and how the most restarted container last ended. Unhealthy pods come first. The cluster is the tenant's single configured cluster. A bounded read for a program that reasons about one node: it returns values, where export\_pods returns a File for bulk collection. Requires list on pods in all namespaces.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="node" type="string">The node whose pods to list.</StarlarkParam>
+<StarlarkParam name="limit" type="int" optional>Maximum number of pods to return, at most 500. Defaults to 200.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="pods" type="kubernetes.NodePodList">NodePodList with the node, the pods and whether the limit cut the list.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## list_nodes
 
 <StarlarkMember signature="kubernetes.list_nodes(cluster)">
@@ -667,6 +687,61 @@ Create a PodHandle for an existing pod. Use this to exec or delete pods not crea
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="pod" type="kubernetes.PodHandle">PodHandle for use with exec, delete\_pod, and describe\_pod.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## read_node_events
+
+<StarlarkMember signature="kubernetes.read_node_events(node, limit?)">
+Read the Kubernetes events about one node, newest first: type, reason, a shortened message, the reporting component, the count and when it last occurred. The cluster is the tenant's single configured cluster. Bounded in number and message length; export\_events returns the complete list as a File. Requires list on events in all namespaces.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="node" type="string">The node whose events to read.</StarlarkParam>
+<StarlarkParam name="limit" type="int" optional>Maximum number of events to return, at most 50. Defaults to 30.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="events" type="kubernetes.ObjectEventList">ObjectEventList with the events and whether older ones were left out.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## read_pod_events
+
+<StarlarkMember signature="kubernetes.read_pod_events(namespace, pod, on_node?, limit?)">
+Read the Kubernetes events about one pod, newest first, with the same fields and bounds as read\_node\_events. The cluster is the tenant's single configured cluster. With on\_node set, a pod that is not scheduled on that node is refused, so a program that works on one node cannot be led to another node's pods. Requires get on pods and list on events.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string">The pod's namespace.</StarlarkParam>
+<StarlarkParam name="pod" type="string">The pod's name.</StarlarkParam>
+<StarlarkParam name="on_node" type="string" optional>Refuse the read unless the pod is scheduled on this node. Empty: no such check.</StarlarkParam>
+<StarlarkParam name="limit" type="int" optional>Maximum number of events to return, at most 50. Defaults to 30.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="events" type="kubernetes.ObjectEventList">ObjectEventList with the events and whether older ones were left out.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## read_pod_log_tail
+
+<StarlarkMember signature="kubernetes.read_pod_log_tail(namespace, pod, container?, previous?, tail_lines?, max_bytes?, on_node?)">
+Read the last lines of one container's log as text, with timestamps. The cluster is the tenant's single configured cluster. Bounded: at most 200 lines and 16000 bytes; when the lines are longer than max\_bytes their start is cut and truncated is True. With no container named, the one that restarted or is not ready is taken, else the pod's first. With on\_node set, a pod that is not scheduled on that node is refused. The text enters workflow history and has no content redaction: get\_pod\_logs returns a File instead and is the function for collecting logs. Requires get on pods and pods/log.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="namespace" type="string">The pod's namespace.</StarlarkParam>
+<StarlarkParam name="pod" type="string">The pod's name.</StarlarkParam>
+<StarlarkParam name="container" type="string" optional>Regular, init or ephemeral container name. Empty: the container that restarted or is not ready, else the first.</StarlarkParam>
+<StarlarkParam name="previous" type="bool" optional>Read the previous, terminated instance of the container: what a restarting container wrote before it ended. Default false.</StarlarkParam>
+<StarlarkParam name="tail_lines" type="int" optional>How many lines from the end, at most 200. Defaults to 40.</StarlarkParam>
+<StarlarkParam name="max_bytes" type="int" optional>Byte limit of the returned text, at most 16000. Defaults to 3000.</StarlarkParam>
+<StarlarkParam name="on_node" type="string" optional>Refuse the read unless the pod is scheduled on this node. Empty: no such check.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="log" type="kubernetes.PodLogTail">PodLogTail with the container, whether it is the previous instance, the text and whether it was cut.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

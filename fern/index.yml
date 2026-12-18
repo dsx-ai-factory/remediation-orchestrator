@@ -414,6 +414,18 @@ navigation:
               - page: "kubernetes.NodeList"
                 slug: "kubernetes.nodelist"
                 path: ./pages/reference/starlark/types/kubernetes.nodelist.mdx
+              - page: "kubernetes.NodePod"
+                slug: "kubernetes.nodepod"
+                path: ./pages/reference/starlark/types/kubernetes.nodepod.mdx
+              - page: "kubernetes.NodePodList"
+                slug: "kubernetes.nodepodlist"
+                path: ./pages/reference/starlark/types/kubernetes.nodepodlist.mdx
+              - page: "kubernetes.ObjectEvent"
+                slug: "kubernetes.objectevent"
+                path: ./pages/reference/starlark/types/kubernetes.objectevent.mdx
+              - page: "kubernetes.ObjectEventList"
+                slug: "kubernetes.objecteventlist"
+                path: ./pages/reference/starlark/types/kubernetes.objecteventlist.mdx
               - page: "kubernetes.PodDetail"
                 slug: "kubernetes.poddetail"
                 path: ./pages/reference/starlark/types/kubernetes.poddetail.mdx
@@ -423,6 +435,9 @@ navigation:
               - page: "kubernetes.PodList"
                 slug: "kubernetes.podlist"
                 path: ./pages/reference/starlark/types/kubernetes.podlist.mdx
+              - page: "kubernetes.PodLogTail"
+                slug: "kubernetes.podlogtail"
+                path: ./pages/reference/starlark/types/kubernetes.podlogtail.mdx
               - page: "kubernetes.RunPodResult"
                 slug: "kubernetes.runpodresult"
                 path: ./pages/reference/starlark/types/kubernetes.runpodresult.mdx
