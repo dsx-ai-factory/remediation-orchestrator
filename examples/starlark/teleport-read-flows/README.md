@@ -8,6 +8,8 @@ Three programs that only read, and reach every host and cluster through Teleport
 | `kube_node_lookup.star` | The same lookup for a node of a Kubernetes cluster: first what `kubectl describe node` would show (ready or not, cordon, taints, conditions, the pods on the node with the state of their containers, the node's events), then the agent picks further reads from a catalog of six, and ends with one of the same eight outcome options. |
 | `node_watch.star` | Wait for a condition, then report: the operator describes one or more conditions in one text, the model turns the text into a plan of fixed checks, the program repeats the checks until they hold or the time is up, and the model writes the report. |
 
+![The components of the read flows and the data flow of one lookup](read-flows-components.svg)
+
 No program asks a policy engine or a person before a read. What keeps them safe is fixed in three places:
 
 1. **The Teleport role.** The two Slurm programs connect with the Teleport identity `readonly` (`teleport_identity = "readonly"` on
