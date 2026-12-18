@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/testsuite"
+	temporalworker "go.temporal.io/sdk/worker"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
@@ -100,7 +101,13 @@ func TestManualPipelinePhaseEvidence(t *testing.T) {
 	if err = pipeline.RegisterPipeline(ctx, db, pipeline.RegisterPipelineArgs{Scope: scope, Name: name, ScriptID: scriptID, Spec: spec}); err != nil {
 		t.Fatal(err)
 	}
-	sta := &screentestActivities{module: &Module{pool: db, nodeRegistryProvider: &manualTestRegistry{}}}
+	const activityName = "get_screen_test_statuses_by_datacenter_node_ids"
+	statuses := history.NewHistoryActivities(db, nil).GetScreenTestStatusesByDatacenterNodeIDs
+	m := &Module{
+		pool: db, nodeRegistryProvider: &manualTestRegistry{},
+		getScreenTestStatusesByDatacenterNodeIDsFn: temporalutil.NewExecuteActivityFunc("screentest", activityName, statuses, temporalutil.DefaultFastTimeout),
+	}
+	sta := &screentestActivities{module: m}
 	args := manualPipelineLaunchArgs{Pipeline: name, Phase: "MRST", Hostnames: []string{"n1", "n2"}}
 	h := newLaunchHarness(t)
 	h.tick = false
@@ -151,31 +158,47 @@ func TestManualPipelinePhaseEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read := func(opts ScreenTestOptions, tag, phase string, want int) {
+	// Read by the suite's identity so an incorrect launch entrypoint cannot match itself.
+	checkEvidence := func(tag string, validator pipeline.Validator, wantRuns int) {
 		t.Helper()
-		res, err := history.NewHistoryActivities(db, nil).GetScreenTestStatusesByDatacenterNodeIDs(ctx, history.GetScreenTestStatusesByDatacenterNodeIDsArgs{ScriptName: opts.ScriptName, WorkflowName: opts.EntrypointName, DatacenterNodeIDs: []string{"id1"}, Tags: []string{tag}, PhaseName: phase})
-		if err != nil {
+		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+		env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: ctx})
+		env.RegisterActivityWithOptions(statuses, activity.RegisterOptions{Name: "screentest/" + activityName})
+		env.ExecuteWorkflow(m.GetPipelineTestStatuses, pipeline.GetPipelineTestStatusesArgs{
+			ScriptName:        validator.ScriptName,
+			WorkflowName:      validator.WorkflowName,
+			DatacenterNodeIDs: []string{"id1"},
+			Tags:              []string{tag},
+			PhaseName:         validator.PhaseName,
+			Scope:             scope,
+			Lookback:          0,
+			ApplyResets:       true,
+		})
+		var result pipeline.GetPipelineTestStatusesResult
+		if err := env.GetWorkflowResult(&result); err != nil {
 			t.Fatal(err)
 		}
-		runs := 0
-		if node := res.Statuses["id1"]; node != nil {
-			runs = node.NumberOfRuns
-			if runs > 0 && node.EventType != history.EventTypePassed {
-				t.Errorf("status=%+v", node)
+		if wantRuns == 0 {
+			if len(result.Statuses) != 0 {
+				t.Errorf("pipeline %s validator %+v: unexpected evidence %+v", tag, validator, result.Statuses)
 			}
+			return
 		}
-		if runs != want {
-			t.Errorf("pipeline %s phase %s: got %d runs, want %d", tag, phase, runs, want)
+		if len(result.Statuses) != 1 || result.Statuses[0].DatacenterNodeID != "id1" ||
+			result.Statuses[0].NumberOfRuns != wantRuns || result.Statuses[0].EventType != string(history.EventTypePassed) {
+			t.Errorf("pipeline %s validator %+v: got %+v, want PASSED for id1 with run count %d", tag, validator, result.Statuses, wantRuns)
 		}
 	}
+	mrst := pipeline.Validator{ScriptName: "test.star", WorkflowName: "dispatch", PhaseName: "MRST"}
+	mnst := pipeline.Validator{ScriptName: "test.star", WorkflowName: "dispatch", PhaseName: "MNST"}
 	savePass(opts, started)
-	read(opts, name, "MRST", 1)
-	read(opts, name, "MNST", 0)
-	read(opts, "another_pipeline", "MRST", 0)
+	checkEvidence(name, mrst, 1)
+	checkEvidence(name, mnst, 0)
+	checkEvidence("another_pipeline", mrst, 0)
 	args.Phase = "SNST"
 	plain, plainRun := launch(args)
 	savePass(plain, plainRun)
-	read(plain, name, "", 1)
+	checkEvidence(name, pipeline.Validator{ScriptName: "screen.star", WorkflowName: "snst"}, 1)
 	args.Phase = "missing"
 	if _, err := sta.prepareManualPipelineLaunch(ctx, args); err == nil {
 		t.Fatal("accepted unknown phase")
