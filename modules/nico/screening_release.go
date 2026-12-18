@@ -26,21 +26,6 @@ func (m *Module) GetMachine(ctx workflow.Context, args GetMachineArgs) (*GetMach
 	return result, nil
 }
 
-// GetInstance fetches one NICo instance through the named data hall. A
-// missing instance comes back as a result with Success false, not an error.
-func (m *Module) GetInstance(ctx workflow.Context, args GetInstanceArgs) (*GetInstanceResult, error) {
-	dataHall, err := m.routeDataHall(ctx, args.DataHall)
-	if err != nil {
-		return nil, err
-	}
-	args.DataHall = dataHall
-	result, err := m.getInstanceActFn(ctx, args).Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("get_instance activity failed: %w", err)
-	}
-	return result, nil
-}
-
 // ReleaseRepairInstance deletes one NICo instance through the named data
 // hall. An instance that is already gone counts as released.
 func (m *Module) ReleaseRepairInstance(ctx workflow.Context, args ReleaseRepairInstanceArgs) (*ReleaseRepairInstanceResult, error) {
