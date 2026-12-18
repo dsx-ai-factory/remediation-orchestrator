@@ -81,6 +81,10 @@ The Pod uses UID/GID 65532, a read-only root filesystem and no
 ServiceAccount token. REST/gRPC use ports 8443/9443 by default; metrics use plain
 HTTP on port 9090.
 
+Use `nodeSelector` to select nodes by label and `tolerations` to allow the
+relay Pod to schedule on nodes with matching taints. Both settings default to
+empty.
+
 The probes use `/status/livez` and `/status/readyz` on the metrics HTTP port.
 Readiness requires local startup and becomes false before shutdown. Remote NICo,
 OAuth, and call-home failures do not trigger probe failures. Deploy this chart
