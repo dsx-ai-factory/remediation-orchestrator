@@ -4,7 +4,7 @@ Two programs that only read, and reach every host through Teleport with an ident
 
 | Program | What it does |
 | --- | --- |
-| `node_lookup.star` | Look up a node: a short fixed baseline (Slurm state and reason, who set it and when, jobs, reservations, the orchestrator's own record), then the agent picks further reads from a fixed catalog, one at a time, depending on what the earlier reads showed, and answers. |
+| `node_lookup.star` | Look up a node: first what a node page would show (Slurm state and reason, who set it and when, jobs, reservations, the cluster manager's device record with the power state, the orchestrator's own record), then the agent picks further reads from a fixed catalog, one at a time, depending on what the earlier reads showed, and ends with one of eight outcome options and a short answer. |
 | `node_watch.star` | Wait for a condition, then report: the operator describes one or more conditions in one text, the model turns the text into a plan of fixed checks, the program repeats the checks until they hold or the time is up, and the model writes the report. |
 
 Neither program asks a policy engine or a person before a read. What keeps them safe is fixed in three places:
@@ -13,7 +13,7 @@ Neither program asks a policy engine or a person before a read. What keeps them 
    every `ssh.execute`). Its role allows one login that has no sudo, on the cluster's login node and compute nodes, with
    short-lived certificates and no forwarding or file copy. A command that would change something is refused by the
    host, and a host outside the role is refused by Teleport.
-2. **The catalog.** The lookup's agent chooses among six named read tools. It never names a host and never writes a
+2. **The catalog.** The lookup's agent chooses among twelve named read tools. It never names a host and never writes a
    command: the program binds the node into every tool through `tool_params`. The watch's model maps the text to a
    list of check kinds; the commands behind each kind are fixed in the program.
 3. **The program's own checks.** The node must be in the node registry. Every node, job, reservation and service in a
@@ -67,10 +67,56 @@ curl -X POST "$NRO/api/v1/script/node_lookup.star/node_lookup" -H 'Content-Type:
   -d '{"node": "gpu-node-02", "question": ""}'
 ```
 
-The result holds a verdict (`IN_SERVICE`, `OUT_PLANNED`, `OUT_FAULT`, `UNREACHABLE`, `NOT_ALLOWED`, `UNCLEAR`, or
-`REFUSED` for a node the registry does not know), a short answer, the facts of the baseline and, for every read, the
-host, the command and the id of the Teleport session it ran in. The agent's own reads are on the agent run page
-(`/system/agents`), each with its Teleport session id, which is the `sid` of the session's events in Teleport's audit log.
+The fixed reads, on the Slurm control host: `scontrol show node`, `sacctmgr show event` (who set the state, when and
+why), `squeue` for the node, `scontrol show reservation` when the node is in one, and the cluster manager's device
+record with the power state.
+
+The catalog the agent chooses from:
+
+| Tool | Reads | Where |
+| --- | --- | --- |
+| `read_node_uptime` | `uptime`: does the node answer, did it restart, is it under load | node |
+| `read_slurmd_service` | `systemctl is-active slurmd` | node |
+| `read_slurmd_log` | the last lines of the Slurm daemon's log | node |
+| `read_kernel_log` | kernel messages of warning level and above: GPU errors, link changes, memory and file system errors | node |
+| `read_gpu_state` | `nvidia-smi` | node |
+| `read_gpu_diagnostic` | `dcgmi diag -r 1`; loads the GPUs briefly, so only on a node without a job | node |
+| `read_fabric_ports` | `ibstat` | node |
+| `read_filesystems` | `df -hT`, the shared file systems included | node |
+| `read_health_check` | the site's own health check in its report-only mode; offered only when the setting names one | node |
+| `read_recent_jobs` | `sacct` for the node, the last two days, ended jobs included | control host |
+| `read_job_queue_again` | `squeue` for the node | control host |
+| `read_partition_overview` | `sinfo -N -l` | control host |
+
+The outcome options:
+
+| Outcome | Meaning |
+| --- | --- |
+| `IN_SERVICE` | in service, and nothing read points at a problem |
+| `IN_SERVICE_DEGRADED` | in service, but a read shows a problem on it |
+| `OUT_PLANNED` | out of service on purpose, and nothing read points at a fault |
+| `OUT_FAULT` | out of service, and the reads show a fault that is still there |
+| `OUT_RECOVERED` | out of service in Slurm, but what took it out is over and the node is healthy again; returning it is a person's decision |
+| `UNREACHABLE` | the node is down or did not answer |
+| `NOT_ALLOWED` | Teleport refused the read-only identity on this node |
+| `UNCLEAR` | the reads do not settle it |
+
+`REFUSED` comes from the program itself, before any read: the node is not in the node registry.
+
+The result holds the outcome (`verdict`), a short answer, the facts of the fixed reads, the tools that were offered
+and, for every fixed read, the host, the command and the id of the Teleport session it ran in. The agent's own reads
+are on the agent run page (`/system/agents`), each with its Teleport session id, which is the `sid` of the session's
+events in Teleport's audit log.
+
+Settings, at the top of the program: `EXTRA_READS` (how many catalog reads the agent may spend, default 8; a
+deployment may override the number with `{"extra_reads": N}` under kv collection `teleport_read_flows`, key
+`lookup_settings`), `CLUSTER_MANAGER_COMMAND` (default `cmsh -c "device use {node}; status; power status"`; empty
+skips the record) and `HEALTH_CHECK_COMMAND` (empty by default; set it to the site's health check in a mode that only
+reports). The two commands are part of the program on purpose: a command never comes from a stored setting or from
+the model.
+
+What the read-only login needs on the hosts for these reads: no sudo; read access to the journal (membership in the
+group that may read it); on the control host, a cluster manager profile that can read device state.
 
 ## Wait for a condition, then report
 
