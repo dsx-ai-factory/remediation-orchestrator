@@ -69,24 +69,11 @@ func TestRunWithPipelineConfig(t *testing.T) {
 	}
 }
 
-type manualTestRegistry struct{ pipelineReadRegistry }
-
-func (r *manualTestRegistry) ListNodesWithFiltersCtx(_ context.Context, args noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error) {
-	if args.SyncStatus != noderegistry.SyncStatusCurrent {
-		panic("expected current node identities")
-	}
-	return &noderegistry.ListNodesWithFiltersResult{Nodes: []*noderegistry.DatacenterNode{{Hostname: "n2", DatacenterNodeID: "id2"}, {Hostname: "n1", DatacenterNodeID: "id1"}}}, nil
-}
-
 func TestManualPipelinePhaseEvidence(t *testing.T) {
 	db := dbtest.NewMaestroTestDB(t)
 	tenant := uuid.New()
 	ctx := tenantcontext.WithTenantIDInContext(ctxForTenant(t, tenant), launchTestTenantID)
 	scope := pipeline.PipelineScope{ScriptName: "pipeline.star", EntrypointName: "run"}
-	var scriptID uuid.UUID
-	if err := db.QueryRow(ctx, "INSERT INTO scripts (tenant_uuid,name,contents) VALUES ($1,$2,$3) RETURNING id", tenant, scope.ScriptName, "# test").Scan(&scriptID); err != nil {
-		t.Fatal(err)
-	}
 	raw := fourPhaseHoldingRoleSpec()
 	const name = "bringup"
 	raw["name"] = name
@@ -94,21 +81,20 @@ func TestManualPipelinePhaseEvidence(t *testing.T) {
 	for _, suite := range []string{"mnst", "mrst"} {
 		suites[suite] = map[string]any{"script_name": "test.star", "workflow_name": "dispatch", "invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"}}}}
 	}
-	spec, err := pipeline.EncodeSpec(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = pipeline.RegisterPipeline(ctx, db, pipeline.RegisterPipelineArgs{Scope: scope, Name: name, ScriptID: scriptID, Spec: spec}); err != nil {
-		t.Fatal(err)
-	}
+	registerPipelineSpecForTest(t, ctx, db, tenant, scope, raw)
+	registry := newMockNodeRegistryProvider().
+		AddNode("", "n1", "id1").
+		AddNode("", "n2", "id2").
+		AddNodeWithSync("", "n1", "old-id1", noderegistry.SyncStatusStale)
 	const activityName = "get_screen_test_statuses_by_datacenter_node_ids"
 	statuses := history.NewHistoryActivities(db, nil).GetScreenTestStatusesByDatacenterNodeIDs
 	m := &Module{
-		pool: db, nodeRegistryProvider: &manualTestRegistry{},
+		pool: db, nodeRegistryProvider: registry,
 		getScreenTestStatusesByDatacenterNodeIDsFn: temporalutil.NewExecuteActivityFunc("screentest", activityName, statuses, temporalutil.DefaultFastTimeout),
 	}
 	sta := &screentestActivities{module: m}
-	args := manualPipelineLaunchArgs{Pipeline: name, Phase: "MRST", Hostnames: []string{"n1", "n2"}}
+	// Request nodes in the opposite order from the registry's sorted results.
+	args := manualPipelineLaunchArgs{Pipeline: name, Phase: "MRST", Hostnames: []string{"n2", "n1"}}
 	h := newLaunchHarness(t)
 	h.tick = false
 	launcher := h.launcher(workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
@@ -124,6 +110,7 @@ func TestManualPipelinePhaseEvidence(t *testing.T) {
 		}
 		return test, err
 	}
+	parentRunID := uuid.NewString()
 	launch := func(args manualPipelineLaunchArgs) (ScreenTestOptions, pipeline.LaunchScreenTestResult) {
 		t.Helper()
 		call, err := sta.prepareManualPipelineLaunch(ctx, args)
@@ -131,10 +118,10 @@ func TestManualPipelinePhaseEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		req := call.Requests[0]
-		if req.Dispatch != nil && !slices.Equal(req.Dispatch.DatacenterNodeIDs, []string{"id1", "id2"}) {
+		if req.Dispatch != nil && !slices.Equal(req.Dispatch.DatacenterNodeIDs, []string{"id2", "id1"}) {
 			t.Fatalf("dispatch IDs %v", req.Dispatch.DatacenterNodeIDs)
 		}
-		results, err := runLaunchActivity(t, launcher, ctx, launchScreenTestsArgs{RunID: scriptID.String(), Requests: call.Requests, DispatchInvocations: call.DispatchInvocations, DispatchSender: call.DispatchSender})
+		results, err := runLaunchActivity(t, launcher, ctx, launchScreenTestsArgs{RunID: parentRunID, Requests: call.Requests, DispatchInvocations: call.DispatchInvocations, DispatchSender: call.DispatchSender})
 		if err != nil || len(results) != 1 || results[0].Kind != pipeline.LaunchScreenTestLaunched {
 			t.Fatalf("results=%+v err=%v", results, err)
 		}

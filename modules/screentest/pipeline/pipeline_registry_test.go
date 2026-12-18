@@ -741,7 +741,8 @@ func testLookupPipelineSpec(t *testing.T, f *registryFixture) {
 	check("active-value")
 	f.script(t, registryScope.ScriptName)
 	check("fallback-value")
-	if _, err := f.pool.Exec(f.ctx, "DELETE FROM screentest_pipeline_specs WHERE tenant_uuid = $1", f.tenant); err != nil {
+	if _, err := f.pool.Exec(f.ctx, "DELETE FROM screentest_pipeline_specs WHERE tenant_uuid = @tenant_uuid",
+		pgx.NamedArgs{"tenant_uuid": f.tenant}); err != nil {
 		t.Fatal(err)
 	}
 	if _, raw, err := LookupPipelineSpec(f.ctx, f.pool, "nightly"); err != nil || raw != nil {
