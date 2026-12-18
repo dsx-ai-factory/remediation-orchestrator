@@ -145,7 +145,7 @@ class BundleTest(unittest.TestCase):
             )
         ]
 
-    def invoke(self, registry=REGISTRY):
+    def invoke(self, registry=REGISTRY, key=KEY):
         def yaml_to_json(command, **kwargs):
             self.assertEqual(command[0], "yq")
             self.assertEqual(kwargs["env"], {})
@@ -185,12 +185,34 @@ class BundleTest(unittest.TestCase):
             return SimpleNamespace(resolve=resolve, copy=copy, fetch_manifest=fetch)
 
         with (
-            patch.dict(os.environ, NGC_API_KEY=KEY, NVCR_REGISTRY=registry),
+            patch.dict(os.environ, NGC_API_KEY=key, NVCR_REGISTRY=registry),
             patch.object(pb.subprocess, "run", side_effect=yaml_to_json),
             patch.object(publish, "Oras", side_effect=client),
             redirect_stdout(self.log),
         ):
             pb.run(self.args)
+
+    def test_rejects_docker_config_in_place_of_key(self):
+        for key in (json.dumps({"auths": {REGISTRY: KEY}}), "$oauthtoken:" + KEY):
+            with self.assertRaisesRegex(SystemExit, "raw service key") as error:
+                self.invoke(key=key)
+            self.assertNotIn(KEY, str(error.exception))
+            self.assertNotIn(REGISTRY, str(error.exception))
+            self.assertFalse(self.authenticated)
+
+    def test_registry_errors_report_only_safe_context(self):
+        self.build()
+        for message, reason in (
+            ("401: Unauthorized", "registry authentication failed"),
+            ("403: denied", "registry access denied"),
+            ("insufficient_scope", "registry access denied"),
+            ("unrecognized error", "registry operation failed"),
+        ):
+            problem = publish.Refused(f"{message} {REGISTRY} {KEY}")
+            with patch.object(publish, "preflight", side_effect=problem), self.assertRaises(SystemExit) as error:
+                self.invoke()
+            self.assertEqual(str(error.exception), f"Publication failed during preflight for server image: {reason}.")
+            self.assertFalse(self.copies)
 
     def test_destinations_redaction_and_idempotent_retry(self):
         self.build()
@@ -225,6 +247,7 @@ class BundleTest(unittest.TestCase):
                     self.invoke()
                 self.assertEqual(self.registry, existing)
                 self.assertFalse(self.copies)
+                self.assertIn("tag already holds a different digest", str(error.exception))
                 self.assertNotIn(REGISTRY, str(error.exception))
                 self.assertNotIn(KEY, str(error.exception))
 
@@ -236,6 +259,8 @@ class BundleTest(unittest.TestCase):
                 self.fail_copy = reference
                 with self.assertRaises(SystemExit) as error:
                     self.invoke()
+                self.assertIn("copy and verify", str(error.exception))
+                self.assertNotIn(REGISTRY, str(error.exception))
                 self.assertNotIn(KEY, str(error.exception))
                 completed = set(self.registry)
                 self.fail_copy, self.copies = None, []

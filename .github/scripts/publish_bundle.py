@@ -164,11 +164,30 @@ def verify(bundle, scratch, sha, version, yq, expected_charts, expected_entrypoi
     return layout.root, statement, digest
 
 
+def registry_failure(error):
+    """Return only fixed labels. ORAS errors can contain private URLs and headers."""
+    message = str(error).lower()
+    if message.startswith("nothing was published;"):
+        return "tag already holds a different digest"
+    if "insufficient_scope" in message or "403" in message.split() or "denied" in message:
+        return "registry access denied"
+    if "unauthorized" in message or "401" in message.split():
+        return "registry authentication failed"
+    if "after the copy" in message or "do not match its digest" in message:
+        return "registry digest verification failed"
+    if "timeout" in message or "timed out" in message:
+        return "registry request timed out"
+    return "registry operation failed"
+
+
 def run(args):
     key = os.environ.pop("NGC_API_KEY", "")
     registry = os.environ.pop("NVCR_REGISTRY", "")
     if not key.strip() or not REGISTRY.fullmatch(registry):
         raise SystemExit("Check the publishing environment's registry and service key.")
+    if key.lstrip().startswith("{") or key.startswith("$oauthtoken:"):
+        raise SystemExit("NGC_API_KEY requires the raw service key. Check the credential format.")
+    key = key.strip()
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         try:
@@ -207,19 +226,22 @@ def run(args):
         auth = base64.b64encode(("$oauthtoken:" + key).encode()).decode()
         config.touch(mode=0o600)
         config.write_text(json.dumps({"auths": {"nvcr.io": {"auth": auth}}}))
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                client = publish.Oras(args.oras, False, str(config))
-                # Resolve every destination before the first copy. A conflict in
-                # either independently deployed component blocks this release.
-                for layout, _, destinations, _ in verified:
-                    publish.preflight(client, layout, destinations, False)
-                for layout, _, destinations, _ in verified:
-                    publish.copy_all(client, layout, destinations)
-        except (attest.Refused, OSError, ValueError):
-            raise SystemExit(
-                "Publication failed. Check access, tag conflicts and partial copies before retrying."
-            ) from None
+        client = publish.Oras(args.oras, False, str(config))
+        # Check every destination before copying any component. Only report
+        # package names validated against the allowlists above.
+        with contextlib.redirect_stdout(io.StringIO()):
+            for phase in ("preflight", "copy and verify"):
+                for layout, _, destinations, name in verified:
+                    for item in destinations:
+                        try:
+                            if phase == "preflight":
+                                publish.preflight(client, layout, [item], False)
+                            else:
+                                publish.copy_all(client, layout, [item])
+                        except (attest.Refused, OSError, ValueError) as error:
+                            artifact = item.name or name + " image"
+                            reason = registry_failure(error)
+                            raise SystemExit(f"Publication failed during {phase} for {artifact}: {reason}.") from None
         print(f"Source {args.sha} version {args.version}")
         for _, root, destinations, name in verified:
             print(name, "bundle", root)
