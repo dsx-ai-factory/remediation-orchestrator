@@ -34,6 +34,15 @@ type cdcController struct {
 	pool   *pgxpool.Pool // source query pool (entry points swap in srcQueryPool)
 	logger *slog.Logger
 	st     cdcStore // lazily built by store(); controllers are single-goroutine
+	// stagerRunning is set by the repair's begin activity from Temporal: whether
+	// the cdc-stager workflow still runs. The begin step cannot ask "is a manager
+	// running" (it runs under the manager's own workflow id), so this is how it
+	// tells a slot a live stager holds from an unattended remnant.
+	stagerRunning bool
+	// stagerStateErr is set instead when that state could not be read. The
+	// begin step then refuses the repair where its decision rests on the state:
+	// an unanswered read is never "the stager does not run".
+	stagerStateErr error
 }
 
 func newCDCController(mc *ModuleConfig, pool *pgxpool.Pool, logger *slog.Logger) *cdcController {

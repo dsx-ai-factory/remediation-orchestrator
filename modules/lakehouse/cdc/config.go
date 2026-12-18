@@ -27,6 +27,13 @@ type ModuleConfig struct {
 	DatabricksClientSecret string `toml:"databricks_client_secret"`
 	DatabricksHTTPPath     string `toml:"databricks_http_path"`
 	DatabricksPAT          string `toml:"databricks_pat"`
+	// Expiry dates of the credentials, for the reminder half of the
+	// credential-lifecycle program: the SP secret's expiry is not readable
+	// through any API a workspace principal may call, so the deployment states
+	// it (RFC 3339 or YYYY-MM-DD); the PAT's expiry is read from the token API
+	// and this field is the fallback where that call is not permitted.
+	DatabricksClientSecretExpiresAt string `toml:"databricks_client_secret_expires_at"`
+	DatabricksPATExpiresAt          string `toml:"databricks_pat_expires_at"`
 
 	// CDC — near-real-time logical replication of the configured tables into
 	// Delta via an S3-backed change-log + coordination store (cdc_store.go).
@@ -116,6 +123,18 @@ type ModuleConfig struct {
 
 	// Manual slot-loss repair (cdc_repair.go): enables POST /lakehouse/cdc/repair and its hooks; off = the pipeline behaves exactly as before.
 	CDCRepairEnabled bool `toml:"cdc_repair_enabled"`
+
+	// The script API switch (starlark.go): with cdc_enabled, opens the lakehouse.cdc_* functions to workflow scripts
+	// (reads and the mutating controls the routes offer). This is the one switch for the script API on an
+	// environment: off = the module exposes nothing to scripts, and a script that calls lakehouse.cdc_*
+	// fails at that call ("struct has no .cdc_status attribute"), as before.
+	CDCScriptAPIEnabled bool `toml:"cdc_script_api_enabled"`
+	// CDCCompactionStateTable is the fully qualified Delta table the history
+	// compaction job keeps its state in (a per-schema row, a row per visited
+	// table; its lock table sits beside it as compaction_lock). The script
+	// read cdc_compaction_status looks only there; empty = the read reports
+	// NOT_CONFIGURED.
+	CDCCompactionStateTable string `toml:"cdc_compaction_state_table"`
 }
 
 // coalesceEnabled reports the effective cdc_changelog_coalesce value: on
@@ -206,6 +225,13 @@ func (mc ModuleConfig) Validate() error {
 		if mc.DatabricksHTTPPath == "" {
 			return fmt.Errorf("cdc_enabled requires databricks_http_path (warehouse for DDL/views)")
 		}
+		// A path of slashes only, or one that ends at the warehouses
+		// collection (/sql/1.0/warehouses/), names no warehouse: no statement
+		// client can be built from it (newSchemaManager), so every warehouse
+		// read and DDL of the pipeline would fail at its first step.
+		if extractWarehouseID(mc.DatabricksHTTPPath) == "" {
+			return fmt.Errorf("cdc_enabled requires databricks_http_path to name a warehouse (/sql/1.0/warehouses/<warehouse-id>), got %q", mc.DatabricksHTTPPath)
+		}
 		if mc.DatabricksCatalog == "" {
 			return fmt.Errorf("cdc_enabled requires databricks_catalog")
 		}
@@ -228,6 +254,17 @@ func (mc ModuleConfig) Validate() error {
 		}
 		if mc.CDCMaxRecordBytes < 0 {
 			return fmt.Errorf("cdc_max_record_bytes must be >= 0 (0 = default %d), got %d", cdcDefaultMaxRecordBytes, mc.CDCMaxRecordBytes)
+		}
+		// A credential expiry that is set must parse (RFC 3339 or YYYY-MM-DD):
+		// a malformed date would read as "expiry not known" in the credential
+		// status. Not set is valid.
+		for _, expiry := range []struct{ key, value string }{
+			{"databricks_client_secret_expires_at", mc.DatabricksClientSecretExpiresAt},
+			{"databricks_pat_expires_at", mc.DatabricksPATExpiresAt},
+		} {
+			if _, err := parseExpiry(expiry.value); err != nil {
+				return fmt.Errorf("%s: %w", expiry.key, err)
+			}
 		}
 	}
 	return nil
