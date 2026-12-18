@@ -65,30 +65,12 @@ item, err := pgx.CollectExactlyOneRow(rows,
 
 
 ## 4. Database Testing
-- Use testcontainers-go/postgres for tests:
+- Use `dbtest.NewMaestroTestDB(t)` for PostgreSQL tests. It starts embedded PostgreSQL from Bazel-provided binaries, uses the cached migrated database template, and automatically cleans up the pool and database:
 ```go
-postgresContainer, err := postgres.Run(
-    ctx,
-    "postgres",
-    postgres.WithUsername("test"),
-    postgres.WithPassword("test"),
-    postgres.WithDatabase("test"),
-    postgres.WithSQLDriver("pgx"),
-    postgres.BasicWaitStrategies(),
-)
+pool := dbtest.NewMaestroTestDB(t)
 ```
 
-
-- Clean up in tests:
-```go
-t.Cleanup(func() {
-    if err := postgresContainer.Terminate(ctx); err != nil {
-        t.Fatal(err)
-    }
-})
-```
-
-
+- For migration tests, use `dbtest.NewMaestroTestDBNoMigrate(t)` for an empty database or `dbtest.NewMaestroTestDBWithMigrations(t)` to apply migrations from scratch.
 - Use transactions for test isolation
 - Implement proper table cleanup between tests
 

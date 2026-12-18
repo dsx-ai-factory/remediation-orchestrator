@@ -45,7 +45,9 @@ engine (Starlark)              sequences the primitives
 ```
 
 types.go holds the shared vocabularies; config.go holds the per-cluster
-config and the platform registry.
+config and the platform registry. spec_shape.go is the read-only projection
+of a registered spec for readers outside the engine, such as the pipeline
+page: it parses with spec.go and plans nothing.
 
 Planners take no `workflow.Context` and import no Temporal SDK. They never
 touch the platform, the DB, or Temporal. Wrappers never make pipeline
@@ -114,7 +116,7 @@ loads.
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -125,7 +127,7 @@ loads.
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 12,
@@ -140,13 +142,38 @@ loads.
 - `name`: the pipeline's identity and the one tag its runs carry (see
   Scope), so it must be a legal phase name of at most 128 characters, the
   run-tag length limit.
-- `suites`: each named suite is one validator test (`script_name`,
-  `workflow_name`, and optionally `advisory_on_failure`, `tags`,
-  `invocations`); a phase runs several validators by listing several suite
-  names. Every suite must be used by a phase. A suite's tests are still told
-  apart by `script_name`/`workflow_name`, so one validator workflow cannot back
-  two suites. The older list-of-tests form still loads but is deprecated: it
-  stays only until every deployed spec is republished in the single-dict form.
+- `suites` (top level): each named suite is one validator test dict
+  (`script_name`, `workflow_name`, and optionally `advisory_on_failure`,
+  `tags`, `invocations`, `framework_config`, `framework_name`). Every
+  declared suite must be named by a phase, and no suite runs at two phases.
+- `framework_name` (on a suite): an optional framework name for a suite
+  with `invocations`, copied to dispatch `framework.name`. A dispatch validator
+  can register `framework_name` to reject a different declared name before
+  execution. Results report the version that ran.
+- `framework_config` (on a suite): an optional dict of run-wide settings for
+  a suite with `invocations`. Touchless copies it to
+  `test_invocation.framework_config` in each Dispatch message for that suite.
+  The receiving framework interprets the settings.
+- `suite` (on a phase): the name of the one suite the phase runs, a
+  non-empty string; a phase without `suite` is refused. Several tests
+  on one validator are one dispatch suite's `invocations`, and different
+  validators are separate phases. Suite keys and the phases' references to
+  them are trimmed and upper-cased like phase names, so `"snst"` and
+  `"SNST"` name the same suite and two keys that normalise alike are
+  refused. A dispatch run (a suite with `invocations`) records its phase's
+  name as its `phase_name`, which one suite per phase makes unique. The
+  suite key only matches a phase's reference to its suite: launch receipts
+  and a dispatch suite's test label name the phase. A suite without
+  `invocations` may take any key, but its validator
+  (`script_name`/`workflow_name`) must back no other suite, since its
+  evidence reads cannot tell suites apart; dispatch suites may share a
+  validator.
+- `advisory_on_failure`: a phase whose only suite is advisory is a trial
+  phase. Any recorded outcome (passed, failed or canceled) passes the node,
+  so it records results without ever gating graduation; a node with no
+  recorded run yet waits for its launch. A launch covers its whole cohort,
+  so a node that already has an outcome runs again when its group launches
+  for an unrun member; that later outcome passes it the same way.
 - `bindings.role_bindings`: the placement each role maps to (see Bindings). A
   testing role such as `screening` takes no `role_intake_policy` entry.
 - `bindings.role_intake_policy`: the intake state each destination role
@@ -239,6 +266,21 @@ that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
 
+A launch unit that waits for partners follows three rules
+(`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
+
+1. A set formed this tick: the waiting unit is the rotation's leftover and
+   stays silent.
+2. A partner is on its way: it stays silent. That is any member outside the
+   waiting units, at this phase or a phase that passes into it, that is
+   `coming`, `due`, `held_by_others`, or `parked`.
+3. Otherwise each waiting group raises `no_launch_partner`, which clears once
+   the unit launches or a partner appears.
+
+The check does not see a never-run node outside every testing role, and it
+raises nothing when a phase that passes into this one was not judged earlier
+in the tick.
+
 ### Bindings
 
 The spec's `bindings` section (bindings.go) is validated once at load,
@@ -313,7 +355,7 @@ which binds no value, so the release takes the label and the fence off.
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "node", "mode": "available"},
             "min_nodes": 1,
@@ -347,13 +389,19 @@ mints the tick's run id (none on a dry run) and snapshots the tick: standing
 notices, threshold overrides, launch tags, run participation, and the nodes
 the routing record last sent to breakfix.
 
+All schedules running the same script version of a pipeline must agree on the
+phase chain and each phase's validator. Settings such as `min_nodes` can vary.
+Dispatch evidence is scoped to the phase name, so renaming a suite key preserves
+compatibility. A new script version can change the chain or its validators
+under the same pipeline name.
+
 The registered spec is the store's word on a pipeline's phases: the spec the
 tenant's active script ticks with, or the newest recorded spec until that
 script ticks (`specPhases`, ../pipeline/pipeline_registry.go). Threshold
 override and eligible-node filter writes refuse a scope no tick has
 registered. An override may name any phase of the spec and is filed at the
 rack level for a rack-grouped phase, at the domain level otherwise; reads
-mark it dangling once the spec drops its phase or moves its level. A
+mark it dangling if its phase is absent from the active spec or uses a different level. A
 registered scope's transitions are held to its spec's phases and its resets
 require a domain and hostnames; an unregistered scope's transitions are held
 only to the phase token form. A tick recorded before registration still
@@ -408,7 +456,8 @@ from current facts, keeps it standing, or says nothing; `settleNotices`
 (gate_conditions.go) clears a standing notice no decider spoke for once its
 phase was judged or left the spec. `moves_blocked` also has a keep rule of
 its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
-is never cleared by the engine.
+is never cleared by the engine. `no_launch_partner`'s decider is the compose
+stage (`composeLaunches`, engine_execute_pairs.go).
 
 `conditionDispositions` (types.go) splits the vocabulary: a notified kind
 carries its one-sentence operator action, a data-only kind is tick data that

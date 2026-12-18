@@ -44,6 +44,8 @@
         "extraEnvFrom",
         "extraVolumes",
         "extraVolumeMounts",
+        "extraInitContainers",
+        "extraContainers",
         "tests"
     ],
     "properties": {
@@ -909,6 +911,44 @@
             "type": "array",
             "items": {
                 "type": "object",
+                "additionalProperties": true
+            }
+        },
+        "extraInitContainers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 63,
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                    },
+                    "securityContext": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                },
+                "required": ["name", "securityContext"],
+                "additionalProperties": true
+            }
+        },
+        "extraContainers": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 63,
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                    },
+                    "securityContext": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                },
+                "required": ["name", "securityContext"],
                 "additionalProperties": true
             }
         },

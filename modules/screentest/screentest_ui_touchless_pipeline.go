@@ -7,72 +7,69 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
-const (
-	touchlessPipelineSNSTMNSTReservation    = "oos_val_screentest_reservation"
-	touchlessPipelineBreakfixReservation    = "oos_val_screentest_failed_reservation"
-	touchlessPipelineUnhealthyReservation   = "oos_val_screentest_unhealthy_node_reservation"
-	touchlessPipelineHealthyNodeReservation = "oos_val_screentest_healthy_node_reservation"
-)
-
-// TODO: revisit and remove once e2e touchless is refactored.
-var touchlessPipelineMRSTWLSTReservationCandidates = []string{
-	"oos_val_multirack_screentest_reservation",
-	"oos_val_multirack_screen_reservation",
-}
-
-func (m *Module) resolveTouchlessMRSTWLSTReservation(ctx context.Context) string {
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	for _, candidate := range touchlessPipelineMRSTWLSTReservationCandidates {
-		var exists bool
-		err := m.pool.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM slurm_reservations WHERE tenant_uuid = @tenant_uuid AND name = @name)
-		`, pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": candidate}).Scan(&exists)
-		if err == nil && exists {
-			return candidate
-		}
+// touchlessSpecShape resolves the spec the touchless scope ticks with, on the
+// tenant's touchless platform, exactly as a tick loads it; registered is false
+// while no tick has registered one, which is always so on a tenant with no
+// touchless module, so that case reads nothing
+func (m *Module) touchlessSpecShape(ctx context.Context) (touchless.SpecShape, bool, error) {
+	if m.touchlessPlatform == "" {
+		return touchless.SpecShape{}, false, nil
 	}
-	return touchlessPipelineMRSTWLSTReservationCandidates[0]
-}
-
-// touchlessPhaseReservations is nil when no slurm provider is configured -- shared so both
-// read paths verify live placement against the same mapping.
-func (m *Module) touchlessPhaseReservations(ctx context.Context) pipeline.PhaseReservations {
-	if m.slurmProvider == nil {
-		return nil
+	encoded, err := pipeline.ReadRegisteredSpec(ctx, m.pool, pipeline.TouchlessPipelineScope())
+	if err != nil || encoded == nil {
+		return touchless.SpecShape{}, false, err
 	}
-	mrstWLSTReservation := m.resolveTouchlessMRSTWLSTReservation(ctx)
-	return pipeline.PhaseReservations{
-		pipeline.PhaseSNST: touchlessPipelineSNSTMNSTReservation,
-		pipeline.PhaseMNST: touchlessPipelineSNSTMNSTReservation,
-		pipeline.PhaseMRST: mrstWLSTReservation,
-		pipeline.PhaseWLST: mrstWLSTReservation,
-	}
-}
-
-func (m *Module) handleTouchlessPipelineOverview(w http.ResponseWriter, r *http.Request) {
-	stats, err := pipeline.GetPipelineOverviewStats(r.Context(), m.pool, pipeline.GetPipelineOverviewStatsArgs{
-		Scope:        pipeline.TouchlessPipelineScope(),
-		Now:          time.Now().UTC(),
-		Reservations: m.touchlessPhaseReservations(r.Context()),
-	})
+	shape, err := touchless.ResolveRegisteredSpec(encoded, m.touchlessPlatform)
 	if err != nil {
-		m.logger.Error("get pipeline overview stats", "err", err)
-		http.Error(w, "failed to fetch overview stats", http.StatusInternalServerError)
+		return touchless.SpecShape{}, false, fmt.Errorf("resolve touchless pipeline spec: %w", err)
+	}
+	return shape, true, nil
+}
+
+// setTouchlessPlatform records the platform the tenant's touchless module is
+// configured for, once at tenant load, so the pipeline page parses the spec
+// exactly as the tenant's ticks do
+func (m *Module) setTouchlessPlatform(platform string) {
+	m.touchlessPlatform = platform
+}
+
+// handleTouchlessPipelineOverview answers null while no spec is registered,
+// like the state summary's unregistered answer: cycle time starts at the
+// spec's first phase, and there is no spec to name it
+func (m *Module) handleTouchlessPipelineOverview(w http.ResponseWriter, r *http.Request) {
+	shape, registered, err := m.touchlessSpecShape(r.Context())
+	if err != nil {
+		m.logger.Error("read touchless pipeline spec", "err", err)
+		http.Error(w, "failed to read pipeline spec", http.StatusInternalServerError)
 		return
+	}
+	var stats *pipeline.PipelineOverviewStats
+	if registered {
+		stats, err = pipeline.GetPipelineOverviewStats(r.Context(), m.pool, pipeline.GetPipelineOverviewStatsArgs{
+			Scope:     pipeline.TouchlessPipelineScope(),
+			Now:       time.Now().UTC(),
+			Placement: shape.Placement,
+			// the resolved phases are in walk order, so the first is the entry
+			EntryPhase: shape.Phases[0].Name,
+		})
+		if err != nil {
+			m.logger.Error("get pipeline overview stats", "err", err)
+			http.Error(w, "failed to fetch overview stats", http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(stats); err != nil {
@@ -87,22 +84,47 @@ func (m *Module) handleTouchlessPipelineGraph(w http.ResponseWriter, r *http.Req
 }
 
 type touchlessPipelineStateSummaryResponse struct {
-	Pipeline       string                    `json:"pipeline"` // registry name the log links select, or the log lands on the first registered
-	Phases         []touchlessPhaseNode      `json:"phases"`
-	Edges          []touchlessPhaseEdge      `json:"edges"`
-	Handoffs       []touchlessHandoffNode    `json:"handoffs"`
+	// TouchlessConfigured is false on a tenant with no touchless module, where
+	// no tick can ever register a spec
+	TouchlessConfigured bool `json:"touchlessConfigured"`
+	// SpecRegistered is false while no tick has registered the scope's spec;
+	// the page then has no topology to draw and every other field is empty
+	SpecRegistered bool `json:"specRegistered"`
+	// Pipeline is the registered spec's name, which a tick requires to be the
+	// pipeline's registry name: the log links select it, or the log lands on
+	// the first registered pipeline
+	Pipeline string `json:"pipeline"`
+	// touchlessTopology is embedded so its fields stay flat in the JSON
+	touchlessTopology
 	PhaseMetrics   []touchlessPhaseMetrics   `json:"phaseMetrics"`
 	HandoffMetrics []touchlessHandoffMetrics `json:"handoffMetrics"`
 	UpdatedAt      string                    `json:"updatedAt"`
 }
 
 type touchlessPhaseNode struct {
-	ID              string `json:"id"`
-	Label           string `json:"label"`
-	ReservationName string `json:"reservationName,omitempty"`
-	Order           int    `json:"order"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Role  string `json:"role"`
+	// Binding is the role's role_bindings value: a reservation on slurm, a
+	// node label value on kubernetes, a data hall on nico
+	Binding string `json:"binding,omitempty"`
+	Order   int    `json:"order"`
 }
 
+// touchlessTopology is the spec-derived half of the state summary: what the
+// page draws, before any counts are attached
+type touchlessTopology struct {
+	Phases   []touchlessPhaseNode   `json:"phases"`
+	Edges    []touchlessPhaseEdge   `json:"edges"`
+	Handoffs []touchlessHandoffNode `json:"handoffs"`
+}
+
+// emptyTouchlessTopology has empty lists, not nil ones: the page ranges every list
+func emptyTouchlessTopology() touchlessTopology {
+	return touchlessTopology{Phases: []touchlessPhaseNode{}, Edges: []touchlessPhaseEdge{}, Handoffs: []touchlessHandoffNode{}}
+}
+
+// touchlessPhaseEdge is a phase's on_pass edge; Relationship is its via, upper-cased
 type touchlessPhaseEdge struct {
 	ID           string `json:"id"`
 	FromPhaseID  string `json:"fromPhaseId"`
@@ -110,13 +132,20 @@ type touchlessPhaseEdge struct {
 	Relationship string `json:"relationship"`
 }
 
+// touchlessHandoffNode is one spec role. SourcePhaseIDs are the phases that
+// route nodes there: graduating phases for a graduation target, on_fail
+// phases for a failure role
 type touchlessHandoffNode struct {
-	ID              string `json:"id"`
-	Label           string `json:"label"`
-	Kind            string `json:"kind"`
-	ReservationName string `json:"reservationName,omitempty"`
-	SourceID        string `json:"sourceId,omitempty"`
-	TargetID        string `json:"targetId,omitempty"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Class is the touchless parser's role class
+	Class string `json:"class"`
+	// Binding is the role's role_bindings value, empty on a release role
+	Binding string `json:"binding,omitempty"`
+	// Release roles bind no placement; delivery clears the node's placements
+	Release        bool     `json:"release,omitempty"`
+	WaitSeconds    int64    `json:"waitSeconds,omitempty"`
+	SourcePhaseIDs []string `json:"sourcePhaseIds"`
 }
 
 type touchlessPhaseMetrics struct {
@@ -140,66 +169,33 @@ type touchlessPipelineNodeRef struct {
 	datacenterNodeID string
 }
 
-// transitionToHandoffID maps DB transition types to the handoff IDs used in the frontend topology.
-var transitionToHandoffID = map[pipeline.NodeTransitionType]string{
-	pipeline.NodeTransitionRoutedToBreakfix:  "breakfix",
-	pipeline.NodeTransitionRoutedToUnhealthy: "unhealthy",
-	pipeline.NodeTransitionMovedToHealthy:    "healthy",
-}
-
-func (m *Module) touchlessPipelineTopology(ctx context.Context) ([]touchlessPhaseNode, []touchlessPhaseEdge, []touchlessHandoffNode) {
-	// With no slurm module loaded there are no reservations backing the buckets,
-	// so blank the labels and let the cards show plain bucket names. Blanking
-	// the breakfix TargetID also drops its return arrow from the graph.
-	reservation := func(name string) string {
-		if m.slurmProvider == nil {
-			return ""
-		}
-		return name
-	}
-	mrstWLSTReservation := ""
-	if m.slurmProvider != nil {
-		mrstWLSTReservation = m.resolveTouchlessMRSTWLSTReservation(ctx)
-	}
-	return []touchlessPhaseNode{
-			{ID: "SNST", Label: "SNST", ReservationName: reservation(touchlessPipelineSNSTMNSTReservation), Order: 1},
-			{ID: "MNST", Label: "MNST", ReservationName: reservation(touchlessPipelineSNSTMNSTReservation), Order: 2},
-			{ID: "MRST", Label: "MRST", ReservationName: mrstWLSTReservation, Order: 3},
-			{ID: "WLST", Label: "WLST", ReservationName: mrstWLSTReservation, Order: 4},
-		},
-		[]touchlessPhaseEdge{
-			{ID: "SNST-MNST", FromPhaseID: "SNST", ToPhaseID: "MNST", Relationship: "SAME_RESERVATION"},
-			{ID: "MNST-MRST", FromPhaseID: "MNST", ToPhaseID: "MRST", Relationship: "PHYSICAL_MOVE"},
-			{ID: "MRST-WLST", FromPhaseID: "MRST", ToPhaseID: "WLST", Relationship: "SAME_RESERVATION"},
-		},
-		[]touchlessHandoffNode{
-			{ID: "breakfix", Label: "Breakfix", Kind: "BREAKFIX", ReservationName: reservation(touchlessPipelineBreakfixReservation), SourceID: "SNST-MNST", TargetID: reservation(touchlessPipelineSNSTMNSTReservation)},
-			{ID: "unhealthy", Label: "Unhealthy", Kind: "UNHEALTHY", ReservationName: reservation(touchlessPipelineUnhealthyReservation)},
-			{ID: "healthy", Label: "Healthy", Kind: "HEALTHY", ReservationName: reservation(touchlessPipelineHealthyNodeReservation)},
-		}
-}
-
 func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *http.Request) {
 	scope := pipeline.TouchlessPipelineScope()
+	shape, registered, err := m.touchlessSpecShape(r.Context())
+	if err != nil {
+		m.logger.Error("read touchless pipeline spec", "err", err)
+		http.Error(w, "failed to read pipeline spec", http.StatusInternalServerError)
+		return
+	}
+	if !registered {
+		writeTouchlessPipelineStateSummary(w, m, touchlessPipelineStateSummaryResponse{
+			TouchlessConfigured: m.touchlessPlatform != "",
+			touchlessTopology:   emptyTouchlessTopology(),
+			PhaseMetrics:        []touchlessPhaseMetrics{},
+			HandoffMetrics:      []touchlessHandoffMetrics{},
+			UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
+		})
+		return
+	}
 
-	phaseInfo, err := pipeline.GetPhaseActivityInfo(r.Context(), m.pool, scope, m.touchlessPhaseReservations(r.Context()))
+	placement := shape.Placement
+	phaseInfo, err := pipeline.GetPhaseActivityInfo(r.Context(), m.pool, scope, placement)
 	if err != nil {
 		m.logger.Error("get phase activity info", "err", err)
 		http.Error(w, "failed to fetch phase metrics", http.StatusInternalServerError)
 		return
 	}
-
-	var handoffInfo []pipeline.HandoffStateInfo
-	if m.slurmProvider != nil {
-		handoffs := pipeline.HandoffReservations{
-			Breakfix:  touchlessPipelineBreakfixReservation,
-			Unhealthy: touchlessPipelineUnhealthyReservation,
-			Healthy:   touchlessPipelineHealthyNodeReservation,
-		}
-		handoffInfo, err = pipeline.GetHandoffStateInfoBySlurmReservation(r.Context(), m.pool, scope, handoffs)
-	} else {
-		handoffInfo, err = pipeline.GetHandoffStateInfoByTransitionType(r.Context(), m.pool, scope)
-	}
+	handoffInfo, err := pipeline.GetHandoffStateInfo(r.Context(), m.pool, touchlessHandoffReads(scope, shape, placement))
 	if err != nil {
 		m.logger.Error("get handoff state info", "err", err)
 		http.Error(w, "failed to fetch handoff metrics", http.StatusInternalServerError)
@@ -218,91 +214,128 @@ func (m *Module) handleTouchlessPipelineStateSummary(w http.ResponseWriter, r *h
 		http.Error(w, "failed to fetch live inventory", http.StatusInternalServerError)
 		return
 	}
-
-	phaseMetrics := make([]touchlessPhaseMetrics, 0, len(phaseInfo))
-	for _, c := range phaseInfo {
-		readyNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.ReadyHostnames, c.ReadyDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless ready node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		runningNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.RunningHostnames, c.RunningDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless running node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		failedNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.FailedHostnames, c.FailedDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless failed node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		erroredNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.ErroredHostnames, c.ErroredDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless errored node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		skippedNodeIDs, err := filterTouchlessHostnamesByLiveInventory(c.SkippedHostnames, c.SkippedDatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless skipped node IDs", "phase", c.Phase, "err", err)
-			http.Error(w, "failed to filter phase metrics", http.StatusInternalServerError)
-			return
-		}
-		avgRunningSeconds := c.AvgRunningSeconds
-		if len(runningNodeIDs) == 0 {
-			avgRunningSeconds = 0
-		}
-		phaseMetrics = append(phaseMetrics, touchlessPhaseMetrics{
-			PhaseID:           string(c.Phase),
-			AvgRunningSeconds: avgRunningSeconds,
-			ReadyNodeIds:      readyNodeIDs,
-			RunningNodeIds:    runningNodeIDs,
-			FailedNodeIds:     failedNodeIDs,
-			ErroredNodeIds:    erroredNodeIDs,
-			SkippedNodeIds:    skippedNodeIDs,
-		})
+	phaseMetrics, handoffMetrics, unmatched, err := touchlessStateMetrics(shape, phaseInfo, handoffInfo, liveNodeRefs)
+	if err != nil {
+		m.logger.Error("attribute touchless pipeline nodes", "err", err)
+		http.Error(w, "failed to fetch pipeline metrics", http.StatusInternalServerError)
+		return
+	}
+	// these nodes show nowhere on the page, so the log is their only trace
+	for _, info := range unmatched {
+		m.logger.Warn("touchless handoff row matches no drawn box", "transition", info.TransitionType, "binding", info.ToReservation, "nodes", len(info.Hostnames))
 	}
 
-	handoffMetrics := make([]touchlessHandoffMetrics, 0, len(handoffInfo))
-	for _, info := range handoffInfo {
-		handoffID, ok := transitionToHandoffID[info.TransitionType]
-		if !ok {
-			continue
-		}
-		hostnames, err := filterTouchlessHostnamesByLiveInventory(info.Hostnames, info.DatacenterNodeIDs, liveNodeRefs)
-		if err != nil {
-			m.logger.Error("filter touchless handoff node IDs", "transition_type", info.TransitionType, "err", err)
-			http.Error(w, "failed to filter handoff metrics", http.StatusInternalServerError)
-			return
-		}
-		handoffMetrics = append(handoffMetrics, touchlessHandoffMetrics{
-			HandoffID: handoffID,
-			Count:     int64(len(hostnames)),
-			NodeIds:   hostnames,
-		})
-	}
-	sort.Slice(handoffMetrics, func(i, j int) bool {
-		return handoffMetrics[i].HandoffID < handoffMetrics[j].HandoffID
+	writeTouchlessPipelineStateSummary(w, m, touchlessPipelineStateSummaryResponse{
+		TouchlessConfigured: true,
+		SpecRegistered:      true,
+		Pipeline:            shape.Name,
+		touchlessTopology:   touchlessTopologyOf(shape),
+		PhaseMetrics:        phaseMetrics,
+		HandoffMetrics:      handoffMetrics,
+		UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
 	})
+}
 
-	phases, edges, handoffsTopology := m.touchlessPipelineTopology(r.Context())
-	resp := touchlessPipelineStateSummaryResponse{
-		Pipeline:       pipeline.E2ETouchlessPipelineTag,
-		Phases:         phases,
-		Edges:          edges,
-		Handoffs:       handoffsTopology,
-		PhaseMetrics:   phaseMetrics,
-		HandoffMetrics: handoffMetrics,
-		UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
-	}
-
+func writeTouchlessPipelineStateSummary(w http.ResponseWriter, m *Module, resp touchlessPipelineStateSummaryResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		m.logger.Error("encode touchless pipeline response", "err", err)
 	}
+}
+
+// touchlessHandoffReads is the read that counts the drawn handoff roles.
+// Testing roles are no handoff: their nodes are counted by phase
+func touchlessHandoffReads(scope pipeline.PipelineScope, shape touchless.SpecShape, placement pipeline.Placement) pipeline.GetHandoffStateInfoArgs {
+	args := pipeline.GetHandoffStateInfoArgs{Scope: scope, Placement: placement}
+	for _, role := range touchlessDrawnRoles(shape) {
+		transition, delivers := touchless.DeliveryTransition(role.Class)
+		switch {
+		case !delivers:
+		case role.Release:
+			args.ReleaseTransitions = append(args.ReleaseTransitions, transition)
+		default:
+			args.Bindings = append(args.Bindings, role.Binding)
+		}
+	}
+	// every failure role's binding, drawn or holding: the destination's owner
+	// may move a routed node on to a holding role while it repairs it
+	for _, role := range shape.Roles {
+		failure := role.Class == touchless.RoleClassAwaitedFailure || role.Class == touchless.RoleClassUnhealthyFailure
+		if failure && !role.Release && role.Binding != "" {
+			args.FailureBindings = append(args.FailureBindings, role.Binding)
+		}
+	}
+	return args
+}
+
+// touchlessStateMetrics attributes the live nodes the reads returned to the
+// drawn phases and handoff boxes. A handoff row names the transition and the
+// binding its nodes were delivered to, or for a release role only the
+// transition. Roles sharing a binding and a transition share one box, so a row
+// counts there once; release roles sharing a transition each show the same
+// nodes. A row no drawn box matches counts nowhere, so it is returned for the
+// caller to report
+func touchlessStateMetrics(shape touchless.SpecShape, phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo, live map[touchlessPipelineNodeRef]struct{}) ([]touchlessPhaseMetrics, []touchlessHandoffMetrics, []pipeline.HandoffStateInfo, error) {
+	phaseMetrics := make([]touchlessPhaseMetrics, 0, len(phaseInfo))
+	for _, c := range phaseInfo {
+		metrics := touchlessPhaseMetrics{PhaseID: string(c.Phase)}
+		for _, bucket := range []struct {
+			into                         *[]string
+			hostnames, datacenterNodeIDs []string
+		}{
+			{&metrics.ReadyNodeIds, c.ReadyHostnames, c.ReadyDatacenterNodeIDs},
+			{&metrics.RunningNodeIds, c.RunningHostnames, c.RunningDatacenterNodeIDs},
+			{&metrics.FailedNodeIds, c.FailedHostnames, c.FailedDatacenterNodeIDs},
+			{&metrics.ErroredNodeIds, c.ErroredHostnames, c.ErroredDatacenterNodeIDs},
+			{&metrics.SkippedNodeIds, c.SkippedHostnames, c.SkippedDatacenterNodeIDs},
+		} {
+			filtered, err := filterTouchlessHostnamesByLiveInventory(bucket.hostnames, bucket.datacenterNodeIDs, live)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("phase %s: %w", c.Phase, err)
+			}
+			*bucket.into = filtered
+		}
+		if len(metrics.RunningNodeIds) > 0 {
+			metrics.AvgRunningSeconds = c.AvgRunningSeconds
+		}
+		phaseMetrics = append(phaseMetrics, metrics)
+	}
+
+	handoffs := touchlessHandoffNodes(shape)
+	hostnamesByHandoff := map[string][]string{}
+	var unmatched []pipeline.HandoffStateInfo
+	for _, info := range handoffInfo {
+		recorded := touchlessDelivery{transition: info.TransitionType, binding: info.ToReservation}
+		var matched []string
+		for _, handoff := range handoffs {
+			if delivery, delivers := touchlessDeliveryTo(handoff.Class, handoff.Binding); delivers && delivery == recorded {
+				matched = append(matched, handoff.ID)
+			}
+		}
+		if len(matched) == 0 {
+			unmatched = append(unmatched, info)
+			continue
+		}
+		hostnames, err := filterTouchlessHostnamesByLiveInventory(info.Hostnames, info.DatacenterNodeIDs, live)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("handoff %s: %w", matched[0], err)
+		}
+		for _, handoffID := range matched {
+			// a handoff whose every node left the inventory still reports an
+			// empty list, not null: the page ranges it
+			if hostnamesByHandoff[handoffID] == nil {
+				hostnamesByHandoff[handoffID] = []string{}
+			}
+			hostnamesByHandoff[handoffID] = append(hostnamesByHandoff[handoffID], hostnames...)
+		}
+	}
+	handoffMetrics := make([]touchlessHandoffMetrics, 0, len(hostnamesByHandoff))
+	for _, handoffID := range slices.Sorted(maps.Keys(hostnamesByHandoff)) {
+		hostnames := hostnamesByHandoff[handoffID]
+		slices.Sort(hostnames)
+		handoffMetrics = append(handoffMetrics, touchlessHandoffMetrics{HandoffID: handoffID, Count: int64(len(hostnames)), NodeIds: hostnames})
+	}
+	return phaseMetrics, handoffMetrics, unmatched, nil
 }
 
 func collectTouchlessPipelineNodeRefs(phaseInfo []pipeline.PhaseActivityInfo, handoffInfo []pipeline.HandoffStateInfo) ([]touchlessPipelineNodeRef, error) {
@@ -333,7 +366,7 @@ func collectTouchlessPipelineNodeRefs(phaseInfo []pipeline.PhaseActivityInfo, ha
 	for _, info := range handoffInfo {
 		refs, err = appendTouchlessNodeRefs(refs, info.Hostnames, info.DatacenterNodeIDs)
 		if err != nil {
-			return nil, fmt.Errorf("handoff %s nodes: %w", info.TransitionType, err)
+			return nil, fmt.Errorf("handoff nodes delivered by %s to %q: %w", info.TransitionType, info.ToReservation, err)
 		}
 	}
 	return refs, nil

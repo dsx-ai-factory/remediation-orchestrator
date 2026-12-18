@@ -34,6 +34,8 @@ type Runtime struct {
 	executeWorkflow         executeWorkflowFunc
 
 	mu          sync.Mutex
+	closed      bool
+	closeDone   chan struct{}
 	registry    *topicRegistry
 	connectFunc func(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error)
 }
@@ -76,6 +78,9 @@ func (r *Runtime) ensureConnected(ctx context.Context) error {
 func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil, fmt.Errorf("mqtt runtime is closed")
+	}
 
 	if r.registry != nil {
 		return r.registry, nil
@@ -103,11 +108,15 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 	}
 
 	onConnect := func(c pahomqtt.Client) {
+		if !registry.beginCallback() {
+			return
+		}
+		defer registry.callbacks.Done()
 		registry.setClient(c)
 		registry.resubscribeAll()
 	}
 	defaultHandler := func(c pahomqtt.Client, msg pahomqtt.Message) {
-		r.registry.messageHandler(c, msg)
+		registry.messageHandler(c, msg)
 	}
 
 	connect := r.connectFunc
@@ -116,13 +125,13 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 			return defaultConnect(cfg, connected, handler, logger, registry.beginConnection)
 		}
 	}
-	mqttClient, err := connect(&cfg, onConnect, defaultHandler, r.logger)
+	mqttClient, err := connect(&cfg, onConnect, defaultHandler, registry.logger)
 	if err != nil {
 		r.registry = nil
 		return nil, err
 	}
 
-	r.logger.Info("connected to MQTT broker", "broker_url", r.cfg.BrokerURL)
+	registry.logger.Info("connected to MQTT broker", "broker_url", r.cfg.BrokerURL)
 
 	registry.setClient(mqttClient)
 	registry.subscribePending()

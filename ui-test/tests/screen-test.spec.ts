@@ -945,7 +945,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
         await page.goto(`/screen-test/status/${workflowId}`)
         await expectPageHeader(page)
 
-        const withNodesLink = `/screen-test/new/clone/${workflowId}?includeNodes=true`
+        const clonePath = `/screen-test/new/clone/${workflowId}`
 
         // nve-button does not expose the button role, so getByRole finds
         // nothing for it; the rest of the suite targets it the same way. The
@@ -962,23 +962,20 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
             const dropdown = page.locator(
                 'nve-dropdown#clone-run-dropdown:popover-open'
             )
-            await expect
-                .soft(
-                    dropdown.getByRole('link', {
-                        name: 'Clone with node configuration',
-                    })
+            for (const [name, includeNodes] of [
+                ['Clone with node configuration', 'true'],
+                ['Clone without node configuration', 'false'],
+            ]) {
+                const link = dropdown.getByRole('link', { name })
+                const destination = new URL(
+                    (await link.getAttribute('href')) ?? '',
+                    page.url()
                 )
-                .toHaveAttribute('href', withNodesLink)
-            await expect
-                .soft(
-                    dropdown.getByRole('link', {
-                        name: 'Clone without node configuration',
-                    })
-                )
-                .toHaveAttribute(
-                    'href',
-                    `/screen-test/new/clone/${workflowId}?includeNodes=false`
-                )
+                expect.soft(destination.pathname, name).toBe(clonePath)
+                expect
+                    .soft(Object.fromEntries(destination.searchParams), name)
+                    .toEqual({ includeNodes, tenant: 'default' })
+            }
         })
 
         await test.step('follow it to the prefilled form', async () => {
@@ -987,7 +984,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
                 .click()
             await expect(page).toHaveURL(
                 (url) =>
-                    url.pathname === `/screen-test/new/clone/${workflowId}` &&
+                    url.pathname === clonePath &&
                     url.searchParams.get('includeNodes') === 'true'
             )
             await expect(

@@ -54,6 +54,9 @@ func (r *topicRegistry) resetSubscriptionsLocked() {
 func (r *topicRegistry) subscribeLocked(topic string) error {
 	attempt := r.attempts[topic]
 	if attempt == nil {
+		if !r.beginCallback() {
+			return fmt.Errorf("mqtt subscribe to %q: registry is closing", topic)
+		}
 		attempt = &subscriptionAttempt{done: make(chan struct{}), cancel: make(chan struct{}), generation: r.generation, expiry: time.NewTimer(subscriptionLifetime)}
 		r.attempts[topic] = attempt
 		delete(r.rejectedTopics, topic)
@@ -82,6 +85,8 @@ func (r *topicRegistry) subscribeLocked(topic string) error {
 }
 
 func (r *topicRegistry) completeSubscription(c pahomqtt.Client, topic string, attempt *subscriptionAttempt) {
+	// Subscription completion can deliver buffered messages after the original callback returns.
+	defer r.callbacks.Done()
 	defer attempt.expiry.Stop()
 	// A single default handler prevents duplicate delivery for overlapping filters.
 	token := c.Subscribe(topic, 1, nil)

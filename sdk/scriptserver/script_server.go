@@ -48,6 +48,7 @@ type ScriptServer struct {
 
 	dynamicConfigFetcher  scriptworkflow.DynamicConfigFetcher
 	dynamicRuntimeBuilder scriptworkflow.RuntimeBuilder
+	workflowAnalyzer      *scriptworkflow.WorkflowAnalyzer
 }
 
 // runtimeForRequest returns the runtime used to load scripts. The default
@@ -375,6 +376,7 @@ func NewScriptServer(
 		grafanaBasePath:       workflowLogsBaseURL,
 		dynamicConfigFetcher:  dynamicConfigFetcher,
 		dynamicRuntimeBuilder: runtimeBuilder,
+		workflowAnalyzer:      scriptworkflow.NewWorkflowAnalyzer(log, m.Runtime, runtimeBuilder),
 	}
 
 	runner, err := scriptworkflow.NewWorkflowRunner(
@@ -1247,6 +1249,10 @@ func (ss *ScriptServer) startBulkOperationWorkflow(w http.ResponseWriter, r *htt
 		}
 		if err != nil {
 			ss.logger.Warn("Unable to verify bulk workflow target ownership", "operation", opType, "workflow_id", target.WorkflowID, "run_id", target.RunID, "error", err)
+			if !core.IsUnresolvedWorkflowTarget(err) {
+				http.Error(w, fmt.Sprintf("Failed to describe workflow: %v", err), http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 

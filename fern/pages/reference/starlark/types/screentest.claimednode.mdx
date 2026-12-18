@@ -13,9 +13,8 @@ A claimed node screening may use
 
 ## Members
 
+- [claim_id](#claim_id)
 - [data_hall](#data_hall)
-- [external_validation_hold_id](#external_validation_hold_id)
-- [external_validation_request_id](#external_validation_request_id)
 - [hostname](#hostname)
 - [instance_id](#instance_id)
 - [machine_id](#machine_id)
@@ -23,28 +22,22 @@ A claimed node screening may use
 - [serial](#serial)
 - [status](#status)
 
+## claim_id
+
+<StarlarkMember signature="screentest.ClaimedNode.claim_id" type="string">
+Screening claim ID from the claim workflow's label
+</StarlarkMember>
+
 ## data_hall
 
 <StarlarkMember signature="screentest.ClaimedNode.data_hall" type="string">
 Source data hall label
 </StarlarkMember>
 
-## external_validation_hold_id
-
-<StarlarkMember signature="screentest.ClaimedNode.external_validation_hold_id" type="string">
-External-validation hold ID from the claim workflow's label
-</StarlarkMember>
-
-## external_validation_request_id
-
-<StarlarkMember signature="screentest.ClaimedNode.external_validation_request_id" type="string">
-External-validation request ID from the claim workflow's label
-</StarlarkMember>
-
 ## hostname
 
 <StarlarkMember signature="screentest.ClaimedNode.hostname" type="string">
-Hostname from the node registry row for this serial
+Hostname from the node registry row for this machine
 </StarlarkMember>
 
 ## instance_id
@@ -56,7 +49,7 @@ NICo instance UUID
 ## machine_id
 
 <StarlarkMember signature="screentest.ClaimedNode.machine_id" type="string">
-NICo machine ID
+NICo machine ID (node registry join key)
 </StarlarkMember>
 
 ## overlay_ip
@@ -68,7 +61,7 @@ Overlay IP the machine is reachable on while claimed
 ## serial
 
 <StarlarkMember signature="screentest.ClaimedNode.serial" type="string">
-Hardware serial number (node registry join key)
+Merge serial from the node registry row (its datacenter\_node\_id)
 </StarlarkMember>
 
 ## status

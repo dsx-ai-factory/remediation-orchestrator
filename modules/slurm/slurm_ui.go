@@ -1735,14 +1735,6 @@ func FormatSlurmState(states []string) template.HTML {
 	return template.HTML(strings.Join(tags, " "))
 }
 
-func FormatArray(items []string) template.HTML {
-	var spans []string
-	for _, item := range items {
-		spans = append(spans, fmt.Sprintf(`<span class="inline-flex items-center px-1.5 py-0.5 nv-badge nv-badge--color-gray">%s</span>`, item))
-	}
-	return template.HTML(strings.Join(spans, " "))
-}
-
 func formatSlurmNodeReason(value any) template.HTML {
 	val, ok := value.(string)
 	if !ok {

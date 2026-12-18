@@ -346,10 +346,27 @@ test('switches Domain Summary results between Touchless, Touchless spec, and Man
         const header = table.locator('nve-grid-header')
         const row = table.locator('nve-grid-row').filter({ hasText: domain })
 
-        await expect(row.locator('[data-col-id="snst"]')).toContainText('fail')
+        await expect(row.locator('[data-col-id="phase:SNST"]')).toContainText(
+            'fail'
+        )
         await expect(
             header.getByText('FAST_IN_DOMAIN', { exact: true })
         ).toBeVisible()
+        // a phase name longer than its column's floor shows whole in a crowded table
+        await expect
+            .poll(function isLongPhaseHeaderWhole() {
+                return header
+                    .locator('[data-col-id="phase:FAST_CROSS_DOMAIN"]')
+                    .evaluate(function fits(column) {
+                        const label = column.querySelector(':scope > span')!
+                        return (
+                            label.scrollWidth <= label.clientWidth &&
+                            label.getBoundingClientRect().right <=
+                                column.getBoundingClientRect().right
+                        )
+                    })
+            })
+            .toBe(true)
         await expect(
             header.getByText('Indicators', { exact: true })
         ).toBeVisible()
@@ -456,7 +473,9 @@ test('switches Domain Summary results between Touchless, Touchless spec, and Man
         const table = await expectTable(page, { tableSelector: TABLE_SELECTOR })
         const header = table.locator('nve-grid-header')
         const row = table.locator('nve-grid-row').filter({ hasText: domain })
-        await expect(row.locator('[data-col-id="snst"]')).toContainText('cxl')
+        await expect(row.locator('[data-col-id="phase:SNST"]')).toContainText(
+            'cxl'
+        )
         await expect(
             header.getByText('Pipeline Status', { exact: true })
         ).toHaveCount(0)
@@ -480,7 +499,9 @@ test('switches Domain Summary results between Touchless, Touchless spec, and Man
         await expect(resultsViewSelect).toHaveValue(/[?&]view=others\b/)
         const table = await expectTable(page, { tableSelector: TABLE_SELECTOR })
         const row = table.locator('nve-grid-row').filter({ hasText: domain })
-        await expect(row.locator('[data-col-id="snst"]')).toContainText('cxl')
+        await expect(row.locator('[data-col-id="phase:SNST"]')).toContainText(
+            'cxl'
+        )
         await expect(row.getByRole('link', { name: domain })).toHaveAttribute(
             'href',
             /view=others/
@@ -624,7 +645,7 @@ test('pre-reset runs are hidden by default and can be shown', async ({
 
     await test.step('reset-aware state hides the seeded phase results', async () => {
         await expect(
-            row.locator('[data-col-id="snst"]').getByText('-', {
+            row.locator('[data-col-id="phase:SNST"]').getByText('-', {
                 exact: true,
             })
         ).toBeVisible()
@@ -634,7 +655,7 @@ test('pre-reset runs are hidden by default and can be shown', async ({
         await showPreResetRuns.check()
         await expect(page).toHaveURL(/show_pre_reset_runs=true/)
         await expect(
-            row.locator('[data-col-id="snst"]').getByText('pass')
+            row.locator('[data-col-id="phase:SNST"]').getByText('pass')
         ).toBeVisible()
     })
 
@@ -657,7 +678,7 @@ test('pre-reset runs are hidden by default and can be shown', async ({
             .locator('nve-grid-row')
             .filter({ hasText: domain })
         await expect(
-            rackRow.locator('[data-col-id="snst"]').getByText('pass')
+            rackRow.locator('[data-col-id="phase:SNST"]').getByText('pass')
         ).toBeVisible()
 
         const domainHistoryToggle = page.getByRole('checkbox', {
@@ -665,14 +686,14 @@ test('pre-reset runs are hidden by default and can be shown', async ({
         })
         await domainHistoryToggle.uncheck()
         await expect(
-            rackRow.locator('[data-col-id="snst"]').getByText('-', {
+            rackRow.locator('[data-col-id="phase:SNST"]').getByText('-', {
                 exact: true,
             })
         ).toBeVisible()
 
         await domainHistoryToggle.check()
         await expect(
-            rackRow.locator('[data-col-id="snst"]').getByText('pass')
+            rackRow.locator('[data-col-id="phase:SNST"]').getByText('pass')
         ).toBeVisible()
 
         await rackRow.getByRole('link', { name: domain, exact: true }).click()
@@ -693,7 +714,7 @@ test('pre-reset runs are hidden by default and can be shown', async ({
             .locator('nve-grid-row')
             .filter({ hasText: node })
         const nodeSNSTBadge = nodeRow
-            .locator('[data-col-id="snst"] nve-badge')
+            .locator('[data-col-id="phase:SNST"] nve-badge')
             .first()
         await expect(nodeSNSTBadge).toBeVisible()
         await expect(nodeSNSTBadge).toHaveText('passed')
@@ -703,7 +724,7 @@ test('pre-reset runs are hidden by default and can be shown', async ({
             .uncheck()
         await expect(page).not.toHaveURL(/show_pre_reset_runs=true/)
         await expect(
-            nodeRow.locator('[data-col-id="snst"]').getByText('-', {
+            nodeRow.locator('[data-col-id="phase:SNST"]').getByText('-', {
                 exact: true,
             })
         ).toBeVisible()

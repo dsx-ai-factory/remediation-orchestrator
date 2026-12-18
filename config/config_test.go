@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -442,10 +443,6 @@ func TestTemporalStickyWorkflowCacheSize(t *testing.T) {
 			args:     []string{"-temporal-sticky-workflow-cache-size=256"},
 			want:     256,
 		},
-		{
-			name:     "malformed environment preserves default",
-			envValue: "invalid",
-		},
 	}
 
 	for _, tt := range tests {
@@ -463,40 +460,67 @@ func TestTemporalStickyWorkflowCacheSize(t *testing.T) {
 	}
 }
 
-func TestTemporalTaskPollerCount(t *testing.T) {
+func TestTemporalTaskPollerAutoscaling(t *testing.T) {
+	type pollerRange struct{ minimum, initial, maximum int }
 	tests := []struct {
-		name     string
-		envValue string
-		args     []string
-		want     int
+		name string
+		env  map[string]string
+		args []string
+		want pollerRange
 	}{
 		{
 			name: "default",
-			want: 2,
+			want: pollerRange{minimum: 1, initial: 2, maximum: 5},
 		},
 		{
-			name:     "environment",
-			envValue: "30",
-			want:     30,
+			name: "environment",
+			env: map[string]string{
+				"MAESTRO_TEMPORAL_TASK_POLLER_MIN":     "2",
+				"MAESTRO_TEMPORAL_TASK_POLLER_INITIAL": "4",
+				"MAESTRO_TEMPORAL_TASK_POLLER_MAX":     "10",
+			},
+			want: pollerRange{minimum: 2, initial: 4, maximum: 10},
 		},
 		{
-			name:     "flag overrides environment",
-			envValue: "30",
-			args:     []string{"-temporal-task-poller-count=12"},
-			want:     12,
+			name: "flags override environment",
+			env: map[string]string{
+				"MAESTRO_TEMPORAL_TASK_POLLER_MIN":     "2",
+				"MAESTRO_TEMPORAL_TASK_POLLER_INITIAL": "4",
+				"MAESTRO_TEMPORAL_TASK_POLLER_MAX":     "10",
+			},
+			args: []string{
+				"-temporal-task-poller-min=3",
+				"-temporal-task-poller-initial=6",
+				"-temporal-task-poller-max=12",
+			},
+			want: pollerRange{minimum: 3, initial: 6, maximum: 12},
+		},
+		{
+			name: "non-positive values defer to the SDK defaults",
+			env: map[string]string{
+				"MAESTRO_TEMPORAL_TASK_POLLER_MIN":     "0",
+				"MAESTRO_TEMPORAL_TASK_POLLER_INITIAL": "0",
+				"MAESTRO_TEMPORAL_TASK_POLLER_MAX":     "0",
+			},
+			want: pollerRange{},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.envValue != "" {
-				t.Setenv("MAESTRO_TEMPORAL_TASK_POLLER_COUNT", tt.envValue)
+			for name, value := range tt.env {
+				t.Setenv(name, value)
 			}
 
 			cfg := configFromArgs(t, tt.args...)
 
-			if cfg.TemporalTaskPollerCount != tt.want {
-				t.Fatalf("TemporalTaskPollerCount = %d, want %d", cfg.TemporalTaskPollerCount, tt.want)
+			got := pollerRange{
+				minimum: cfg.TemporalTaskPollerMinimum,
+				initial: cfg.TemporalTaskPollerInitial,
+				maximum: cfg.TemporalTaskPollerMaximum,
+			}
+			if got != tt.want {
+				t.Fatalf("task poller range = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
@@ -566,6 +590,63 @@ func TestTemporalResourceTunerConfig(t *testing.T) {
 			}
 			if cfg.TemporalResourceTunerActivityRampThrottle != tt.wantActivityRamp {
 				t.Fatalf("TemporalResourceTunerActivityRampThrottle = %s, want %s", cfg.TemporalResourceTunerActivityRampThrottle, tt.wantActivityRamp)
+			}
+		})
+	}
+}
+
+func TestTemporalTaskPollerRangeRejectsMinimumAboveMaximum(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+	}{
+		{
+			name: "explicit maximum",
+			env: map[string]string{
+				"MAESTRO_TEMPORAL_TASK_POLLER_MIN": "6",
+				"MAESTRO_TEMPORAL_TASK_POLLER_MAX": "5",
+			},
+		},
+		{
+			// A non-positive maximum means the SDK default of 100.
+			name: "SDK default maximum",
+			env: map[string]string{
+				"MAESTRO_TEMPORAL_TASK_POLLER_MIN": "101",
+				"MAESTRO_TEMPORAL_TASK_POLLER_MAX": "0",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			fs := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			cfg := NewConfigFromFlagSet(fs)
+
+			err := FinalizeConfigFromFlagsAndEnv(cfg, fs)
+			want := "MAESTRO_TEMPORAL_TASK_POLLER_MIN"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("FinalizeConfigFromFlagsAndEnv() error = %v, want containing %q", err, want)
+			}
+		})
+	}
+}
+
+func TestIntegerEnvironmentRejectsMalformedValues(t *testing.T) {
+	for _, value := range []string{"invalid", "10abc", ""} {
+		t.Run(fmt.Sprintf("%q", value), func(t *testing.T) {
+			t.Setenv("MAESTRO_TEMPORAL_TASK_POLLER_MAX", value)
+			fs := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			cfg := NewConfigFromFlagSet(fs)
+
+			err := FinalizeConfigFromFlagsAndEnv(cfg, fs)
+			want := "parse MAESTRO_TEMPORAL_TASK_POLLER_MAX"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("FinalizeConfigFromFlagsAndEnv() error = %v, want containing %q", err, want)
 			}
 		})
 	}

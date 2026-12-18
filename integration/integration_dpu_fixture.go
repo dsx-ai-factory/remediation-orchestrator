@@ -215,10 +215,9 @@ admin_client_key_path = %q
 admin_root_ca_path = %q
 [[data_halls]]
 cluster = "test-hall"
-site_id = %q
 rest_base_url = %q
 admin_grpc_addr = %q
-`, fault != "disabled", rest.URL+"/token", certPath, keyPath, certPath, dpuTestSite, rest.URL, listener.Addr().String())
+`, fault != "disabled", rest.URL+"/token", certPath, keyPath, certPath, rest.URL, listener.Addr().String())
 	broker := mqttsim.NewMQTTSimulator()
 	brokerOption := WithSimulator("mqttsim", broker)
 	if fault == "retained" {

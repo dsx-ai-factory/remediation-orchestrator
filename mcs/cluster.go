@@ -240,6 +240,18 @@ func (c *ClusterState) SetNodeSerial(nodeID, serial string) error {
 	return nil
 }
 
+// SetNodeTags sets the tags a node carries in the node registry.
+func (c *ClusterState) SetNodeTags(nodeID string, tags []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	node, ok := c.nodes[nodeID]
+	if !ok {
+		return fmt.Errorf("node %q not found", nodeID)
+	}
+	node.Tags = slices.Clone(tags)
+	return nil
+}
+
 // ResolveNodeID returns the ID of the node whose ID or serial is target.
 func (c *ClusterState) ResolveNodeID(target string) (string, bool) {
 	c.mu.RLock()

@@ -160,6 +160,13 @@ func NewTestEnvironment(t *testing.T, opts ...TestOption) *TestEnvironment {
 		testenv.WithClusterIDTestOption(env.clusterID),
 	)
 	if err != nil {
+		if inner != nil {
+			t.Cleanup(func() {
+				if closeErr := inner.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			})
+		}
 		t.Fatalf("initialize test environment: %v", err)
 	}
 	env.bind(inner)

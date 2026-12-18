@@ -35,10 +35,22 @@ conn.space(key)                    # scope to a specific project
 conn.service_desk(id)             # scope to a JSM service desk
 conn.assets(workspace_id)         # scope to an Assets workspace
 conn.info()                       # server metadata (workflow-time)
+conn.find_user(email)             # look up a user by email address
 conn.start_workflow_when(name, wf, query)  # register a JQL entrypoint (load-time)
 ```
 
 `start_workflow_when` runs at script load time. The query is passed verbatim — write the full JQL including project and request-type clauses.
+
+User fields such as the assignee take an account ID on Jira Cloud and a username on Server and Data Center. Jira ignores an email address in a user field, so look the user up first:
+
+```python
+user = conn.find_user("alice@example.com")
+wi.write([messaging.assignment({
+    "application/vnd.atlassian.jira.assignee+json": {"accountId": user.account_id},
+})])  # {"name": user.name} on Server and Data Center
+```
+
+`find_user` fails when no active user, or more than one, has the address.
 
 ### Space and ServiceDesk
 
