@@ -144,17 +144,43 @@ func TestPhaseResetEnqueueOrder(t *testing.T) {
 	if first.Sequence >= second.Sequence || !first.RequestedAt.Before(second.RequestedAt) {
 		t.Fatal(first, second)
 	}
-	for set, code := range map[string]string{
-		"requested_at=@at": "23505", "requested_by=' '": "23514",
-		"status='applied'": "23514", "status='failed'": "23514", "status='other'": "23514",
-		"kind=' '": "23514", "kind=E'\\t'": "23514", "requested_by=E'\\n'": "23514", "payload='[]'": "23514", "payload='null'": "23514",
-		"result='{}'": "23514", "failure_reason='broken'": "23514",
+	_, err = pool.Exec(ctx, `UPDATE screentest_pipeline_requests SET requested_at=@at
+		WHERE tenant_uuid=@tenant AND request_id=@id`,
+		pgx.NamedArgs{"at": first.RequestedAt, "tenant": tenant, "id": second.RequestID})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("duplicate request time: %v, want unique violation", err)
+	}
+}
+
+func TestPipelineRequestCheckConstraints(t *testing.T) {
+	t.Parallel()
+	q := newRequestQueue(t)
+	request := q.enqueue(t, PhaseMNST)
+	params := pgx.NamedArgs{"tenant": q.tenant, "id": request.RequestID, "run": q.tick.RunID}
+	// Every non-pending status needs both fields, even when testing an unknown status.
+	const processed = "processed_at=now(), processing_run_id=@run"
+	for _, set := range []string{
+		"kind=' '",
+		"kind=E'\\t'",
+		"requested_by=' '",
+		"requested_by=E'\\n'",
+		"payload='[]'",
+		"payload='null'",
+		"processed_at=now()",
+		"processing_run_id=@run",
+		"result='{}'",
+		"failure_reason='broken'",
+		"status='other', " + processed,
+		"status='applied', " + processed,
+		"status='failed', " + processed,
+		"status='applied', result='[]', " + processed,
+		"status='failed', failure_reason=' ', " + processed,
 	} {
-		params := pgx.NamedArgs{"at": first.RequestedAt, "tenant": tenant, "id": args.RequestID}
-		_, err = pool.Exec(ctx, "UPDATE screentest_pipeline_requests SET "+set+" WHERE tenant_uuid=@tenant AND request_id=@id", params)
+		_, err := q.pool.Exec(q.ctx, "UPDATE screentest_pipeline_requests SET "+set+" WHERE tenant_uuid=@tenant AND request_id=@id", params)
 		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != code {
-			t.Fatalf("%s: %v", set, err)
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatalf("%s: %v, want check violation", set, err)
 		}
 	}
 }
