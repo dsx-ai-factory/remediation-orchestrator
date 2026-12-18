@@ -4,8 +4,12 @@
 package nico
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/testsuite"
 )
@@ -132,5 +136,64 @@ func TestRepairInstanceNameDefaultsAndOverrides(t *testing.T) {
 	}
 	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1", Name: "maestro-screening-fm1"}); name != "maestro-screening-fm1" {
 		t.Fatalf("override name = %q, want maestro-screening-fm1", name)
+	}
+}
+
+func TestFindMachineReturnsTheHallThatHasTheMachine(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "fm-a")},
+		{cluster: "grpc-only"},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-b"})
+	if err != nil {
+		t.Fatalf("FindMachineActivity returned error: %v", err)
+	}
+	if !result.Success || result.Cluster != "dh2" || result.Machine == nil || result.Machine.ID != "fm-b" || result.Machine.DataHall != "dh2" {
+		t.Fatalf("result = %+v, want fm-b found in dh2", result)
+	}
+}
+
+func TestFindMachineReportsAMachineNoHallHas(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "fm-a")},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"})
+	if err != nil {
+		t.Fatalf("FindMachineActivity returned error: %v", err)
+	}
+	if result.Success || !strings.Contains(result.Error, `no configured data hall has machine "fm-c" (asked dh1, dh2)`) {
+		t.Fatalf("result = %+v, want the unknown machine miss", result)
+	}
+}
+
+// A hall that fails may be the one that has the machine, so a miss in the
+// other halls is not proof that the machine does not exist.
+func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"t","expires_in":3600,"token_type":"Bearer"}`)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(broken.Close)
+	brokenClient := newClient(&resolvedRESTConfig{
+		RESTBaseURL:    broken.URL,
+		Org:            "test",
+		RequestTimeout: 5 * time.Second,
+	}, testTokenSource(t, broken.URL+"/token"))
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: brokenClient},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	if _, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"}); err == nil || !strings.Contains(err.Error(), `data hall "dh1"`) {
+		t.Fatalf("error = %v, want the dh1 failure", err)
+	}
+	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-b"})
+	if err != nil || !result.Success || result.Cluster != "dh2" {
+		t.Fatalf("result = %+v, error = %v, want fm-b found in dh2 despite the dh1 failure", result, err)
 	}
 }

@@ -38,6 +38,7 @@ type Module struct {
 	// nico rest functions
 	listMachinesActFn              temporalutil.ExecuteActivityFunc[ListMachinesArgs, ListMachinesResult]
 	getMachineActFn                temporalutil.ExecuteActivityFunc[GetMachineArgs, GetMachineResult]
+	findMachineActFn               temporalutil.ExecuteActivityFunc[FindMachineArgs, GetMachineResult]
 	getDpuMachineActFn             temporalutil.ExecuteActivityFunc[GetDpuMachineArgs, GetDpuMachineResult]
 	validateDpuTargetActFn         temporalutil.ExecuteActivityFunc[ValidateDpuTargetArgs, ValidateDpuTargetResult]
 	healthOverrideAddRESTActFn     temporalutil.ExecuteActivityFunc[HealthOverrideAddArgs, HealthOverrideAddResult]
@@ -203,6 +204,10 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.getMachineActFn = temporalutil.RegisterActivity(
 		w, moduleName, "get_machine",
 		m.activities.GetMachineActivity, temporalutil.DefaultFastTimeout,
+	)
+	m.findMachineActFn = temporalutil.RegisterActivity(
+		w, moduleName, "find_machine",
+		m.activities.FindMachineActivity, temporalutil.DefaultFastTimeout,
 	)
 	m.registerDpuSafetyActivities(w, moduleName)
 	m.registerDpuRecoveryActivity(w, moduleName)
