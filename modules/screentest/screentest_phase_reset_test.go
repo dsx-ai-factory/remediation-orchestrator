@@ -193,7 +193,7 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 			t.Fatalf("duplicate id %s", id)
 		}
 		ids = append(ids, id)
-		got, e := acts.GetRequest(ctx, id)
+		got, e := acts.GetRequest(ctx, pipeline.GetRequestArgs{RequestID: id})
 		if e != nil || got.RequestedBy != actor || got.Kind != pipeline.RequestResetFromPhase {
 			t.Fatalf("request = %+v, %v", got, e)
 		}
@@ -203,8 +203,8 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	other := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
-	_, foreign := acts.GetRequest(other, ids[0])
-	_, unknown := acts.GetRequest(ctx, uuid.New())
+	_, foreign := acts.GetRequest(other, pipeline.GetRequestArgs{RequestID: ids[0]})
+	_, unknown := acts.GetRequest(ctx, pipeline.GetRequestArgs{RequestID: uuid.New()})
 	if foreign == nil || unknown == nil || foreign.Error() != unknown.Error() {
 		t.Fatal(foreign, unknown)
 	}

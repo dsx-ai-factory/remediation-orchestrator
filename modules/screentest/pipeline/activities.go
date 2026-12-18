@@ -506,9 +506,14 @@ func (a *Activities) EnqueueRequest(ctx context.Context, args EnqueueRequestArgs
 	return result, err
 }
 
+// GetRequestArgs identifies a pipeline request within the caller's tenant.
+type GetRequestArgs struct {
+	RequestID uuid.UUID
+}
+
 // GetRequest gives the same response for absent and cross-tenant IDs.
-func (a *Activities) GetRequest(ctx context.Context, id uuid.UUID) (*Request, error) {
-	result, err := GetRequest(ctx, a.pool, id)
+func (a *Activities) GetRequest(ctx context.Context, args GetRequestArgs) (*Request, error) {
+	result, err := GetRequest(ctx, a.pool, args.RequestID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, temporal.NewNonRetryableApplicationError("unknown pipeline request", "InvalidArgument", nil)
 	}

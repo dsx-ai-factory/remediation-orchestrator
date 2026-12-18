@@ -2107,13 +2107,17 @@ func summaryContainsHostname(summary FailSummary, hostname string) bool {
 	return false
 }
 
+type phaseResetDomainsArgs struct {
+	HostnameByID map[string]string
+}
+
 type phaseResetMembership struct {
 	Domains []pipeline.PhaseResetDomain
 }
 
 // Project a single hierarchy snapshot so counts and assignments agree even
 // during topology refreshes. Only selected hosts need to enter workflow history.
-func (sta *screentestActivities) phaseResetDomains(ctx context.Context, hostnameByID map[string]string) (*phaseResetMembership, error) {
+func (sta *screentestActivities) phaseResetDomains(ctx context.Context, args phaseResetDomainsArgs) (*phaseResetMembership, error) {
 	hierarchy, err := sta.module.topologyProvider.GetTopologyHierarchyCtx(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read reset topology: %w", err)
@@ -2121,8 +2125,8 @@ func (sta *screentestActivities) phaseResetDomains(ctx context.Context, hostname
 	if hierarchy == nil || hierarchy.Root() == nil {
 		return nil, fmt.Errorf("no topology hierarchy available")
 	}
-	remaining := make(map[string]string, len(hostnameByID))
-	for id, host := range hostnameByID {
+	remaining := make(map[string]string, len(args.HostnameByID))
+	for id, host := range args.HostnameByID {
 		remaining[host] = id
 	}
 	result := &phaseResetMembership{}

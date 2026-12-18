@@ -49,7 +49,7 @@ func (m *Module) phaseResetSelection(ctx workflow.Context, nodeList string) ([]p
 			}
 		}
 	}
-	membership, err := m.phaseResetDomainsFn(ctx, byID).Get(ctx)
+	membership, err := m.phaseResetDomainsFn(ctx, phaseResetDomainsArgs{HostnameByID: byID}).Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("resolve reset domains: %w", err)
 	}
@@ -103,7 +103,7 @@ func (m *Module) getPipelineRequest(ctx workflow.Context, requestID string) (map
 	if err != nil {
 		return nil, fmt.Errorf("invalid pipeline request_id: %w", err)
 	}
-	request, err := m.getPipelineRequestFn(ctx, id).Get(ctx)
+	request, err := m.getPipelineRequestFn(ctx, pipeline.GetRequestArgs{RequestID: id}).Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline request: %w", err)
 	}

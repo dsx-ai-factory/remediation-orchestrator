@@ -942,8 +942,8 @@ type Module struct {
 
 	// pipeline store activities
 	enqueuePipelineRequestFn                    temporalutil.ExecuteActivityFunc[pipeline.EnqueueRequestArgs, pipeline.Request]
-	getPipelineRequestFn                        temporalutil.ExecuteActivityFunc[uuid.UUID, pipeline.Request]
-	phaseResetDomainsFn                         temporalutil.ExecuteActivityFunc[map[string]string, phaseResetMembership]
+	getPipelineRequestFn                        temporalutil.ExecuteActivityFunc[pipeline.GetRequestArgs, pipeline.Request]
+	phaseResetDomainsFn                         temporalutil.ExecuteActivityFunc[phaseResetDomainsArgs, phaseResetMembership]
 	processPendingPipelineRequestsFn            temporalutil.ExecuteActivityFunc[pipeline.ProcessPendingPipelineRequestsArgs, pipeline.ProcessPendingPipelineRequestsResult]
 	getOrCreatePipelineRunFn                    temporalutil.ExecuteActivityFunc[pipeline.GetOrCreatePipelineRunActivityArgs, pipeline.GetOrCreatePipelineRunResult]
 	registerPipelineFn                          temporalutil.ExecuteActivityFunc[pipeline.RegisterPipelineArgs, pipeline.RegisterPipelineResult]
