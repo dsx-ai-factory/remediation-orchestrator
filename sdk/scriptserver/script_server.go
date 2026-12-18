@@ -625,7 +625,13 @@ func (ss *ScriptServer) addNewScript(w http.ResponseWriter, r *http.Request) {
 	// Extract user from request
 	createdBy := router.UserFromRequest(r)
 
-	starlarkCodeBytes, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxScriptRequestBytes))
+	var starlarkCodeBytes []byte
+	var err error
+	if r.ContentLength > maxScriptRequestBytes {
+		err = &http.MaxBytesError{Limit: maxScriptRequestBytes}
+	} else {
+		starlarkCodeBytes, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxScriptRequestBytes))
+	}
 	if err != nil {
 		if sizeErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			// A wrapped writer can leave HTTP/1 waiting for the rest of the upload before sending 413.

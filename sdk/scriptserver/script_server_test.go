@@ -259,6 +259,21 @@ func TestScriptUploadBodyLimits(t *testing.T) {
 		{"limit.star", "x = 1\n#", maxScriptRequestBytes},
 		{"batch", `{"scripts":[{"name":"limit.star","content":"x = 1\n"}]}`, maxBatchRequestBytes},
 	} {
+		t.Run(tc.path+"/oversized content length", func(t *testing.T) {
+			_, _, mux := setupScriptServerTest(t)
+			body := strings.NewReader("!")
+			r := httptest.NewRequest("POST", "/api/v1/script/"+tc.path, body)
+			r.ContentLength = int64(tc.limit + 1)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusRequestEntityTooLarge || body.Len() != 1 {
+				t.Errorf("status = %d, unread bytes = %d, want 413 without reading the body", w.Code, body.Len())
+			}
+			if got := w.Result().Header.Get("Connection"); got != "close" {
+				t.Errorf("Connection = %q, want close", got)
+			}
+		})
+
 		body := bytes.Repeat([]byte(" "), tc.limit+1)
 		copy(body, tc.prefix)
 		for _, test := range []struct {
@@ -309,21 +324,6 @@ func TestAddNewScriptsBatch_InvalidJSON(t *testing.T) {
 	}
 	if tail.Len() != len("more") {
 		t.Error("read past invalid JSON")
-	}
-}
-
-func TestAddNewScriptsBatch_OversizedContentLength(t *testing.T) {
-	_, _, mux := setupScriptServerTest(t)
-	body := strings.NewReader("!")
-	r := httptest.NewRequest("POST", "/api/v1/script/batch", body)
-	r.ContentLength = maxBatchRequestBytes + 1
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, r)
-	if w.Code != http.StatusRequestEntityTooLarge || body.Len() != 1 {
-		t.Errorf("status = %d, unread bytes = %d, want 413 without reading the body", w.Code, body.Len())
-	}
-	if got := w.Header().Get("Connection"); got != "close" {
-		t.Errorf("Connection = %q, want close", got)
 	}
 }
 
