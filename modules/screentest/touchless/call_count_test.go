@@ -430,7 +430,6 @@ func TestEffectMakesTheNextPhaseReadFresh(t *testing.T) {
 	for name, action := range map[string]PlannedAction{
 		"move":   newMoveAction("SNST", node, "breakfix", "failed SNST"),
 		"resume": newResumeAction("SNST", node, "resumed"),
-		"launch": newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "g", 1, 0, nil, nil, nil),
 	} {
 		action := action
 		t.Run(name, func(t *testing.T) {
@@ -438,6 +437,23 @@ func TestEffectMakesTheNextPhaseReadFresh(t *testing.T) {
 			wantFreshness(t, freshnessAcrossPhases(t, freshnessCluster(), []PlannedAction{action}), placementFresh, placementFresh, placementRecent)
 		})
 	}
+	// exec.run refuses a launch, so a launch reaches the world only through the batch pass
+	t.Run("launch", func(t *testing.T) {
+		t.Parallel()
+		cluster := freshnessCluster()
+		launch := newLaunchAction("SNST", groupingUnitNode, node, "st", "snst", "g", 1, 0, nil, nil, nil)
+		got, err := freshnessAround(nil, liveScope(t), cluster, func(module *Module, tick *TickContext) {
+			run := &tickRun{m: module, tick: tick, batches: []groupBatch{{label: "g", actions: []PlannedAction{launch}, groups: []string{"g"}}}}
+			run.runBatchActions(nil)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cluster.launchCalls) != 1 {
+			t.Fatalf("launch calls = %d, want the launch sent through the batch pass", len(cluster.launchCalls))
+		}
+		wantFreshness(t, got, placementFresh, placementFresh, placementRecent)
+	})
 }
 
 func TestFailedEffectStillMakesTheNextPhaseReadFresh(t *testing.T) {
