@@ -175,7 +175,7 @@ func (c *Controller) activityReconcileFactTriggers(ctx context.Context, _ struct
 }
 
 // ReconcileFactTriggers confirms uncertain starts, checks ingestion deadlines,
-// and polls each distinct provider selector once for all consuming registrations.
+// and polls each distinct selector and match combination once per pass.
 func (c *Controller) ReconcileFactTriggers(ctx context.Context) error {
 	runtime, err := c.requireRuntime(ctx)
 	if err != nil {
@@ -224,7 +224,7 @@ func (c *Controller) ReconcileFactTriggers(ctx context.Context) error {
 		if !available {
 			continue
 		}
-		key, keyErr := factQueryKey(trigger.Fact)
+		key, keyErr := factQueryKey(*trigger)
 		if keyErr != nil {
 			errs = append(errs, keyErr)
 			continue
@@ -239,9 +239,6 @@ func (c *Controller) ReconcileFactTriggers(ctx context.Context) error {
 			continue
 		}
 		for _, observation := range result.facts {
-			if !factMatches(observation.Properties, trigger.Match) {
-				continue
-			}
 			if err := validateFact(*trigger, observation); err != nil {
 				errs = append(errs, fmt.Errorf("%s/%s fact %s: %w", entrypoint.ScriptName(), entrypoint.Name(), observation.SystemKey, err))
 				continue
