@@ -38,7 +38,12 @@ def run_named_touchless():
 // runLiveEntry runs entry as the live pipeline's registered workflow
 func runLiveEntry(t *testing.T, cluster *fakeCluster, entry string) error {
 	t.Helper()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	return runLiveEntryIn(t, (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment(), cluster, entry)
+}
+
+// Replay tests need to set the workflow version before the tick starts.
+func runLiveEntryIn(t *testing.T, env *testsuite.TestWorkflowEnvironment, cluster *fakeCluster, entry string) error {
+	t.Helper()
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
 	live := pipeline.TouchlessPipelineScope()
 	return runScriptEntrypointIn(env, rt, registrationScript, entry, func(ctx workflow.Context) workflow.Context {
