@@ -55,6 +55,8 @@ func (s TouchlessSeam) GetOrCreatePipelineRun(ctx workflow.Context, scope pipeli
 	return s.Module.GetOrCreatePipelineRun(ctx, scope)
 }
 
+// ProcessPendingPipelineRequests waits for the module to record request
+// outcomes before Touchless reads the tick's evidence.
 func (s TouchlessSeam) ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error {
 	return s.Module.ProcessPendingPipelineRequests(ctx, scope, runID, spec)
 }

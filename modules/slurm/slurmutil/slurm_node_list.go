@@ -235,6 +235,7 @@ func checkBracketBalance(nodelist string) error {
 	return nil
 }
 
+// NodeListOption controls how [EnumerateNodeList] validates node list entries.
 type NodeListOption int
 
 // RejectEmptyItems rejects blank entries both between hostnames and inside ranges.

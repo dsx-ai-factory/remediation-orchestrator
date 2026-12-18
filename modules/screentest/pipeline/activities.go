@@ -485,6 +485,8 @@ type ProcessPendingPipelineRequestsArgs struct {
 	Spec  []byte
 }
 
+// ProcessPendingPipelineRequestsResult is empty because callers can look up
+// individual outcomes with [GetRequest].
 type ProcessPendingPipelineRequestsResult struct{}
 
 // ProcessPendingPipelineRequests takes one snapshot of pending IDs per attempt.

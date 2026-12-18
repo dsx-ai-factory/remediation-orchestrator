@@ -216,6 +216,9 @@ type ScreenTestCapability interface {
 	// GetOrCreatePipelineRun mints or resolves the run id a tick's primitives
 	// record and notify under
 	GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.ResolvedScope) (int64, error)
+
+	// ProcessPendingPipelineRequests runs after preflight. An error stops
+	// the tick before it takes the planning snapshot.
 	ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error
 
 	// ResetPhaseTest clears a phase's test for a grouping unit; the wrapper owns attribution and the clock
