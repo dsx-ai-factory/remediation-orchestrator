@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/sdk/activity"
@@ -475,4 +476,48 @@ func (a *Activities) GetOrCreatePipelineRun(ctx context.Context, args GetOrCreat
 		return nil, fmt.Errorf("get or create pipeline run (script_workflow_run_id=%d): %w", run.ID, err)
 	}
 	return &GetOrCreatePipelineRunResult{PipelineRun: pipelineRun}, nil
+}
+
+// ProcessPendingPipelineRequestsArgs pins retries to the spec that will plan this tick.
+type ProcessPendingPipelineRequestsArgs struct {
+	Scope PipelineScope
+	RunID int64
+	Spec  []byte
+}
+
+// ProcessPendingPipelineRequestsResult is empty because callers can look up
+// individual outcomes with [GetRequest].
+type ProcessPendingPipelineRequestsResult struct{}
+
+// ProcessPendingPipelineRequests takes one snapshot of pending IDs per attempt.
+// Only committed outcomes in PostgreSQL determine where a retry resumes.
+func (a *Activities) ProcessPendingPipelineRequests(ctx context.Context, args ProcessPendingPipelineRequestsArgs) (*ProcessPendingPipelineRequestsResult, error) {
+	if err := processPendingRequests(ctx, a.pool, args, dispatchRequest); err != nil {
+		return nil, err
+	}
+	return &ProcessPendingPipelineRequestsResult{}, nil
+}
+
+// EnqueueRequest attributes submission to the propagated actor when available.
+func (a *Activities) EnqueueRequest(ctx context.Context, args EnqueueRequestArgs) (*Request, error) {
+	args.RequestedBy = resolveResetCreatedBy(ctx, args.RequestedBy)
+	result, err := EnqueueRequest(ctx, a.pool, args)
+	if errors.Is(err, errRequestValidation) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
+	}
+	return result, err
+}
+
+// GetRequestArgs identifies a pipeline request within the caller's tenant.
+type GetRequestArgs struct {
+	RequestID uuid.UUID
+}
+
+// GetRequest gives the same response for absent and cross-tenant IDs.
+func (a *Activities) GetRequest(ctx context.Context, args GetRequestArgs) (*Request, error) {
+	result, err := GetRequest(ctx, a.pool, args.RequestID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, temporal.NewNonRetryableApplicationError("unknown pipeline request", "InvalidArgument", nil)
+	}
+	return result, err
 }

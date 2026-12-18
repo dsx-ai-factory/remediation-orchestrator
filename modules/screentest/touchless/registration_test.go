@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
@@ -37,7 +38,12 @@ def run_named_touchless():
 // runLiveEntry runs entry as the live pipeline's registered workflow
 func runLiveEntry(t *testing.T, cluster *fakeCluster, entry string) error {
 	t.Helper()
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	return runLiveEntryIn(t, (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment(), cluster, entry)
+}
+
+// Replay tests need to set the workflow version before the tick starts.
+func runLiveEntryIn(t *testing.T, env *testsuite.TestWorkflowEnvironment, cluster *fakeCluster, entry string) error {
+	t.Helper()
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
 	live := pipeline.TouchlessPipelineScope()
 	return runScriptEntrypointIn(env, rt, registrationScript, entry, func(ctx workflow.Context) workflow.Context {
@@ -88,7 +94,7 @@ func TestDryTickRegistersNothing(t *testing.T) {
 			if err := runLiveEntry(t, cluster, entry); err != nil {
 				t.Fatal(err)
 			}
-			if len(cluster.registered) != 0 || slices.Contains(cluster.calls, "register_pipeline") || len(cluster.runScopes) != 0 {
+			if cluster.requestAttempts != 0 || len(cluster.registered) != 0 || slices.Contains(cluster.calls, "register_pipeline") || len(cluster.runScopes) != 0 {
 				t.Errorf("registered %+v, runs minted %v; want neither from a dry tick", cluster.registered, cluster.runScopes)
 			}
 		})
@@ -408,5 +414,54 @@ func TestLiveTickRegistersAnUncatalogedWorkflow(t *testing.T) {
 	}
 	if len(cluster.runScopes) != 1 || cluster.runScopes[0] != running {
 		t.Errorf("runs minted under %v, want %v", cluster.runScopes, running)
+	}
+}
+
+func TestLiveTickProcessesPipelineRequests(t *testing.T) {
+	for _, entry := range []string{"tick_one", "run_live"} {
+		t.Run(entry, func(t *testing.T) {
+			cluster := newFakeCluster().withRole("screening", "n1", "n2").seedParticipant("n1", "dom1", time.Unix(10, 0))
+			cluster.processRequests = func(args pipeline.ProcessPendingPipelineRequestsArgs) error {
+				if len(cluster.contractRoles) == 0 || len(cluster.snapshotReads) != 0 || args.RunID != 7 || args.Scope != pipeline.TouchlessPipelineScope() || !bytes.Equal(args.Spec, cluster.registered[0].Spec) {
+					t.Fatalf("processing at wrong boundary: %+v, %v", args, cluster.calls)
+				}
+				return errors.New("processing unavailable")
+			}
+			if err := runLiveEntry(t, cluster, entry); err == nil || !strings.Contains(err.Error(), "processing unavailable") || len(cluster.snapshotReads) != 0 || cluster.requestAttempts != 1 {
+				t.Fatalf("failed tick: %v, calls %v", err, cluster.calls)
+			}
+			cluster.processRequests = nil
+			if err := runLiveEntry(t, cluster, entry); err != nil || cluster.requestAttempts != 2 {
+				t.Fatalf("recovery tick: %v, calls %v", err, cluster.calls)
+			}
+			for _, read := range []string{"DynamicLaunchTags", "Standing", "ActiveThresholdOverrides", "RunParticipants", "RoutedNodes"} {
+				if !slices.Contains(cluster.snapshotReads, read) {
+					t.Fatalf("missing %s in snapshot reads %v", read, cluster.snapshotReads)
+				}
+			}
+		})
+	}
+}
+
+func TestPipelineRequestProcessingVersionGate(t *testing.T) {
+	for _, version := range []workflow.Version{workflow.DefaultVersion, 1} {
+		cluster := newFakeCluster().withRole("screening", "n1", "n2")
+		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+		env.OnGetVersion(pipelineRequestsChangeID, workflow.DefaultVersion, 1).Return(version)
+		if err := runLiveEntryIn(t, env, cluster, "tick_one"); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if version == 1 {
+			want = 1
+		}
+		if cluster.requestAttempts != want {
+			t.Fatalf("version %d: %d attempts", version, cluster.requestAttempts)
+		}
+	}
+	cluster := newFakeCluster().withRole("screening", "n1", "n2")
+	cluster.verifyErr = errors.New("bad roles")
+	if err := runLiveEntry(t, cluster, "tick_one"); err == nil || cluster.requestAttempts != 0 {
+		t.Fatalf("preflight: %v, %d attempts", err, cluster.requestAttempts)
 	}
 }

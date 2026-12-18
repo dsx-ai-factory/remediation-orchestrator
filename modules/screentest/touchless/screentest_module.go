@@ -101,6 +101,10 @@ type screentestModule interface {
 	// script/entrypoint identity
 	GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.PipelineScope) (int64, error)
 
+	// ProcessPendingPipelineRequests uses the tick's spec to handle requests
+	// in submission order and records each outcome against runID.
+	ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.PipelineScope, runID int64, spec []byte) error
+
 	// RegisterPipeline records a pipeline and the spec it ticks with
 	RegisterPipeline(ctx workflow.Context, args pipeline.RegisterPipelineArgs) error
 

@@ -401,8 +401,11 @@ type fakeCluster struct {
 	// runTags records the run-selection tag of each mint's scope
 	runTags []string
 	// registered records each pipeline registration; registerErr fails it
-	registered  []pipeline.RegisterPipelineArgs
-	registerErr error
+	registered      []pipeline.RegisterPipelineArgs
+	registerErr     error
+	processRequests func(pipeline.ProcessPendingPipelineRequestsArgs) error
+	requestAttempts int
+	snapshotReads   []string
 	// overrideReadScopes records the scope each threshold-override read was
 	// asked under
 	overrideReadScopes []pipeline.PipelineScope
@@ -610,6 +613,7 @@ func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedSc
 }
 
 func (f *fakeCluster) RunParticipants(_ workflow.Context, _ pipeline.ResolvedScope, _ pipeline.PhaseType, _ suite) ([]runParticipant, error) {
+	f.snapshotReads = append(f.snapshotReads, "RunParticipants")
 	if f.participationErr != nil {
 		return nil, f.participationErr
 	}
@@ -644,6 +648,7 @@ func (f *fakeCluster) RecordedStories(_ workflow.Context, _ pipeline.ResolvedSco
 }
 
 func (f *fakeCluster) RoutedNodes(_ workflow.Context, _ pipeline.ResolvedScope, datacenterNodeIDs []string) (map[string]bool, error) {
+	f.snapshotReads = append(f.snapshotReads, "RoutedNodes")
 	if f.storiesErr != nil {
 		return nil, f.storiesErr
 	}
@@ -732,6 +737,7 @@ func (f *fakeCluster) UnavailableNodes(_ workflow.Context, hostnames []string) (
 }
 
 func (f *fakeCluster) ActiveThresholdOverrides(_ workflow.Context, scope pipeline.ResolvedScope) (map[pipeline.PhaseType]map[string]thresholdOverride, error) {
+	f.snapshotReads = append(f.snapshotReads, "ActiveThresholdOverrides")
 	f.overrideReadScopes = append(f.overrideReadScopes, scope.Scope())
 	if f.thresholdOverridesErr != nil {
 		return nil, f.thresholdOverridesErr
@@ -760,6 +766,7 @@ func (f *fakeCluster) ConsumeThresholdOverrides(_ workflow.Context, _ pipeline.R
 }
 
 func (f *fakeCluster) DynamicLaunchTags(_ workflow.Context) ([]string, error) {
+	f.snapshotReads = append(f.snapshotReads, "DynamicLaunchTags")
 	if f.tickTagsErr != nil {
 		return nil, f.tickTagsErr
 	}
@@ -1196,6 +1203,7 @@ func (f *fakeCluster) Send(ctx workflow.Context, scope pipeline.ResolvedScope, p
 }
 
 func (f *fakeCluster) Standing(ctx workflow.Context, scope pipeline.ResolvedScope) ([]NotificationCondition, error) {
+	f.snapshotReads = append(f.snapshotReads, "Standing")
 	if f.standingErr != nil {
 		return nil, f.standingErr
 	}
@@ -1229,5 +1237,17 @@ func (f *fakeCluster) Print(_ workflow.Context, message string) error {
 		return f.printErr
 	}
 	f.prints = append(f.prints, message)
+	return nil
+}
+
+func (f *fakeScreentest) ProcessPendingPipelineRequests(_ workflow.Context, _ pipeline.PipelineScope, _ int64, _ []byte) error {
+	return nil
+}
+
+func (f *fakeCluster) ProcessPendingPipelineRequests(_ workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error {
+	f.requestAttempts++
+	if f.processRequests != nil {
+		return f.processRequests(pipeline.ProcessPendingPipelineRequestsArgs{Scope: scope.Scope(), RunID: runID, Spec: spec})
+	}
 	return nil
 }

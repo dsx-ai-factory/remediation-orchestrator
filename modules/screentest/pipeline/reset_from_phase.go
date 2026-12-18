@@ -29,15 +29,23 @@ type ResetNodesFromPhaseArgs struct {
 // ResetNodesFromPhase follows the supplied spec from args.Phase and resets the selected nodes in tx.
 // The cutoffs also cover tests without history, so a node never needs a synthetic pass or state row.
 func ResetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, spec []SpecPhase) error {
+	_, err := resetNodesFromPhase(ctx, tx, args, scope, spec)
+	return err
+}
+
+func resetNodesFromPhase(ctx context.Context, tx pgx.Tx, args ResetNodesFromPhaseArgs, scope PipelineScope, spec []SpecPhase) ([]string, error) {
 	phases, err := resetPhasesFrom(spec, args.Phase)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reset, err := preparePhaseReset(args, scope, phases)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return reset.apply(ctx, tx)
+	if err = reset.apply(ctx, tx); err != nil {
+		return nil, err
+	}
+	return reset.phases, nil
 }
 
 type preparedPhaseReset struct {
@@ -58,7 +66,13 @@ func preparePhaseReset(args ResetNodesFromPhaseArgs, scope PipelineScope, phases
 	reset := &preparedPhaseReset{args: args, scope: scope, phases: make([]string, 0, len(phases))}
 	reset.nodesByDomain = make(map[string][]string)
 	for _, id := range args.DatacenterNodeIDs {
-		domain := args.DomainByHostname[args.DatacenterNodeHostnames[id]]
+		// Marker validation must finish before the first cutoff. A rejected
+		// request commits its outcome in the same transaction as these writes.
+		host := args.DatacenterNodeHostnames[id]
+		if strings.TrimSpace(host) == "" {
+			return nil, fmt.Errorf("%w: missing hostname for node %q", ErrResetValidation, id)
+		}
+		domain := args.DomainByHostname[host]
 		if strings.TrimSpace(domain) == "" {
 			return nil, fmt.Errorf("%w: missing topology domain for node %q", ErrResetValidation, id)
 		}
