@@ -325,10 +325,13 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var workflowRunID int64
-	err = pool.QueryRow(ctx, `INSERT INTO script_workflow_runs
+	rows, err := pool.Query(ctx, `INSERT INTO script_workflow_runs
 		(tenant_uuid, workflow_id, run_id, script_name, script_sha256, started_at, status, indexed_by_version)
-		VALUES (@tenant, 'tick', 'run', @script, 'sha', NOW(), 'COMPLETED', 1) RETURNING id`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName}).Scan(&workflowRunID)
+		VALUES (@tenant, 'tick', 'run', @script, 'sha', NOW(), 'COMPLETED', 1) RETURNING id`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflowRunID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[int64])
 	if err != nil {
 		t.Fatal(err)
 	}

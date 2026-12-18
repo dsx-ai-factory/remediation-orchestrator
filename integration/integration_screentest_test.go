@@ -6029,10 +6029,14 @@ nodes_per_rack = 3
 	if err = env.RunWorkflow("requests.star", "submit", map[string]any{}, WithActor(actor)).Get(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	var ids []uuid.UUID
-	if err = env.Pool.QueryRow(ctx, `SELECT array_agg(request_id ORDER BY sequence)
-  FROM screentest_pipeline_requests
-  WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params).Scan(&ids); err != nil || len(ids) != 2 {
+	rows, err := env.Pool.Query(ctx, `SELECT array_agg(request_id ORDER BY sequence)
+		FROM screentest_pipeline_requests
+		WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]uuid.UUID])
+	if err != nil || len(ids) != 2 {
 		t.Fatalf("queued requests: %v, %v", ids, err)
 	}
 	failedID, id := ids[0], ids[1]
@@ -6061,11 +6065,14 @@ nodes_per_rack = 3
 	if err = env.RunWorkflow("requests.star", "verify", map[string]any{"request_id": id.String(), "failed_id": failedID.String()}).Get(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	var markers []string
-	err = env.Pool.QueryRow(ctx, `SELECT array_agg(datacenter_node_id ORDER BY datacenter_node_id)
+	rows, err = env.Pool.Query(ctx, `SELECT array_agg(datacenter_node_id ORDER BY datacenter_node_id)
 		FROM screentest_pipeline_node_transitions
 		WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry
-		AND transition_type='RESET' AND created_by=@actor`, pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "script": scope.ScriptName, "entry": scope.EntrypointName, "actor": actor}).Scan(&markers)
+		AND transition_type='RESET' AND created_by=@actor`, pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "script": scope.ScriptName, "entry": scope.EntrypointName, "actor": actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]string])
 	if err != nil || !slices.Equal(markers, hosts) {
 		t.Fatalf("reset markers: %v %v", markers, err)
 	}

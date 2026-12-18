@@ -53,11 +53,15 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 	if first.Status != RequestStatusPending || first.ProcessedAt != nil || first.RequestedAt.IsZero() || first.RequestedBy != args.RequestedBy || first.Scope != args.Scope || first.Pipeline != args.Pipeline {
 		t.Fatal(first)
 	}
-	var matches bool
-	if err = pool.QueryRow(ctx, `SELECT kind='reset_from_phase' AND payload->>'phase'='MNST'
-        AND payload->'domains'=@domains::jsonb AND result IS NULL AND failure_reason IS NULL
-        FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND request_id=@id`,
-		pgx.NamedArgs{"tenant": tenant, "id": args.RequestID, "domains": args.Domains}).Scan(&matches); err != nil || !matches {
+	rows, err := pool.Query(ctx, `SELECT kind='reset_from_phase' AND payload->>'phase'='MNST'
+		AND payload->'domains'=@domains::jsonb AND result IS NULL AND failure_reason IS NULL
+		FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND request_id=@id`,
+		pgx.NamedArgs{"tenant": tenant, "id": args.RequestID, "domains": args.Domains})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[bool])
+	if err != nil || !matches {
 		t.Fatalf("stored selection or pending outcome: %v, %v", matches, err)
 	}
 	other := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
@@ -80,6 +84,10 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 	if _, err = enqueuePhaseReset(ctx, pool, args); !errors.Is(err, errRequestValidation) {
 		t.Fatal(err)
 	}
+	args.Scope.ScriptName = "unregistered.star"
+	if _, err = enqueuePhaseReset(ctx, pool, args); !errors.Is(err, errRequestValidation) {
+		t.Fatalf("unregistered pipeline: %v", err)
+	}
 }
 
 func waitForResetLocks(t *testing.T, ctx context.Context, pool *pgxpool.Pool, blocker pgx.Tx, count int) {
@@ -87,17 +95,20 @@ func waitForResetLocks(t *testing.T, ctx context.Context, pool *pgxpool.Pool, bl
 	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	for {
-		var waiting int
 		// A second row waiter can be blocked by the first waiter rather
 		// than directly by the test transaction. Follow the entire chain.
-		err := pool.QueryRow(deadline, `
+		rows, err := pool.Query(deadline, `
 			WITH RECURSIVE blocked(pid) AS (
 				SELECT @pid::integer
 				UNION
 				SELECT a.pid FROM pg_stat_activity a
 				JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid))
 			)
-			SELECT count(*) - 1 FROM blocked`, pgx.NamedArgs{"pid": int64(blocker.Conn().PgConn().PID())}).Scan(&waiting)
+			SELECT count(*) - 1 FROM blocked`, pgx.NamedArgs{"pid": int64(blocker.Conn().PgConn().PID())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[int])
 		if err != nil {
 			t.Fatal(err)
 		}

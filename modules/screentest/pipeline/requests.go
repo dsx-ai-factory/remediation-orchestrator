@@ -93,9 +93,12 @@ func EnqueueRequest(ctx context.Context, db txBeginner, args EnqueueRequestArgs)
 		params := pgx.NamedArgs{"tenant_uuid": tenant, "request_id": args.RequestID, "script_name": args.Scope.ScriptName, "entrypoint_name": args.Scope.EntrypointName}
 		// Serialize allocations so a later sequence cannot become visible before an earlier one.
 		// Check the name only after looking for an already committed request under the lock.
-		var name string
-		lockErr := tx.QueryRow(ctx, `SELECT name FROM screentest_pipelines
-			WHERE tenant_uuid=@tenant_uuid AND script_name=@script_name AND entrypoint_name=@entrypoint_name FOR UPDATE`, params).Scan(&name)
+		rows, err := tx.Query(ctx, `SELECT name FROM screentest_pipelines
+			WHERE tenant_uuid=@tenant_uuid AND script_name=@script_name AND entrypoint_name=@entrypoint_name FOR UPDATE`, params)
+		if err != nil {
+			return fmt.Errorf("query pipeline for enqueue: %w", err)
+		}
+		name, lockErr := pgx.CollectExactlyOneRow(rows, pgx.RowTo[string])
 		if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
 			return fmt.Errorf("lock pipeline for enqueue: %w", lockErr)
 		}

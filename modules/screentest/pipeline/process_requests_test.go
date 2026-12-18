@@ -73,12 +73,18 @@ func (q *requestQueue) process() error {
 func (q *requestQueue) checkEffects(t *testing.T, r *Request, markers, cutoffs int) {
 	t.Helper()
 	params := pgx.NamedArgs{"tenant": q.tenant, "at": r.RequestedAt}
-	var n int
-	var actor string
+	type effects struct {
+		Count int
+		Actor string
+	}
 	for table, want := range map[string]int{"screentest_pipeline_node_transitions WHERE created_at=@at AND transition_type='RESET'": markers, "screentest_pipeline_resets WHERE reset_at=@at": cutoffs} {
-		err := q.pool.QueryRow(q.ctx, "SELECT count(*), coalesce(min(created_by),'') FROM "+table+" AND tenant_uuid=@tenant", params).Scan(&n, &actor)
-		if err != nil || n != want || (n > 0 && actor != "operator") {
-			t.Fatalf("%s: %d rows by %q, want %d: %v", table, n, actor, want, err)
+		rows, err := q.pool.Query(q.ctx, "SELECT count(*) AS count, coalesce(min(created_by),'') AS actor FROM "+table+" AND tenant_uuid=@tenant", params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[effects])
+		if err != nil || got.Count != want || (got.Count > 0 && got.Actor != "operator") {
+			t.Fatalf("%s: %d rows by %q, want %d: %v", table, got.Count, got.Actor, want, err)
 		}
 	}
 }
@@ -154,8 +160,11 @@ func (q *requestQueue) block(t *testing.T, r *Request, process func() error) (pg
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	_, err = tx.Exec(q.ctx, `SELECT request_id FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND request_id=@id FOR UPDATE`, pgx.NamedArgs{"tenant": q.tenant, "id": r.RequestID})
+	rows, err := tx.Query(q.ctx, `SELECT request_id FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant AND request_id=@id FOR UPDATE`, pgx.NamedArgs{"tenant": q.tenant, "id": r.RequestID})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID]); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

@@ -198,8 +198,12 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 			t.Fatalf("request = %+v, %v", got, e)
 		}
 	}
-	var n int
-	if err = pool.QueryRow(ctx, `SELECT count(*) FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant`, pgx.NamedArgs{"tenant": tenant}).Scan(&n); err != nil || n != 3 {
+	rows, err := pool.Query(ctx, `SELECT count(*) FROM screentest_pipeline_requests WHERE tenant_uuid=@tenant`, pgx.NamedArgs{"tenant": tenant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[int])
+	if err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
 	other := tenantcontext.WithTenantUUIDInContext(ctx, uuid.NewString())
