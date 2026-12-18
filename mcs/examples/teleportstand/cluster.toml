@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Seven GPU nodes, one per case of the read flows. The Slurm control host is the
+# Nine GPU nodes, one per case of the read flows. The Slurm control host is the
 # simulator's own (mcs-scontrol).
 
 gpu_model = "NVIDIA GPU"
@@ -41,6 +41,16 @@ domain = "rack-03"
 [[node]]
 id = "gpu-node-07"
 domain = "rack-04"
+
+# in service and idle, with a power supply lost: only the hardware event log says so
+[[node]]
+id = "gpu-node-08"
+domain = "rack-04"
+
+# drained by the health check: one storage target of the shared file system is inactive
+[[node]]
+id = "gpu-node-09"
+domain = "rack-05"
 
 [[fault]]
 node = "gpu-node-02"

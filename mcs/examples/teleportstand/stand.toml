@@ -8,6 +8,7 @@
 setup = [
     "scontrol update NodeName=gpu-node-03 State=DRAIN Reason='planned maintenance, memory swap'",
     "scontrol create reservation ReservationName=maint-gpu04 Nodes=gpu-node-04 StartTime=now Duration=240 Users=root Flags=MAINT",
+    "scontrol update NodeName=gpu-node-09 State=DRAIN Reason='health check failed: storage'",
 ]
 down = ["gpu-node-05", "gpu-node-07"]
 
@@ -113,8 +114,34 @@ reason = "Node unexpectedly rebooted"
 user = "slurm"
 hours_ago = 5.0
 
+[[event]]
+node = "gpu-node-09"
+state = "DRAIN"
+reason = "health check failed: storage"
+user = "root"
+hours_ago = 1.5
+
+[[job]]
+id = "884260"
+node = "gpu-node-09"
+user = "alex"
+name = "train-llm"
+state = "FAILED"
+exit_code = "1:0"
+ended_hours_ago = 1.6
+
 [[unit]]
 node = "gpu-node-01"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-08"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-09"
 name = "slurmd"
 state = "active"
 
@@ -183,6 +210,13 @@ ipmi0 .................... [   ON   ] gpu-node-06
 """
 
 [[read]]
+match = ["cmsh", "gpu-node-08"]
+output = """
+gpu-node-08 ............... [   UP   ], health check failed
+ipmi0 .................... [   ON   ] gpu-node-08
+"""
+
+[[read]]
 match = ["cmsh", "other-gpu-01"]
 exit_code = 1
 output = """
@@ -212,6 +246,15 @@ match = ["journalctl", "-k"]
 output = """
 {ago 26.5h} gpu-node-06 kernel: mlx5_core 0000:5e:00.0 ib1: Link down
 {ago 26.5h} gpu-node-06 kernel: infiniband mlx5_1: mlx5_ib_event:3256:(pid 0): Port 1 state changed to DOWN
+"""
+
+[[read]]
+node = "gpu-node-09"
+match = ["journalctl", "-k"]
+output = """
+{ago 1.7h} gpu-node-09 kernel: LustreError: 11-0: scratch-OST0002-osc-ffff9c41d2a4e800: operation ost_connect to node 10.10.0.7@o2ib failed: rc = -110
+{ago 1.7h} gpu-node-09 kernel: Lustre: scratch-OST0002-osc-ffff9c41d2a4e800: Connection to scratch-OST0002 (at 10.10.0.7@o2ib) was lost; in progress operations using this service will wait for recovery to complete
+{ago 0.3h} gpu-node-09 kernel: LustreError: 11-0: scratch-OST0002-osc-ffff9c41d2a4e800: operation ost_connect to node 10.10.0.7@o2ib failed: rc = -110
 """
 
 # The Slurm daemon's own log.
@@ -295,6 +338,97 @@ scratch-OST0003_UUID      300.0T      176.9T      123.1T  59% /scratch[OST:3]
 filesystem_summary:         1.2P      706.0T      494.0T  59% /scratch
 """
 
+[[read]]
+node = "gpu-node-09"
+match = ["lfs", "df"]
+output = """
+UUID                       bytes        Used   Available Use% Mounted on
+scratch-MDT0000_UUID        1.2T       88.1G        1.1T   8% /scratch[MDT:0]
+scratch-OST0000_UUID      300.0T      176.2T      123.8T  59% /scratch[OST:0]
+scratch-OST0001_UUID      300.0T      177.9T      122.1T  60% /scratch[OST:1]
+OST0002             : inactive device
+scratch-OST0003_UUID      300.0T      176.9T      123.1T  59% /scratch[OST:3]
+
+filesystem_summary:       900.0T      531.0T      369.0T  59% /scratch
+"""
+
+# The hardware event log of the node's management controller, read under sudo (the stand-in hosts
+# allow the read-only login exactly the two ipmitool reads). The default: old entries only.
+[[read]]
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+"""
+
+[[read]]
+node = "gpu-node-02"
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+   4 | {ago 51.0h} | Critical Interrupt PCIe Slot 3 | Bus Uncorrectable error | Asserted
+   5 | {ago 3.4h} | Critical Interrupt PCIe Slot 3 | Bus Uncorrectable error | Asserted
+"""
+
+[[read]]
+node = "gpu-node-07"
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+   4 | {ago 5.1h} | System Boot Initiated | Initiated by hard reset | Asserted
+   5 | {ago 5.0h} | OS Boot | C: boot completed | Asserted
+"""
+
+[[read]]
+node = "gpu-node-08"
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+   4 | {ago 2.1h} | Power Supply PS2 Status | Power Supply AC lost | Asserted
+   5 | {ago 2.1h} | Power Unit PSU Redundancy | Redundancy Lost | Asserted
+"""
+
+# The chassis status of the management controller.
+[[read]]
+match = ["sudo", "ipmitool", "chassis"]
+output = """
+System Power         : on
+Power Overload       : false
+Power Interlock      : inactive
+Main Power Fault     : false
+Power Control Fault  : false
+Power Restore Policy : always-on
+Last Power Event     :
+Chassis Intrusion    : inactive
+Front-Panel Lockout  : inactive
+Drive Fault          : false
+Cooling/Fan Fault    : false
+"""
+
+[[read]]
+node = "gpu-node-08"
+match = ["sudo", "ipmitool", "chassis"]
+output = """
+System Power         : on
+Power Overload       : false
+Power Interlock      : inactive
+Main Power Fault     : false
+Power Control Fault  : false
+Power Restore Policy : always-on
+Last Power Event     : ac-failed
+Chassis Intrusion    : inactive
+Front-Panel Lockout  : inactive
+Drive Fault          : false
+Cooling/Fan Fault    : false
+"""
+
 # Failed systemd units: none on any node of the stand.
 [[read]]
 match = ["systemctl", "--failed"]
@@ -312,6 +446,7 @@ gpu        PASS
 fabric     PASS
 storage    PASS
 services   PASS
+hardware   PASS
 overall    PASS
 """
 
@@ -324,6 +459,7 @@ gpu        FAIL  GPU 0 does not answer (8 expected, 7 found)
 fabric     PASS
 storage    PASS
 services   PASS
+hardware   PASS
 overall    FAIL
 """
 
@@ -336,5 +472,32 @@ gpu        PASS
 fabric     FAIL  port mlx5_1/1 is Down (2 expected, 1 active)
 storage    PASS
 services   PASS
+hardware   PASS
+overall    FAIL
+"""
+
+[[read]]
+node = "gpu-node-08"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        PASS
+fabric     PASS
+storage    PASS
+services   PASS
+hardware   FAIL  the management controller reports a power supply problem
+overall    FAIL
+"""
+
+[[read]]
+node = "gpu-node-09"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        PASS
+fabric     PASS
+storage    FAIL  /scratch: 1 of 4 storage targets does not answer
+services   PASS
+hardware   PASS
 overall    FAIL
 """

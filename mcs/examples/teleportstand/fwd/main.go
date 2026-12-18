@@ -69,12 +69,23 @@ func loadConfig(path string) (config, error) {
 	return cfg, scanner.Err()
 }
 
+// sudoReads is what sudo allows a login without general sudo on this stand, the
+// way one sudoers line for exact commands would on a real node: two reads of
+// the management controller. Everything else under sudo asks for a password.
+var sudoReads = []string{
+	"sudo -n ipmitool sel elist last 30",
+	"sudo -n ipmitool chassis status",
+}
+
 // denied returns the host's message for a change that a login without sudo may
 // not make, or "" for a command that goes through.
 func denied(command string) string {
 	for _, part := range strings.FieldsFunc(command, func(r rune) bool { return r == ';' || r == '|' || r == '&' || r == '\n' }) {
 		words := strings.Fields(strings.NewReplacer("'", "", `"`, "").Replace(part))
 		if len(words) == 0 {
+			continue
+		}
+		if slices.Contains(sudoReads, strings.Join(words, " ")) {
 			continue
 		}
 		program := words[0][strings.LastIndex(words[0], "/")+1:]
