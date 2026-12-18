@@ -275,7 +275,7 @@ type TaskReportStep struct {
 	ComponentType       string `json:"componentType"`
 	Status              string `json:"status"`
 	TotalComponents     int    `json:"totalComponents,omitempty"`
-	CompletedComponents int    `json:"completedComponents,omitempty"`
+	SucceededComponents int    `json:"succeededComponents,omitempty"`
 	FailedComponents    int    `json:"failedComponents,omitempty"`
 	StartedAt           string `json:"startedAt,omitempty"`
 	FinishedAt          string `json:"finishedAt,omitempty"`
@@ -287,7 +287,7 @@ func (s *TaskReportStep) Attrs() scriptrt.StarDict {
 		"component_type":       scriptrt.MakeStarValue("Component class targeted by this step", s.ComponentType),
 		"status":               scriptrt.MakeStarValue("Step execution status", s.Status),
 		"total_components":     scriptrt.MakeStarValue("Components targeted by this step", s.TotalComponents),
-		"completed_components": scriptrt.MakeStarValue("Components completed by this step", s.CompletedComponents),
+		"succeeded_components": scriptrt.MakeStarValue("Components that reported success in this step", s.SucceededComponents),
 		"failed_components":    scriptrt.MakeStarValue("Components failed by this step", s.FailedComponents),
 		"started_at":           scriptrt.MakeStarValue("When this step started", s.StartedAt),
 		"finished_at":          scriptrt.MakeStarValue("When this step finished", s.FinishedAt),
