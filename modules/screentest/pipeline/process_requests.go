@@ -91,7 +91,7 @@ func processRequest(ctx context.Context, db txBeginner, args ProcessPendingPipel
 	if err != nil {
 		return err
 	}
-	if r.Status != "pending" {
+	if r.Status != RequestStatusPending {
 		return nil
 	}
 
@@ -99,9 +99,9 @@ func processRequest(ctx context.Context, db txBeginner, args ProcessPendingPipel
 	if err != nil {
 		return err
 	}
-	status := "applied"
+	status := RequestStatusApplied
 	if outcome.failureReason != nil {
-		status = "failed"
+		status = RequestStatusFailed
 	}
 	params["status"], params["reason"], params["result"] = status, outcome.failureReason, outcome.result
 	_, err = tx.Exec(ctx, `

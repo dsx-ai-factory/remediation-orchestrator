@@ -6037,7 +6037,7 @@ nodes_per_rack = 3
 	}
 	failedID, id := ids[0], ids[1]
 	request, err := pipeline.GetRequest(ctx, env.Pool, id)
-	if err != nil || request.RequestedBy != actor || request.Status != "pending" {
+	if err != nil || request.RequestedBy != actor || request.Status != pipeline.RequestStatusPending {
 		t.Fatalf("submit: %+v %v", request, err)
 	}
 	// Simulate a topology refresh and hardware replacement while this pipeline is paused.
@@ -6055,7 +6055,7 @@ nodes_per_rack = 3
 		t.Fatal(err)
 	}
 	retry, err := acts.EnqueueRequest(tickCtx, request.EnqueueRequestArgs)
-	if err != nil || retry.Status != "applied" || retry.RequestedBy != actor || !retry.RequestedAt.Equal(request.RequestedAt) {
+	if err != nil || retry.Status != pipeline.RequestStatusApplied || retry.RequestedBy != actor || !retry.RequestedAt.Equal(request.RequestedAt) {
 		t.Fatalf("retry: %+v %v", retry, err)
 	}
 	if err = env.RunWorkflow("requests.star", "verify", map[string]any{"request_id": id.String(), "failed_id": failedID.String()}).Get(ctx, nil); err != nil {

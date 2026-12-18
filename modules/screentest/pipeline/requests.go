@@ -16,6 +16,15 @@ import (
 
 var errRequestValidation = errors.New("invalid pipeline request")
 
+// RequestStatus tracks a pipeline request from submission to its terminal outcome.
+type RequestStatus string
+
+const (
+	RequestStatusPending RequestStatus = "pending"
+	RequestStatusApplied RequestStatus = "applied"
+	RequestStatusFailed  RequestStatus = "failed"
+)
+
 // EnqueueRequestArgs is frozen across retries of the submitting activity.
 type EnqueueRequestArgs struct {
 	RequestID   uuid.UUID
@@ -31,7 +40,7 @@ type Request struct {
 	EnqueueRequestArgs
 	Sequence        int64
 	RequestedAt     time.Time
-	Status          string
+	Status          RequestStatus
 	ProcessedAt     *time.Time
 	ProcessingRunID *int64
 	Result          json.RawMessage

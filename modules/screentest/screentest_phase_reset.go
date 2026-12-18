@@ -112,7 +112,7 @@ func (m *Module) getPipelineRequest(ctx workflow.Context, requestID string) (map
 
 func pipelineRequestResult(r *pipeline.Request) map[string]any {
 	result := map[string]any{
-		"request_id": r.RequestID.String(), "pipeline": r.Pipeline, "kind": r.Kind, "status": r.Status,
+		"request_id": r.RequestID.String(), "pipeline": r.Pipeline, "kind": r.Kind, "status": string(r.Status),
 		"requested_at": r.RequestedAt.UTC().Format(time.RFC3339Nano), "processed_at": nil,
 		"payload": nil, "result": nil, "failure_reason": nil,
 	}
@@ -130,7 +130,7 @@ func pipelineRequestResult(r *pipeline.Request) map[string]any {
 			return result
 		}
 		result["payload"] = phaseResetSummary(input)
-		if r.Status == "applied" {
+		if r.Status == pipeline.RequestStatusApplied {
 			var applied pipeline.PhaseResetResult
 			if json.Unmarshal(r.Result, &applied) == nil && len(applied.Phases) > 0 {
 				result["result"] = map[string]any{"phases": applied.Phases}

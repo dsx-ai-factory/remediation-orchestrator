@@ -374,11 +374,11 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 		t.Fatalf("after reset: %+v", got)
 	}
 	failed, err := pipeline.GetRequest(ctx, pool, failedRequest.RequestID)
-	if err != nil || failed.Status != "failed" {
+	if err != nil || failed.Status != pipeline.RequestStatusFailed {
 		t.Fatalf("failed request = %+v, %v", failed, err)
 	}
 	stored, err := pipeline.GetRequest(ctx, pool, request.RequestID)
-	if err != nil || stored.Status != "applied" {
+	if err != nil || stored.Status != pipeline.RequestStatusApplied {
 		t.Fatalf("request = %+v, %v", stored, err)
 	}
 	for _, tc := range []struct {

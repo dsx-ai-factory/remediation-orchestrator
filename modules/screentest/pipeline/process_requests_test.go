@@ -102,13 +102,13 @@ func TestProcessPendingPipelineRequests(t *testing.T) {
 		if err := json.Unmarshal(got.Result, &result); err != nil {
 			t.Fatal(err)
 		}
-		if got.Status != "applied" || got.ProcessedAt == nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID || !slices.Equal(result.Phases, want) {
+		if got.Status != RequestStatusApplied || got.ProcessedAt == nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID || !slices.Equal(result.Phases, want) {
 			t.Fatal(got)
 		}
 		q.checkEffects(t, r, 1, len(want))
 	}
 	got := q.get(t, middle)
-	if got.Status != "failed" || got.FailureReason == nil || !strings.Contains(*got.FailureReason, "REMOVED") || got.RequestedBy != "operator" || got.Result != nil {
+	if got.Status != RequestStatusFailed || got.FailureReason == nil || !strings.Contains(*got.FailureReason, "REMOVED") || got.RequestedBy != "operator" || got.Result != nil {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, middle, 0, 0)
@@ -139,7 +139,7 @@ func TestPhaseResetRequestEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := q.get(t, failed)
-		if got.Status != "failed" || got.FailureReason == nil || !strings.Contains(*got.FailureReason, reason) {
+		if got.Status != RequestStatusFailed || got.FailureReason == nil || !strings.Contains(*got.FailureReason, reason) {
 			t.Fatal(got)
 		}
 		q.checkEffects(t, failed, 0, 0)
@@ -177,7 +177,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	second := q.enqueue(t, PhaseMNST)
 	tx, done := q.block(t, first, q.process)
 	third := q.enqueue(t, PhaseMRST)
-	if got := q.get(t, second); got.Status != "pending" {
+	if got := q.get(t, second); got.Status != RequestStatusPending {
 		t.Fatal(got)
 	}
 	if err := tx.Commit(q.ctx); err != nil {
@@ -186,7 +186,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	for r, want := range map[*Request]string{first: "applied", second: "applied", third: "pending"} {
+	for r, want := range map[*Request]RequestStatus{first: RequestStatusApplied, second: RequestStatusApplied, third: RequestStatusPending} {
 		if got := q.get(t, r); got.Status != want {
 			t.Fatal(got)
 		}
@@ -216,7 +216,7 @@ func TestPhaseResetAttemptBoundary(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("dispatched request %d times, want once", got)
 	}
-	if got := q.get(t, third); got.Status != "applied" {
+	if got := q.get(t, third); got.Status != RequestStatusApplied {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, first, 1, 3)
@@ -235,7 +235,7 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.process() == nil || q.get(t, first).Status != "applied" || q.get(t, middle).Status != "pending" || q.get(t, last).Status != "pending" {
+	if q.process() == nil || q.get(t, first).Status != RequestStatusApplied || q.get(t, middle).Status != RequestStatusPending || q.get(t, last).Status != RequestStatusPending {
 		t.Fatal("failed request did not stop the tick")
 	}
 	q.checkEffects(t, middle, 0, 0)
@@ -268,7 +268,7 @@ func TestPhaseResetAttemptFailure(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if got := q.get(t, pending); got.Status != "pending" {
+	if got := q.get(t, pending); got.Status != RequestStatusPending {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, pending, 0, 0)
@@ -282,7 +282,7 @@ func TestPhaseResetRejectsEmptySelection(t *testing.T) {
 	if err := q.process(); err != nil {
 		t.Fatal(err)
 	}
-	if got := q.get(t, request); got.Status != "failed" {
+	if got := q.get(t, request); got.Status != RequestStatusFailed {
 		t.Fatal(got)
 	}
 	q.checkEffects(t, request, 0, 0)
@@ -299,7 +299,7 @@ func TestPhaseResetRejectsInvalidMarkerBeforeWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := q.get(t, request)
-	if got.Status != "failed" || got.FailureReason == nil || !strings.Contains(*got.FailureReason, "hostname") {
+	if got.Status != RequestStatusFailed || got.FailureReason == nil || !strings.Contains(*got.FailureReason, "hostname") {
 		t.Fatalf("request = %+v", got)
 	}
 	q.checkEffects(t, request, 0, 0)
@@ -328,12 +328,12 @@ func TestPipelineRequestFailures(t *testing.T) {
 	if _, err := q.pool.Exec(q.ctx, `ALTER TABLE screentest_pipeline_requests ADD CONSTRAINT fail_record CHECK(status <> 'failed')`); err != nil {
 		t.Fatal(err)
 	}
-	if q.process() == nil || q.get(t, first).Status != "applied" || q.get(t, last).Status != "pending" {
+	if q.process() == nil || q.get(t, first).Status != RequestStatusApplied || q.get(t, last).Status != RequestStatusPending {
 		t.Fatal("failure to record a command outcome must stop processing")
 	}
 	for _, r := range invalid {
 		got, err := GetRequest(q.ctx, q.pool, r.RequestID)
-		if err != nil || got.Status != "pending" {
+		if err != nil || got.Status != RequestStatusPending {
 			t.Fatal(got, err)
 		}
 	}
@@ -346,11 +346,11 @@ func TestPipelineRequestFailures(t *testing.T) {
 	for _, r := range invalid {
 		got, err := GetRequest(q.ctx, q.pool, r.RequestID)
 		q.checkEffects(t, r, 0, 0)
-		if err != nil || got.Status != "failed" || got.FailureReason == nil || strings.Contains(*got.FailureReason, "private-value") || got.Result != nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID {
+		if err != nil || got.Status != RequestStatusFailed || got.FailureReason == nil || strings.Contains(*got.FailureReason, "private-value") || got.Result != nil || got.ProcessingRunID == nil || *got.ProcessingRunID != q.tick.RunID {
 			t.Fatal(got, err)
 		}
 	}
-	if q.get(t, last).Status != "applied" {
+	if q.get(t, last).Status != RequestStatusApplied {
 		t.Fatal("later reset did not run")
 	}
 	q.checkEffects(t, first, 1, 3)
@@ -381,7 +381,7 @@ func TestRequestKindOrder(t *testing.T) {
 		t.Fatal(order)
 	}
 	got, err := GetRequest(q.ctx, q.pool, middle.RequestID)
-	if err != nil || got.Status != "applied" || string(got.Result) != "{}" {
+	if err != nil || got.Status != RequestStatusApplied || string(got.Result) != "{}" {
 		t.Fatal(got, err)
 	}
 }

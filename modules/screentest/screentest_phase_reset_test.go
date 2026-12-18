@@ -211,8 +211,8 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 	reason := "removed phase"
 	at := time.Now().UTC()
 	for _, kind := range []string{pipeline.RequestResetFromPhase, "unsupported"} {
-		result := pipelineRequestResult(&pipeline.Request{EnqueueRequestArgs: pipeline.EnqueueRequestArgs{Kind: kind, Payload: []byte(`{"internal":"value"}`)}, Status: "failed", ProcessedAt: &at, FailureReason: &reason})
-		if result["failure_reason"] != reason || result["processed_at"] != at.Format(time.RFC3339Nano) || result["result"] != nil || result["payload"] != nil {
+		result := pipelineRequestResult(&pipeline.Request{EnqueueRequestArgs: pipeline.EnqueueRequestArgs{Kind: kind, Payload: []byte(`{"internal":"value"}`)}, Status: pipeline.RequestStatusFailed, ProcessedAt: &at, FailureReason: &reason})
+		if result["status"] != "failed" || result["failure_reason"] != reason || result["processed_at"] != at.Format(time.RFC3339Nano) || result["result"] != nil || result["payload"] != nil {
 			t.Fatal(result)
 		}
 	}

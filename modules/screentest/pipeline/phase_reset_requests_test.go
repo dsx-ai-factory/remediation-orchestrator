@@ -50,7 +50,7 @@ func TestPhaseResetRequestStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Status != "pending" || first.ProcessedAt != nil || first.RequestedAt.IsZero() || first.RequestedBy != args.RequestedBy || first.Scope != args.Scope || first.Pipeline != args.Pipeline {
+	if first.Status != RequestStatusPending || first.ProcessedAt != nil || first.RequestedAt.IsZero() || first.RequestedBy != args.RequestedBy || first.Scope != args.Scope || first.Pipeline != args.Pipeline {
 		t.Fatal(first)
 	}
 	var matches bool
