@@ -20,6 +20,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
@@ -122,10 +123,8 @@ func TestPhaseResetRequestBindings(t *testing.T) {
 	tenant := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.String())
 	pool := dbtest.NewMaestroTestDB(t)
-	_, err := pool.Exec(ctx, `INSERT INTO screentest_pipelines(tenant_uuid,script_name,entrypoint_name,name) VALUES (@tenant,'p.star','main','example')`, pgx.NamedArgs{"tenant": tenant})
-	if err != nil {
-		t.Fatal(err)
-	}
+	scope := pipeline.PipelineScope{ScriptName: "p.star", EntrypointName: "main"}
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, scope, "example", nil)
 	acts := pipeline.NewActivities(pool, nil, nil)
 	m := &Module{config: &ModuleConfig{}, nodeRegistryProvider: newMockNodeRegistryProvider().AddNode("", "host", "id")}
 	submit := m.ToStarDict(nil, nil).Functions()["pipeline_request_reset_from_phase"]

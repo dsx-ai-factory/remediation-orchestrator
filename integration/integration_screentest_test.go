@@ -22,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	st_history "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
@@ -6019,16 +6020,14 @@ nodes_per_rack = 3
 	hosts := []string{"topo72001-T01", "topo72001-T02", "topo72001-T03", "topo72002-T01", "topo72002-T02"}
 	SeedRegistryNodes(t, env, hosts...)
 	scope := pipeline.PipelineScope{ScriptName: "pipeline.star", EntrypointName: "main"}
-	params := pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "script": scope.ScriptName, "entry": scope.EntrypointName}
-	_, err := env.Pool.Exec(ctx, `INSERT INTO screentest_pipelines (tenant_uuid,script_name,entrypoint_name,name)
-		VALUES (@tenant,@script,@entry,'example')`, params)
-	if err != nil {
-		t.Fatal(err)
-	}
+	pipelinetest.SeedRegisteredPipeline(t, ctx, env.Pool, scope, "example", []pipeline.SpecPhase{
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	const actor = "operator@example.com"
-	if err = env.RunWorkflow("requests.star", "submit", map[string]any{}, WithActor(actor)).Get(ctx, nil); err != nil {
+	if err := env.RunWorkflow("requests.star", "submit", map[string]any{}, WithActor(actor)).Get(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
+	params := pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "script": scope.ScriptName, "entry": scope.EntrypointName}
 	rows, err := env.Pool.Query(ctx, `SELECT array_agg(request_id ORDER BY sequence)
 		FROM screentest_pipeline_requests
 		WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params)

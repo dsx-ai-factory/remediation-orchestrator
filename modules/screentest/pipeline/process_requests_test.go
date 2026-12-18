@@ -39,9 +39,10 @@ type requestQueue struct {
 
 func newRequestQueue(t *testing.T) *requestQueue {
 	t.Helper()
-	ctx, pool, tenant, args := resetRequestFixture(t)
-	run := createPipelineRunWithIdentity(t, ctx, pool, tenant, "first", args.Scope.ScriptName, args.Scope.EntrypointName)
-	return &requestQueue{identity.WithIdentity(ctx, identity.ForWorkflow("tick")), pool, tenant, args, ProcessPendingPipelineRequestsArgs{Scope: args.Scope, RunID: run.ID, Spec: []byte(runningResetSpec)}}
+	f, args := resetRequestFixture(t)
+	tenant := uuid.MustParse(f.tenant)
+	run := createPipelineRunWithIdentity(t, f.ctx, f.pool, tenant, "first", args.Scope.ScriptName, args.Scope.EntrypointName)
+	return &requestQueue{identity.WithIdentity(f.ctx, identity.ForWorkflow("tick")), f.pool, tenant, args, ProcessPendingPipelineRequestsArgs{Scope: args.Scope, RunID: run.ID, Spec: []byte(runningResetSpec)}}
 }
 
 func (q *requestQueue) enqueue(t *testing.T, phase PhaseType) *Request {

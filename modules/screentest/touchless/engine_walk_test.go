@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
@@ -320,11 +321,11 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	if !owed().Graduated {
 		t.Fatal("expected host with all passes to have graduated")
 	}
-	_, err := pool.Exec(ctx, `INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name)
-		VALUES (@tenant, @script, @entry, 'example')`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName, "entry": scope.EntrypointName})
-	if err != nil {
-		t.Fatal(err)
-	}
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, scope, pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+		{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
 	rows, err := pool.Query(ctx, `INSERT INTO script_workflow_runs
 		(tenant_uuid, workflow_id, run_id, script_name, script_sha256, started_at, status, indexed_by_version)
 		VALUES (@tenant, 'tick', 'run', @script, 'sha', NOW(), 'COMPLETED', 1) RETURNING id`, pgx.NamedArgs{"tenant": tenant, "script": scope.ScriptName})
@@ -342,7 +343,7 @@ func TestNextTickAfterResetFromPhase(t *testing.T) {
 	enqueue := func(phase pipeline.PhaseType) *pipeline.Request {
 		t.Helper()
 		args, encodeErr := (pipeline.EnqueuePhaseResetArgs{
-			RequestID: uuid.New(), Scope: scope, Pipeline: "example", Phase: phase, RequestedBy: "operator",
+			RequestID: uuid.New(), Scope: scope, Pipeline: pipeline.E2ETouchlessPipelineTag, Phase: phase, RequestedBy: "operator",
 			Domains: []pipeline.PhaseResetDomain{{Name: "d", Total: 2, Targets: []pipeline.PhaseResetTarget{{Hostname: "h1", DatacenterNodeID: "d1"}}}},
 		}).RequestArgs()
 		if encodeErr != nil {
