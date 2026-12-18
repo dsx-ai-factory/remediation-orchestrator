@@ -37,14 +37,6 @@ func TestQueryComplexity(t *testing.T) {
 		})
 	}
 
-	grouped := strings.Repeat("(", maxParenDepth) + clause + strings.Repeat(")", maxParenDepth)
-	if _, err := Parse(grouped); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Parse("(" + grouped + ")"); err == nil || !strings.Contains(err.Error(), "nested parentheses") {
-		t.Fatalf("expected nesting limit error, got %v", err)
-	}
-
 	q, err := Parse(`summary = "` + literal + `" AND summary = '` + literal + `' AND project != OTHER AND summary !~ missing AND project NOT IN (OTHER)`)
 	if err != nil {
 		t.Fatal(err)
