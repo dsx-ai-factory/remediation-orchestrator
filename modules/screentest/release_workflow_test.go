@@ -37,6 +37,14 @@ type mockNicoReleaseCalls struct {
 }
 
 func (m *mockNicoProvider) GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
+	if m.claim.get != nil {
+		if m.claim.getDelay > 0 {
+			if err := workflow.Sleep(ctx, m.claim.getDelay); err != nil {
+				return nil, err
+			}
+		}
+		return m.claim.get(args)
+	}
 	if m.release.getDelay > 0 {
 		if err := workflow.Sleep(ctx, m.release.getDelay); err != nil {
 			return nil, err
@@ -52,6 +60,9 @@ func (m *mockNicoProvider) GetInstance(ctx workflow.Context, args nico.GetInstan
 }
 
 func (m *mockNicoProvider) GetMachine(_ workflow.Context, args nico.GetMachineArgs) (*nico.GetMachineResult, error) {
+	if m.claim.getMachine != nil {
+		return m.claim.getMachine(args)
+	}
 	m.release.mu.Lock()
 	defer m.release.mu.Unlock()
 	machine, found := m.release.machines[args.MachineID]

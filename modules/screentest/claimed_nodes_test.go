@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
@@ -28,6 +30,7 @@ type mockNicoProvider struct {
 	gotStatuses []string
 	// release scripts the calls the release workflow makes.
 	release mockNicoReleaseCalls
+	claim   mockNicoClaimCalls
 }
 
 func (m *mockNicoProvider) DataHallContexts() []*nico.DataHallContext {
@@ -41,6 +44,36 @@ func (m *mockNicoProvider) ListInstancesCtx(_ context.Context, dataHall, status 
 		return nil, m.err
 	}
 	return m.nodes[dataHall], nil
+}
+
+// The claim-workflow entries are per-test overridable so claim tests can
+// script NICo behavior; tests that never claim leave them nil. GetMachine and
+// GetInstance live in release_workflow_test.go and use these entries when set.
+type mockNicoClaimCalls struct {
+	findMachine func(string) (*nico.GetMachineResult, error)
+	getMachine  func(nico.GetMachineArgs) (*nico.GetMachineResult, error)
+	getVPC      func(nico.GetVPCArgs) (*nico.GetVPCResult, error)
+	resolveOS   func(string) (*nico.OperatingSystem, error)
+	create      func(nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
+	get         func(nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
+	// getDelay makes every instance read take this long in workflow time.
+	getDelay time.Duration
+}
+
+func (m *mockNicoProvider) FindMachine(_ workflow.Context, machineID string) (*nico.GetMachineResult, error) {
+	return m.claim.findMachine(machineID)
+}
+
+func (m *mockNicoProvider) GetVPC(_ workflow.Context, args nico.GetVPCArgs) (*nico.GetVPCResult, error) {
+	return m.claim.getVPC(args)
+}
+
+func (m *mockNicoProvider) ResolveScreeningOperatingSystem(_ workflow.Context, dataHall string) (*nico.OperatingSystem, error) {
+	return m.claim.resolveOS(dataHall)
+}
+
+func (m *mockNicoProvider) CreateRepairInstance(_ workflow.Context, args nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error) {
+	return m.claim.create(args)
 }
 
 func claimedInstance(serial, hostname string) *nico.Instance {

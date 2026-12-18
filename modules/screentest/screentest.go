@@ -178,6 +178,12 @@ type NicoProvider interface {
 	GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
 	ReleaseRepairInstance(ctx workflow.Context, args nico.ReleaseRepairInstanceArgs) (*nico.ReleaseRepairInstanceResult, error)
 	HealthOverrideAdd(ctx workflow.Context, args nico.HealthOverrideAddArgs) (*nico.HealthOverrideAddResult, error)
+	// The workflow-side entries below back the claim workflow, which owns the
+	// claim semantics while nico stays a raw instance source.
+	FindMachine(ctx workflow.Context, machineID string) (*nico.GetMachineResult, error)
+	GetVPC(ctx workflow.Context, args nico.GetVPCArgs) (*nico.GetVPCResult, error)
+	ResolveScreeningOperatingSystem(ctx workflow.Context, dataHall string) (*nico.OperatingSystem, error)
+	CreateRepairInstance(ctx workflow.Context, args nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
 }
 
 // PresignedURLProvider generates time-limited download URLs for S3 objects.
@@ -267,6 +273,16 @@ type NodePresenceProvider interface {
 	// NodePresences returns every host's first arrival and its latest arrival
 	// and departure.
 	NodePresences(ctx context.Context) ([]nodehistory.NodePresence, error)
+}
+
+// BreakfixHistoryProvider reports whether a host has an open breakfix in node
+// history. The claim workflow asks it before it takes a machine.
+//
+// Optional: a deployment without the history module records no breakfix, so
+// the claim workflow skips this check there.
+type BreakfixHistoryProvider interface {
+	// IsBroken reports whether the host's latest breakfix is still open.
+	IsBroken(ctx context.Context, clusterID string, hostname string) (bool, error)
 }
 
 type NodeGroup struct {
@@ -838,6 +854,7 @@ type Module struct {
 	nodeRegistryProvider        NodeRegistryProvider
 	nicoProvider                NicoProvider
 	nodePresenceProvider        NodePresenceProvider
+	breakfixHistoryProvider     BreakfixHistoryProvider
 	// touchlessPlatform is the platform the tenant's touchless module runs on,
 	// empty when touchless is not configured; set by setTouchlessPlatform
 	touchlessPlatform string
@@ -873,6 +890,7 @@ type Module struct {
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
 	fetchCandidateNodesFn             temporalutil.ExecuteActivityFunc[fetchCandidateNodesArgs, fetchCandidateNodesResult]
 	listClaimedNodesFn                temporalutil.ExecuteActivityFunc[ListClaimedNodesArgs, ListClaimedNodesResult]
+	claimBreakfixCheckFn              temporalutil.ExecuteActivityFunc[claimBreakfixCheckArgs, claimBreakfixCheckResult]
 	createRunRecordFn                 temporalutil.ExecuteActivityFunc[createRunRecordArgs, createRunRecordResult]
 	checkpointScreentestRunFn         temporalutil.ExecuteActivityFunc[checkpointScreentestRunArgs, checkpointScreentestRunResult]
 	sendCompletionNotificationV2Fn    temporalutil.ExecuteActivityFunc[checkpointScreentestRunArgs, sendCompletionNotificationV2Result]
@@ -1393,6 +1411,7 @@ func NewModule(
 	mainStore store.Store,
 	nodeRegistry NodeRegistryProvider,
 	nodePresence NodePresenceProvider,
+	breakfixHistory BreakfixHistoryProvider,
 	nicoProvider NicoProvider,
 	datacenter string,
 	maestroHostname string,
@@ -1471,6 +1490,7 @@ func NewModule(
 		nodeRegistryProvider:        nodeRegistry,
 		nicoProvider:                nicoProvider,
 		nodePresenceProvider:        nodePresence,
+		breakfixHistoryProvider:     breakfixHistory,
 		categoryIgnoreList:          config.CategoryIgnoreList,
 		categorySelectionEnabled:    config.CategorySelectionEnabled,
 		claimScopedSelectionEnabled: config.ClaimScopedSelectionEnabled,
@@ -1521,6 +1541,8 @@ func NewModule(
 		ha.fetchCandidateNodes, temporalutil.DefaultSlowTimeout)
 	hm.listClaimedNodesFn = temporalutil.RegisterActivity(w, "screentest", "list_claimed_nodes",
 		ha.listClaimedNodes, temporalutil.DefaultSlowTimeout)
+	hm.claimBreakfixCheckFn = temporalutil.RegisterActivity(w, "screentest", claimBreakfixCheckActivityName,
+		ha.claimBreakfixCheck, temporalutil.DefaultFastTimeout)
 	hm.getTopologyFn = temporalutil.RegisterActivity(w, "screentest", "get_topology",
 		ha.getTopology, temporalutil.DefaultFastTimeout)
 	hm.getHostnamesInDomainFn = temporalutil.RegisterActivity(w, "screentest", "get_hostnames_in_domain",
@@ -1766,6 +1788,8 @@ func NewModule(
 	w.RegisterWorkflow(AgentClassificationFanOutWorkflowName, hm.AgentClassificationFanOutWorkflow)
 	w.RegisterWorkflow(ScreenTestRunAnalysisWorkflowName, hm.ScreenTestRunAnalysisWorkflow)
 	w.RegisterWorkflow(ReleaseNodeWorkflowName, hm.ReleaseNodeWorkflow)
+	w.RegisterWorkflow(ClaimNodeWorkflowName, hm.ClaimNodeWorkflow)
+	w.RegisterWorkflow(ClaimNodesWorkflowName, hm.ClaimNodesWorkflow)
 
 	// Schedule lifecycle moved to the moduleloader reconciler.
 	// See remediation-orchestrator/moduleloader/module_schedule_sync.go.
@@ -3528,6 +3552,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	}
 
 	m.addReleaseBindings(dict)
+	m.addClaimBindings(dict)
 	return dict
 }
 
@@ -3538,6 +3563,8 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Result of screentest.list_claimed_nodes()", &ListClaimedNodesResult{}),
 		scriptrt.MakeStarType("One instance's outcome in screentest.release_nodes()", &ReleaseNodeOutcome{}),
 		scriptrt.MakeStarType("Result of screentest.release_nodes()", &ReleaseNodesResult{}),
+		scriptrt.MakeStarType("One machine's outcome in screentest.claim_nodes()", &ClaimNodeOutcome{}),
+		scriptrt.MakeStarType("Result of screentest.claim_nodes()", &ClaimNodesResult{}),
 		scriptrt.MakeStarType("A keyword argument definition", &LaunchArgDefinition{}),
 		scriptrt.MakeStarType("Configuration for selecting nodes to test", &NodeSelectionConfig{}),
 		scriptrt.MakeStarType("Configuration for a fixed phase in screen testing", &FixedPhaseConfig{}),
