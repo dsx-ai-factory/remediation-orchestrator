@@ -1,15 +1,16 @@
 # Read flows through Teleport
 
-Two programs that only read, and reach every host through Teleport with an identity that cannot change one:
+Three programs that only read, and reach every host and cluster through Teleport with an identity that cannot change one:
 
 | Program | What it does |
 | --- | --- |
 | `node_lookup.star` | Look up a node: first what a node page would show (Slurm state and reason, who set it and when, jobs, reservations, the cluster manager's device record with the power state, the orchestrator's own record), then the agent picks further reads from a fixed catalog, one at a time, depending on what the earlier reads showed, and ends with one of eight outcome options and a short answer. |
+| `kube_node_lookup.star` | The same lookup for a node of a Kubernetes cluster: first what `kubectl describe node` would show (ready or not, cordon, taints, conditions, the pods on the node with the state of their containers, the node's events), then the agent picks further reads from a catalog of six, and ends with one of the same eight outcome options. |
 | `node_watch.star` | Wait for a condition, then report: the operator describes one or more conditions in one text, the model turns the text into a plan of fixed checks, the program repeats the checks until they hold or the time is up, and the model writes the report. |
 
-Neither program asks a policy engine or a person before a read. What keeps them safe is fixed in three places:
+No program asks a policy engine or a person before a read. What keeps them safe is fixed in three places:
 
-1. **The Teleport role.** Both programs connect with the Teleport identity `readonly` (`teleport_identity = "readonly"` on
+1. **The Teleport role.** The two Slurm programs connect with the Teleport identity `readonly` (`teleport_identity = "readonly"` on
    every `ssh.execute`). Its role allows one login that has no sudo, on the cluster's login node and compute nodes, with
    short-lived certificates and no forwarding or file copy. A command that would change something is refused by the
    host, and a host outside the role is refused by Teleport.
@@ -85,10 +86,10 @@ The catalog the agent chooses from:
 | `read_partition_overview` | `sinfo -N -l` | control host |
 | `read_recent_jobs` | `sacct` for the node, the last two days, ended jobs included | control host |
 | `read_job_queue_again` | `squeue` for the node | control host |
-| `read_lustre_state` | `lfs df -h`: usage per storage target, inactive targets | node |
 | `read_health_check` | the site's own health check in its report-only mode; offered only when the program names one | node |
 | `read_bmc_event_log` | the hardware event log of the node's management controller (`ipmitool sel elist`); offered only when the program names the command | node |
 | `read_bmc_chassis_status` | power state, power and cooling faults, the last power event (`ipmitool chassis status`); offered only when the program names the command | node |
+| `read_lustre_state` | `lfs df -h`: usage per storage target, inactive targets | node |
 | `read_filesystems` | `df -hT`, the shared file systems included | node |
 | `read_fabric_ports` | `ibstat` | node |
 
@@ -132,6 +133,67 @@ svc-read ALL=(root) NOPASSWD: /usr/bin/ipmitool sel elist last 30, /usr/bin/ipmi
 
 What the read-only login needs on the hosts for these reads: no sudo; read access to the journal (membership in the
 group that may read it); on the control host, a cluster manager profile that can read device state.
+
+## Look up a Kubernetes node
+
+```bash
+curl -X POST "$NRO/api/v1/script/kube_node_lookup.star/kube_node_lookup" -H 'Content-Type: application/json' \
+  -d '{"node": "worker-07", "question": ""}'
+```
+
+The fixed reads, through the Kubernetes module: the cluster's nodes (ready, cordon, taints, GPUs), this node's
+conditions, the pods scheduled on it across namespaces with the state of their containers (ready count, restarts,
+the waiting or termination reason, how the most restarted container last ended), and the node's newest events.
+Whether the node is in service is computed from them: it is ready, not cordoned, and holds no taint that keeps pods
+away.
+
+The catalog the agent chooses from. No tool takes an argument: the tools that read pods take the unhealthy pods of
+this node, at most four, and the module refuses a pod that is not scheduled on the node.
+
+| Tool | Reads |
+| --- | --- |
+| `read_unhealthy_pod_events` | the events of the node's unhealthy pods: why a container cannot start, is restarted or was killed |
+| `read_unhealthy_pod_logs` | the end of their logs; of a restarting container, what its previous run wrote |
+| `read_node_events` | the node's newest thirty events |
+| `read_node_agents` | the node's own agents: its DaemonSet pods and its pods in the system namespaces |
+| `read_all_pods` | every pod on the node with its state |
+| `read_cluster_nodes` | all nodes of the cluster: ready, cordon, taints |
+
+The outcome options are the eight of `node_lookup.star`, read for Kubernetes: a workload pod that fails for its own
+reasons (its command, its image name) leaves the node `IN_SERVICE`; a failing agent of the node, a pressure
+condition or missing GPUs make it `IN_SERVICE_DEGRADED`; a cordoned node without a fault is `OUT_PLANNED`, and the
+answer says that Kubernetes does not record who cordoned it or why; a node whose ready condition is Unknown is
+`UNREACHABLE`. `REFUSED` comes from the program: the name is not a node name, or the cluster has no such node.
+
+The program uses four functions this branch adds to the Kubernetes module, each bounded and each returning values
+instead of a file: `kubernetes.list_node_workload(node)`, `kubernetes.read_node_events(node)`,
+`kubernetes.read_pod_events(namespace, pod, on_node)` and `kubernetes.read_pod_log_tail(namespace, pod, ...,
+on_node)`. The log text reaches the model and the workflow history without redaction.
+
+What makes it read-only is the kubeconfig the Kubernetes module is given: it must come from an identity that may
+only get, list and watch, such as a Teleport bot with a role like the one below and a Kubernetes group bound to the
+built-in `view` role plus nodes, namespaces and events. The Kubernetes module has one kubeconfig for all programs,
+so a deployment whose other programs change the cluster cannot run this one with a narrower identity yet.
+
+```yaml
+kind: role
+version: v7
+metadata:
+  name: cluster-a-kube-read-flows
+spec:
+  allow:
+    kubernetes_labels:
+      cluster: cluster-a
+    kubernetes_groups: [read-flows]
+    kubernetes_resources:
+      - kind: '*'
+        namespace: '*'
+        name: '*'
+        verbs: [get, list, watch]
+```
+
+It needs the `llm`, `agent` and `kubernetes` modules. The agent's reads are on the agent run page; Teleport's audit
+log has each of them as a `kube.request` event of the bot.
 
 ## Wait for a condition, then report
 
