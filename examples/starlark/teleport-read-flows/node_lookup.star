@@ -87,11 +87,27 @@ def read_slurmd_service():
     v = r.unwrap()
     return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
 
-def read_slurmd_log():
-    """Read the last lines of the Slurm daemon's log on the node (journalctl -u slurmd). Use it to see when the daemon started or stopped and why, for example after a restart of the node or when the daemon is not active. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+def read_failed_services():
+    """Read which systemd services on the node are in a failed state (systemctl --failed). Use it when the node is out of service or misbehaves and nothing read so far says why, or to check that no service besides the Slurm daemon is broken. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
     r = ssh.execute(
         param("target", "node"),
-        "journalctl -u slurmd -n 30 --no-pager",
+        "systemctl --failed --no-pager",
+        maximum_attempts = 2,
+        activity_timeout = "2m",
+        teleport_identity = param("teleport", "identity"),
+        allowed_hosts = param("teleport", "bound"),
+        maestro = {"use_result": True},
+    )
+    if r.is_err():
+        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
+    v = r.unwrap()
+    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
+
+def read_kernel_log():
+    """Read the node's recent kernel messages of warning level and above (journalctl -k -p warning). GPU errors (Xid), link changes of the fabric, memory and file system errors show here with their time. Use it to confirm or date a hardware fault the reason, an event or another read points at. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    r = ssh.execute(
+        param("target", "node"),
+        "journalctl -k -p warning -n 40 --no-pager",
         maximum_attempts = 2,
         activity_timeout = "2m",
         teleport_identity = param("teleport", "identity"),
@@ -103,11 +119,11 @@ def read_slurmd_log():
     v = r.unwrap()
     return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[-3000:], "teleport_session_id": v.teleport_session_id}
 
-def read_kernel_log():
-    """Read the node's recent kernel messages of warning level and above (journalctl -k -p warning). GPU errors (Xid), link changes of the fabric, memory and file system errors show here with their time. Use it to confirm or date a hardware fault the reason, an event or another read points at. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+def read_slurmd_log():
+    """Read the last lines of the Slurm daemon's log on the node (journalctl -u slurmd). Use it to see when the daemon started or stopped and why, for example after a restart of the node or when the daemon is not active. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
     r = ssh.execute(
         param("target", "node"),
-        "journalctl -k -p warning -n 40 --no-pager",
+        "journalctl -u slurmd -n 30 --no-pager",
         maximum_attempts = 2,
         activity_timeout = "2m",
         teleport_identity = param("teleport", "identity"),
@@ -151,45 +167,13 @@ def read_gpu_diagnostic():
     v = r.unwrap()
     return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
 
-def read_fabric_ports():
-    """Read the state of the node's fabric ports (ibstat): active or down, link state, rate. Use it when the reason, the health check or a kernel message points at the network, or jobs on the node fail to start or to communicate. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+def read_partition_overview():
+    """Read the state of all nodes of the cluster from the Slurm control host (sinfo -N -l). Use it to see whether the node is the only one in its state or part of a wider event. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
     r = ssh.execute(
-        param("target", "node"),
-        "ibstat",
+        param("target", "login"),
+        "sinfo -N -l",
         maximum_attempts = 2,
         activity_timeout = "2m",
-        teleport_identity = param("teleport", "identity"),
-        allowed_hosts = param("teleport", "bound"),
-        maestro = {"use_result": True},
-    )
-    if r.is_err():
-        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
-    v = r.unwrap()
-    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
-
-def read_filesystems():
-    """Read the node's file systems with their type and how full they are (df -hT), the shared ones included. Use it when the reason, the health check or a failed job points at storage: a missing mount or a full file system. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
-    r = ssh.execute(
-        param("target", "node"),
-        "df -hT -x tmpfs -x devtmpfs -x overlay",
-        maximum_attempts = 2,
-        activity_timeout = "2m",
-        teleport_identity = param("teleport", "identity"),
-        allowed_hosts = param("teleport", "bound"),
-        maestro = {"use_result": True},
-    )
-    if r.is_err():
-        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
-    v = r.unwrap()
-    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
-
-def read_health_check():
-    """Run the site's own node health check on the node, in the mode that only reports. One line per area (GPU, fabric, storage, services) with PASS or FAIL. Use it when the cluster manager's record says a health check failed, or when the node is out of service and nothing read so far says why. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
-    r = ssh.execute(
-        param("target", "node"),
-        param("checks", "health_check_command"),
-        maximum_attempts = 2,
-        activity_timeout = "5m",
         teleport_identity = param("teleport", "identity"),
         allowed_hosts = param("teleport", "bound"),
         maestro = {"use_result": True},
@@ -231,11 +215,59 @@ def read_job_queue_again():
     v = r.unwrap()
     return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
 
-def read_partition_overview():
-    """Read the state of all nodes of the cluster from the Slurm control host (sinfo -N -l). Use it to see whether the node is the only one in its state or part of a wider event. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+def read_health_check():
+    """Run the site's own node health check on the node, in the mode that only reports. One line per area (GPU, fabric, storage, services) with PASS or FAIL. Use it when the cluster manager's record says a health check failed, or when the node is out of service and nothing read so far says why. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
     r = ssh.execute(
-        param("target", "login"),
-        "sinfo -N -l",
+        param("target", "node"),
+        param("checks", "health_check_command"),
+        maximum_attempts = 2,
+        activity_timeout = "5m",
+        teleport_identity = param("teleport", "identity"),
+        allowed_hosts = param("teleport", "bound"),
+        maestro = {"use_result": True},
+    )
+    if r.is_err():
+        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
+    v = r.unwrap()
+    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
+
+def read_lustre_state():
+    """Read the Lustre file systems the node has mounted: usage per storage target, and targets that are inactive (lfs df -h). Use it when the reason, the health check, a kernel message or a failed job points at the shared file system. On a node without Lustre the command is not found: use read_filesystems there. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    r = ssh.execute(
+        param("target", "node"),
+        "lfs df -h",
+        maximum_attempts = 2,
+        activity_timeout = "2m",
+        teleport_identity = param("teleport", "identity"),
+        allowed_hosts = param("teleport", "bound"),
+        maestro = {"use_result": True},
+    )
+    if r.is_err():
+        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
+    v = r.unwrap()
+    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
+
+def read_filesystems():
+    """Read the node's file systems with their type and how full they are (df -hT), the shared ones included. Use it when the reason, the health check or a failed job points at storage: a missing mount or a full file system. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    r = ssh.execute(
+        param("target", "node"),
+        "df -hT -x tmpfs -x devtmpfs -x overlay",
+        maximum_attempts = 2,
+        activity_timeout = "2m",
+        teleport_identity = param("teleport", "identity"),
+        allowed_hosts = param("teleport", "bound"),
+        maestro = {"use_result": True},
+    )
+    if r.is_err():
+        return {"ok": False, "error": ("access denied by Teleport: this identity is not allowed on this host. " if "access denied by Teleport" in str(r.error) else "") + str(r.error)[-400:]}
+    v = r.unwrap()
+    return {"ok": True, "exit_code": v.exit_code, "output": (v.stdout + v.stderr)[:3000], "teleport_session_id": v.teleport_session_id}
+
+def read_fabric_ports():
+    """Read the state of the node's fabric ports (ibstat): active or down, link state, rate. Use it when the reason, the health check or a kernel message points at the network, or jobs on the node fail to start or to communicate. Read-only. Returns ok, exit_code, output, teleport_session_id; or ok False and error."""
+    r = ssh.execute(
+        param("target", "node"),
+        "ibstat",
         maximum_attempts = 2,
         activity_timeout = "2m",
         teleport_identity = param("teleport", "identity"),
@@ -484,8 +516,8 @@ def node_lookup(node, question = ""):
     extra_reads = _extra_reads()
     facts = _baseline(login, node, cluster, bound, reads)
 
-    tools = [read_node_uptime, read_slurmd_service, read_slurmd_log, read_kernel_log, read_gpu_state, read_gpu_diagnostic, read_fabric_ports, read_filesystems, read_recent_jobs, read_job_queue_again, read_partition_overview]
-    names = ["read_node_uptime", "read_slurmd_service", "read_slurmd_log", "read_kernel_log", "read_gpu_state", "read_gpu_diagnostic", "read_fabric_ports", "read_filesystems", "read_recent_jobs", "read_job_queue_again", "read_partition_overview"]
+    tools = [read_node_uptime, read_slurmd_service, read_failed_services, read_kernel_log, read_slurmd_log, read_gpu_state, read_gpu_diagnostic, read_partition_overview, read_recent_jobs, read_job_queue_again, read_lustre_state, read_filesystems, read_fabric_ports]
+    names = ["read_node_uptime", "read_slurmd_service", "read_failed_services", "read_kernel_log", "read_slurmd_log", "read_gpu_state", "read_gpu_diagnostic", "read_partition_overview", "read_recent_jobs", "read_job_queue_again", "read_lustre_state", "read_filesystems", "read_fabric_ports"]
     if HEALTH_CHECK_COMMAND:
         tools.append(read_health_check)
         names.append("read_health_check")

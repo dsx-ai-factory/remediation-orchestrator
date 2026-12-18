@@ -13,7 +13,7 @@ Neither program asks a policy engine or a person before a read. What keeps them 
    every `ssh.execute`). Its role allows one login that has no sudo, on the cluster's login node and compute nodes, with
    short-lived certificates and no forwarding or file copy. A command that would change something is refused by the
    host, and a host outside the role is refused by Teleport.
-2. **The catalog.** The lookup's agent chooses among twelve named read tools. It never names a host and never writes a
+2. **The catalog.** The lookup's agent chooses among fourteen named read tools. It never names a host and never writes a
    command: the program binds the node into every tool through `tool_params`. The watch's model maps the text to a
    list of check kinds; the commands behind each kind are fixed in the program.
 3. **The program's own checks.** The node must be in the node registry. Every node, job, reservation and service in a
@@ -77,16 +77,21 @@ The catalog the agent chooses from:
 | --- | --- | --- |
 | `read_node_uptime` | `uptime`: does the node answer, did it restart, is it under load | node |
 | `read_slurmd_service` | `systemctl is-active slurmd` | node |
-| `read_slurmd_log` | the last lines of the Slurm daemon's log | node |
+| `read_failed_services` | `systemctl --failed`: which services are in a failed state | node |
 | `read_kernel_log` | kernel messages of warning level and above: GPU errors, link changes, memory and file system errors | node |
+| `read_slurmd_log` | the last lines of the Slurm daemon's log | node |
 | `read_gpu_state` | `nvidia-smi` | node |
 | `read_gpu_diagnostic` | `dcgmi diag -r 1`; loads the GPUs briefly, so only on a node without a job | node |
-| `read_fabric_ports` | `ibstat` | node |
-| `read_filesystems` | `df -hT`, the shared file systems included | node |
-| `read_health_check` | the site's own health check in its report-only mode; offered only when the setting names one | node |
+| `read_partition_overview` | `sinfo -N -l` | control host |
 | `read_recent_jobs` | `sacct` for the node, the last two days, ended jobs included | control host |
 | `read_job_queue_again` | `squeue` for the node | control host |
-| `read_partition_overview` | `sinfo -N -l` | control host |
+| `read_lustre_state` | `lfs df -h`: usage per storage target, inactive targets | node |
+| `read_filesystems` | `df -hT`, the shared file systems included | node |
+| `read_fabric_ports` | `ibstat` | node |
+| `read_health_check` | the site's own health check in its report-only mode; offered only when the program names one | node |
+
+The catalog starts with the reads operators use most widely (service and host state, logs) and ends with the ones
+used least.
 
 The outcome options:
 

@@ -281,6 +281,28 @@ Filesystem                Type    Size  Used Avail Use% Mounted on
 nfs-01:/home              nfs4     40T   21T   19T  53% /home
 """
 
+# Lustre, as the node sees it.
+[[read]]
+match = ["lfs", "df"]
+output = """
+UUID                       bytes        Used   Available Use% Mounted on
+scratch-MDT0000_UUID        1.2T       88.1G        1.1T   8% /scratch[MDT:0]
+scratch-OST0000_UUID      300.0T      176.2T      123.8T  59% /scratch[OST:0]
+scratch-OST0001_UUID      300.0T      177.9T      122.1T  60% /scratch[OST:1]
+scratch-OST0002_UUID      300.0T      175.0T      125.0T  59% /scratch[OST:2]
+scratch-OST0003_UUID      300.0T      176.9T      123.1T  59% /scratch[OST:3]
+
+filesystem_summary:         1.2P      706.0T      494.0T  59% /scratch
+"""
+
+# Failed systemd units: none on any node of the stand.
+[[read]]
+match = ["systemctl", "--failed"]
+output = """
+  UNIT LOAD ACTIVE SUB DESCRIPTION
+0 loaded units listed.
+"""
+
 # A site health check in report mode. The stand names it `nodehealth --report`
 # in the lookup's settings; a real cluster has its own.
 [[read]]
