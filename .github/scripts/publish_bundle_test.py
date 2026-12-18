@@ -145,7 +145,7 @@ class BundleTest(unittest.TestCase):
             )
         ]
 
-    def invoke(self, registry=REGISTRY, key=KEY):
+    def invoke(self, registry=REGISTRY):
         def yaml_to_json(command, **kwargs):
             self.assertEqual(command[0], "yq")
             self.assertEqual(kwargs["env"], {})
@@ -185,20 +185,12 @@ class BundleTest(unittest.TestCase):
             return SimpleNamespace(resolve=resolve, copy=copy, fetch_manifest=fetch)
 
         with (
-            patch.dict(os.environ, NGC_API_KEY=key, NVCR_REGISTRY=registry),
+            patch.dict(os.environ, NGC_API_KEY=KEY, NVCR_REGISTRY=registry),
             patch.object(pb.subprocess, "run", side_effect=yaml_to_json),
             patch.object(publish, "Oras", side_effect=client),
             redirect_stdout(self.log),
         ):
             pb.run(self.args)
-
-    def test_rejects_docker_config_in_place_of_key(self):
-        for key in (json.dumps({"auths": {REGISTRY: KEY}}), "$oauthtoken:" + KEY):
-            with self.assertRaisesRegex(SystemExit, "raw service key") as error:
-                self.invoke(key=key)
-            self.assertNotIn(KEY, str(error.exception))
-            self.assertNotIn(REGISTRY, str(error.exception))
-            self.assertFalse(self.authenticated)
 
     def test_registry_errors_report_only_safe_context(self):
         self.build()

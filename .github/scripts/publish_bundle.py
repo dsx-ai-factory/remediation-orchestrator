@@ -185,9 +185,6 @@ def run(args):
     registry = os.environ.pop("NVCR_REGISTRY", "")
     if not key.strip() or not REGISTRY.fullmatch(registry):
         raise SystemExit("Check the publishing environment's registry and service key.")
-    if key.lstrip().startswith("{") or key.startswith("$oauthtoken:"):
-        raise SystemExit("NGC_API_KEY requires the raw service key. Check the credential format.")
-    key = key.strip()
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         try:
