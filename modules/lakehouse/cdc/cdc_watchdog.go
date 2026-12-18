@@ -59,6 +59,7 @@ type cdcWatchdog struct {
 	budget     int64         // drop threshold in retained-WAL bytes
 	maxIdle    time.Duration // notify when the slot hasn't confirmed for this long
 	logger     *slog.Logger
+	metrics    *cdcMetrics // optional: a nil value records nothing
 }
 
 // slotObs is one poll's view of pg_replication_slots for our slot.
@@ -146,6 +147,7 @@ func (wd *cdcWatchdog) tick(ctx context.Context, pool *pgxpool.Pool, st wdState)
 	if err != nil {
 		return st, err
 	}
+	wd.metrics.recordSlot(ctx, obs, wd.budget)
 
 	var action wdAction
 	var msg string

@@ -158,9 +158,10 @@ func alterWithLockRetry(ctx context.Context, pool *pgxpool.Pool, stmt string) er
 }
 
 // guardNoActiveRun refuses footprint changes while a run exists: a manifest or
-// slot means a pipeline is bootstrapped/streaming, and swapping the
-// publication or identities under it would corrupt the stream. POST
-// /lakehouse/cdc/stop (full teardown) first.
+// a slot that can still stream means a pipeline is bootstrapped/streaming, and
+// swapping the publication or identities under it would corrupt the stream.
+// POST /lakehouse/cdc/stop (full teardown) first. A slot invalidated to
+// wal_status=lost streams nothing and is treated as absent.
 func (c *cdcController) guardNoActiveRun(ctx context.Context) error {
 	m, err := c.manifest(ctx)
 	if err != nil {
@@ -169,12 +170,20 @@ func (c *cdcController) guardNoActiveRun(ctx context.Context) error {
 	if m != nil {
 		return fmt.Errorf("a run manifest exists in the CDC state store — POST /lakehouse/cdc/stop (full teardown) before changing the source footprint")
 	}
-	var exists bool
-	if err := c.pool.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name=$1)", c.mc.CDCSlotName).Scan(&exists); err != nil {
-		return fmt.Errorf("check slot: %w", err)
+	obs, err := slotObservation(ctx, c.pool, c.mc.CDCSlotName)
+	if err != nil {
+		return err
 	}
-	if exists {
+	if obs.exists && obs.walStatus == "lost" {
+		// PostgreSQL invalidated the slot (a failover or a node cycle removed its
+		// WAL): it can never stream again, so it is a remnant, not a run, and
+		// must not block the footprint change; the next bootstrap or repair
+		// drops it when it creates its own slot.
+		c.logger.Warn("prepare-source: the replication slot exists but is lost; treating it as absent",
+			slog.String("slot", c.mc.CDCSlotName))
+		return nil
+	}
+	if obs.exists {
 		return fmt.Errorf("replication slot %q exists — POST /lakehouse/cdc/stop (full teardown) before changing the source footprint", c.mc.CDCSlotName)
 	}
 	return nil

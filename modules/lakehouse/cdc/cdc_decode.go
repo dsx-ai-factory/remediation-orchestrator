@@ -86,6 +86,11 @@ type decodedTxn struct {
 	CommitLSN pglogrepl.LSN
 	EndLSN    pglogrepl.LSN
 	Changes   []decodedChange
+	// CommitTimeUS is the source commit time in Unix microseconds. The
+	// change-log carries it so that the applier can measure how far behind the
+	// source it is. A zero value is not written, and a record staged before
+	// the field existed reads as zero: both mean "no commit time".
+	CommitTimeUS int64 `json:"CommitTimeUS,omitempty"`
 }
 
 // relationInfo caches a RelationMessage's column metadata + which columns form
@@ -149,7 +154,7 @@ func (d *decoder) process(msg pglogrepl.Message) (*decodedTxn, error) {
 		return d.commit(m)
 
 	case *pglogrepl.TruncateMessage:
-		return nil, fmt.Errorf("source TRUNCATE reached the slot — not replicable as row changes; fail closed (POST /lakehouse/cdc/stop then /start re-seeds the truncated state)")
+		return nil, fmt.Errorf("%s — not replicable as row changes; fail closed (POST /lakehouse/cdc/stop then /start re-seeds the truncated state)", cdcSourceTruncateMarker)
 
 	default:
 		// Begin/Commit/Relation/DML handled above; Type/Origin/keepalive are
@@ -265,6 +270,9 @@ func (d *decoder) commit(m *pglogrepl.CommitMessage) (*decodedTxn, error) {
 	txn := d.cur
 	txn.CommitLSN = m.CommitLSN
 	txn.EndLSN = m.TransactionEndLSN
+	if !m.CommitTime.IsZero() {
+		txn.CommitTimeUS = m.CommitTime.UnixMicro()
+	}
 	for i := range txn.Changes {
 		txn.Changes[i].CommitLSN = m.CommitLSN
 		txn.Changes[i].ChangeIndex = i
