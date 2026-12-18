@@ -94,6 +94,14 @@ func (m *module) ToStarDict(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 			}
 			return v.Receipt, nil
 		}),
+		"list_support_tickets": scriptrt.MakeStarFn("Read one page of support tickets, open tickets first; use it to reconcile an uncertain ticket creation. Read every page and inspect the issues of each page before concluding that a ticket does not exist; complete describes row decoding on one page only.", pageParams, []scriptrt.Return{{Name: "page", Doc: "Tickets, pagination metadata, and rejected rows."}},
+			func(ctx workflow.Context, pageNumber, pageSize int64) (*TicketPage, error) {
+				v, err := m.execute(ctx, request{Action: "list_support_tickets", Page: pageNumber, PageSize: pageSize})
+				if err != nil {
+					return nil, err
+				}
+				return v.Tickets, nil
+			}),
 		"get_support_ticket": scriptrt.MakeStarFn("Get support ticket.", []scriptrt.Param{{Name: "ticket_id", Doc: "ticket id."}}, []scriptrt.Return{{Name: "result", Doc: "Provider Ticket result."}}, func(ctx workflow.Context, ticketID starlark.Value) (*Ticket, error) {
 			id, err := positiveID(ticketID)
 			if err != nil {
@@ -168,6 +176,7 @@ func (*module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarTypeWithName("Verified LKE worker identity.", &LKEWorkerRef{}, ModuleName+".LKEWorkerRef"),
 		scriptrt.MakeStarTypeWithName("Support ticket entity.", &Entity{}, ModuleName+".Entity"),
 		scriptrt.MakeStarTypeWithName("Provider support ticket.", &Ticket{}, ModuleName+".Ticket"),
+		scriptrt.MakeStarTypeWithName("One page of support tickets.", &TicketPage{}, ModuleName+".TicketPage"),
 		scriptrt.MakeStarTypeWithName("Submission acknowledgement, not completion.", &SubmissionReceipt{}, ModuleName+".SubmissionReceipt"),
 	}
 }
