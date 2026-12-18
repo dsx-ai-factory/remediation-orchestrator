@@ -96,6 +96,11 @@ spec:
             - --maestro-client-key-path={{ .Values.callHome.mountPath }}/{{ .Values.callHome.keyFile }}
             - --maestro-root-ca-path={{ .Values.callHome.mountPath }}/{{ .Values.callHome.rootCAFile }}
             {{- end }}
+            {{- if .Values.sshTunnel.allowedCIDRs }}
+            - {{ printf "--ssh-tunnel-allowed-cidrs=%s" .Values.sshTunnel.allowedCIDRs | quote }}
+            - {{ printf "--ssh-tunnel-allowed-ports=%v" .Values.sshTunnel.allowedPorts | quote }}
+            - {{ printf "--ssh-tunnel-max-concurrent=%v" .Values.sshTunnel.maxConcurrent | quote }}
+            {{- end }}
           ports:
             - name: https
               containerPort: {{ .Values.service.port }}

@@ -24,6 +24,13 @@ service:
   port: 8443
   grpcPort: 9443
 
+# Optional TCP tunneling from the Agent to explicitly allowed destinations.
+# Empty allowedCIDRs disables the capability.
+sshTunnel:
+  allowedCIDRs: ""
+  allowedPorts: "22"
+  maxConcurrent: 64
+
 # The Agent initiates a persistent mTLS gRPC connection to Maestro. Keep off
 # until Maestro's private call-home listener and certificate are deployed.
 callHome:
