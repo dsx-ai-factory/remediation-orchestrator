@@ -397,6 +397,7 @@ type NodeHealthHistory struct {
 type NodeHealthHistoryResponse struct {
 	Data         []*NodeHealthHistory `json:"data"`
 	NextOffsetID int64                `json:"next_offset_id"`
+	HasMore      bool                 `json:"has_more"`
 }
 
 // TestResultWithHosts is a query-specific struct for JOIN queries
