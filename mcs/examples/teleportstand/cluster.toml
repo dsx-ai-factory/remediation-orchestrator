@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Five GPU nodes, one per case of the read flows. The Slurm control host is the
+# Seven GPU nodes, one per case of the read flows. The Slurm control host is the
 # simulator's own (mcs-scontrol).
 
 gpu_model = "NVIDIA GPU"
@@ -31,6 +31,16 @@ domain = "rack-02"
 [[node]]
 id = "gpu-node-05"
 domain = "rack-03"
+
+# in service and running a job, with one fabric port down
+[[node]]
+id = "gpu-node-06"
+domain = "rack-03"
+
+# down in Slurm after a restart, healthy again
+[[node]]
+id = "gpu-node-07"
+domain = "rack-04"
 
 [[fault]]
 node = "gpu-node-02"

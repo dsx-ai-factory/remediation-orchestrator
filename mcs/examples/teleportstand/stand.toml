@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # What the stand adds to the cluster file: commands run once on the control
-# host, the job queue, the node event log and systemd units.
+# host, the job queue and its history, the node event log, systemd units, and
+# canned answers for read commands the simulator core does not model.
 
 setup = [
     "scontrol update NodeName=gpu-node-03 State=DRAIN Reason='planned maintenance, memory swap'",
     "scontrol create reservation ReservationName=maint-gpu04 Nodes=gpu-node-04 StartTime=now Duration=240 Users=root Flags=MAINT",
 ]
-down = ["gpu-node-05"]
+down = ["gpu-node-05", "gpu-node-07"]
 
 [[job]]
 id = "884107"
@@ -33,6 +34,48 @@ name = "burn-in"
 state = "PENDING"
 reason = "ReqNodeNotAvail, Reserved for maintenance"
 starts_after_reads = 4
+
+[[job]]
+id = "884301"
+node = "gpu-node-06"
+user = "lee"
+name = "finetune-vit"
+state = "RUNNING"
+
+# jobs that had ended before the stand started: sacct lists them, squeue does not
+[[job]]
+id = "884050"
+node = "gpu-node-02"
+user = "dana"
+name = "eval-sweep"
+state = "FAILED"
+exit_code = "1:0"
+ended_hours_ago = 3.4
+
+[[job]]
+id = "884011"
+node = "gpu-node-02"
+user = "alex"
+name = "train-llm"
+state = "COMPLETED"
+ended_hours_ago = 30.0
+
+[[job]]
+id = "884190"
+node = "gpu-node-07"
+user = "robin"
+name = "burn-in"
+state = "NODE_FAIL"
+exit_code = "0:0"
+ended_hours_ago = 5.1
+
+[[job]]
+id = "884120"
+node = "gpu-node-06"
+user = "lee"
+name = "finetune-vit"
+state = "COMPLETED"
+ended_hours_ago = 12.0
 
 [[event]]
 node = "gpu-node-02"
@@ -63,6 +106,38 @@ reason = "Not responding"
 user = "slurm"
 hours_ago = 9.0
 
+[[event]]
+node = "gpu-node-07"
+state = "DOWN"
+reason = "Node unexpectedly rebooted"
+user = "slurm"
+hours_ago = 5.0
+
+[[unit]]
+node = "gpu-node-01"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-03"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-04"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-06"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-07"
+name = "slurmd"
+state = "active"
+
 [[unit]]
 node = "gpu-node-02"
 name = "slurmd"
@@ -72,3 +147,172 @@ state = "active"
 node = "gpu-node-05"
 name = "slurmd"
 state = "failed"
+
+# Canned reads. `node` is the host the command runs on (empty: every host);
+# every word of `match` must be in the command, the first is the program. The
+# entry for the host wins, then the one with the most words. {node} is the node
+# the command names, {ago 3.5h} a syslog time stamp that long before the start.
+
+# The cluster manager's device record, read on the control host.
+[[read]]
+match = ["cmsh"]
+output = """
+{node} ............... [   UP   ]
+ipmi0 .................... [   ON   ] {node}
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-02"]
+output = """
+gpu-node-02 ............... [   UP   ], health check failed
+ipmi0 .................... [   ON   ] gpu-node-02
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-05"]
+output = """
+gpu-node-05 ............... [  DOWN  ]
+ipmi0 .................... [   ON   ] gpu-node-05
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-06"]
+output = """
+gpu-node-06 ............... [   UP   ], health check failed
+ipmi0 .................... [   ON   ] gpu-node-06
+"""
+
+[[read]]
+match = ["cmsh", "other-gpu-01"]
+exit_code = 1
+output = """
+device: other-gpu-01 not found
+"""
+
+# Kernel messages of warning level and above.
+[[read]]
+match = ["journalctl", "-k"]
+output = """
+-- No entries --
+"""
+
+[[read]]
+node = "gpu-node-02"
+match = ["journalctl", "-k"]
+output = """
+{ago 51.0h} gpu-node-02 kernel: NVRM: Xid (PCI:0000:1b:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+{ago 3.4h} gpu-node-02 kernel: NVRM: Xid (PCI:0000:1b:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+{ago 3.4h} gpu-node-02 kernel: NVRM: GPU 0000:1b:00.0: GPU has fallen off the bus.
+{ago 3.4h} gpu-node-02 kernel: NVRM: A GPU crash dump has been created. If possible, please run nvidia-bug-report.sh as root to collect this data.
+"""
+
+[[read]]
+node = "gpu-node-06"
+match = ["journalctl", "-k"]
+output = """
+{ago 26.5h} gpu-node-06 kernel: mlx5_core 0000:5e:00.0 ib1: Link down
+{ago 26.5h} gpu-node-06 kernel: infiniband mlx5_1: mlx5_ib_event:3256:(pid 0): Port 1 state changed to DOWN
+"""
+
+# The Slurm daemon's own log.
+[[read]]
+match = ["journalctl", "-u", "slurmd"]
+output = """
+{ago 168.0h} {node} systemd[1]: Started Slurm node daemon.
+{ago 168.0h} {node} slurmd[2211]: slurmd version 24.11.3 started
+{ago 168.0h} {node} slurmd[2211]: slurmd started on {ago 168.0h}
+"""
+
+[[read]]
+node = "gpu-node-07"
+match = ["journalctl", "-u", "slurmd"]
+output = """
+{ago 5.0h} gpu-node-07 systemd[1]: Started Slurm node daemon.
+{ago 5.0h} gpu-node-07 slurmd[1893]: slurmd version 24.11.3 started
+{ago 5.0h} gpu-node-07 slurmd[1893]: slurmd started on {ago 5.0h}
+{ago 5.0h} gpu-node-07 slurmd[1893]: CPUs=128 Boards=1 Sockets=2 Cores=32 Threads=2 Memory=2063000 TmpDisk=1800000 Uptime=74 CPUSpecList=(null) FeaturesAvail=(null) FeaturesActive=(null)
+"""
+
+# Uptime: the node that restarted five hours ago, and the one under load.
+[[read]]
+node = "gpu-node-07"
+match = ["uptime"]
+output = """
+ 12:00:00 up  5:02,  0 users,  load average: 0.00, 0.02, 0.05
+"""
+
+[[read]]
+node = "gpu-node-06"
+match = ["uptime"]
+output = """
+ 12:00:00 up 31 days,  4:10,  1 user,  load average: 61.20, 60.80, 59.90
+"""
+
+# The fabric ports of the node with one port down.
+[[read]]
+node = "gpu-node-06"
+match = ["ibstat"]
+output = """
+CA 'mlx5_0'
+	CA type: MT4129
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+CA 'mlx5_1'
+	CA type: MT4129
+	Number of ports: 1
+	Port 1:
+		State: Down
+		Physical state: Polling
+		Rate: 10
+		Link layer: InfiniBand
+"""
+
+# File systems, the shared ones included.
+[[read]]
+match = ["df", "-hT"]
+output = """
+Filesystem                Type    Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2            ext4    1.8T  212G  1.5T  13% /
+10.10.0.5@o2ib:/scratch   lustre  1.2P  700T  500T  59% /scratch
+nfs-01:/home              nfs4     40T   21T   19T  53% /home
+"""
+
+# A site health check in report mode. The stand names it `nodehealth --report`
+# in the lookup's settings; a real cluster has its own.
+[[read]]
+match = ["nodehealth"]
+output = """
+gpu        PASS
+fabric     PASS
+storage    PASS
+services   PASS
+overall    PASS
+"""
+
+[[read]]
+node = "gpu-node-02"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        FAIL  GPU 0 does not answer (8 expected, 7 found)
+fabric     PASS
+storage    PASS
+services   PASS
+overall    FAIL
+"""
+
+[[read]]
+node = "gpu-node-06"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        PASS
+fabric     FAIL  port mlx5_1/1 is Down (2 expected, 1 active)
+storage    PASS
+services   PASS
+overall    FAIL
+"""

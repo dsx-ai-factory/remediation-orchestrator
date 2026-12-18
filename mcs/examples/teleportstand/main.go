@@ -3,8 +3,10 @@
 
 // Command teleportstand runs a simulated cluster that can stand behind a real
 // Teleport: the quick start's SSH endpoint on an address other hosts can reach,
-// plus a job queue, node events and systemd units, which the simulator core does
-// not model. Restart the command to return to the first state.
+// plus a job queue with its history, node events, systemd units and canned
+// answers for read commands the simulator core does not model (the cluster
+// manager's device record, logs, the fabric, a site health check). Restart the
+// command to return to the first state.
 package main
 
 import (
@@ -15,7 +17,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,6 +36,8 @@ const (
 	jobRunning   = "RUNNING"
 	jobPending   = "PENDING"
 	jobCompleted = "COMPLETED"
+
+	syslogStamp = "Jan _2 15:04:05"
 
 	unitActive = "active"
 )
@@ -50,8 +56,17 @@ type job struct {
 	// StartsAfterReads is how many squeue answers still list a pending job as
 	// pending before it runs. Zero keeps it pending.
 	StartsAfterReads int `toml:"starts_after_reads"`
+	// EndedHoursAgo and ExitCode describe a job that had ended before the stand
+	// started (state COMPLETED, FAILED or NODE_FAIL). It shows in sacct only.
+	EndedHoursAgo float64 `toml:"ended_hours_ago"`
+	ExitCode      string  `toml:"exit_code"`
 
 	endedAt time.Time
+}
+
+// queued reports whether squeue lists the job.
+func (j *job) queued() bool {
+	return j.State == jobRunning || j.State == jobPending
 }
 
 // event is one row of `sacctmgr show event`.
@@ -72,6 +87,19 @@ type unit struct {
 	State string `toml:"state"`
 }
 
+// read is one canned answer: what a read command prints on a host of the stand.
+type read struct {
+	// Node is the host the command runs on. Empty matches every host.
+	Node string `toml:"node"`
+	// Match lists words that must all appear in the command. The first is the
+	// program's name.
+	Match []string `toml:"match"`
+	// Output may hold {node} (the node the command names, or the host it runs
+	// on), {now} and {ago 3.5h} (syslog time stamps relative to the start).
+	Output   string `toml:"output"`
+	ExitCode int    `toml:"exit_code"`
+}
+
 // standConfig is the file named by --stand.
 type standConfig struct {
 	// Setup holds commands run once against the Slurm control host before the
@@ -82,10 +110,11 @@ type standConfig struct {
 	Jobs   []*job   `toml:"job"`
 	Events []event  `toml:"event"`
 	Units  []*unit  `toml:"unit"`
+	Reads  []read   `toml:"read"`
 }
 
-// handler answers the queue, the event log and systemctl from its own state and
-// sends every other command to the cluster.
+// handler answers the queue, the event log, systemctl and the canned reads from
+// its own state and sends every other command to the cluster.
 type handler struct {
 	cluster *mcs.ClusterState
 	next    simcore.CommandHandler
@@ -96,6 +125,7 @@ type handler struct {
 	jobs   []*job
 	events []event
 	units  []*unit
+	reads  []read
 }
 
 func (h *handler) HandleCommand(target, command string) *simcore.CommandResult {
@@ -119,17 +149,62 @@ func (h *handler) own(node, command string) *simcore.CommandResult {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	var result *simcore.CommandResult
 	switch filepath.Base(fields[0]) {
 	case "squeue":
-		return h.squeue(fields[1:])
+		result = h.squeue(fields[1:])
 	case "sacct":
-		return h.sacct(fields[1:])
+		result = h.sacct(fields[1:])
 	case "sacctmgr":
-		return h.sacctmgr(fields[1:])
+		result = h.sacctmgr(fields[1:])
 	case "systemctl":
-		return h.systemctl(node, fields[1:])
+		result = h.systemctl(node, fields[1:])
 	}
-	return nil
+	if result == nil {
+		result = h.canned(node, fields)
+	}
+	return result
+}
+
+var agoPattern = regexp.MustCompile(`\{ago ([0-9.]+)h\}`)
+
+// canned answers a read from the stand file: the entry for this host wins over
+// one for every host, then the entry with the most matching words.
+func (h *handler) canned(node string, fields []string) *simcore.CommandResult {
+	program := filepath.Base(fields[0])
+	line := strings.Join(fields, " ")
+	best, bestScore := -1, -1
+	for i, r := range h.reads {
+		if len(r.Match) == 0 || r.Match[0] != program || (r.Node != "" && r.Node != node) {
+			continue
+		}
+		if slices.ContainsFunc(r.Match[1:], func(word string) bool { return !strings.Contains(line, word) }) {
+			continue
+		}
+		score := len(r.Match)
+		if r.Node != "" {
+			score += 100
+		}
+		if score > bestScore {
+			best, bestScore = i, score
+		}
+	}
+	if best < 0 {
+		return nil
+	}
+	named := node
+	for _, field := range fields[1:] {
+		if id, ok := h.cluster.ResolveNodeID(strings.Trim(field, ";,")); ok {
+			named = id
+			break
+		}
+	}
+	out := strings.NewReplacer("{node}", named, "{now}", time.Now().UTC().Format(syslogStamp)).Replace(h.reads[best].Output)
+	out = agoPattern.ReplaceAllStringFunc(out, func(match string) string {
+		hours, _ := strconv.ParseFloat(agoPattern.FindStringSubmatch(match)[1], 64)
+		return h.started.Add(-time.Duration(hours * float64(time.Hour))).UTC().Format(syslogStamp)
+	})
+	return &simcore.CommandResult{Stdout: out, ExitCode: h.reads[best].ExitCode}
 }
 
 // flagValue returns the value of a short or long option, in either the
@@ -166,7 +241,7 @@ func (h *handler) squeue(args []string) *simcore.CommandResult {
 	var lines []string
 	touched := map[string]bool{}
 	for _, j := range h.jobs {
-		if j.State == jobCompleted {
+		if !j.queued() {
 			continue
 		}
 		if byNode && !slices.Contains(mcs.ExpandSlurmHostlist(nodes), j.Node) {
@@ -249,10 +324,15 @@ func (h *handler) settle(nodeID string) {
 	}
 }
 
-// sacct answers `sacct -j <id>` with JobID|State|End for a job the stand knows.
+// sacct answers `sacct -j <id>` with JobID|State|End for a job the stand knows,
+// and `sacct -N <node>` with JobID|User|State|ExitCode|End for the jobs of that
+// node, the ended ones included, newest first.
 func (h *handler) sacct(args []string) *simcore.CommandResult {
 	ids, ok := flagValue(args, "-j", "--jobs")
 	if !ok {
+		if nodes, byNode := flagValue(args, "-N", "--nodelist"); byNode {
+			return h.sacctByNode(mcs.ExpandSlurmHostlist(nodes))
+		}
 		return &simcore.CommandResult{}
 	}
 	var lines []string
@@ -265,6 +345,41 @@ func (h *handler) sacct(args []string) *simcore.CommandResult {
 			end = j.endedAt.UTC().Format("2006-01-02T15:04:05")
 		}
 		lines = append(lines, strings.Join([]string{j.ID, j.State, end}, "|"))
+	}
+	out := strings.Join(lines, "\n")
+	if out != "" {
+		out += "\n"
+	}
+	return &simcore.CommandResult{Stdout: out}
+}
+
+func (h *handler) sacctByNode(nodes []string) *simcore.CommandResult {
+	rows := slices.Clone(h.jobs)
+	slices.SortStableFunc(rows, func(a, b *job) int {
+		switch {
+		case a.queued() && !b.queued(), !a.queued() && !b.queued() && a.EndedHoursAgo < b.EndedHoursAgo:
+			return -1
+		case !a.queued() && b.queued(), !a.queued() && !b.queued() && a.EndedHoursAgo > b.EndedHoursAgo:
+			return 1
+		}
+		return 0
+	})
+	var lines []string
+	for _, j := range rows {
+		if !slices.Contains(nodes, j.Node) || j.State == jobPending {
+			continue
+		}
+		end, exitCode := "Unknown", "0:0"
+		switch {
+		case !j.endedAt.IsZero():
+			end = j.endedAt.UTC().Format("2006-01-02T15:04:05")
+		case !j.queued():
+			end = h.started.Add(-time.Duration(j.EndedHoursAgo * float64(time.Hour))).UTC().Format("2006-01-02T15:04:05")
+		}
+		if j.ExitCode != "" {
+			exitCode = j.ExitCode
+		}
+		lines = append(lines, strings.Join([]string{j.ID, j.User, j.State, exitCode, end}, "|"))
 	}
 	out := strings.Join(lines, "\n")
 	if out != "" {
@@ -384,6 +499,7 @@ func main() {
 		jobs:    stand.Jobs,
 		events:  stand.Events,
 		units:   stand.Units,
+		reads:   stand.Reads,
 	}
 	for _, command := range stand.Setup {
 		if result := wrapped.next.HandleCommand(mcs.ControlNodeName, command); result.ExitCode != 0 {
@@ -398,7 +514,9 @@ func main() {
 		}
 	}
 	for _, j := range stand.Jobs {
-		wrapped.settle(j.Node)
+		if j.queued() {
+			wrapped.settle(j.Node)
+		}
 	}
 
 	bridge := simcore.NewSSHBridge(simcore.SSHBridgeConfig{
