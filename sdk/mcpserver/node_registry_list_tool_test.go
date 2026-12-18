@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -93,11 +92,36 @@ func TestNodeRegistryList(t *testing.T) {
 	}
 }
 
-func TestNodeRegistryListRejectsCommaInListItem(t *testing.T) {
-	registry := &recordingNodeRegistry{}
-	_, _, err := handleNodeRegistryList(registry)(t.Context(), nil, &nodeRegistryListParams{Hostname: []string{"a,b"}})
-	if err == nil || !strings.Contains(err.Error(), "hostname item") || len(registry.queries) != 0 {
-		t.Fatalf("error = %v, backend queries = %v; want a hostname comma error and no backend call", err, registry.queries)
+func TestNodeRegistryListRejectsInvalidListParams(t *testing.T) {
+	tests := []struct {
+		name     string
+		hostname []string
+		wantErr  string
+	}{
+		{
+			name:     "comma in item",
+			hostname: []string{"a,b"},
+			wantErr:  `hostname item "a,b" contains a comma. Send each value as a separate item`,
+		},
+		{
+			name:     "empty list",
+			hostname: []string{},
+			wantErr:  "hostname is an empty list. Omit hostname to not filter by it",
+		},
+		{
+			name:     "empty item",
+			hostname: []string{"a", " "},
+			wantErr:  "hostname has an empty item. Remove the empty item",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := &recordingNodeRegistry{}
+			_, _, err := handleNodeRegistryList(registry)(t.Context(), nil, &nodeRegistryListParams{Hostname: tt.hostname})
+			if err == nil || err.Error() != tt.wantErr || len(registry.queries) != 0 {
+				t.Fatalf("error = %v, backend queries = %v; want error %q and no backend call", err, registry.queries, tt.wantErr)
+			}
+		})
 	}
 }
 
