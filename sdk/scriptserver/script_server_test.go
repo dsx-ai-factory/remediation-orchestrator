@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -246,6 +247,83 @@ func TestWorkflowAnalysisPageAllowsMissingWorkflowID(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), `id="workflow-analysis-root"`) {
 		t.Error("body does not contain the workflow analysis root")
+	}
+}
+
+func TestScriptUploadBodyLimits(t *testing.T) {
+	for _, tc := range []struct {
+		path   string
+		prefix string
+		limit  int
+	}{
+		{"limit.star", "x = 1\n#", maxScriptRequestBytes},
+		{"batch", `{"scripts":[{"name":"limit.star","content":"x = 1\n"}]}`, maxBatchRequestBytes},
+	} {
+		t.Run(tc.path+"/oversized content length", func(t *testing.T) {
+			_, _, mux := setupScriptServerTest(t)
+			body := strings.NewReader("!")
+			r := httptest.NewRequest("POST", "/api/v1/script/"+tc.path, body)
+			r.ContentLength = int64(tc.limit + 1)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusRequestEntityTooLarge || body.Len() != 1 {
+				t.Errorf("status = %d, unread bytes = %d, want 413 without reading the body", w.Code, body.Len())
+			}
+			if got := w.Result().Header.Get("Connection"); got != "close" {
+				t.Errorf("Connection = %q, want close", got)
+			}
+		})
+
+		body := bytes.Repeat([]byte(" "), tc.limit+1)
+		copy(body, tc.prefix)
+		for _, test := range []struct {
+			name       string
+			size       int
+			status     int
+			protocol   string
+			connection string
+		}{
+			{"at limit", tc.limit, http.StatusOK, "HTTP/1.1", ""},
+			{"over limit", tc.limit + 1, http.StatusRequestEntityTooLarge, "HTTP/1.1", "close"},
+			{"over limit HTTP 2", tc.limit + 1, http.StatusRequestEntityTooLarge, "HTTP/2.0", ""},
+		} {
+			t.Run(tc.path+"/"+test.name, func(t *testing.T) {
+				_, st, mux := setupScriptServerTest(t)
+				req := httptest.NewRequest("POST", "/api/v1/script/"+tc.path, bytes.NewReader(body[:test.size]))
+				req.ContentLength = -1
+				req.Proto = test.protocol
+				req.ProtoMajor, req.ProtoMinor, _ = http.ParseHTTPVersion(req.Proto)
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				if rec.Code != test.status {
+					t.Fatalf("status = %d, want %d: %s", rec.Code, test.status, rec.Body.String())
+				}
+				if got := rec.Result().Header.Get("Connection"); got != test.connection {
+					t.Errorf("Connection = %q, want %q", got, test.connection)
+				}
+				_, err := st.GetLatestVersionOfScript(t.Context(), "limit.star")
+				if test.status == http.StatusOK && err != nil {
+					t.Fatalf("missing uploaded script: %v", err)
+				}
+				if test.status == http.StatusRequestEntityTooLarge && !errors.Is(err, store.ErrRowNotFound) {
+					t.Fatalf("lookup after oversized upload = %v, want ErrRowNotFound", err)
+				}
+			})
+		}
+	}
+}
+
+func TestAddNewScriptsBatch_InvalidJSON(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+	tail := strings.NewReader("more")
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", io.MultiReader(strings.NewReader("!"), tail))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	if tail.Len() != len("more") {
+		t.Error("read past invalid JSON")
 	}
 }
 

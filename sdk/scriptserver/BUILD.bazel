@@ -33,6 +33,7 @@ go_library(
         "//sdk/highlight",
         "//sdk/htmlutil",
         "//sdk/router",
+        "//sdk/scriptbundle",
         "//sdk/scriptrt",
         "//sdk/scriptworkflow",
         "//sdk/store",

@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/highlight"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
@@ -71,6 +72,12 @@ func (ss *ScriptServer) runtimeForRequest(ctx context.Context) (*scriptrt.Runtim
 	return ss.dynamicRuntimeBuilder(cfg)
 }
 
+const (
+	maxScriptRequestBytes = scriptbundle.MaxScriptBytes
+	// Allow 50% above the source budget for JSON escaping, names and framing.
+	maxBatchRequestBytes = scriptbundle.MaxBundleScriptBytes * 3 / 2
+)
+
 // AddNewScriptsBatchRequest is the request body for POST /api/v1/script/batch.
 type AddNewScriptsBatchRequest struct {
 	Scripts []AddNewScriptsBatchScript `json:"scripts"`
@@ -116,8 +123,27 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 	user := router.UserFromRequest(r)
 
 	var req AddNewScriptsBatchRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, fmt.Sprintf("invalid JSON: %v", err), http.StatusBadRequest)
+	var decodeErr error
+	if r.ContentLength > maxBatchRequestBytes {
+		decodeErr = &http.MaxBytesError{Limit: maxBatchRequestBytes}
+	} else {
+		body := http.MaxBytesReader(w, r.Body, maxBatchRequestBytes)
+		decodeErr = json.NewDecoder(body).Decode(&req)
+		if decodeErr == nil {
+			// Decode can stop at the first value. Check trailing bytes before changing state.
+			_, decodeErr = io.Copy(io.Discard, body)
+		}
+	}
+	if decodeErr != nil {
+		if sizeErr, ok := errors.AsType[*http.MaxBytesError](decodeErr); ok {
+			// HTTP/1 can otherwise wait for unread body bytes before sending 413.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", sizeErr.Limit), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, fmt.Sprintf("invalid JSON: %v", decodeErr), http.StatusBadRequest)
 		return
 	}
 	if len(req.Scripts) == 0 {
@@ -125,8 +151,8 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	contentsByName := make(map[string]string, len(req.Scripts))
-	deps := make(map[string][]string, len(req.Scripts))
+	contentsByName := make(map[string]string)
+	deps := make(map[string][]string)
 	for _, s := range req.Scripts {
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
@@ -599,8 +625,22 @@ func (ss *ScriptServer) addNewScript(w http.ResponseWriter, r *http.Request) {
 	// Extract user from request
 	createdBy := router.UserFromRequest(r)
 
-	starlarkCodeBytes, err := io.ReadAll(r.Body)
+	var starlarkCodeBytes []byte
+	var err error
+	if r.ContentLength > maxScriptRequestBytes {
+		err = &http.MaxBytesError{Limit: maxScriptRequestBytes}
+	} else {
+		starlarkCodeBytes, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxScriptRequestBytes))
+	}
 	if err != nil {
+		if sizeErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			// A wrapped writer can leave HTTP/1 waiting for the rest of the upload before sending 413.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			http.Error(w, fmt.Sprintf("request body exceeds %d bytes", sizeErr.Limit), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
