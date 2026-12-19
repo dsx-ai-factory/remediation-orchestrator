@@ -509,6 +509,23 @@ func TestRunCleanupClassifiesTheScriptResult(t *testing.T) {
 	}
 }
 
+func TestRunCleanupRequiresRecord(t *testing.T) {
+	executor, commands := startCleanupServer(t, cleanupReply{stdout: "terminated\n"})
+
+	_, err := RunCleanup(t.Context(), executor, CleanupOptions{ManagementDirectory: "/tmp/run"}, nil)
+
+	if !errors.Is(err, ErrInvalidConfiguration) {
+		t.Errorf("RunCleanup() error = %v, want invalid configuration", err)
+	}
+	// The refusal has to come first: a script that ran would have an outcome
+	// that nothing recorded.
+	select {
+	case <-commands:
+		t.Errorf("RunCleanup() ran the script, want no command")
+	default:
+	}
+}
+
 // startCleanupServer returns an executor connected to an in-process SSH server
 // that answers its first command with reply, and the channel that command
 // arrives on. A real host cannot stand in: the cleanup script never prints an

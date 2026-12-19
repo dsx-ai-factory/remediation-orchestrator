@@ -296,8 +296,9 @@ type CleanupOptions struct {
 // The whole sequence lives here so the modules sharing it cannot drift apart
 // in which failures they retry or how they label them.
 //
-// record must not be nil. It receives the metric label of the branch taken,
-// exactly once: the outcome, or a CleanupLabel constant on failure.
+// record is required: without it RunCleanup returns ErrInvalidConfiguration
+// and does not run the script. It receives the metric label of the branch
+// taken, exactly once: the outcome, or a CleanupLabel constant on failure.
 //
 // When no exit status came back, the script may not have started or may still
 // be running, so the error is a plain one and stays retryable. Once the remote
@@ -306,6 +307,9 @@ type CleanupOptions struct {
 // return the error unwrapped: Temporal reads the non-retryable flag from the
 // outermost error only.
 func RunCleanup(ctx context.Context, executor *Executor, opts CleanupOptions, record func(label string)) (string, error) {
+	if record == nil {
+		return "", fmt.Errorf("record is required: %w", ErrInvalidConfiguration)
+	}
 	result, err := executor.ExecuteDirectly(ctx, TerminationCommand(opts.ManagementDirectory, opts.KeepDescendantsAlive, opts.GracePeriod))
 	if err != nil {
 		record(CleanupLabelExecutionFailure)
