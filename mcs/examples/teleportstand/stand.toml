@@ -1,0 +1,503 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# What the stand adds to the cluster file: commands run once on the control
+# host, the job queue and its history, the node event log, systemd units, and
+# canned answers for read commands the simulator core does not model.
+
+setup = [
+    "scontrol update NodeName=gpu-node-03 State=DRAIN Reason='planned maintenance, memory swap'",
+    "scontrol create reservation ReservationName=maint-gpu04 Nodes=gpu-node-04 StartTime=now Duration=240 Users=root Flags=MAINT",
+    "scontrol update NodeName=gpu-node-09 State=DRAIN Reason='health check failed: storage'",
+]
+down = ["gpu-node-05", "gpu-node-07"]
+
+[[job]]
+id = "884107"
+node = "gpu-node-01"
+user = "dana"
+name = "eval-sweep"
+state = "RUNNING"
+
+[[job]]
+id = "884102"
+node = "gpu-node-03"
+user = "alex"
+name = "train-llm"
+state = "RUNNING"
+ends_after_reads = 4
+
+[[job]]
+id = "884213"
+node = "gpu-node-04"
+user = "robin"
+name = "burn-in"
+state = "PENDING"
+reason = "ReqNodeNotAvail, Reserved for maintenance"
+starts_after_reads = 4
+
+[[job]]
+id = "884301"
+node = "gpu-node-06"
+user = "lee"
+name = "finetune-vit"
+state = "RUNNING"
+
+# jobs that had ended before the stand started: sacct lists them, squeue does not
+[[job]]
+id = "884050"
+node = "gpu-node-02"
+user = "dana"
+name = "eval-sweep"
+state = "FAILED"
+exit_code = "1:0"
+ended_hours_ago = 3.4
+
+[[job]]
+id = "884011"
+node = "gpu-node-02"
+user = "alex"
+name = "train-llm"
+state = "COMPLETED"
+ended_hours_ago = 30.0
+
+[[job]]
+id = "884190"
+node = "gpu-node-07"
+user = "robin"
+name = "burn-in"
+state = "NODE_FAIL"
+exit_code = "0:0"
+ended_hours_ago = 5.1
+
+[[job]]
+id = "884120"
+node = "gpu-node-06"
+user = "lee"
+name = "finetune-vit"
+state = "COMPLETED"
+ended_hours_ago = 12.0
+
+[[event]]
+node = "gpu-node-02"
+state = "DRAIN"
+reason = "GPU validation failed"
+user = "sam"
+hours_ago = 3.2
+
+[[event]]
+node = "gpu-node-02"
+state = "DRAIN"
+reason = "Xid 79 on GPU0"
+user = "root"
+hours_ago = 51.0
+ended_hours_ago = 47.5
+
+[[event]]
+node = "gpu-node-03"
+state = "DRAIN"
+reason = "planned maintenance, memory swap"
+user = "kim"
+hours_ago = 0.4
+
+[[event]]
+node = "gpu-node-05"
+state = "DOWN"
+reason = "Not responding"
+user = "slurm"
+hours_ago = 9.0
+
+[[event]]
+node = "gpu-node-07"
+state = "DOWN"
+reason = "Node unexpectedly rebooted"
+user = "slurm"
+hours_ago = 5.0
+
+[[event]]
+node = "gpu-node-09"
+state = "DRAIN"
+reason = "health check failed: storage"
+user = "root"
+hours_ago = 1.5
+
+[[job]]
+id = "884260"
+node = "gpu-node-09"
+user = "alex"
+name = "train-llm"
+state = "FAILED"
+exit_code = "1:0"
+ended_hours_ago = 1.6
+
+[[unit]]
+node = "gpu-node-01"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-08"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-09"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-03"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-04"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-06"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-07"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-02"
+name = "slurmd"
+state = "active"
+
+[[unit]]
+node = "gpu-node-05"
+name = "slurmd"
+state = "failed"
+
+# Canned reads. `node` is the host the command runs on (empty: every host);
+# every word of `match` must be in the command, the first is the program. The
+# entry for the host wins, then the one with the most words. {node} is the node
+# the command names, {ago 3.5h} a syslog time stamp that long before the start.
+
+# The cluster manager's device record, read on the control host.
+[[read]]
+match = ["cmsh"]
+output = """
+{node} ............... [   UP   ]
+ipmi0 .................... [   ON   ] {node}
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-02"]
+output = """
+gpu-node-02 ............... [   UP   ], health check failed
+ipmi0 .................... [   ON   ] gpu-node-02
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-05"]
+output = """
+gpu-node-05 ............... [  DOWN  ]
+ipmi0 .................... [   ON   ] gpu-node-05
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-06"]
+output = """
+gpu-node-06 ............... [   UP   ], health check failed
+ipmi0 .................... [   ON   ] gpu-node-06
+"""
+
+[[read]]
+match = ["cmsh", "gpu-node-08"]
+output = """
+gpu-node-08 ............... [   UP   ], health check failed
+ipmi0 .................... [   ON   ] gpu-node-08
+"""
+
+[[read]]
+match = ["cmsh", "other-gpu-01"]
+exit_code = 1
+output = """
+device: other-gpu-01 not found
+"""
+
+# Kernel messages of warning level and above.
+[[read]]
+match = ["journalctl", "-k"]
+output = """
+-- No entries --
+"""
+
+[[read]]
+node = "gpu-node-02"
+match = ["journalctl", "-k"]
+output = """
+{ago 51.0h} gpu-node-02 kernel: NVRM: Xid (PCI:0000:1b:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+{ago 3.4h} gpu-node-02 kernel: NVRM: Xid (PCI:0000:1b:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+{ago 3.4h} gpu-node-02 kernel: NVRM: GPU 0000:1b:00.0: GPU has fallen off the bus.
+{ago 3.4h} gpu-node-02 kernel: NVRM: A GPU crash dump has been created. If possible, please run nvidia-bug-report.sh as root to collect this data.
+"""
+
+[[read]]
+node = "gpu-node-06"
+match = ["journalctl", "-k"]
+output = """
+{ago 26.5h} gpu-node-06 kernel: mlx5_core 0000:5e:00.0 ib1: Link down
+{ago 26.5h} gpu-node-06 kernel: infiniband mlx5_1: mlx5_ib_event:3256:(pid 0): Port 1 state changed to DOWN
+"""
+
+[[read]]
+node = "gpu-node-09"
+match = ["journalctl", "-k"]
+output = """
+{ago 1.7h} gpu-node-09 kernel: LustreError: 11-0: scratch-OST0002-osc-ffff9c41d2a4e800: operation ost_connect to node 10.10.0.7@o2ib failed: rc = -110
+{ago 1.7h} gpu-node-09 kernel: Lustre: scratch-OST0002-osc-ffff9c41d2a4e800: Connection to scratch-OST0002 (at 10.10.0.7@o2ib) was lost; in progress operations using this service will wait for recovery to complete
+{ago 0.3h} gpu-node-09 kernel: LustreError: 11-0: scratch-OST0002-osc-ffff9c41d2a4e800: operation ost_connect to node 10.10.0.7@o2ib failed: rc = -110
+"""
+
+# The Slurm daemon's own log.
+[[read]]
+match = ["journalctl", "-u", "slurmd"]
+output = """
+{ago 168.0h} {node} systemd[1]: Started Slurm node daemon.
+{ago 168.0h} {node} slurmd[2211]: slurmd version 24.11.3 started
+{ago 168.0h} {node} slurmd[2211]: slurmd started on {ago 168.0h}
+"""
+
+[[read]]
+node = "gpu-node-07"
+match = ["journalctl", "-u", "slurmd"]
+output = """
+{ago 5.0h} gpu-node-07 systemd[1]: Started Slurm node daemon.
+{ago 5.0h} gpu-node-07 slurmd[1893]: slurmd version 24.11.3 started
+{ago 5.0h} gpu-node-07 slurmd[1893]: slurmd started on {ago 5.0h}
+{ago 5.0h} gpu-node-07 slurmd[1893]: CPUs=128 Boards=1 Sockets=2 Cores=32 Threads=2 Memory=2063000 TmpDisk=1800000 Uptime=74 CPUSpecList=(null) FeaturesAvail=(null) FeaturesActive=(null)
+"""
+
+# Uptime: the node that restarted five hours ago, and the one under load.
+[[read]]
+node = "gpu-node-07"
+match = ["uptime"]
+output = """
+ 12:00:00 up  5:02,  0 users,  load average: 0.00, 0.02, 0.05
+"""
+
+[[read]]
+node = "gpu-node-06"
+match = ["uptime"]
+output = """
+ 12:00:00 up 31 days,  4:10,  1 user,  load average: 61.20, 60.80, 59.90
+"""
+
+# The fabric ports of the node with one port down.
+[[read]]
+node = "gpu-node-06"
+match = ["ibstat"]
+output = """
+CA 'mlx5_0'
+	CA type: MT4129
+	Number of ports: 1
+	Port 1:
+		State: Active
+		Physical state: LinkUp
+		Rate: 400
+		Link layer: InfiniBand
+CA 'mlx5_1'
+	CA type: MT4129
+	Number of ports: 1
+	Port 1:
+		State: Down
+		Physical state: Polling
+		Rate: 10
+		Link layer: InfiniBand
+"""
+
+# File systems, the shared ones included.
+[[read]]
+match = ["df", "-hT"]
+output = """
+Filesystem                Type    Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2            ext4    1.8T  212G  1.5T  13% /
+10.10.0.5@o2ib:/scratch   lustre  1.2P  700T  500T  59% /scratch
+nfs-01:/home              nfs4     40T   21T   19T  53% /home
+"""
+
+# Lustre, as the node sees it.
+[[read]]
+match = ["lfs", "df"]
+output = """
+UUID                       bytes        Used   Available Use% Mounted on
+scratch-MDT0000_UUID        1.2T       88.1G        1.1T   8% /scratch[MDT:0]
+scratch-OST0000_UUID      300.0T      176.2T      123.8T  59% /scratch[OST:0]
+scratch-OST0001_UUID      300.0T      177.9T      122.1T  60% /scratch[OST:1]
+scratch-OST0002_UUID      300.0T      175.0T      125.0T  59% /scratch[OST:2]
+scratch-OST0003_UUID      300.0T      176.9T      123.1T  59% /scratch[OST:3]
+
+filesystem_summary:         1.2P      706.0T      494.0T  59% /scratch
+"""
+
+[[read]]
+node = "gpu-node-09"
+match = ["lfs", "df"]
+output = """
+UUID                       bytes        Used   Available Use% Mounted on
+scratch-MDT0000_UUID        1.2T       88.1G        1.1T   8% /scratch[MDT:0]
+scratch-OST0000_UUID      300.0T      176.2T      123.8T  59% /scratch[OST:0]
+scratch-OST0001_UUID      300.0T      177.9T      122.1T  60% /scratch[OST:1]
+OST0002             : inactive device
+scratch-OST0003_UUID      300.0T      176.9T      123.1T  59% /scratch[OST:3]
+
+filesystem_summary:       900.0T      531.0T      369.0T  59% /scratch
+"""
+
+# The hardware event log of the node's management controller, read under sudo (the stand-in hosts
+# allow the read-only login exactly the two ipmitool reads). The default: old entries only.
+[[read]]
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+"""
+
+[[read]]
+node = "gpu-node-02"
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+   4 | {ago 51.0h} | Critical Interrupt PCIe Slot 3 | Bus Uncorrectable error | Asserted
+   5 | {ago 3.4h} | Critical Interrupt PCIe Slot 3 | Bus Uncorrectable error | Asserted
+"""
+
+[[read]]
+node = "gpu-node-07"
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+   4 | {ago 5.1h} | System Boot Initiated | Initiated by hard reset | Asserted
+   5 | {ago 5.0h} | OS Boot | C: boot completed | Asserted
+"""
+
+[[read]]
+node = "gpu-node-08"
+match = ["sudo", "ipmitool", "sel"]
+output = """
+   1 | {ago 2200.0h} | Event Logging Disabled SEL | Log area reset/cleared | Asserted
+   2 | {ago 2199.9h} | System Boot Initiated | Initiated by power up | Asserted
+   3 | {ago 2199.8h} | OS Boot | C: boot completed | Asserted
+   4 | {ago 2.1h} | Power Supply PS2 Status | Power Supply AC lost | Asserted
+   5 | {ago 2.1h} | Power Unit PSU Redundancy | Redundancy Lost | Asserted
+"""
+
+# The chassis status of the management controller.
+[[read]]
+match = ["sudo", "ipmitool", "chassis"]
+output = """
+System Power         : on
+Power Overload       : false
+Power Interlock      : inactive
+Main Power Fault     : false
+Power Control Fault  : false
+Power Restore Policy : always-on
+Last Power Event     :
+Chassis Intrusion    : inactive
+Front-Panel Lockout  : inactive
+Drive Fault          : false
+Cooling/Fan Fault    : false
+"""
+
+[[read]]
+node = "gpu-node-08"
+match = ["sudo", "ipmitool", "chassis"]
+output = """
+System Power         : on
+Power Overload       : false
+Power Interlock      : inactive
+Main Power Fault     : false
+Power Control Fault  : false
+Power Restore Policy : always-on
+Last Power Event     : ac-failed
+Chassis Intrusion    : inactive
+Front-Panel Lockout  : inactive
+Drive Fault          : false
+Cooling/Fan Fault    : false
+"""
+
+# Failed systemd units: none on any node of the stand.
+[[read]]
+match = ["systemctl", "--failed"]
+output = """
+  UNIT LOAD ACTIVE SUB DESCRIPTION
+0 loaded units listed.
+"""
+
+# A site health check in report mode. The stand names it `nodehealth --report`
+# in the lookup's settings; a real cluster has its own.
+[[read]]
+match = ["nodehealth"]
+output = """
+gpu        PASS
+fabric     PASS
+storage    PASS
+services   PASS
+hardware   PASS
+overall    PASS
+"""
+
+[[read]]
+node = "gpu-node-02"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        FAIL  GPU 0 does not answer (8 expected, 7 found)
+fabric     PASS
+storage    PASS
+services   PASS
+hardware   PASS
+overall    FAIL
+"""
+
+[[read]]
+node = "gpu-node-06"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        PASS
+fabric     FAIL  port mlx5_1/1 is Down (2 expected, 1 active)
+storage    PASS
+services   PASS
+hardware   PASS
+overall    FAIL
+"""
+
+[[read]]
+node = "gpu-node-08"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        PASS
+fabric     PASS
+storage    PASS
+services   PASS
+hardware   FAIL  the management controller reports a power supply problem
+overall    FAIL
+"""
+
+[[read]]
+node = "gpu-node-09"
+match = ["nodehealth"]
+exit_code = 1
+output = """
+gpu        PASS
+fabric     PASS
+storage    FAIL  /scratch: 1 of 4 storage targets does not answer
+services   PASS
+hardware   PASS
+overall    FAIL
+"""

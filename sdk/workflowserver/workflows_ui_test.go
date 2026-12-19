@@ -254,3 +254,100 @@ func TestFormatRunAction_Operate(t *testing.T) {
 		t.Errorf("non-operator should see placeholder when run is unavailable, got: %s", withoutOperate)
 	}
 }
+
+func TestSplitArgExamples(t *testing.T) {
+	for _, tc := range []struct {
+		doc         string
+		description string
+		examples    []string
+	}{
+		{doc: "A message", description: "A message"},
+		{doc: "", description: ""},
+		{doc: "The node. Example: gpu-node-02", description: "The node.", examples: []string{"gpu-node-02"}},
+		{
+			doc:         "What to wait for. Example: Tell me when it is drained. Example: Let me know once job 7 has started. Give it 12 hours.",
+			description: "What to wait for.",
+			examples:    []string{"Tell me when it is drained.", "Let me know once job 7 has started. Give it 12 hours."},
+		},
+		{doc: "Example: only an example", description: "", examples: []string{"only an example"}},
+		{doc: "Counterexample: not a marker", description: "Counterexample: not a marker"},
+	} {
+		description, examples := splitArgExamples(tc.doc)
+		if description != tc.description || strings.Join(examples, "|") != strings.Join(tc.examples, "|") {
+			t.Errorf("splitArgExamples(%q) = %q, %q, want %q, %q", tc.doc, description, examples, tc.description, tc.examples)
+		}
+	}
+}
+
+func TestRunFormShowsExamplesUnderTheBox(t *testing.T) {
+	short := "gpu-node-02"
+	long := `Tell me when gpu-node-07 is drained & has "no jobs" left. Check every 2 minutes, stop after 6 hours.`
+	script := scriptrt.Script{ID: uuid.New(), Name: "example.star"}
+	entrypoint := scriptrt.NewTestEntrypoint("run", scriptrt.EntrypointTypeHTTP, script.ID, script.Name)
+	entrypoint.ArgTypes().Args["node"] = scriptrt.ArgType{Name: "node", Type: "string", Doc: "The node. Example: " + short, Positional: true}
+	entrypoint.ArgTypes().Args["conditions"] = scriptrt.ArgType{Name: "conditions", Type: "string", Doc: "What to wait for. Example: " + long + " Example: <b>second</b>", Positional: true}
+	entrypoint.ArgTypes().PositionalArgsOrder = []string{"node", "conditions"}
+	ms := mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{script}})
+	if err := ms.AddOrUpdateEntrypoint(t.Context(), entrypoint); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer(ms, nil, slogt.New(t), nil)
+	r := httptest.NewRequest(http.MethodGet, "/run/form", nil)
+	r.SetPathValue("script_name", script.Name)
+	r.SetPathValue("workflow_name", "run")
+	w := httptest.NewRecorder()
+	server.getRunForm(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	doc, err := html.Parse(strings.NewReader(w.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes := map[string]string{}   // argument name -> element that takes its value
+	fills := map[string][]string{} // argument name -> values its example buttons carry
+	var shown, help []string
+	var visit func(*html.Node)
+	visit = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if n.Data == "b" {
+				t.Errorf("an example created an element: %s", n.Data)
+			}
+			attrs := make(map[string]string)
+			for _, attr := range n.Attr {
+				attrs[attr.Key] = attr.Val
+			}
+			if _, ok := attrs["data-arg-type"]; ok {
+				boxes[attrs["name"]] = n.Data
+			}
+			if name, ok := attrs["data-fill-arg"]; ok {
+				fills[name] = append(fills[name], attrs["data-fill-value"])
+			}
+			if _, ok := attrs["data-arg-example"]; ok && n.FirstChild != nil {
+				shown = append(shown, n.FirstChild.Data)
+			}
+			if tooltip, ok := attrs["data-tooltip-content"]; ok {
+				help = append(help, tooltip)
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(doc)
+	if boxes["node"] != "input" || boxes["conditions"] != "textarea" {
+		t.Errorf("boxes = %v, want a one-line input for the short example and a multi-line box for the long one", boxes)
+	}
+	if got := strings.Join(fills["node"], "|"); got != short {
+		t.Errorf("node example buttons carry %q, want %q", got, short)
+	}
+	if got := strings.Join(fills["conditions"], "|"); got != long+"|<b>second</b>" {
+		t.Errorf("conditions example buttons carry %q, want both examples word for word", got)
+	}
+	if got := strings.Join(shown, "|"); got != short+"|"+long+"|<b>second</b>" {
+		t.Errorf("examples shown under the boxes = %q, want each one word for word", got)
+	}
+	if got := strings.Join(help, "|"); got != "The node.|What to wait for." {
+		t.Errorf("help texts = %q, want the descriptions without their examples", got)
+	}
+}

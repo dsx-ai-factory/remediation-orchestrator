@@ -74,7 +74,7 @@ Execute a bash script (one-liner or multi-line) over SSH on the specified node. 
 
 ## execute
 
-<StarlarkMember signature="ssh.execute(host, command, cluster_id?, env?, stdin?, node_id?, activity_timeout?, maximum_attempts?)">
+<StarlarkMember signature="ssh.execute(host, command, cluster_id?, env?, stdin?, node_id?, activity_timeout?, maximum_attempts?, teleport_identity?, allowed_hosts?)">
 Execute a command over SSH on the specified host. Returns an ExecuteResult.
 
 <StarlarkParams label="Parameters">
@@ -86,10 +86,12 @@ Execute a command over SSH on the specified host. Returns an ExecuteResult.
 <StarlarkParam name="node_id" type="string" optional>Optional node-registry identity used to resolve the transport host.</StarlarkParam>
 <StarlarkParam name="activity_timeout" type="string" optional>Optional per-call Temporal activity budget such as 31m. Both start-to-close and schedule-to-close use this value.</StarlarkParam>
 <StarlarkParam name="maximum_attempts" type="int" optional>Optional maximum Temporal activity attempts. Zero preserves the SSH module default; one disables retries.</StarlarkParam>
+<StarlarkParam name="teleport_identity" type="string" optional>Optional name of a Teleport identity declared under teleport.identities in the module configuration. The call then connects through Teleport with that identity and its login, whatever the module's default is. Empty uses the module's default connection.</StarlarkParam>
+<StarlarkParam name="allowed_hosts" type="list[string]" optional>Optional list of hosts this call is bound to. When it is not empty and does not contain host, the call fails before any connection is made.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="result" type="ssh.ExecuteResult">An ExecuteResult object containing stdout, stderr, and exit\_code.</StarlarkParam>
+<StarlarkParam name="result" type="ssh.ExecuteResult">An ExecuteResult object containing stdout, stderr, exit\_code and, for a command that ran on a Teleport node, teleport\_session\_id.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

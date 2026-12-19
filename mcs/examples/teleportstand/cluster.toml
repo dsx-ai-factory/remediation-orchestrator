@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Nine GPU nodes, one per case of the read flows. The Slurm control host is the
+# simulator's own (mcs-scontrol).
+
+gpu_model = "NVIDIA GPU"
+gpus_per_node = 8
+
+# in service, running a job
+[[node]]
+id = "gpu-node-01"
+domain = "rack-01"
+
+# drained by a person after a GPU fault
+[[node]]
+id = "gpu-node-02"
+domain = "rack-01"
+
+# draining: its last job is still running
+[[node]]
+id = "gpu-node-03"
+domain = "rack-02"
+
+# in a maintenance reservation, with a job waiting for it
+[[node]]
+id = "gpu-node-04"
+domain = "rack-02"
+
+# down
+[[node]]
+id = "gpu-node-05"
+domain = "rack-03"
+
+# in service and running a job, with one fabric port down
+[[node]]
+id = "gpu-node-06"
+domain = "rack-03"
+
+# down in Slurm after a restart, healthy again
+[[node]]
+id = "gpu-node-07"
+domain = "rack-04"
+
+# in service and idle, with a power supply lost: only the hardware event log says so
+[[node]]
+id = "gpu-node-08"
+domain = "rack-04"
+
+# drained by the health check: one storage target of the shared file system is inactive
+[[node]]
+id = "gpu-node-09"
+domain = "rack-05"
+
+[[fault]]
+node = "gpu-node-02"
+scenario = "gpu_fault.toml"

@@ -506,6 +506,20 @@
         }
     })
 
+    // An example under an argument's box: its button puts the example into the box
+    document.addEventListener('click', function (event) {
+        const button = event.target.closest ? event.target.closest('[data-fill-arg]') : null
+        if (!button) return
+        const form = button.closest('form')
+        if (!form || form.id !== 'run-form') return
+        for (const field of form.querySelectorAll('[data-arg-type]')) {
+            if (field.name !== button.dataset.fillArg) continue
+            field.value = button.dataset.fillValue
+            field.dispatchEvent(new Event('input', { bubbles: true }))
+            field.focus()
+        }
+    })
+
     // Handle workflow run form submission
     document.addEventListener('submit', function (event) {
         const form = event.target
@@ -518,7 +532,7 @@
 
         // Build JSON body from arg inputs
         const body = {}
-        for (const input of form.querySelectorAll('input[data-arg-type]')) {
+        for (const input of form.querySelectorAll('input[data-arg-type], textarea[data-arg-type]')) {
             const val = input.value.trim()
             if (val === '') continue
             const argType = input.dataset.argType

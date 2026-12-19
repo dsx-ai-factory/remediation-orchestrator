@@ -1,0 +1,36 @@
+---
+title: "kubernetes.NodePodList"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+The pods on one node, returned by list_node_workload
+
+## Members
+
+- [node](#node)
+- [pods](#pods)
+- [truncated](#truncated)
+
+## node
+
+<StarlarkMember signature="kubernetes.NodePodList.node" type="string">
+The node the pods are scheduled on.
+</StarlarkMember>
+
+## pods
+
+<StarlarkMember signature="kubernetes.NodePodList.pods" type="list[kubernetes.NodePod]">
+The pods, unhealthy ones first.
+</StarlarkMember>
+
+## truncated
+
+<StarlarkMember signature="kubernetes.NodePodList.truncated" type="bool">
+True when the node has more pods than the limit allowed.
+</StarlarkMember>

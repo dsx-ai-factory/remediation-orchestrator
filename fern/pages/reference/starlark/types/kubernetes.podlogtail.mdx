@@ -1,0 +1,43 @@
+---
+title: "kubernetes.PodLogTail"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+The end of a container log, returned by read_pod_log_tail
+
+## Members
+
+- [container](#container)
+- [previous](#previous)
+- [text](#text)
+- [truncated](#truncated)
+
+## container
+
+<StarlarkMember signature="kubernetes.PodLogTail.container" type="string">
+The container the log is of.
+</StarlarkMember>
+
+## previous
+
+<StarlarkMember signature="kubernetes.PodLogTail.previous" type="bool">
+True when the log is of the container's previous, terminated instance.
+</StarlarkMember>
+
+## text
+
+<StarlarkMember signature="kubernetes.PodLogTail.text" type="string">
+The end of the log, with timestamps.
+</StarlarkMember>
+
+## truncated
+
+<StarlarkMember signature="kubernetes.PodLogTail.truncated" type="bool">
+True when the selected lines were longer than the byte limit and their start was cut.
+</StarlarkMember>
