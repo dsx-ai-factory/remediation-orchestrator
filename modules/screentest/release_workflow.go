@@ -133,11 +133,14 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 		Template:  nico.HealthOverrideTemplateRequestRepair,
 		DataHall:  args.DataHall,
 	})
-	if err != nil {
-		return nil, err
+	if err == nil && !override.Success {
+		err = errors.New(override.Error)
 	}
-	if !override.Success {
-		return nil, fmt.Errorf("raise the repair request on machine %q: %s", result.MachineID, override.Error)
+	if err != nil {
+		// The instance is gone by now. The error names the machine so the
+		// caller can run the release again.
+		return nil, fmt.Errorf("instance %q is released but the repair request on machine %q failed; run the release again with this machine in machine_ids: %w",
+			args.InstanceID, result.MachineID, err)
 	}
 	result.RepairRequested = true
 	return result, nil

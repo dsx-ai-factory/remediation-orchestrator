@@ -278,6 +278,22 @@ func TestReleaseNodeWorkflowDoesNotRequestRepairWhenTheDeleteFails(t *testing.T)
 	}
 }
 
+// The instance is deleted before the repair request, so a failed request
+// must name the machine for the next run.
+func TestReleaseNodeWorkflowNamesTheMachineWhenTheRepairRequestFails(t *testing.T) {
+	provider := releaseProvider(screeningInstance("inst-1", "fm1"))
+	provider.release.overrideErr = errors.New("override refused")
+	_, err := runReleaseWorkflow(t, provider, ReleaseNodeWorkflowArgs{DataHall: "dh1", InstanceID: "inst-1", Outcome: ReleaseOutcomeFailed})
+	if err == nil {
+		t.Fatal("release returned no error")
+	}
+	for _, want := range []string{`machine "fm1"`, "machine_ids", "override refused"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %v, want one containing %q", err, want)
+		}
+	}
+}
+
 func TestReleaseNodeWorkflowRequiresTheNicoModule(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.ExecuteWorkflow((&Module{}).ReleaseNodeWorkflow, ReleaseNodeWorkflowArgs{DataHall: "dh1", InstanceID: "inst-1", Outcome: ReleaseOutcomePassed})
