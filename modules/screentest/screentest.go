@@ -721,6 +721,7 @@ func (ModuleConfig) LegacyWorkflowNames() []string {
 		AgentClassificationWorkflowName,
 		AgentClassificationFanOutWorkflowName,
 		ScreenTestRunAnalysisWorkflowName,
+		ReleaseNodeWorkflowName,
 	}
 }
 
