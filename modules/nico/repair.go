@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -229,9 +231,15 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 	}
 	for _, existingInterface := range instance.Interfaces {
 		for _, requestedInterface := range request.Interfaces {
+			// A request for the physical port is not met by a virtual one.
+			if requestedInterface.IsPhysical && !existingInterface.IsPhysical {
+				continue
+			}
 			if requestedInterface.VPCID != "" {
-				// NICo picked the prefix, so only the VPC can be compared.
-				if existingInterface.VPCID == requestedInterface.VPCID {
+				// NICo picked the prefix, so the prefix cannot be compared.
+				// The VPC and the address families can.
+				if existingInterface.VPCID == requestedInterface.VPCID &&
+					interfaceCoversIPFamilies(existingInterface, requestedInterface.IPFamilies) {
 					return instance, nil
 				}
 				continue
@@ -242,6 +250,47 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 		}
 	}
 	return nil, nil
+}
+
+// interfaceCoversIPFamilies reports whether the interface has an address in
+// every requested family ("IPv4", "IPv6"). An interface with no address yet
+// is still being set up and cannot be judged, so it passes. Without that, a
+// retried create that finds its own instance mid-setup would fail.
+func interfaceCoversIPFamilies(existing InstanceInterface, families []string) bool {
+	if len(existing.IPAddresses) == 0 {
+		return true
+	}
+	var hasIPv4, hasIPv6 bool
+	for _, raw := range existing.IPAddresses {
+		address, err := netip.ParseAddr(raw)
+		if err != nil {
+			prefix, prefixErr := netip.ParsePrefix(raw)
+			if prefixErr != nil {
+				continue
+			}
+			address = prefix.Addr()
+		}
+		if address.Unmap().Is4() {
+			hasIPv4 = true
+		} else {
+			hasIPv6 = true
+		}
+	}
+	for _, family := range families {
+		switch {
+		case strings.EqualFold(family, "IPv4"):
+			if !hasIPv4 {
+				return false
+			}
+		case strings.EqualFold(family, "IPv6"):
+			if !hasIPv6 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func repairInstanceCreateSuccess(entry *dataHallEntry, instance *Instance) *CreateRepairInstanceResult {

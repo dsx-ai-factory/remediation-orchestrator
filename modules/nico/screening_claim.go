@@ -8,10 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"go.temporal.io/sdk/workflow"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 // Workflow-side Go entry points for the screentest claim workflow. The nico
@@ -66,34 +65,57 @@ func (m *Module) FindMachine(ctx workflow.Context, machineID string) (*GetMachin
 	return result, nil
 }
 
-// FindMachineActivity asks each data hall with a REST client for the machine,
-// in config order, and returns the first hall that has it. A hall that
-// answers "not found" is a miss. If a hall fails in any other way and no hall
-// has the machine, the activity returns an error, because the failed hall
-// may be the one that has it.
+// FindMachineActivity asks every data hall with a REST client for the
+// machine and returns the first hall, in config order, that has it. The halls
+// are asked at the same time, so a slow hall does not use up the time of the
+// others. A hall that answers "not found" is a miss. If a hall fails in any
+// other way and no hall has the machine, the activity returns an error,
+// because the failed hall may be the one that has it.
 func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineArgs) (*GetMachineResult, error) {
 	if args.MachineID == "" {
 		return nil, nonRetryableNICoError(errors.New("machine_id is required"))
 	}
+	machines := make([]*Machine, len(a.halls))
+	errs := make([]error, len(a.halls))
+	var wg sync.WaitGroup
+	for i := range a.halls {
+		if a.halls[i].client == nil {
+			continue
+		}
+		wg.Go(func() {
+			machines[i], errs[i] = a.halls[i].client.GetMachine(ctx, args.MachineID)
+		})
+	}
+	wg.Wait()
+
 	var asked []string
 	var failed error
+	// retryable stays false when every failure is a 403.
+	retryable := false
 	for i := range a.halls {
 		entry := &a.halls[i]
 		if entry.client == nil {
 			continue
 		}
 		asked = append(asked, entry.cluster)
-		machine, err := entry.client.GetMachine(ctx, args.MachineID)
-		if err == nil {
-			machine.DataHall = entry.cluster
-			return &GetMachineResult{Success: true, Cluster: entry.cluster, Machine: machine}, nil
+		if errs[i] == nil {
+			machines[i].DataHall = entry.cluster
+			return &GetMachineResult{Success: true, Cluster: entry.cluster, Machine: machines[i]}, nil
 		}
-		if !errors.As(err, new(*notFoundError)) {
-			failed = errors.Join(failed, fmt.Errorf("data hall %q: %w", entry.cluster, err))
+		if errors.As(errs[i], new(*notFoundError)) {
+			continue
+		}
+		failed = errors.Join(failed, fmt.Errorf("data hall %q: %w", entry.cluster, errs[i]))
+		if !errors.As(errs[i], new(*forbiddenError)) {
+			retryable = true
 		}
 	}
 	if failed != nil {
-		return nil, fmt.Errorf("find machine %q: %w", args.MachineID, failed)
+		err := fmt.Errorf("find machine %q: %w", args.MachineID, failed)
+		if retryable {
+			return nil, err
+		}
+		return nil, nonRetryableIfForbidden(err)
 	}
 	if len(asked) == 0 {
 		return nil, nonRetryableNICoError(errors.New("the nico module has no data hall with the REST API enabled"))
@@ -122,9 +144,9 @@ func (m *Module) GetVPC(ctx workflow.Context, args GetVPCArgs) (*GetVPCResult, e
 // operating system definition. Old image generations stay registered and
 // active beside the current one, so a prefix match cannot pick a winner; the
 // current definition is the one whose content-addressed name the current
-// manifest and SSH CA key hash to, derived here exactly the way the
-// reconciler derives it (same renderers, same name function), then looked up
-// in the hall and gated on Ready+active. Config is snapshotted through a
+// manifest and SSH CA key hash to, derived by the reconciler's own helper,
+// then looked up in the hall and gated on Ready+active. After a CA key
+// rotation the lookup misses until the reconciler runs again. Config is snapshotted through a
 // side effect so a replay keeps the inputs the original run resolved.
 func (m *Module) ResolveScreeningOperatingSystem(ctx workflow.Context, dataHall string) (*OperatingSystem, error) {
 	var image ScreeningImageConfig
@@ -140,34 +162,18 @@ func (m *Module) ResolveScreeningOperatingSystem(ctx workflow.Context, dataHall 
 	if err != nil {
 		return nil, err
 	}
-	ca, err := m.fetchSSHUserCAPublicKeyActFn(ctx, FetchSSHUserCAPublicKeyArgs{},
-		temporalutil.WithActivityStartToCloseTimeout(screeningStepTimeout.StartToClose),
-		temporalutil.WithActivityScheduleToCloseTimeout(screeningStepTimeout.ScheduleToClose),
-	).Get(ctx)
+	target, err := m.deriveScreeningOSTarget(ctx, image.osNamePrefix(), image.ManifestURL)
 	if err != nil {
-		return nil, fmt.Errorf("read screening ca public key: %w", err)
+		return nil, err
 	}
-	manifest, err := m.fetchScreeningManifestActFn(ctx, fetchScreeningImageManifestArgs{ManifestURL: image.ManifestURL}).Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("fetch screening image manifest: %w", err)
-	}
-	bootScript, err := renderScreeningBootScript(manifest)
-	if err != nil {
-		return nil, fmt.Errorf("render screening boot script: %w", err)
-	}
-	userData, err := renderScreeningUserData(ca.PublicKey)
-	if err != nil {
-		return nil, fmt.Errorf("render screening user data: %w", err)
-	}
-	name := screeningOSName(image.osNamePrefix(), manifest.ISOSha256, bootScript, userData)
-	definition, err := m.lookupScreeningOS(ctx, dataHall, name)
+	definition, err := m.lookupScreeningOS(ctx, dataHall, target.name)
 	if err != nil {
 		return nil, err
 	}
 	if definition == nil {
-		return nil, fmt.Errorf("data hall %q has no screening operating system %q; the reconciler has not registered the current image there yet", dataHall, name)
+		return nil, fmt.Errorf("data hall %q has no screening operating system %q; the reconciler has not registered the current image and CA key there yet", dataHall, target.name)
 	}
-	if err := screeningDefinitionUsable(name, definition); err != nil {
+	if err := screeningDefinitionUsable(target.name, definition); err != nil {
 		return nil, err
 	}
 	return definition, nil

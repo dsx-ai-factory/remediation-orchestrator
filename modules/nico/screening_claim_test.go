@@ -4,6 +4,7 @@
 package nico
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -171,20 +172,7 @@ func TestFindMachineReportsAMachineNoHallHas(t *testing.T) {
 // A hall that fails may be the one that has the machine, so a miss in the
 // other halls is not proof that the machine does not exist.
 func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.T) {
-	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"access_token":"t","expires_in":3600,"token_type":"Bearer"}`)
-			return
-		}
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(broken.Close)
-	brokenClient := newClient(&resolvedRESTConfig{
-		RESTBaseURL:    broken.URL,
-		Org:            "test",
-		RequestTimeout: 5 * time.Second,
-	}, testTokenSource(t, broken.URL+"/token"))
+	brokenClient := failingClient(t, http.StatusInternalServerError)
 	a := &activities{halls: []dataHallEntry{
 		{cluster: "dh1", client: brokenClient},
 		{cluster: "dh2", client: fakeClient(t, "fm-b")},
@@ -196,4 +184,36 @@ func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.
 	if err != nil || !result.Success || result.Cluster != "dh2" {
 		t.Fatalf("result = %+v, error = %v, want fm-b found in dh2 despite the dh1 failure", result, err)
 	}
+}
+
+// A 403 does not clear on a retry, so the lookup fails at once.
+func TestFindMachineDoesNotRetryWhenEveryFailureIsForbidden(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: failingClient(t, http.StatusForbidden)},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	_, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"})
+	var appErr interface{ NonRetryable() bool }
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("error = %v, want a non-retryable error", err)
+	}
+}
+
+// failingClient answers every machine read with the given status.
+func failingClient(t *testing.T, status int) *client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"t","expires_in":3600,"token_type":"Bearer"}`)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return newClient(&resolvedRESTConfig{
+		RESTBaseURL:    srv.URL,
+		Org:            "test",
+		RequestTimeout: 5 * time.Second,
+	}, testTokenSource(t, srv.URL+"/token"))
 }
