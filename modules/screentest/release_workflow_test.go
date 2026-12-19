@@ -34,6 +34,15 @@ type mockNicoReleaseCalls struct {
 	overrideErr error
 	// calls lists each call as "<verb> <id>", for example "delete inst-1".
 	calls []string
+	// recordHalls adds the data hall to each entry in calls.
+	recordHalls bool
+}
+
+func (c *mockNicoReleaseCalls) call(entry, dataHall string) string {
+	if c.recordHalls {
+		return entry + " " + dataHall
+	}
+	return entry
 }
 
 func (m *mockNicoProvider) GetInstance(ctx workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
@@ -75,7 +84,7 @@ func (m *mockNicoProvider) GetMachine(_ workflow.Context, args nico.GetMachineAr
 func (m *mockNicoProvider) ReleaseRepairInstance(_ workflow.Context, args nico.ReleaseRepairInstanceArgs) (*nico.ReleaseRepairInstanceResult, error) {
 	m.release.mu.Lock()
 	defer m.release.mu.Unlock()
-	m.release.calls = append(m.release.calls, "delete "+args.InstanceID)
+	m.release.calls = append(m.release.calls, m.release.call("delete "+args.InstanceID, args.DataHall))
 	if m.release.deleteErr != nil {
 		return nil, m.release.deleteErr
 	}
@@ -86,7 +95,7 @@ func (m *mockNicoProvider) ReleaseRepairInstance(_ workflow.Context, args nico.R
 func (m *mockNicoProvider) HealthOverrideAdd(_ workflow.Context, args nico.HealthOverrideAddArgs) (*nico.HealthOverrideAddResult, error) {
 	m.release.mu.Lock()
 	defer m.release.mu.Unlock()
-	m.release.calls = append(m.release.calls, "override "+args.Template+" "+args.MachineID)
+	m.release.calls = append(m.release.calls, m.release.call("override "+args.Template+" "+args.MachineID, args.DataHall))
 	if m.release.overrideErr != nil {
 		return nil, m.release.overrideErr
 	}
@@ -173,6 +182,41 @@ func TestReleaseNodeWorkflowPassedOutcomeOnlyDeletes(t *testing.T) {
 	}
 }
 
+// A release with no data hall finds the hall that has the instance. When the
+// instance is gone, it finds the hall that has the machine.
+func TestReleaseNodeWorkflowFindsTheDataHall(t *testing.T) {
+	tests := []struct {
+		name      string
+		provider  *mockNicoProvider
+		wantState string
+		wantCalls []string
+	}{
+		{
+			name: "instance exists", provider: releaseProvider(screeningInstance("inst-1", "fm1")),
+			wantState: releaseInstanceDeleted, wantCalls: []string{"delete inst-1 " + mockFoundHall, "override request-repair fm1 " + mockFoundHall},
+		},
+		{
+			name: "instance already gone", provider: releaseProviderWithIdleMachine("fm1"),
+			wantState: releaseInstanceAlreadyAbsent, wantCalls: []string{"override request-repair fm1 " + mockFoundHall},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.provider.release.recordHalls = true
+			result, err := runReleaseWorkflow(t, tt.provider, ReleaseNodeWorkflowArgs{InstanceID: "inst-1", MachineID: "fm1", Outcome: ReleaseOutcomeFailed})
+			if err != nil {
+				t.Fatalf("release returned error: %v", err)
+			}
+			if result.DataHall != mockFoundHall || result.InstanceState != tt.wantState || !result.RepairRequested {
+				t.Fatalf("result = %+v, want state %q in %s with a repair request", *result, tt.wantState, mockFoundHall)
+			}
+			if !slices.Equal(tt.provider.release.calls, tt.wantCalls) {
+				t.Fatalf("calls = %v, want %v", tt.provider.release.calls, tt.wantCalls)
+			}
+		})
+	}
+}
+
 // A release that runs again accepts what an earlier run already did.
 func TestReleaseNodeWorkflowRunsAgainAfterPartialSuccess(t *testing.T) {
 	terminating := screeningInstance("inst-1", "fm1")
@@ -246,10 +290,10 @@ func TestReleaseNodeWorkflowRefusals(t *testing.T) {
 			wantErr:  "machine not found",
 		},
 		{
-			name:     "no data hall",
+			name:     "a failed release of a gone instance on a machine no hall has",
 			provider: releaseProvider(),
-			args:     ReleaseNodeWorkflowArgs{InstanceID: "inst-1", Outcome: ReleaseOutcomePassed},
-			wantErr:  "data_hall is required",
+			args:     ReleaseNodeWorkflowArgs{InstanceID: "inst-1", MachineID: "fm9", Outcome: ReleaseOutcomeFailed},
+			wantErr:  `find machine "fm9"`,
 		},
 		{
 			name:     "no instance ID",
@@ -347,7 +391,7 @@ func runReleaseNodes(t *testing.T, provider *mockNicoProvider, instanceIDs []str
 	m := releaseModule(provider)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterWorkflowWithOptions(m.ReleaseNodeWorkflow, workflow.RegisterOptions{Name: ReleaseNodeWorkflowName})
-	env.ExecuteWorkflow(m.releaseNodes, instanceIDs, "dh1", outcome, machineIDs)
+	env.ExecuteWorkflow(m.releaseNodes, instanceIDs, outcome, "dh1", machineIDs)
 	if !env.IsWorkflowCompleted() {
 		t.Fatal("workflow did not complete")
 	}

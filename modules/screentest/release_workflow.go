@@ -48,7 +48,8 @@ const (
 
 // ReleaseNodeWorkflowArgs releases one screened node from the break-fix VPC.
 type ReleaseNodeWorkflowArgs struct {
-	DataHall   string `json:"data_hall"`
+	// DataHall is optional. When empty, the release finds the hall.
+	DataHall   string `json:"data_hall,omitempty"`
 	InstanceID string `json:"instance_id"`
 	// MachineID is optional while the instance still exists, because the
 	// instance names its machine. A failed release that runs again after the
@@ -59,9 +60,6 @@ type ReleaseNodeWorkflowArgs struct {
 }
 
 func (a ReleaseNodeWorkflowArgs) validate() error {
-	if a.DataHall == "" {
-		return fmt.Errorf("data_hall is required")
-	}
 	if a.InstanceID == "" {
 		return fmt.Errorf("instance_id is required")
 	}
@@ -98,7 +96,14 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 		return nil, fmt.Errorf("releasing nodes requires the nico module, which is not loaded in this deployment")
 	}
 
-	lookup, err := m.nicoProvider.GetInstance(ctx, nico.GetInstanceArgs{InstanceID: args.InstanceID, DataHall: args.DataHall})
+	// With no hall given, ask every hall for the instance.
+	var lookup *nico.GetInstanceResult
+	var err error
+	if args.DataHall == "" {
+		lookup, err = m.nicoProvider.FindInstance(ctx, args.InstanceID)
+	} else {
+		lookup, err = m.nicoProvider.GetInstance(ctx, nico.GetInstanceArgs{InstanceID: args.InstanceID, DataHall: args.DataHall})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +111,6 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 	result := &ReleaseNodeWorkflowResult{
 		InstanceID: args.InstanceID,
 		MachineID:  args.MachineID,
-		DataHall:   args.DataHall,
 		Outcome:    args.Outcome,
 	}
 	// The nico module answers a missing instance with Success false and no
@@ -114,17 +118,21 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 	if !lookup.Success || lookup.Instance == nil {
 		result.InstanceState = releaseInstanceAlreadyAbsent
 		if args.Outcome == ReleaseOutcomeFailed {
-			if err = m.checkMachineOfGoneInstance(ctx, args); err != nil {
+			if args.DataHall, err = m.checkMachineOfGoneInstance(ctx, args); err != nil {
 				return nil, err
 			}
 		}
 	} else {
+		if args.DataHall == "" {
+			args.DataHall = lookup.Cluster
+		}
 		result.MachineID, result.InstanceState, err = m.deleteScreeningInstance(ctx, lookup.Instance, args)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	result.DataHall = args.DataHall
 	if args.Outcome != ReleaseOutcomeFailed {
 		return result, nil
 	}
@@ -145,19 +153,32 @@ func (m *Module) ReleaseNodeWorkflow(ctx workflow.Context, args ReleaseNodeWorkf
 
 // checkMachineOfGoneInstance guards the repair request when the instance is
 // gone. Nothing ties the given machine to the instance any more, so a machine
-// that now runs another instance is refused.
-func (m *Module) checkMachineOfGoneInstance(ctx workflow.Context, args ReleaseNodeWorkflowArgs) error {
+// that now runs another instance is refused. It returns the machine's data
+// hall, which it finds when the caller gave none.
+func (m *Module) checkMachineOfGoneInstance(ctx workflow.Context, args ReleaseNodeWorkflowArgs) (string, error) {
 	if args.MachineID == "" {
-		return fmt.Errorf("instance %q is gone and no machine_id was given, so the repair request cannot be raised; pass machine_id", args.InstanceID)
+		return "", fmt.Errorf("instance %q is gone and no machine_id was given, so the repair request cannot be raised; pass machine_id", args.InstanceID)
 	}
-	lookup, err := m.nicoProvider.GetMachine(ctx, nico.GetMachineArgs{MachineID: args.MachineID, DataHall: args.DataHall})
+	var lookup *nico.GetMachineResult
+	var err error
+	if args.DataHall == "" {
+		lookup, err = m.nicoProvider.FindMachine(ctx, args.MachineID)
+	} else {
+		lookup, err = m.nicoProvider.GetMachine(ctx, nico.GetMachineArgs{MachineID: args.MachineID, DataHall: args.DataHall})
+	}
 	if err != nil {
-		return err
+		return "", err
+	}
+	if !lookup.Success || lookup.Machine == nil {
+		return "", fmt.Errorf("find machine %q: %s", args.MachineID, lookup.Error)
 	}
 	if other := lookup.Machine.InstanceID; other != "" && other != args.InstanceID {
-		return fmt.Errorf("instance %q is gone and machine %q now runs instance %q; the repair request is not raised", args.InstanceID, args.MachineID, other)
+		return "", fmt.Errorf("instance %q is gone and machine %q now runs instance %q; the repair request is not raised", args.InstanceID, args.MachineID, other)
 	}
-	return nil
+	if args.DataHall != "" {
+		return args.DataHall, nil
+	}
+	return lookup.Cluster, nil
 }
 
 // deleteScreeningInstance deletes an instance that still exists. It returns
@@ -301,7 +322,7 @@ type releaseChildFuture struct {
 
 // releaseNodes starts one ReleaseNodeWorkflow child per instance ID and waits
 // for all of them. It runs a bounded number at once.
-func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, dataHall, outcome string, machineIDs map[string]string) (*ReleaseNodesResult, error) {
+func (m *Module) releaseNodes(ctx workflow.Context, instanceIDs []string, outcome, dataHall string, machineIDs map[string]string) (*ReleaseNodesResult, error) {
 	if m.nicoProvider == nil {
 		return nil, fmt.Errorf("release_nodes requires the nico module, which is not loaded in this deployment")
 	}
@@ -388,12 +409,13 @@ func (m *Module) addReleaseBindings(dict scriptrt.StarDict) {
 			"To raise the repair request after the instance is gone, pass its machine in machine_ids. "+
 			"Workflow IDs are fixed per instance (screentest-release-<instance_id>), so a second call for "+
 			"an instance whose release is still running does not start another release and reports that "+
-			"instance as failed. One instance's failure does not stop the others. "+
-			"Example: r = screentest.release_nodes([n.instance_id], \"example-hall\", screentest.RELEASE_OUTCOME_FAILED)",
+			"instance as failed. One instance's failure does not stop the others. Each release finds "+
+			"the data hall that has its instance, so one call may hold instances from several data halls. "+
+			"Example: r = screentest.release_nodes([n.instance_id], screentest.RELEASE_OUTCOME_FAILED)",
 		[]scriptrt.Param{
 			{Name: "instance_ids", Doc: "NICo instance IDs to release, as screentest.list_claimed_nodes reports them; an instance may appear only once."},
-			{Name: "data_hall", Doc: "Data hall the instances are in."},
 			{Name: "outcome", Doc: "screentest.RELEASE_OUTCOME_PASSED or screentest.RELEASE_OUTCOME_FAILED."},
+			{Name: "data_hall", Doc: "Data hall every instance is in. Empty finds the hall of each instance.", Optional: true, Default: ""},
 			{Name: "machine_ids", Doc: "Optional NICo machine ID per instance ID. A failed release needs it once the instance is gone.", Optional: true, Default: map[string]string{}},
 		},
 		[]scriptrt.Return{{Name: "result", Doc: "ReleaseNodesResult with per-instance outcomes and counts."}},

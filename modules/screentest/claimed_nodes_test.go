@@ -61,7 +61,29 @@ type mockNicoClaimCalls struct {
 }
 
 func (m *mockNicoProvider) FindMachine(_ workflow.Context, machineID string) (*nico.GetMachineResult, error) {
-	return m.claim.findMachine(machineID)
+	if m.claim.findMachine != nil {
+		return m.claim.findMachine(machineID)
+	}
+	m.release.mu.Lock()
+	defer m.release.mu.Unlock()
+	machine, found := m.release.machines[machineID]
+	if !found {
+		return &nico.GetMachineResult{Error: "no data hall has the machine"}, nil
+	}
+	return &nico.GetMachineResult{Success: true, Cluster: mockFoundHall, Machine: machine}, nil
+}
+
+// mockFoundHall is the hall the fake NICo finds every machine and instance in.
+const mockFoundHall = "dh2"
+
+func (m *mockNicoProvider) FindInstance(_ workflow.Context, instanceID string) (*nico.GetInstanceResult, error) {
+	m.release.mu.Lock()
+	defer m.release.mu.Unlock()
+	instance, found := m.release.instances[instanceID]
+	if !found {
+		return &nico.GetInstanceResult{Error: "no data hall has the instance"}, nil
+	}
+	return &nico.GetInstanceResult{Success: true, Cluster: mockFoundHall, Instance: instance}, nil
 }
 
 func (m *mockNicoProvider) GetVPC(_ workflow.Context, args nico.GetVPCArgs) (*nico.GetVPCResult, error) {

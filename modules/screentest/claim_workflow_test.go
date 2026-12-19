@@ -359,6 +359,10 @@ func TestClaimNodesClaimsEveryMachine(t *testing.T) {
 	if fake.creates["fm1"] != "dh0" || fake.creates["fm2"] != "dh1" {
 		t.Fatalf("create halls = %v, want fm1 in dh0 and fm2 in dh1", fake.creates)
 	}
+	// Each row names the hall, so a caller knows where the machine is.
+	if result.Nodes[0].DataHall != "dh0" || result.Nodes[1].DataHall != "dh1" {
+		t.Fatalf("outcome halls = %q and %q, want dh0 and dh1", result.Nodes[0].DataHall, result.Nodes[1].DataHall)
+	}
 }
 
 func TestClaimNodesFailsAMachineWhoseHallLacksTheVPC(t *testing.T) {

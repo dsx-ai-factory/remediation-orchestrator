@@ -181,6 +181,7 @@ type NicoProvider interface {
 	// The workflow-side entries below back the claim workflow, which owns the
 	// claim semantics while nico stays a raw instance source.
 	FindMachine(ctx workflow.Context, machineID string) (*nico.GetMachineResult, error)
+	FindInstance(ctx workflow.Context, instanceID string) (*nico.GetInstanceResult, error)
 	GetVPC(ctx workflow.Context, args nico.GetVPCArgs) (*nico.GetVPCResult, error)
 	ResolveScreeningOperatingSystem(ctx workflow.Context, dataHall string) (*nico.OperatingSystem, error)
 	CreateRepairInstance(ctx workflow.Context, args nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)

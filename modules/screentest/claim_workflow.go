@@ -275,6 +275,8 @@ type ClaimNodeOutcome struct {
 	InstanceID string `json:"instance_id,omitempty"`
 	ClaimID    string `json:"claim_id,omitempty"`
 	OverlayIP  string `json:"overlay_ip,omitempty"`
+	// DataHall is the hall the machine was found in.
+	DataHall string `json:"data_hall,omitempty"`
 	// Status is "claimed" (Ready), "launched" (the batch started and the
 	// caller did not wait) or "failed".
 	Status string `json:"status"`
@@ -289,6 +291,7 @@ func (o *ClaimNodeOutcome) Attrs() scriptrt.StarDict {
 		"instance_id": scriptrt.MakeStarValue("Claimed NICo instance ID (set once Ready)", o.InstanceID),
 		"claim_id":    scriptrt.MakeStarValue("Screening claim ID on the instance (set once Ready)", o.ClaimID),
 		"overlay_ip":  scriptrt.MakeStarValue("Overlay IP the machine is reachable on while claimed", o.OverlayIP),
+		"data_hall":   scriptrt.MakeStarValue("Data hall the machine was found in (set once Ready)", o.DataHall),
 		"status":      scriptrt.MakeStarValue("claimed, launched, or failed", o.Status),
 		"error":       scriptrt.MakeStarValue("Failure reason when status is failed", o.Error),
 	}
@@ -384,6 +387,7 @@ func (m *Module) ClaimNodesWorkflow(ctx workflow.Context, args ClaimNodesWorkflo
 		cf.outcome.InstanceID = childResult.InstanceID
 		cf.outcome.ClaimID = childResult.ClaimID
 		cf.outcome.OverlayIP = childResult.OverlayIP
+		cf.outcome.DataHall = childResult.DataHall
 	}
 
 	for _, machineID := range args.MachineIDs {
@@ -396,9 +400,11 @@ func (m *Module) ClaimNodesWorkflow(ctx workflow.Context, args ClaimNodesWorkflo
 			continue
 		}
 
-		// A claim that is already creating an instance keeps running if this
-		// batch closes, so the machine is not left half provisioned.
-		future, err := m.tenantWorkflowExecutor.ExecuteChild(ctx, workflowexec.TenantChildRequest{
+		// A started claim must finish even when this batch is canceled, so
+		// the machine is not left half provisioned. The disconnected context
+		// keeps the batch's cancellation away from the child.
+		startCtx, _ := workflow.NewDisconnectedContext(ctx)
+		future, err := m.tenantWorkflowExecutor.ExecuteChild(startCtx, workflowexec.TenantChildRequest{
 			ID: workflowexec.LogicalID(claimWorkflowIDPrefix + machineID),
 			Options: workflow.ChildWorkflowOptions{
 				TaskQueue:         m.Worker.TaskQueue(),
@@ -414,7 +420,7 @@ func (m *Module) ClaimNodesWorkflow(ctx workflow.Context, args ClaimNodesWorkflo
 			continue
 		}
 		var execution workflow.Execution
-		if err := future.GetChildWorkflowExecution().Get(ctx, &execution); err != nil {
+		if err := future.GetChildWorkflowExecution().Get(startCtx, &execution); err != nil {
 			outcome.Status = "failed"
 			outcome.Error = err.Error()
 			continue
@@ -626,6 +632,7 @@ func (sta *screentestActivities) claimBreakfixCheck(ctx context.Context, args cl
 			}
 		}
 	}
+	// Break-fix records history under the data hall name.
 	for _, hostname := range hostnames {
 		broken, err := m.breakfixHistoryProvider.IsBroken(ctx, args.DataHall, hostname)
 		if err != nil {
