@@ -78,7 +78,8 @@ func TestRegistryLogCorrelation(t *testing.T) {
 		if counts["rebuilt MQTT subscriptions from signalstore"] != 1 || counts["connected to MQTT broker"] != 1 {
 			t.Fatalf("registrations/reconnects rebuilt the registry: %v", counts)
 		}
-		if counts["subscribed to MQTT topic"] != 3 || counts["resubscribed all MQTT topics after reconnect"] != 3 || counts["connection diagnostic"] != 1 {
+		// Each reconnect validates and logs every topic under the same registry identity.
+		if counts["subscribed to MQTT topic"] != 9 || counts["resubscribed all MQTT topics after reconnect"] != 3 || counts["connection diagnostic"] != 1 {
 			t.Fatalf("missing subscription or reconnect control: %v", counts)
 		}
 		identities = append(identities, id)
