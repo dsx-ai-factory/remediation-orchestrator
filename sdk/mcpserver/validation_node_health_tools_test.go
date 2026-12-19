@@ -35,7 +35,7 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 		{
 			name:      "check defaults",
 			page:      screentest.NodeHealthHistoryPage{Data: []*results.NodeHealthHistory{record}, NextOffsetID: 42, HasMore: true},
-			wantQuery: url.Values{"limit": {"100"}},
+			wantQuery: url.Values{},
 			wantText:  `{"data":[` + recordJSON + `],"has_more":true,"next_offset_id":42}`,
 		},
 		{
@@ -76,7 +76,7 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 		if _, _, err := handleValidationNodeHealthHistory(reader)(context.Background(), nil, nil); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		wantCall := validationCall{method: "NodeHealthHistory", query: url.Values{"limit": {"100"}}}
+		wantCall := validationCall{method: "NodeHealthHistory", query: url.Values{}}
 		if !reflect.DeepEqual(reader.call, wantCall) {
 			t.Errorf("reader call = %+v, want %+v", reader.call, wantCall)
 		}
@@ -102,7 +102,7 @@ func TestValidationNodeHealthHistoryParams_SchemaLimits(t *testing.T) {
 	description := field.Tag.Get("jsonschema")
 	for _, want := range []string{
 		fmt.Sprintf("from 1 to %d.", screentest.MaxNodeHealthHistoryLimit),
-		fmt.Sprintf("Default %d.", validationNodeHealthHistoryDefaultLimit),
+		fmt.Sprintf("Default %d.", screentest.DefaultNodeHealthHistoryLimit),
 	} {
 		if !strings.Contains(description, want) {
 			t.Errorf("Limit description = %q, want it to contain %q", description, want)

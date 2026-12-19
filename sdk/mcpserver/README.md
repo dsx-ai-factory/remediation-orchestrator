@@ -242,7 +242,7 @@ The events of one response are at most 256 KB. A page ends before an event that 
 
 ## Validation tools
 
-The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the parameters, limits and errors of that route. Some tools add parameters, limits and errors. `validation_metrics_catalog` has `names_only` and `test_name`. `validation_metrics_data` has `include` and `max_scatter_points`. The two metrics tools have a size limit. `validation_node_health_history` has a smaller default `limit` and a different `next_offset_id`.
+The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the parameters, limits and errors of that route. Some tools add parameters, limits and errors. `validation_metrics_catalog` has `names_only` and `test_name`. `validation_metrics_data` has `include` and `max_scatter_points`. The two metrics tools have a size limit. `validation_node_health_history` has a different `next_offset_id`.
 
 | Tool | REST route | Parameters |
 |------|------------|------------|
@@ -258,7 +258,7 @@ The validation tools read the screen test data of the `screentest` module. They 
 | `validation_metrics_catalog` | `GET /api/v1/screen-test/metrics/catalog` | `names_only`, `test_name` |
 | `validation_metrics_data` | `GET /api/v1/screen-test/metrics/data` | `test_name`, `metric_name`, `from`, `to` (required), `node_filter`, `tags` (list), `hw_config`, `sw_config`, `include` (list), `max_scatter_points` (1 to 5000) |
 
-The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100. The default `limit` of `validation_node_health_history` is 100. The default of the REST route is 1000.
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100.
 
 ### Response
 

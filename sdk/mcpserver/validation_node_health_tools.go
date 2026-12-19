@@ -14,8 +14,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
 
-const validationNodeHealthHistoryDefaultLimit = 100
-
 var validationNodeHealthHistoryTool = &mcp.Tool{
 	Name: "validation_node_health_history",
 	Description: "Get the node health marks of the tenant, oldest first. A mark is a pass or fail decision about a node, made by a validation workflow script after it tests the node. " +
@@ -42,7 +40,7 @@ type ValidationNodeHealthHistoryResult struct {
 
 // handleValidationNodeHealthHistory returns the MCP tool handler for
 // validation_node_health_history. It reads the same data as
-// GET /api/v1/screen-test/node-health-history, with a smaller default limit.
+// GET /api/v1/screen-test/node-health-history.
 func handleValidationNodeHealthHistory(reader validationReader) func(context.Context, *mcp.CallToolRequest, *ValidationNodeHealthHistoryParams) (*mcp.CallToolResult, any, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, params *ValidationNodeHealthHistoryParams) (*mcp.CallToolResult, any, error) {
 		if params == nil {
@@ -55,11 +53,7 @@ func handleValidationNodeHealthHistory(reader validationReader) func(context.Con
 		if params.OffsetID != 0 {
 			query.Set("offsetId", strconv.FormatInt(params.OffsetID, 10))
 		}
-		limit := validationNodeHealthHistoryDefaultLimit
-		if params.Limit != nil {
-			limit = *params.Limit
-		}
-		query.Set("limit", strconv.Itoa(limit))
+		setIntParam(query, "limit", params.Limit)
 		page, err := reader.NodeHealthHistory(ctx, query)
 		if err != nil {
 			return nil, nil, err

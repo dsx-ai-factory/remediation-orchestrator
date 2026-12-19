@@ -51,7 +51,7 @@ func TestAPINodeHealthHistory(t *testing.T) {
 		}{
 			{name: "full page with more records", target: path + "?offsetId=10&limit=3", stored: 4, wantOffset: 10, wantLimit: 4, wantRecords: 3, wantNextOffsetID: 13, wantHasMore: true},
 			{name: "exactly limit records is the last page", target: path + "?offsetId=10&limit=3", stored: 3, wantOffset: 10, wantLimit: 4, wantRecords: 3, wantNextOffsetID: 13},
-			{name: "empty page keeps the offset", target: path + "?offsetId=10", stored: 0, wantOffset: 10, wantLimit: 1001, wantNextOffsetID: 10},
+			{name: "empty page keeps the offset", target: path + "?offsetId=10", stored: 0, wantOffset: 10, wantLimit: 101, wantNextOffsetID: 10},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {

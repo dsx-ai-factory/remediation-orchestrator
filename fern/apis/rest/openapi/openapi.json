@@ -2841,7 +2841,7 @@
             "type": "integer"
           },
           {
-            "default": 1000,
+            "default": 100,
             "description": "Maximum number of records to return (1-1000)",
             "in": "query",
             "name": "limit",

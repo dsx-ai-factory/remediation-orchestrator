@@ -17,16 +17,19 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
-// MaxNodeHealthHistoryLimit is the largest limit of
-// GET /api/v1/screen-test/node-health-history.
-const MaxNodeHealthHistoryLimit = 1000
+// DefaultNodeHealthHistoryLimit and MaxNodeHealthHistoryLimit are the limit
+// default and maximum of GET /api/v1/screen-test/node-health-history.
+const (
+	DefaultNodeHealthHistoryLimit = 100
+	MaxNodeHealthHistoryLimit     = 1000
+)
 
 // @Summary Get node health history
 // @Description Returns node health history records with cursor-based pagination. Records with id > offsetId are returned, ordered by id ASC. next_offset_id is the id of the last record, or offsetId when the page is empty. has_more is true when more records exist after this page.
 // @Tags screen-test
 // @Produce json
 // @Param offsetId query int false "Cursor: return records with id greater than this value" default(0)
-// @Param limit query int false "Maximum number of records to return (1-1000)" default(1000)
+// @Param limit query int false "Maximum number of records to return (1-1000)" default(100)
 // @Success 200 {object} results.NodeHealthHistoryResponse
 // @Failure 400 {object} httpresponse.Body "Bad Request"
 // @Failure 500 {object} httpresponse.Body "Internal Server Error"
@@ -70,7 +73,7 @@ func (m *Module) NodeHealthHistory(ctx context.Context, query url.Values) (NodeH
 		return NodeHealthHistoryPage{}, badRequest(err)
 	}
 
-	limit, err := queryparam.PositiveInt(query, "limit", MaxNodeHealthHistoryLimit, MaxNodeHealthHistoryLimit)
+	limit, err := queryparam.PositiveInt(query, "limit", DefaultNodeHealthHistoryLimit, MaxNodeHealthHistoryLimit)
 	if err != nil {
 		return NodeHealthHistoryPage{}, badRequest(err)
 	}
