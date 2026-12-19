@@ -46,7 +46,7 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 			wantText:  `{"data":[` + recordJSON + `],"has_more":false,"next_offset_id":null}`,
 		},
 		{
-			name:      "limit 0 goes to the module",
+			name:      "limit 0 is passed to the module",
 			params:    ValidationNodeHealthHistoryParams{Limit: intPtr(0)},
 			page:      screentest.NodeHealthHistoryPage{Data: []*results.NodeHealthHistory{}},
 			wantQuery: url.Values{"limit": {"0"}},

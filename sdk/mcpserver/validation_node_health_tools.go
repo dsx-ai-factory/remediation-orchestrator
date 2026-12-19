@@ -16,11 +16,12 @@ import (
 
 var validationNodeHealthHistoryTool = &mcp.Tool{
 	Name: "validation_node_health_history",
-	Description: "Get the node health marks of the tenant, oldest first. A mark is a pass or fail decision about a node, made by a validation workflow script after it tests the node. " +
-		"Remediation Orchestrator does not make marks from test results by itself. Other Remediation Orchestrator instances copy the marks, and use them to send a node to production or to break-fix. " +
-		"health is passed, failed or reset. reset removes the current mark of the node, for example before the node is tested again. The latest record of a node gives its current mark. " +
-		"Nodes are identified by datacenter_node_id, not by hostname. reason is absent when the script gave no reason. " +
-		"Only an instance whose scripts record marks has records. An instance that copies marks from another instance has no records here. " +
+	Description: "Get the node health marks of the tenant, oldest first. A mark is a pass or fail decision about a node. A validation workflow script records the mark after the script tests the node. " +
+		"Remediation Orchestrator does not make marks from test results by itself. " +
+		"health is passed, failed or reset. reset removes the current mark of the node, for example before a script tests the node again. The latest record of a node gives its current mark. " +
+		"A record identifies the node by datacenter_node_id. It does not contain the hostname. reason is absent when the script gave no reason. " +
+		"Other Remediation Orchestrator instances can copy the marks and use them to send a node to production or to break-fix. " +
+		"Only the instance whose scripts record the marks has records. An instance that only copies the marks returns no records. " +
 		"The tool has no node filter. To get all records, start without offset_id. Then send next_offset_id of each page as offset_id. " +
 		"When has_more is false, no more records exist and next_offset_id is null.",
 }

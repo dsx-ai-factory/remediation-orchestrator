@@ -242,7 +242,7 @@ The events of one response are at most 256 KB. A page ends before an event that 
 
 ## Validation tools
 
-The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the parameters, limits and errors of that route. Some tools add parameters, limits and errors. `validation_metrics_catalog` has `names_only` and `test_name`. `validation_metrics_data` has `include` and `max_scatter_points`. The two metrics tools have a size limit. `validation_node_health_history` has a different `next_offset_id`.
+The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the parameters, limits and errors of that route. Some tools add parameters, limits and errors. `validation_metrics_catalog` has `names_only` and `test_name`. `validation_metrics_data` has `include` and `max_scatter_points`. The two metrics tools have a size limit.
 
 | Tool | REST route | Parameters |
 |------|------------|------------|
@@ -258,7 +258,7 @@ The validation tools read the screen test data of the `screentest` module. They 
 | `validation_metrics_catalog` | `GET /api/v1/screen-test/metrics/catalog` | `names_only`, `test_name` |
 | `validation_metrics_data` | `GET /api/v1/screen-test/metrics/data` | `test_name`, `metric_name`, `from`, `to` (required), `node_filter`, `tags` (list), `hw_config`, `sw_config`, `include` (list), `max_scatter_points` (1 to 5000) |
 
-The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100.
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1. The default `page_size` and the default `limit` are 100.
 
 ### Response
 
@@ -268,7 +268,7 @@ The `url` of `validation_artifact_download_url` is a presigned bearer credential
 
 An empty page from `validation_test_results`, `validation_run_summaries` or `validation_run_failures` does not show that an orchestration was healthy. A validator that fails during setup records its error only on the node groups.
 
-A node health mark is a pass or fail decision about a node. A validation workflow script records it after it tests the node. Other Remediation Orchestrator instances copy the marks, and use them to send a node to production or to break-fix. `reset` removes the current mark of the node. Only an instance whose scripts record marks has records. An instance that copies the marks keeps only the latest mark of each node, so `validation_node_health_history` gives no records on that instance.
+`validation_node_health_history` returns node health marks. A mark is a pass or fail decision about a node. A validation workflow script records the mark after the script tests the node. A record with `health` `reset` removes the current mark of the node. Other Remediation Orchestrator instances can copy the marks and use them to send a node to production or to break-fix. Only the instance whose scripts record the marks has records. An instance that copies the marks keeps only the latest mark of each node, so the tool returns no records on that instance.
 
 `validation_node_health_history` returns `data`, `has_more` and `next_offset_id`. The records in `data` are in `id` order, oldest first. To get the next page, send `next_offset_id` as `offset_id`. When `has_more` is `false`, no more records exist and `next_offset_id` is `null`. The REST route always returns `next_offset_id` as a number.
 

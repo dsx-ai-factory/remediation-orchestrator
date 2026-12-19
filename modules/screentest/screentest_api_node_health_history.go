@@ -17,8 +17,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
-// DefaultNodeHealthHistoryLimit and MaxNodeHealthHistoryLimit are the limit
-// default and maximum of GET /api/v1/screen-test/node-health-history.
+// DefaultNodeHealthHistoryLimit and MaxNodeHealthHistoryLimit are the default
+// and the maximum of the limit parameter of
+// GET /api/v1/screen-test/node-health-history.
 const (
 	DefaultNodeHealthHistoryLimit = 100
 	MaxNodeHealthHistoryLimit     = 1000
