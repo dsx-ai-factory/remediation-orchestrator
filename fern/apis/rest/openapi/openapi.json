@@ -195,6 +195,56 @@
       },
       "type": "object"
     },
+    "NodeHealth": {
+      "enum": [
+        "passed",
+        "failed",
+        "reset"
+      ],
+      "type": "string",
+      "x-enum-varnames": [
+        "NodeHealthPassed",
+        "NodeHealthFailed",
+        "NodeHealthReset"
+      ]
+    },
+    "NodeHealthHistory": {
+      "properties": {
+        "datacenter_node_id": {
+          "type": "string"
+        },
+        "health": {
+          "$ref": "#/definitions/NodeHealth"
+        },
+        "id": {
+          "type": "integer"
+        },
+        "occurred_at": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "NodeHealthHistoryResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/NodeHealthHistory"
+          },
+          "type": "array"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset_id": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "NodeHistory": {
       "properties": {
         "breakfix_id": {
@@ -2781,7 +2831,7 @@
     },
     "/api/v1/screen-test/node-health-history": {
       "get": {
-        "description": "Returns node health history records with cursor-based pagination. Records with id > offsetId are returned, ordered by id ASC.",
+        "description": "Returns node health history records with cursor-based pagination. Records with id > offsetId are returned, ordered by id ASC. next_offset_id is the id of the last record, or offsetId when the page is empty. has_more is true when more records exist after this page.",
         "parameters": [
           {
             "default": 0,
@@ -2791,7 +2841,7 @@
             "type": "integer"
           },
           {
-            "default": 1000,
+            "default": 100,
             "description": "Maximum number of records to return (1-1000)",
             "in": "query",
             "name": "limit",
@@ -2803,22 +2853,27 @@
         ],
         "responses": {
           "200": {
-            "description": "data: array of NodeHealthHistory, next_offset_id: cursor for next page",
+            "description": "OK",
             "schema": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/definitions/NodeHealthHistoryResponse"
             }
           },
           "400": {
             "description": "Bad Request",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
             }
           },
           "500": {
             "description": "Internal Server Error",
             "schema": {
-              "type": "string"
+              "$ref": "#/definitions/ErrorBody"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/ErrorBody"
             }
           }
         },

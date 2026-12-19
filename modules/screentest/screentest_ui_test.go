@@ -3966,6 +3966,7 @@ type stubResultsStore struct {
 	getFailuresForWorkflowFn   func(ctx context.Context, workflowID string, page, pageSize int) (*results.GetFailuresForWorkflowPage, error)
 	getArtifactsForWorkflowFn  func(ctx context.Context, workflowID string, page, pageSize int) (*results.GetArtifactsForWorkflowPage, error)
 	getTestResultsFn           func(ctx context.Context, opts results.GetTestResultsOptions) (*results.GetTestResultsPage, error)
+	getNodeHealthHistoryFn     func(offsetID int64, limit int) ([]*results.NodeHealthHistory, error)
 	callCount                  int
 }
 
@@ -4033,7 +4034,10 @@ func (s *stubResultsStore) GetTestResults(ctx context.Context, opts results.GetT
 	return nil, nil
 }
 
-func (s *stubResultsStore) GetNodeHealthHistory(_ context.Context, _ int64, _ int) ([]*results.NodeHealthHistory, error) {
+func (s *stubResultsStore) GetNodeHealthHistory(_ context.Context, offsetID int64, limit int) ([]*results.NodeHealthHistory, error) {
+	if s.getNodeHealthHistoryFn != nil {
+		return s.getNodeHealthHistoryFn(offsetID, limit)
+	}
 	return nil, nil
 }
 

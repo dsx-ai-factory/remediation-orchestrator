@@ -31,6 +31,7 @@ type mockValidationReader struct {
 	catalog screentest.TestMetricCatalog
 	metrics results.MetricTrendResult
 	link    screentest.ArtifactDownloadLink
+	health  screentest.NodeHealthHistoryPage
 }
 
 func (m *mockValidationReader) Runs(_ context.Context, query url.Values) (screentest.RunsPage, error) {
@@ -84,6 +85,11 @@ func (m *mockValidationReader) RunArtifacts(_ context.Context, workflowID string
 func (m *mockValidationReader) ArtifactDownloadURL(_ context.Context, artifactID int64) (screentest.ArtifactDownloadLink, error) {
 	m.call = validationCall{method: "ArtifactDownloadURL", id: strconv.FormatInt(artifactID, 10)}
 	return m.link, m.err
+}
+
+func (m *mockValidationReader) NodeHealthHistory(_ context.Context, query url.Values) (screentest.NodeHealthHistoryPage, error) {
+	m.call = validationCall{method: "NodeHealthHistory", query: query}
+	return m.health, m.err
 }
 
 func TestValidationTools(t *testing.T) {
@@ -444,6 +450,9 @@ func TestValidationTools_ReaderError(t *testing.T) {
 		}},
 		{name: "artifact download URL", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 			return handleValidationArtifactDownloadURL(r)(ctx, nil, &ValidationArtifactDownloadURLParams{ArtifactID: 7})
+		}},
+		{name: "node health history", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
+			return handleValidationNodeHealthHistory(r)(ctx, nil, &ValidationNodeHealthHistoryParams{})
 		}},
 		{name: "metrics catalog", call: func(r validationReader) (*mcp.CallToolResult, any, error) {
 			return handleValidationMetricsCatalog(r)(ctx, nil, &ValidationMetricsCatalogParams{})

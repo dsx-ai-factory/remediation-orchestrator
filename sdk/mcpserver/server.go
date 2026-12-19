@@ -284,6 +284,7 @@ func newStreamableHTTPHandler(o serverOptions) http.Handler {
 		registerTool(server, &toolNames, validationMetricsDataTool, handleValidationMetricsData(o.validationReader))
 		registerTool(server, &toolNames, validationNodeGroupRunTool, handleValidationNodeGroupRun(o.validationReader))
 		registerTool(server, &toolNames, validationNodeGroupsTool, handleValidationNodeGroups(o.validationReader))
+		registerTool(server, &toolNames, validationNodeHealthHistoryTool, handleValidationNodeHealthHistory(o.validationReader))
 		registerTool(server, &toolNames, validationRunFailuresTool, handleValidationRunFailures(o.validationReader))
 		registerTool(server, &toolNames, validationRunSummariesTool, handleValidationRunSummaries(o.validationReader))
 		registerTool(server, &toolNames, validationRunsTool, handleValidationRuns(o.validationReader))
