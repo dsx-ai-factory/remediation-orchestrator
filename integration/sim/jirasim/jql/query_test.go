@@ -4,9 +4,47 @@
 package jql
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestQueryComplexity(t *testing.T) {
+	source := newMockFieldSource()
+	source.fields["project"] = "TEST"
+	literal := strings.Repeat("!(NOT AND OR ", 101)
+	source.fields["summary"] = literal
+	const clause = `project = "TEST"`
+	for _, tc := range []struct {
+		name, query, extra string
+	}{
+		{"symbol", strings.Repeat("!", maxBooleanOperators) + clause, "!"},
+		{"keyword", strings.Repeat("NOT ", maxBooleanOperators) + clause, "NOT "},
+		{"mixed", strings.Repeat("! (nOt ", maxBooleanOperators/2) + clause + strings.Repeat(")", maxBooleanOperators/2), "!"},
+		{"conjunction", strings.Repeat(clause+" AND ", maxBooleanOperators) + clause, clause + " OR "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q, err := Parse(tc.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := q.Match(source); err != nil || !ok {
+				t.Fatalf("Match at limit = %v, %v", ok, err)
+			}
+			if _, err := Parse(tc.extra + tc.query); err == nil || !strings.Contains(err.Error(), "boolean operators") {
+				t.Fatalf("expected operator limit error, got %v", err)
+			}
+		})
+	}
+
+	q, err := Parse(`summary = "` + literal + `" AND summary = '` + literal + `' AND project != OTHER AND summary !~ missing AND project NOT IN (OTHER)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := q.Match(source); err != nil || !ok {
+		t.Fatalf("Match with quoted operators and comparisons = %v, %v", ok, err)
+	}
+}
 
 // TestBasicParsing tests that simple queries parse without errors
 func TestBasicParsing(t *testing.T) {
