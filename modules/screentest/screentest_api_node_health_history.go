@@ -6,6 +6,7 @@ package screentest
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,7 +17,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
-const maxNodeHealthHistoryLimit = 1000
+// MaxNodeHealthHistoryLimit is the largest limit of
+// GET /api/v1/screen-test/node-health-history.
+const MaxNodeHealthHistoryLimit = 1000
 
 // @Summary Get node health history
 // @Description Returns node health history records with cursor-based pagination. Records with id > offsetId are returned, ordered by id ASC. next_offset_id is the id of the last record, or offsetId when the page is empty. has_more is true when more records exist after this page.
@@ -30,7 +33,17 @@ const maxNodeHealthHistoryLimit = 1000
 // @Failure 503 {object} httpresponse.Body "Service Unavailable"
 // @Router /api/v1/screen-test/node-health-history [get]
 func (m *Module) apiNodeHealthHistory(w http.ResponseWriter, r *http.Request) error {
-	page, err := m.NodeHealthHistory(r.Context(), r.URL.Query())
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return &httpresponse.Error{
+			Status:     http.StatusBadRequest,
+			Message:    "invalid query string",
+			Cause:      err,
+			LogMessage: "invalid node health history query string",
+			LogLevel:   slog.LevelInfo,
+		}
+	}
+	page, err := m.NodeHealthHistory(r.Context(), query)
 	if err != nil {
 		return err
 	}
@@ -57,7 +70,7 @@ func (m *Module) NodeHealthHistory(ctx context.Context, query url.Values) (NodeH
 		return NodeHealthHistoryPage{}, badRequest(err)
 	}
 
-	limit, err := queryparam.PositiveInt(query, "limit", maxNodeHealthHistoryLimit, maxNodeHealthHistoryLimit)
+	limit, err := queryparam.PositiveInt(query, "limit", MaxNodeHealthHistoryLimit, MaxNodeHealthHistoryLimit)
 	if err != nil {
 		return NodeHealthHistoryPage{}, badRequest(err)
 	}

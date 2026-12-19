@@ -5,8 +5,10 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +71,17 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 		})
 	}
 
+	t.Run("null arguments use the defaults", func(t *testing.T) {
+		reader := &mockValidationReader{health: screentest.NodeHealthHistoryPage{Data: []*results.NodeHealthHistory{}}}
+		if _, _, err := handleValidationNodeHealthHistory(reader)(context.Background(), nil, nil); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		wantCall := validationCall{method: "NodeHealthHistory", query: url.Values{"limit": {"100"}}}
+		if !reflect.DeepEqual(reader.call, wantCall) {
+			t.Errorf("reader call = %+v, want %+v", reader.call, wantCall)
+		}
+	})
+
 	t.Run("negative offset_id", func(t *testing.T) {
 		reader := &mockValidationReader{}
 		_, _, err := handleValidationNodeHealthHistory(reader)(context.Background(), nil, &ValidationNodeHealthHistoryParams{OffsetID: -1})
@@ -79,4 +92,20 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 			t.Errorf("reader called with %+v, want no call", reader.call)
 		}
 	})
+}
+
+func TestValidationNodeHealthHistoryParams_SchemaLimits(t *testing.T) {
+	field, ok := reflect.TypeFor[ValidationNodeHealthHistoryParams]().FieldByName("Limit")
+	if !ok {
+		t.Fatal("ValidationNodeHealthHistoryParams has no field Limit")
+	}
+	description := field.Tag.Get("jsonschema")
+	for _, want := range []string{
+		fmt.Sprintf("from 1 to %d.", screentest.MaxNodeHealthHistoryLimit),
+		fmt.Sprintf("Default %d.", validationNodeHealthHistoryDefaultLimit),
+	} {
+		if !strings.Contains(description, want) {
+			t.Errorf("Limit description = %q, want it to contain %q", description, want)
+		}
+	}
 }

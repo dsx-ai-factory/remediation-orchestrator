@@ -108,6 +108,20 @@ func TestAPINodeHealthHistory(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed query string returns 400 without the cause", func(t *testing.T) {
+		logger, logs := httpresponsetest.NewLogger(t)
+		m := &Module{logger: logger, resultsStore: &stubResultsStore{
+			getNodeHealthHistoryFn: func(int64, int) ([]*results.NodeHealthHistory, error) {
+				t.Error("store queried for a malformed query string")
+				return nil, nil
+			},
+		}}
+		mark := logs.Mark()
+		rec := httpresponsetest.Serve(t, runArtifactsMux(m), httptest.NewRequest(http.MethodGet, path+"?offsetId=%ZZ", nil), "")
+		httpresponsetest.AssertError(t, rec, http.StatusBadRequest, "invalid query string", "", false)
+		httpresponsetest.AssertPrivate(t, logs, mark, "invalid URL escape", rec.Body.String())
+	})
+
 	t.Run("store failure returns 500 without the cause", func(t *testing.T) {
 		m := &Module{logger: slogt.New(t), resultsStore: &stubResultsStore{
 			getNodeHealthHistoryFn: func(int64, int) ([]*results.NodeHealthHistory, error) {
