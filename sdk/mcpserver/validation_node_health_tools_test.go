@@ -5,6 +5,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -45,13 +46,6 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 			wantQuery: url.Values{"offsetId": {"41"}, "limit": {"1000"}},
 			wantText:  `{"data":[` + recordJSON + `],"has_more":false,"next_offset_id":null}`,
 		},
-		{
-			name:      "limit 0 is passed to the module",
-			params:    ValidationNodeHealthHistoryParams{Limit: intPtr(0)},
-			page:      screentest.NodeHealthHistoryPage{Data: []*results.NodeHealthHistory{}},
-			wantQuery: url.Values{"limit": {"0"}},
-			wantText:  `{"data":[],"has_more":false,"next_offset_id":null}`,
-		},
 	}
 
 	for _, tt := range tests {
@@ -77,6 +71,19 @@ func TestValidationNodeHealthHistory(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		wantCall := validationCall{method: "NodeHealthHistory", query: url.Values{}}
+		if !reflect.DeepEqual(reader.call, wantCall) {
+			t.Errorf("reader call = %+v, want %+v", reader.call, wantCall)
+		}
+	})
+
+	t.Run("limit 0 goes to the module, which rejects it", func(t *testing.T) {
+		wantErr := errors.New("invalid limit: must be at least 1")
+		reader := &mockValidationReader{err: wantErr}
+		_, _, err := handleValidationNodeHealthHistory(reader)(context.Background(), nil, &ValidationNodeHealthHistoryParams{Limit: intPtr(0)})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("error = %v, want %v", err, wantErr)
+		}
+		wantCall := validationCall{method: "NodeHealthHistory", query: url.Values{"limit": {"0"}}}
 		if !reflect.DeepEqual(reader.call, wantCall) {
 			t.Errorf("reader call = %+v, want %+v", reader.call, wantCall)
 		}
