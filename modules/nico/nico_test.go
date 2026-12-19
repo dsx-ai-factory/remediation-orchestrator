@@ -1139,6 +1139,49 @@ func TestCreateRepairInstanceActivityReusesAnInstanceWhosePrefixNICoPicked(t *te
 	}
 }
 
+func TestMatchingRepairInstanceChecksThePhysicalPortAndAddressFamilies(t *testing.T) {
+	request := func(families []string, physical bool) RepairInstanceCreateRequest {
+		return RepairInstanceCreateRequest{
+			Name:              "maestro-repair-machine-1",
+			TenantID:          "tenant-1",
+			VPCID:             "vpc-1",
+			MachineID:         "machine-1",
+			OperatingSystemID: "os-1",
+			Interfaces:        []RepairInstanceInterface{{VPCID: "vpc-1", IPFamilies: families, IsPhysical: physical}},
+		}
+	}
+	cases := []struct {
+		name     string
+		existing InstanceInterface
+		request  RepairInstanceCreateRequest
+		reused   bool
+	}{
+		{"physical port present", InstanceInterface{VPCID: "vpc-1", IsPhysical: true}, request([]string{"IPv4"}, true), true},
+		{"physical port missing", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4"}, true), false},
+		{"physical port not asked for", InstanceInterface{VPCID: "vpc-1", IsPhysical: true}, request([]string{"IPv4"}, false), true},
+		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4"}, false), true},
+		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4", "IPv6"}, false), false},
+		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]string{"IPv4", "IPv6"}, false), true},
+		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4", "IPv6"}, false), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := matchingRepairInstanceFixture()
+			existing.Interfaces = []InstanceInterface{tc.existing}
+			client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(t, w, existing)
+			})
+			got, err := matchingRepairInstance(context.Background(), client, &Machine{ID: "machine-1", InstanceID: "instance-1"}, tc.request)
+			if err != nil {
+				t.Fatalf("matchingRepairInstance returned error: %v", err)
+			}
+			if (got != nil) != tc.reused {
+				t.Fatalf("reused = %v, want %v", got != nil, tc.reused)
+			}
+		})
+	}
+}
+
 func matchingRepairInstanceFixture() *Instance {
 	return &Instance{
 		ID:                "instance-1",
