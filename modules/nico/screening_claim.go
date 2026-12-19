@@ -66,16 +66,66 @@ func (m *Module) FindMachine(ctx workflow.Context, machineID string) (*GetMachin
 }
 
 // FindMachineActivity asks every data hall with a REST client for the
-// machine and returns the first hall, in config order, that has it. The halls
-// are asked at the same time, so a slow hall does not use up the time of the
-// others. A hall that answers "not found" is a miss. If a hall fails in any
-// other way and no hall has the machine, the activity returns an error,
-// because the failed hall may be the one that has it.
+// machine and returns the first hall, in config order, that has it.
 func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineArgs) (*GetMachineResult, error) {
 	if args.MachineID == "" {
 		return nil, nonRetryableNICoError(errors.New("machine_id is required"))
 	}
-	machines := make([]*Machine, len(a.halls))
+	entry, machine, asked, err := findInHalls(ctx, a, "machine", args.MachineID, (*client).GetMachine)
+	if err != nil {
+		return nil, err
+	}
+	if machine == nil {
+		return &GetMachineResult{
+			Error: fmt.Sprintf("no configured data hall has machine %q (asked %s)", args.MachineID, strings.Join(asked, ", ")),
+		}, nil
+	}
+	machine.DataHall = entry.cluster
+	return &GetMachineResult{Success: true, Cluster: entry.cluster, Machine: machine}, nil
+}
+
+// FindInstanceArgs names the instance to find.
+type FindInstanceArgs struct {
+	InstanceID string `json:"instance_id"`
+}
+
+// FindInstance finds the data hall whose NICo has the instance. An instance
+// that no hall has comes back with Success false, not an error.
+func (m *Module) FindInstance(ctx workflow.Context, instanceID string) (*GetInstanceResult, error) {
+	result, err := m.findInstanceActFn(ctx, FindInstanceArgs{InstanceID: instanceID}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("find_instance activity failed: %w", err)
+	}
+	return result, nil
+}
+
+// FindInstanceActivity asks every data hall with a REST client for the
+// instance and returns the first hall, in config order, that has it.
+func (a *activities) FindInstanceActivity(ctx context.Context, args FindInstanceArgs) (*GetInstanceResult, error) {
+	if args.InstanceID == "" {
+		return nil, nonRetryableNICoError(errors.New("instance_id is required"))
+	}
+	entry, instance, asked, err := findInHalls(ctx, a, "instance", args.InstanceID, (*client).GetInstance)
+	if err != nil {
+		return nil, err
+	}
+	if instance == nil {
+		return &GetInstanceResult{
+			Error: fmt.Sprintf("no configured data hall has instance %q (asked %s)", args.InstanceID, strings.Join(asked, ", ")),
+		}, nil
+	}
+	return &GetInstanceResult{Success: true, Cluster: entry.cluster, Instance: instance}, nil
+}
+
+// findInHalls asks every data hall with a REST client for one resource. kind
+// names the resource in errors, for example "machine". The
+// halls are asked at the same time, so a slow hall does not use up the time
+// of the others. A hall that answers "not found" is a miss. If no hall has
+// the resource and a hall failed in another way, it returns an error, because
+// the failed hall may be the one that has it. A nil resource with no error
+// means every hall answered "not found".
+func findInHalls[T any](ctx context.Context, a *activities, kind, resourceID string, get resourceGetter[T]) (*dataHallEntry, *T, []string, error) {
+	resources := make([]*T, len(a.halls))
 	errs := make([]error, len(a.halls))
 	var wg sync.WaitGroup
 	for i := range a.halls {
@@ -83,7 +133,7 @@ func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineAr
 			continue
 		}
 		wg.Go(func() {
-			machines[i], errs[i] = a.halls[i].client.GetMachine(ctx, args.MachineID)
+			resources[i], errs[i] = get(a.halls[i].client, ctx, resourceID)
 		})
 	}
 	wg.Wait()
@@ -99,8 +149,7 @@ func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineAr
 		}
 		asked = append(asked, entry.cluster)
 		if errs[i] == nil {
-			machines[i].DataHall = entry.cluster
-			return &GetMachineResult{Success: true, Cluster: entry.cluster, Machine: machines[i]}, nil
+			return entry, resources[i], asked, nil
 		}
 		if errors.As(errs[i], new(*notFoundError)) {
 			continue
@@ -111,18 +160,16 @@ func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineAr
 		}
 	}
 	if failed != nil {
-		err := fmt.Errorf("find machine %q: %w", args.MachineID, failed)
+		err := fmt.Errorf("find %s %q: %w", kind, resourceID, failed)
 		if retryable {
-			return nil, err
+			return nil, nil, asked, err
 		}
-		return nil, nonRetryableIfForbidden(err)
+		return nil, nil, asked, nonRetryableIfForbidden(err)
 	}
 	if len(asked) == 0 {
-		return nil, nonRetryableNICoError(errors.New("the nico module has no data hall with the REST API enabled"))
+		return nil, nil, nil, nonRetryableNICoError(errors.New("the nico module has no data hall with the REST API enabled"))
 	}
-	return &GetMachineResult{
-		Error: fmt.Sprintf("no configured data hall has machine %q (asked %s)", args.MachineID, strings.Join(asked, ", ")),
-	}, nil
+	return nil, nil, asked, nil
 }
 
 // GetVPC fetches one NICo VPC through the named data hall. The VPC carries

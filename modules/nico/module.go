@@ -39,6 +39,7 @@ type Module struct {
 	listMachinesActFn              temporalutil.ExecuteActivityFunc[ListMachinesArgs, ListMachinesResult]
 	getMachineActFn                temporalutil.ExecuteActivityFunc[GetMachineArgs, GetMachineResult]
 	findMachineActFn               temporalutil.ExecuteActivityFunc[FindMachineArgs, GetMachineResult]
+	findInstanceActFn              temporalutil.ExecuteActivityFunc[FindInstanceArgs, GetInstanceResult]
 	getDpuMachineActFn             temporalutil.ExecuteActivityFunc[GetDpuMachineArgs, GetDpuMachineResult]
 	validateDpuTargetActFn         temporalutil.ExecuteActivityFunc[ValidateDpuTargetArgs, ValidateDpuTargetResult]
 	healthOverrideAddRESTActFn     temporalutil.ExecuteActivityFunc[HealthOverrideAddArgs, HealthOverrideAddResult]
@@ -208,6 +209,10 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.findMachineActFn = temporalutil.RegisterActivity(
 		w, moduleName, "find_machine",
 		m.activities.FindMachineActivity, temporalutil.DefaultFastTimeout,
+	)
+	m.findInstanceActFn = temporalutil.RegisterActivity(
+		w, moduleName, "find_instance",
+		m.activities.FindInstanceActivity, temporalutil.DefaultFastTimeout,
 	)
 	m.registerDpuSafetyActivities(w, moduleName)
 	m.registerDpuRecoveryActivity(w, moduleName)

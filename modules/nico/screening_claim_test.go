@@ -155,6 +155,27 @@ func TestFindMachineReturnsTheHallThatHasTheMachine(t *testing.T) {
 	}
 }
 
+func TestFindInstanceReturnsTheHallThatHasTheInstance(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "inst-a")},
+		{cluster: "dh2", client: fakeClient(t, "inst-b")},
+	}}
+	result, err := a.FindInstanceActivity(t.Context(), FindInstanceArgs{InstanceID: "inst-b"})
+	if err != nil {
+		t.Fatalf("FindInstanceActivity returned error: %v", err)
+	}
+	if !result.Success || result.Cluster != "dh2" || result.Instance == nil || result.Instance.ID != "inst-b" {
+		t.Fatalf("result = %+v, want inst-b found in dh2", result)
+	}
+	result, err = a.FindInstanceActivity(t.Context(), FindInstanceArgs{InstanceID: "inst-c"})
+	if err != nil {
+		t.Fatalf("FindInstanceActivity returned error: %v", err)
+	}
+	if result.Success || !strings.Contains(result.Error, `no configured data hall has instance "inst-c" (asked dh1, dh2)`) {
+		t.Fatalf("result = %+v, want the unknown instance miss", result)
+	}
+}
+
 func TestFindMachineReportsAMachineNoHallHas(t *testing.T) {
 	a := &activities{halls: []dataHallEntry{
 		{cluster: "dh1", client: fakeClient(t, "fm-a")},
