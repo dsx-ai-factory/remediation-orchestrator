@@ -13,5 +13,5 @@ func (m *Module) handleScreenTestOutliers(w http.ResponseWriter, r *http.Request
 	data := htmlutil.MapPage{
 		"Title": "Outlier Dashboard",
 	}
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/outlier_dashboard.html", w, data)
+	htmlutil.RenderTemplate(r, templateFS, "templates/outlier_dashboard.html", w, data)
 }

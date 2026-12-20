@@ -423,7 +423,7 @@ func (m *Module) monitorNode(w http.ResponseWriter, r *http.Request) {
 		"Title":      fmt.Sprintf("%s - %s", node.Hostname, strings.ToUpper(datacenter)),
 	}
 
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/node.html", w, data)
+	htmlutil.RenderTemplate(r, templateFS, "templates/node.html", w, data)
 }
 
 // serveNodeHistoryTableContent serves just the table content for HTMX updates

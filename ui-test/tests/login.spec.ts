@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { test, expect, takeScreenshot } from '@/utils/fixtures'
-import { expectPageHeader } from '@/utils/assertions'
 
 test.describe('Login Page', () => {
     test('displays expected elements', async ({ page }) => {
@@ -60,7 +59,7 @@ test.describe('Login Page', () => {
 
     test('screenshot test', async ({ page }, testInfo) => {
         await page.goto('/login')
-        await expectPageHeader(page)
+        await expect(page.getByLabel('Username')).toBeVisible()
         await takeScreenshot(page, testInfo)
         await page.setViewportSize({ width: 768, height: 1024 })
         await takeScreenshot(page, testInfo, 'narrow')

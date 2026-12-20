@@ -313,5 +313,5 @@ func (mod *Module) uiOperatorDashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		LastUpdated: now,
 	}
-	htmlutil.RenderTemplate(ctx, templateFS, "templates/operator_dashboard.html", w, data)
+	htmlutil.RenderTemplate(r.WithContext(ctx), templateFS, "templates/operator_dashboard.html", w, data)
 }

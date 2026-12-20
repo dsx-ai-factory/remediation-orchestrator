@@ -116,7 +116,7 @@ func (m *Module) handleScreenTestPhaseDetail(w http.ResponseWriter, r *http.Requ
 		"PassedNodesCount": len(passedNodes),
 	}
 
-	htmlutil.RenderTemplateWithFuncs(ctx, templateFS, "templates/screen_test_phase_detail.html", w, data, template.FuncMap{
+	htmlutil.RenderTemplateWithFuncs(r.WithContext(ctx), templateFS, "templates/screen_test_phase_detail.html", w, data, template.FuncMap{
 		"formatDuration": htmlutil.FormatDuration,
 		"preWrap":        htmlutil.PreWrap,
 	})
