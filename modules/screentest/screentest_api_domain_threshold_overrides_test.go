@@ -398,7 +398,7 @@ func TestHandleRevokeDomainThresholdOverrideRejectsInvalidID(t *testing.T) {
 func TestDomainThresholdOverrideRevokeRouteRequiresManageScope(t *testing.T) {
 	mux := http.NewServeMux()
 	authorizer := &thresholdOverrideRecordingAuthorizer{}
-	module := &Module{}
+	module := &Module{logger: slogt.New(t)}
 	module.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authorizer))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides/42/revoke", nil)

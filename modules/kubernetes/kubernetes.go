@@ -111,6 +111,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 		kubeConfigPath:       mc.KubeConfigPath,
 		domainLabelKey:       mc.DomainLabelKey,
 		allowedClusterNames:  newAllowedClusterNames(mc.ClusterNames),
+		deniedAnnotationKeys: append([]string(nil), mc.DeniedAnnotationKeys...),
 		store:                s,
 		executeWorkflow:      executeWorkflow,
 		p:                    p,
@@ -648,7 +649,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"update_cr_metadata": scriptrt.MakeStarFn(
-			"Update metadata on a CR (finalizers, labels, annotations). Can only be called from within a Temporal workflow.",
+			"Update metadata on a CR (finalizers, labels, annotations). Nonempty writes to denied_annotation_keys fail without retrying; empty values remain allowed for cleanup. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "cr_name", Doc: "The name of the CR."},

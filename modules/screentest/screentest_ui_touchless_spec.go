@@ -93,28 +93,67 @@ func touchlessTopologyOf(shape touchless.SpecShape) touchlessTopology {
 			})
 		}
 	}
-	_, sources := touchlessRouteSources(shape)
-	for _, role := range touchlessDrawnRoles(shape) {
-		topology.Handoffs = append(topology.Handoffs, touchlessHandoffNode{
-			ID: role.Name, Label: role.Name, Class: role.Class,
-			Binding: role.Binding, Release: role.Release,
-			WaitSeconds:    int64(role.Wait.Seconds()),
-			SourcePhaseIDs: append([]string{}, sources[role.Name]...),
-		})
-	}
+	topology.Handoffs = append(topology.Handoffs, touchlessHandoffNodes(shape)...)
 	return topology
 }
 
-// touchlessPhaseReservations is each phase's testing-role binding, for the
-// reads that verify live placement
-//
-// TODO: rename to phase bindings once placement is checked per platform; the
-// value is the role's binding, a reservation only on slurm
-func touchlessPhaseReservations(shape touchless.SpecShape) pipeline.PhaseReservations {
-	roleByName := touchlessRolesByName(shape)
-	reservations := make(pipeline.PhaseReservations, len(shape.Phases))
-	for _, phase := range shape.Phases {
-		reservations[phase.Name] = roleByName[phase.Role].Binding
+// touchlessDelivery is what a delivery to a role records: its transition and
+// the role's binding, which is empty on a release role since the spec parser
+// refuses a release role that also binds
+type touchlessDelivery struct {
+	transition pipeline.NodeTransitionType
+	binding    string
+}
+
+// touchlessDeliveryTo is the delivery a role's nodes are recorded with, and
+// false for a role no transition delivers to
+func touchlessDeliveryTo(class, binding string) (touchlessDelivery, bool) {
+	transition, delivers := touchless.DeliveryTransition(class)
+	return touchlessDelivery{transition: transition, binding: binding}, delivers
+}
+
+// touchlessHandoffNodes is the boxes the page draws for the drawn roles, in the
+// order the phases first reach them. A box is a placement: a delivery records
+// its transition and binding but no role, so destination roles that one
+// delivery would match draw as one box that counts each node once, taking its
+// first role's name as its ID. A release delivery records no binding, so a
+// release role is never grouped
+func touchlessHandoffNodes(shape touchless.SpecShape) []touchlessHandoffNode {
+	_, sources := touchlessRouteSources(shape)
+	var nodes []touchlessHandoffNode
+	var firstRoles []touchless.SpecShapeRole
+	boxByDelivery := map[touchlessDelivery]int{}
+	for _, role := range touchlessDrawnRoles(shape) {
+		key, delivers := touchlessDeliveryTo(role.Class, role.Binding)
+		groupable := delivers && !role.Release
+		box, grouped := boxByDelivery[key]
+		if !groupable || !grouped {
+			if groupable {
+				boxByDelivery[key] = len(nodes)
+			}
+			box = len(nodes)
+			nodes = append(nodes, touchlessHandoffNode{
+				ID: role.Name, Label: role.Name, Class: role.Class,
+				Binding: role.Binding, Release: role.Release,
+				WaitSeconds:    int64(role.Wait.Seconds()),
+				SourcePhaseIDs: []string{},
+			})
+			firstRoles = append(firstRoles, role)
+		} else {
+			// a box whose roles wait differently shows no wait, since any one
+			// wait would misstate the others; a later role matching the first
+			// does not restore it
+			if firstRoles[box].Wait != role.Wait {
+				nodes[box].WaitSeconds = 0
+			}
+			nodes[box].Label += " / " + role.Name
+		}
+		// a phase routing to two grouped roles draws one edge to their box
+		for _, phase := range sources[role.Name] {
+			if !slices.Contains(nodes[box].SourcePhaseIDs, phase) {
+				nodes[box].SourcePhaseIDs = append(nodes[box].SourcePhaseIDs, phase)
+			}
+		}
 	}
-	return reservations
+	return nodes
 }

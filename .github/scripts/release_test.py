@@ -7,9 +7,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
 
-PROMOTE = runpy.run_path(str(Path(__file__).with_name("release.py")))["promote"]
+CATALOG_REFERENCE = runpy.run_path(str(Path(__file__).with_name("release.py")))["catalog_reference"]
 
 
 class CatalogPromotion(unittest.TestCase):
@@ -50,23 +49,12 @@ class CatalogPromotion(unittest.TestCase):
                     git("add", ".")
                     git("commit", "-qm", "trusted helper revision")
                     helper_sha = git("rev-parse", "HEAD")
-                    api = Mock()
-                    api.ref.return_value = sha if retry else None
-                    with patch.dict(
-                        PROMOTE.__globals__,
-                        select_candidate=lambda *_: {"version": "1.2.3", "sha": sha},
-                        prepare=lambda *_: {"sha": sha},
-                    ):
-                        if kind not in {"file", "executable"} and not retry:
-                            with self.assertRaisesRegex(ValueError, "regular MODULES.md"):
-                                PROMOTE(api, "v1.2.3-rc.1", sha)
-                            api.ensure_ref.assert_not_called()
-                        else:
-                            result = PROMOTE(api, "v1.2.3-rc.1", sha)
-                            self.assertEqual(
-                                result["catalog_ref"], sha if kind in {"file", "executable"} else helper_sha
-                            )
-                            api.ensure_ref.assert_called_once_with("tags/v1.2.3", sha)
+                    if kind not in {"file", "executable"} and not retry:
+                        with self.assertRaisesRegex(ValueError, "regular MODULES.md"):
+                            CATALOG_REFERENCE(sha, retry)
+                    else:
+                        result = CATALOG_REFERENCE(sha, retry)
+                        self.assertEqual(result, sha if kind in {"file", "executable"} else helper_sha)
                     os.chdir(previous)
 
 

@@ -10,6 +10,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 // slurmBindingsKeys are the knobs the Slurm placement wrapper reads out of
@@ -66,4 +68,41 @@ func parseSlurmBindings(raw map[string]any, specName string, bound pipelineBindi
 	slices.Sort(removable)
 	b.removableReservations = slices.Compact(removable)
 	return b, nil
+}
+
+// placement checks each phase's node is still a member of the reservation its
+// role binds
+func (slurmBindings) placement(phaseBindings map[pipeline.PhaseType]string) pipeline.Placement {
+	return pipeline.Placement{Predicate: slurmReservationPlaced{}, PhaseBindings: phaseBindings}
+}
+
+// slurmReservationPlaced reads the slurm sync's tables: a node is placed while
+// it is a member of the binding's reservation and the reservation's window is
+// open, matching the slurm module's own reader (getNodeByKey), since
+// membership in an expired reservation is exactly the stale placement the
+// reads exist to catch
+type slurmReservationPlaced struct{}
+
+func (slurmReservationPlaced) PlacedSQL(hostnameExpr, bindingExpr string) string {
+	return `EXISTS (
+			SELECT 1 FROM slurm_nodes_reservations AS snr
+			JOIN slurm_reservations AS r
+				ON r.tenant_uuid = snr.tenant_uuid
+				AND r.name = snr.reservation_name
+				AND now() >= r.start_time AND now() < r.end_time
+			WHERE snr.tenant_uuid = @tenant_uuid
+				AND snr.node_id = ` + hostnameExpr + `
+				AND snr.reservation_name = ` + bindingExpr + `
+		)`
+}
+
+func (slurmReservationPlaced) Args() map[string]any { return nil }
+
+// Validate refuses a placement with no phase bindings: the check reads the
+// phase's reservation, so without one every node would read as gone
+func (slurmReservationPlaced) Validate(phaseBindings map[pipeline.PhaseType]string) error {
+	if len(phaseBindings) == 0 {
+		return fmt.Errorf("slurm placement check has no phase bindings to check phases against")
+	}
+	return nil
 }

@@ -5,7 +5,9 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +39,7 @@ const (
 type recordingHandler struct {
 	mu      sync.Mutex
 	records []capturedRecord
+	errs    []error
 }
 
 type capturedRecord struct {
@@ -49,22 +52,58 @@ func (h *recordingHandler) Enabled(context.Context, slog.Level) bool { return tr
 
 func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
 	attrs := make(map[string]string)
+	var encodeErr error
 	r.Attrs(func(a slog.Attr) bool {
-		attrs[a.Key] = a.Value.String()
+		text, err := attrText(a.Value)
+		if err != nil {
+			encodeErr = fmt.Errorf("encode log attribute %q: %w", a.Key, err)
+			return false
+		}
+		attrs[a.Key] = text
 		return true
 	})
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if encodeErr != nil {
+		h.errs = append(h.errs, encodeErr)
+		return encodeErr
+	}
 	h.records = append(h.records, capturedRecord{level: r.Level, msg: r.Message, attrs: attrs})
 	return nil
+}
+
+// attrText writes a value as the production JSON handler does: an error as its
+// message and another object as JSON. With String, a nested pointer prints as
+// an address and hides the data in it.
+func attrText(v slog.Value) (string, error) {
+	v = v.Resolve()
+	if v.Kind() != slog.KindAny {
+		return v.String(), nil
+	}
+	if err, ok := v.Any().(error); ok {
+		if _, marshaler := err.(json.Marshaler); !marshaler {
+			return err.Error(), nil
+		}
+	}
+	encoded, err := json.Marshal(v.Any())
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
 }
 
 func (h *recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *recordingHandler) WithGroup(string) slog.Handler      { return h }
 
-func (h *recordingHandler) all() []capturedRecord {
+// all fails the test on an encoding error, because slog discards the error
+// that Handle returns.
+func (h *recordingHandler) all(t *testing.T) []capturedRecord {
+	t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if err := errors.Join(h.errs...); err != nil {
+		t.Fatal(err)
+	}
 	return append([]capturedRecord(nil), h.records...)
 }
 
@@ -143,9 +182,10 @@ func (s *observedServer) initialize(t *testing.T, id testIdentity) string {
 	return sessionID
 }
 
-func (s *observedServer) toolCallRecords() []capturedRecord {
+func (s *observedServer) toolCallRecords(t *testing.T) []capturedRecord {
+	t.Helper()
 	var out []capturedRecord
-	for _, r := range s.logs.all() {
+	for _, r := range s.logs.all(t) {
 		if r.msg == expectedToolCallLogMessage {
 			out = append(out, r)
 		}
@@ -184,7 +224,7 @@ func (s *observedServer) collect(t *testing.T) (calls, durations []toolCallPoint
 
 func (s *observedServer) requireSingleCall(t *testing.T, wantTool, wantOutcome string) (capturedRecord, toolCallPoint) {
 	t.Helper()
-	records := s.toolCallRecords()
+	records := s.toolCallRecords(t)
 	if len(records) != 1 {
 		t.Fatalf("tool-call log lines = %d, want 1: %+v", len(records), records)
 	}
@@ -298,7 +338,7 @@ func TestToolCallObservation(t *testing.T) {
 			if _, err := time.ParseDuration(rec.attrs["duration"]); err != nil {
 				t.Errorf("duration = %q, want a duration: %v", rec.attrs["duration"], err)
 			}
-			for _, logged := range server.logs.all() {
+			for _, logged := range server.logs.all(t) {
 				if strings.Contains(logged.msg, sentinel) {
 					t.Errorf("log message %q contains call data", logged.msg)
 				}
@@ -361,7 +401,7 @@ func TestToolCallPanicLogsRequestID(t *testing.T) {
 
 	server.requireSingleCall(t, "node_history", "error")
 	var panics []capturedRecord
-	for _, logged := range server.logs.all() {
+	for _, logged := range server.logs.all(t) {
 		if logged.msg == expectedToolCallPanicLogMessage {
 			panics = append(panics, logged)
 		}

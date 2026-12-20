@@ -6,6 +6,9 @@ package runbooks
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,6 +45,103 @@ func TestParseDownIBInterfaces(t *testing.T) {
 		{name: "rejects nonempty malformed output", input: "unexpected status text", wantErr: true},
 	}
 	runParserTests(t, tests, parseDownIBInterfaces)
+}
+
+func TestIBNetworkDeviceDiscoveryFollowsSysfsSymlinks(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name             string
+		withInterface    bool
+		withoutNet       bool
+		missingRoot      bool
+		permissionDenied bool
+		lookupLoop       bool
+	}{
+		{name: "follows sysfs links without following backlinks", withInterface: true},
+		{name: "skips adapters without net directories", withInterface: true, withoutNet: true},
+		{name: "no adapters"},
+		{name: "only adapters without net directories", withoutNet: true},
+		{name: "missing root remains an error", missingRoot: true},
+		{name: "permission error with a readable adapter", withInterface: true, withoutNet: true, permissionDenied: true},
+		{name: "lookup error with a readable adapter", withInterface: true, withoutNet: true, lookupLoop: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.permissionDenied && os.Geteuid() == 0 {
+				t.Skip("root bypasses directory permissions")
+			}
+			base := t.TempDir()
+			root := filepath.Join(base, "class with 'quotes'", "infiniband")
+			if !tt.missingRoot {
+				if err := os.MkdirAll(root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var want string
+			for _, adapter := range []struct {
+				name string
+				add  bool
+				net  bool
+			}{
+				{name: "mlx5_0", add: tt.withoutNet},
+				{name: "mlx5_1", add: tt.withInterface, net: true},
+			} {
+				if !adapter.add {
+					continue
+				}
+				pci := filepath.Join(base, "devices", adapter.name)
+				hca := filepath.Join(pci, "infiniband", adapter.name)
+				if err := os.MkdirAll(hca, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				links := map[string]string{
+					filepath.Join(root, adapter.name): hca,
+					filepath.Join(hca, "device"):      pci,
+				}
+				if adapter.net {
+					iface := filepath.Join(pci, "net", "ibp27s0")
+					if err := os.MkdirAll(iface, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					links[filepath.Join(iface, "device")] = pci
+					want = filepath.Join(root, adapter.name, "device", "net", "ibp27s0")
+				}
+				if adapter.name == "mlx5_0" && tt.lookupLoop {
+					links[filepath.Join(hca, "device")] = filepath.Join(hca, "device")
+				}
+				for link, target := range links {
+					if err := os.Symlink(target, link); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if adapter.name == "mlx5_0" && tt.permissionDenied {
+					t.Cleanup(func() {
+						if err := os.Chmod(pci, 0o755); err != nil {
+							t.Error(err)
+						}
+					})
+					if err := os.Chmod(pci, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			command := exec.Command("sh", "-c", "find "+strings.Join(ibNetworkDeviceDiscoveryArgs(root), " "))
+			output, err := command.CombinedOutput()
+			if tt.missingRoot || tt.permissionDenied || tt.lookupLoop {
+				if err == nil {
+					t.Fatalf("discovery succeeded despite a lookup error: %s", output)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("discovery failed: %v: %s", err, output)
+			}
+			if got := strings.TrimSpace(string(output)); got != want {
+				t.Fatalf("discovered paths = %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 func TestParseIBNetworkDevices(t *testing.T) {
@@ -178,7 +278,7 @@ func directIBCommandMapping(nodeID string) map[commandtest.MockExecuteCommandArg
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "sudo", "ip", "link", "set", "ibp27s0", "up")): {
 			ibResponse(""),
 		},
-		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", "/sys/class/infiniband", "-path", "'/sys/class/infiniband/mlx*/device/net/*'", "-print")): {
+		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", ibNetworkDeviceDiscoveryArgs("/sys/class/infiniband")...)): {
 			ibResponse("/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n/sys/class/infiniband/mlx5_4/device/net/enp90s0f0np0"),
 		},
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "readlink", "-f", "/sys/class/infiniband/mlx5_1/device/net/ibp27s0/device")): {
@@ -269,7 +369,7 @@ func TestTriageIbInterfaceDirectReturnsFalseForMultipleNonzeroCounters(t *testin
 	const nodeID = "node-1"
 	executor := commandtest.NewSequentialMockCommandExecutor(map[commandtest.MockExecuteCommandArgs][]*commandtest.MockCommandResponse{
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "ibdev2netdev")): {ibResponse("mlx5_1 port 1 ==> ibp27s0 (Up)")},
-		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", "/sys/class/infiniband", "-path", "'/sys/class/infiniband/mlx*/device/net/*'", "-print")): {
+		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "find", ibNetworkDeviceDiscoveryArgs("/sys/class/infiniband")...)): {
 			ibResponse("/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n/sys/class/infiniband/mlx5_2/device/net/ibp28s0"),
 		},
 		commandtest.NewMockExecuteCommandArgs(directTriageCommand(nodeID, "readlink", "-f", "/sys/class/infiniband/mlx5_1/device/net/ibp27s0/device")): {ibResponse("/sys/devices/pci0000:00/0000:65:00.0")},

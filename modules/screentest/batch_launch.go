@@ -594,6 +594,7 @@ func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestR
 		Nodes:           nodes,
 		Invocations:     args.DispatchInvocations[req.Dispatch.InvocationsKey],
 		FrameworkConfig: req.Dispatch.FrameworkConfig,
+		FrameworkName:   req.Dispatch.FrameworkName,
 	})
 }
 
