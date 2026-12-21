@@ -12,8 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/workflow"
-
-	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
 // The publication kind of a subject event and the version of its payload.
@@ -72,18 +70,22 @@ func (p *Publisher) publishSubjectEvent(ctx workflow.Context, config workflowCon
 		return "", errors.New("a subject event requires the t4 and the t3 of its sender")
 	}
 	workflowRunUUID, err := uuid.Parse(workflow.GetInfo(ctx).OriginalRunID)
-	if err != nil || workflowRunUUID == uuid.Nil {
+	if err != nil {
+		return "", fmt.Errorf("a subject event requires a workflow run UUID: %w", err)
+	}
+	if workflowRunUUID == uuid.Nil {
 		return "", errors.New("a subject event requires a nonzero workflow run UUID")
 	}
-	sentAt := workflow.Now(ctx).UTC().Format(time.RFC3339Nano)
-	idKey := sentAt + "/" + message + "/" + status
-	for _, policy := range policies {
-		idKey += "/" + policy.PolicyID + "@" + policy.PolicyVersion
+	sentAt := workflow.Now(ctx).Format(time.RFC3339Nano)
+	// JSON keeps the parts apart whatever characters they hold, so two
+	// different sets of parts never make the same key
+	idKey, err := json.Marshal([]any{sentAt, message, status, policies, subject.Target})
+	if err != nil {
+		return "", fmt.Errorf("encode the subject event id: %w", err)
 	}
-	idKey += "/" + subjectKey(subject.Target)
 	event := SubjectEvent{
 		SchemaVersion: SubjectEventSchemaVersion,
-		MessageID:     uuid.NewSHA1(workflowRunUUID, []byte("maestro/subject-event/"+idKey)).String(),
+		MessageID:     uuid.NewSHA1(workflowRunUUID, append([]byte("maestro/subject-event/"), idKey...)).String(),
 		SentAt:        sentAt,
 		Sender:        sender,
 		Status:        status,
@@ -101,13 +103,4 @@ func (p *Publisher) publishSubjectEvent(ctx workflow.Context, config workflowCon
 		return "", fmt.Errorf("publish the subject event: %w", err)
 	}
 	return event.MessageID, nil
-}
-
-// subjectKey names a target by its type and identifiers, in order.
-func subjectKey(target v3.Target) string {
-	key := target.TargetType
-	for _, identifier := range target.TargetIdentifiers {
-		key += "/" + identifier.TargetIDType + ":" + identifier.TargetID
-	}
-	return key
 }

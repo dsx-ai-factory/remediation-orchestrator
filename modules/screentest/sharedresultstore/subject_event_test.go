@@ -152,6 +152,57 @@ func TestSubjectEventKeepsItsIDAcrossAReset(t *testing.T) {
 	}
 }
 
+// The id is a UUIDv5 in the namespace of the original run, and its name
+// starts with a prefix that keeps it apart from the other ids a run derives
+func TestSubjectEventIDIsDerivedFromTheOriginalRun(t *testing.T) {
+	ids := map[string]string{}
+	for _, runID := range []string{eventTestRunID, "0193a3c2-7d4e-7b3a-9c1f-5e6d7c8b9a02"} {
+		client := &fakeFilePoster{responses: []httpmodule.Response{acceptedResponse()}}
+		_, err := eventTest(t, client, func(ctx workflow.Context, publisher *Publisher) error {
+			workflow.GetInfo(ctx).OriginalRunID = runID
+			decision, err := publisher.DecideFitness(ctx, testSender, testMessage, "domain.screen", "v1", testDomainSubject)
+			ids[runID] = decision.MessageID
+			return err
+		})
+		if err != nil {
+			t.Fatalf("DecideFitness: %v", err)
+		}
+	}
+	// UUIDv5 of eventTestRunID and "maestro/subject-event/" followed by the
+	// JSON array of the send time, the message, the status, the policies and
+	// the subject target
+	if want := "c82513a7-b6d6-53c2-a175-81a1074c3ac6"; ids[eventTestRunID] != want {
+		t.Errorf("message id = %q, want %q", ids[eventTestRunID], want)
+	}
+	if len(ids) != 2 {
+		t.Errorf("message ids = %v, want one per original run", ids)
+	}
+	if first, second := ids[eventTestRunID], ids["0193a3c2-7d4e-7b3a-9c1f-5e6d7c8b9a02"]; first == second {
+		t.Errorf("message ids = %q, %q; want one per original run", first, second)
+	}
+}
+
+// An event has no id without the original run to derive it from, and the
+// error says whether the run id did not parse or was the nil UUID
+func TestSubjectEventRequiresAWorkflowRunUUID(t *testing.T) {
+	for name, test := range map[string]struct{ runID, want string }{
+		"not a UUID": {"not-a-uuid", "requires a workflow run UUID"},
+		"nil UUID":   {"00000000-0000-0000-0000-000000000000", "requires a nonzero workflow run UUID"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &fakeFilePoster{}
+			published, err := eventTest(t, client, func(ctx workflow.Context, publisher *Publisher) error {
+				workflow.GetInfo(ctx).OriginalRunID = test.runID
+				_, err := publisher.DecideFitness(ctx, testSender, testMessage, "domain.screen", "v1", testDomainSubject)
+				return err
+			})
+			if err == nil || !strings.Contains(err.Error(), test.want) || len(published) != 0 {
+				t.Errorf("DecideFitness = %v with %d POSTs, want %q before any", err, len(published), test.want)
+			}
+		})
+	}
+}
+
 // A destination that refuses the event leaves nothing to report as asked
 func TestDecideFitnessFailsWhenTheEventIsNotPublished(t *testing.T) {
 	client := &fakeFilePoster{responses: []httpmodule.Response{{StatusCode: http.StatusBadRequest}}}
@@ -232,6 +283,60 @@ func TestSubjectEventIDsDifferByMessageAndStatus(t *testing.T) {
 			}
 			if first == "" || first == second {
 				t.Errorf("message ids = %q, %q; want one per %s", first, second, test.name)
+			}
+		})
+	}
+}
+
+// Every policy an event names and every identifier of its subject target is
+// part of the id, not only the first of each, and the parts stay apart
+// whatever characters they hold
+func TestSubjectEventIDsCoverEveryPolicyAndIdentifier(t *testing.T) {
+	config := workflowConfig{Enabled: true, Config: validConfig()}
+	screen := FitnessPolicyRef{PolicyID: "domain.screen", PolicyVersion: "v1"}
+	burn := FitnessPolicyRef{PolicyID: "domain.burn", PolicyVersion: "v1"}
+	withIdentifiers := func(ids ...string) FitnessSubject {
+		subject := testDomainSubject
+		subject.Target.TargetIdentifiers = nil
+		for _, id := range ids {
+			subject.Target.TargetIdentifiers = append(subject.Target.TargetIdentifiers, v3.TargetIdentifier{TargetID: id, TargetIDType: v3.TargetIDTypeName})
+		}
+		return subject
+	}
+	type event struct {
+		policies []FitnessPolicyRef
+		subject  FitnessSubject
+	}
+	for _, test := range []struct {
+		name          string
+		first, second event
+	}{
+		{"a second policy", event{[]FitnessPolicyRef{screen}, testDomainSubject}, event{[]FitnessPolicyRef{screen, burn}, testDomainSubject}},
+		{"the second policy", event{[]FitnessPolicyRef{screen, burn}, testDomainSubject}, event{[]FitnessPolicyRef{screen, {PolicyID: "domain.burn", PolicyVersion: "v2"}}, testDomainSubject}},
+		// one policy whose version reads like a second policy is not two policies
+		{"a version holding separators", event{[]FitnessPolicyRef{{PolicyID: "domain.screen", PolicyVersion: "v1/domain.burn@v1"}}, testDomainSubject}, event{[]FitnessPolicyRef{screen, burn}, testDomainSubject}},
+		{"a second identifier", event{nil, withIdentifiers("domain-a")}, event{nil, withIdentifiers("domain-a", "alias-a")}},
+		{"the second identifier", event{nil, withIdentifiers("domain-a", "alias-a")}, event{nil, withIdentifiers("domain-a", "alias-b")}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &fakeFilePoster{responses: []httpmodule.Response{acceptedResponse(), acceptedResponse()}}
+			var first, second string
+			published, err := eventTest(t, client, func(ctx workflow.Context, publisher *Publisher) error {
+				var err error
+				if first, err = publisher.publishSubjectEvent(ctx, config, testSender, SubjectStatusCompleted, testMessage, test.first.policies, test.first.subject); err != nil {
+					return err
+				}
+				second, err = publisher.publishSubjectEvent(ctx, config, testSender, SubjectStatusCompleted, testMessage, test.second.policies, test.second.subject)
+				return err
+			})
+			if err != nil || len(published) != 2 {
+				t.Fatalf("publishSubjectEvent = %v with %d POSTs, want two events", err, len(published))
+			}
+			if first == "" || first == second {
+				t.Errorf("message ids = %q, %q; want one per %s", first, second, test.name)
+			}
+			if !reflect.DeepEqual(published[1].event.Policies, test.second.policies) || !reflect.DeepEqual(published[1].event.Subject, test.second.subject) {
+				t.Errorf("event = %+v, want every policy and identifier it was given", published[1].event)
 			}
 		})
 	}
