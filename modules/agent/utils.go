@@ -24,10 +24,8 @@ func (mod *Module) extractCodeFromResponse(response string) string {
 	lines := strings.Split(response, "\n")
 	var codeLines []string
 	inCodeBlock := false
-
 	for _, line := range lines {
 		trimmedLine := strings.TrimSpace(line)
-
 		if !inCodeBlock && strings.HasPrefix(trimmedLine, "```starlark") {
 			inCodeBlock = true
 			continue
@@ -35,17 +33,64 @@ func (mod *Module) extractCodeFromResponse(response string) string {
 		if inCodeBlock && strings.HasPrefix(trimmedLine, "```") {
 			break
 		}
-
 		if inCodeBlock {
 			codeLines = append(codeLines, line)
 		}
 	}
+	return strings.Join(codeLines, "\n")
+}
 
-	if len(codeLines) > 0 {
-		return strings.Join(codeLines, "\n")
+// Strict generation tracks other fenced blocks as well, so a Starlark-looking
+// line inside an unlabeled block cannot become an opener. Legacy callers retain
+// their historical extraction behavior above.
+func extractStarlarkBlock(response string) (code, reasoning string, complete bool) {
+	lines := strings.Split(response, "\n")
+	var fence byte
+	var width, indent, start int
+	var labeled bool
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		leading := len(line) - len(trimmed)
+		if leading > 3 || len(trimmed) == 0 {
+			continue
+		}
+		marker := trimmed[0]
+		if marker != '`' && marker != '~' {
+			continue
+		}
+		n := 0
+		for n < len(trimmed) && trimmed[n] == marker {
+			n++
+		}
+		if n < 3 {
+			continue
+		}
+		info := strings.Trim(trimmed[n:], " \t\r")
+		if fence == 0 {
+			if marker == '`' && strings.ContainsRune(info, '`') {
+				continue
+			}
+			fence, width, indent, start, labeled = marker, n, leading, i, info == "starlark"
+			continue
+		}
+		if marker != fence || n < width || info != "" {
+			continue
+		}
+		if labeled {
+			codeLines := append([]string(nil), lines[start+1:i]...)
+			for j, content := range codeLines {
+				removed := 0
+				for removed < indent && removed < len(content) && content[removed] == ' ' {
+					removed++
+				}
+				codeLines[j] = content[removed:]
+			}
+			remaining := append(append([]string(nil), lines[:start]...), lines[i+1:]...)
+			return strings.Join(codeLines, "\n"), strings.Join(remaining, "\n"), true
+		}
+		fence = 0
 	}
-
-	return ""
+	return "", "", false
 }
 
 func (mod *Module) removeCodeBlockFromResponse(response string) string {
