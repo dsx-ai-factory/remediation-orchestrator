@@ -37,8 +37,7 @@ type Server struct {
 	tenantWorkflowExecutor *workflowexec.TenantExecutor
 }
 
-// NewServer retains the unused dashboard argument for compatibility. Requests select the tenant dashboard.
-func NewServer(store *ServerStore, temporalClient client.Client, taskQueue string, _ string, tenantWorkflowExecutor *workflowexec.TenantExecutor) *Server {
+func NewServer(store *ServerStore, temporalClient client.Client, taskQueue string, tenantWorkflowExecutor *workflowexec.TenantExecutor) *Server {
 	return &Server{
 		store:                  store,
 		temporalClient:         temporalClient,

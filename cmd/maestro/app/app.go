@@ -816,7 +816,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// Initialize temporal workflow indexer
 	err = temporalindexer.SetupTemporalWorkflowIndexer(ctx, pgxStore, pgxStore.Pool(), c, temporalindexer.DefaultConfig(),
 		temporalindexer.TemporalWorkflowTypesToIndex,
-		temporalWorker, authMux, "", tenantWorkflowExecutor)
+		temporalWorker, authMux, tenantWorkflowExecutor)
 	if err != nil {
 		return fmt.Errorf("failed to setup temporal workflow indexer: %w", err)
 	}

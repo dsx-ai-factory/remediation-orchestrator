@@ -110,12 +110,12 @@ func (twi *TemporalWorkflowIndexer) IndexerWorkflow(ctx workflow.Context, args i
 
 // SetupTemporalWorkflowIndexer wires the temporal workflow indexer for the given
 // workflow types, registers the driving schedule, and registers HTTP routes on mux.
-func SetupTemporalWorkflowIndexer(ctx context.Context, mainStore store.Store, pool *pgxpool.Pool, tc client.Client, config indexer.IndexerConfig, workflowTypes []string, w worker.Worker, mux *authz.AuthorizedMux, _ string, tenantWorkflowExecutor *workflowexec.TenantExecutor) error {
+func SetupTemporalWorkflowIndexer(ctx context.Context, mainStore store.Store, pool *pgxpool.Pool, tc client.Client, config indexer.IndexerConfig, workflowTypes []string, w worker.Worker, mux *authz.AuthorizedMux, tenantWorkflowExecutor *workflowexec.TenantExecutor) error {
 	NewTemporalWorkflowIndexer(mainStore, pool, tc, workflowTypes, config, w)
 	newScriptBackfill(pool, w)
 
 	serverStore := NewServerStore(pool)
-	server := NewServer(serverStore, tc, w.TaskQueue(), "", tenantWorkflowExecutor)
+	server := NewServer(serverStore, tc, w.TaskQueue(), tenantWorkflowExecutor)
 	server.RegisterRoutes(mux)
 
 	// Register temporal runs retention workflow + activity.
