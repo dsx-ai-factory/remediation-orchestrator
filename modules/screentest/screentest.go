@@ -3792,6 +3792,8 @@ func screenTestWorkflowIDWithNodes(ctx workflow.Context, tenantScoped bool, work
 	return clampWorkflowIDLegacy(workflowIDWithNodes)
 }
 
+const workflowIDHashSuffixLen = 1 + 2*sha256.Size // hyphen and hex digest
+
 // ClampWorkflowID shortens a workflow ID longer than maxLen and retains a
 // SHA-256 suffix so IDs that differ beyond the retained prefix remain distinct
 func ClampWorkflowID(workflowID string, maxLen int) string {

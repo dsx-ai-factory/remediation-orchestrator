@@ -21,6 +21,7 @@ const dispatchTestRunID = "99999999-9999-4999-8999-999999999999"
 
 func validDispatchContractInput() DispatchContractInput {
 	return DispatchContractInput{
+		CorrelationID:  "example-framework:cluster-a:screen-test-snst-1700000000",
 		RunID:          dispatchTestRunID,
 		LaunchSequence: 1,
 		SentAt:         time.Date(2026, time.October, 16, 12, 34, 56, 123000000, time.FixedZone("PDT", -7*60*60)),
@@ -74,7 +75,7 @@ func TestBuildDispatchContractProducesStableMessage(t *testing.T) {
 		t.Errorf("reordered node discovery changed the contract:\nfirst:  %s\nsecond: %s", got, again)
 	}
 
-	const want = `{"schema_version":"3.0.0","message_id":"7a15ffdf-3526-5a6f-992a-1f27eccac88e","correlation_id":"13996a73-5e84-5aaf-a0b3-8f71a4f9137f","kind":"TEST_INVOCATION","sender":"maestro/touchless","sent_at":"2026-10-16T19:34:56.123Z","test_invocation":{"invocations":[{"invocation_id":"d902cd8e-9adb-53d0-87f0-15e6229e4380","test_entry_point":{"reference":"snst-nvssvt:smoke","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}]},{"invocation_id":"218da6b5-5da3-5a62-b953-73cbaf30eb2c","test_entry_point":{"reference":"fast-nccl:single_node","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}],"criteria":[{"criterion_id":"busbw-floor","metric_name":"busbw","operation":"GE","limit":600}]}]}}`
+	const want = `{"schema_version":"3.0.0","message_id":"7a15ffdf-3526-5a6f-992a-1f27eccac88e","correlation_id":"example-framework:cluster-a:screen-test-snst-1700000000","kind":"TEST_INVOCATION","sender":"maestro/touchless","sent_at":"2026-10-16T19:34:56.123Z","test_invocation":{"invocations":[{"invocation_id":"d902cd8e-9adb-53d0-87f0-15e6229e4380","test_entry_point":{"reference":"snst-nvssvt:smoke","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}]},{"invocation_id":"218da6b5-5da3-5a62-b953-73cbaf30eb2c","test_entry_point":{"reference":"fast-nccl:single_node","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}],"criteria":[{"criterion_id":"busbw-floor","metric_name":"busbw","operation":"GE","limit":600}]}]}}`
 	if got != want {
 		t.Errorf("contract = %s", got)
 	}
@@ -149,11 +150,14 @@ func TestBuildDispatchContractGivesRepeatedTestsDistinctInvocationIDs(t *testing
 	if len(invocations) != 2 {
 		t.Fatalf("invocations = %d, want 2", len(invocations))
 	}
-	ids := []string{message.MessageID, message.CorrelationID}
+	if message.CorrelationID != input.CorrelationID {
+		t.Errorf("correlation_id = %q, want the launcher's %q", message.CorrelationID, input.CorrelationID)
+	}
+	ids := []string{message.MessageID}
 	for _, invocation := range invocations {
 		ids = append(ids, invocation.InvocationID)
 	}
-	seen := make(map[string]bool, len(ids))
+	seen := map[string]bool{message.CorrelationID: true}
 	for _, value := range ids {
 		id, err := uuid.Parse(value)
 		if err != nil || id.Version() != 5 {
@@ -195,6 +199,8 @@ func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
 		want   string
 	}{
 		{"run identity", func(in *DispatchContractInput) { in.RunID = "" }, "build dispatch ids"},
+		{"missing correlation", func(in *DispatchContractInput) { in.CorrelationID = "" }, "correlation_id"},
+		{"oversize correlation", func(in *DispatchContractInput) { in.CorrelationID = strings.Repeat("a", MaxDocumentIDBytes+1) }, "correlation_id"},
 		{"send time", func(in *DispatchContractInput) { in.SentAt = time.Time{} }, "send time"},
 		{"sender", func(in *DispatchContractInput) { in.Sender = " " }, "no sender"},
 		{"invocations", func(in *DispatchContractInput) { in.Invocations = nil }, "invocations"},

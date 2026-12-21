@@ -5,6 +5,19 @@ and result documents. Omit the section to disable publication. The publisher
 records the selected transport and destination settings per workflow execution.
 Publication fails when the recorded destination is unavailable.
 
+## Tracing a dispatch
+
+Native screen tests set `correlation_id` to
+`<framework>:<cluster>:<Temporal workflow ID>` at launch. The framework comes
+from the suite's `framework_name`, then the validator's registered framework,
+then its workflow name. The cluster is the tenant's configured `datacenter`.
+Split only at the first two colons. The remainder is the exact screen test
+workflow ID, including any tenant prefix. Use it to find the run in Temporal.
+
+Validators must copy the dispatch's `correlation_id` unchanged into every
+result record. Publication rejects a mismatched record. Preserve the value
+through ingestion, including for older dispatches with UUID correlation IDs.
+
 ## Objectstore
 
 ```toml
