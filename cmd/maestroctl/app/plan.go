@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/peterbourgon/ff/v3/ffcli"
+	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
@@ -38,8 +39,13 @@ const (
 var errAPIRedirect = errors.New("Maestro API redirects are not supported")
 
 func newAPIHTTPClient() *http.Client {
+	return newAPIHTTPClientWithProxy(httpproxy.FromEnvironment())
+}
+
+func newAPIHTTPClientWithProxy(config *httpproxy.Config) *http.Client {
 	return &http.Client{
-		Timeout: apiRequestTimeout,
+		Transport: newProxyTransport(config),
+		Timeout:   apiRequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errAPIRedirect
 		},
