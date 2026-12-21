@@ -14,6 +14,7 @@ go_library(
         "metrics.go",
         "smoketest.go",
         "ssh.go",
+        "teleport_identity.go",
     ],
     embedsrcs = ["smoketest.star"],  # keep
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh",
@@ -67,6 +68,7 @@ go_test(
         "ssh_identity_test.go",
         "ssh_test.go",
         "starlark_test.go",
+        "teleport_identity_test.go",
     ],
     embed = [":ssh"],
     flaky = True,

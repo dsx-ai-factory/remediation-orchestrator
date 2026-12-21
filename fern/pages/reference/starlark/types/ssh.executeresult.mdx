@@ -16,6 +16,7 @@ Represents the result of an SSH command execution (stdout, stderr, exit_code).
 - [exit_code](#exit_code)
 - [stderr](#stderr)
 - [stdout](#stdout)
+- [teleport_session_id](#teleport_session_id)
 
 ## exit_code
 
@@ -33,4 +34,10 @@ The standard error of the command.
 
 <StarlarkMember signature="ssh.ExecuteResult.stdout" type="string">
 The standard output of the command.
+</StarlarkMember>
+
+## teleport_session_id
+
+<StarlarkMember signature="ssh.ExecuteResult.teleport_session_id" type="string">
+The id of the Teleport session the command ran in, as Teleport's audit events record it. Empty when the connection did not end at a Teleport node.
 </StarlarkMember>

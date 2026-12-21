@@ -71,6 +71,9 @@ type Module struct {
 	deletePodFn                  temporalutil.ExecuteActivityFunc[deletePodArgs, deletePodResult]
 	listNodePodsFn               temporalutil.ExecuteActivityFunc[listNodePodsArgs, listNodePodsResult]
 	listPodsFn                   temporalutil.ExecuteActivityFunc[listPodsArgs, listPodsResult]
+	listNodeWorkloadFn           temporalutil.ExecuteActivityFunc[listNodeWorkloadArgs, NodePodList]
+	readObjectEventsFn           temporalutil.ExecuteActivityFunc[readObjectEventsArgs, ObjectEventList]
+	readPodLogTailFn             temporalutil.ExecuteActivityFunc[readPodLogTailArgs, PodLogTail]
 	getSessionPodFn              temporalutil.ExecuteActivityFunc[getSessionPodArgs, getSessionPodResult]
 	listNodesFn                  temporalutil.ExecuteActivityFunc[listNodesArgs, listNodesResult]
 	listNodeDetailsFn            temporalutil.ExecuteActivityFunc[listNodeDetailsArgs, listNodeDetailsResult]
@@ -191,6 +194,9 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.deletePodFn = temporalutil.RegisterActivity(w, ModuleName, "delete_pod", acts.deletePod, temporalutil.DefaultFastTimeout)
 	km.listNodePodsFn = temporalutil.RegisterActivity(w, ModuleName, "list_node_pods", acts.listNodePods, temporalutil.DefaultFastTimeout)
 	km.listPodsFn = temporalutil.RegisterActivity(w, ModuleName, "list_pods", acts.listPods, temporalutil.DefaultFastTimeout)
+	km.listNodeWorkloadFn = temporalutil.RegisterActivity(w, ModuleName, "list_node_workload", acts.listNodeWorkload, temporalutil.DefaultFastTimeout)
+	km.readObjectEventsFn = temporalutil.RegisterActivity(w, ModuleName, "read_object_events", acts.readObjectEvents, temporalutil.DefaultFastTimeout)
+	km.readPodLogTailFn = temporalutil.RegisterActivity(w, ModuleName, "read_pod_log_tail", acts.readPodLogTail, temporalutil.DefaultFastTimeout)
 	km.getSessionPodFn = temporalutil.RegisterActivity(w, ModuleName, "get_session_pod", acts.getSessionPod, temporalutil.DefaultFastTimeout)
 
 	km.listNodesFn = temporalutil.RegisterActivity(w, ModuleName, "list_nodes", acts.listNodes, temporalutil.DefaultFastTimeout)
@@ -318,6 +324,11 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("List of session pods returned by list_session_pods", &SessionPodList{}),
 		scriptrt.MakeStarType("Details about any pod, including its labels", &PodDetail{}),
 		scriptrt.MakeStarType("List of pods returned by list_pods", &PodList{}),
+		scriptrt.MakeStarType("A pod scheduled on a node, with the state of its containers in words", &NodePod{}),
+		scriptrt.MakeStarType("The pods on one node, returned by list_node_workload", &NodePodList{}),
+		scriptrt.MakeStarType("A Kubernetes event about a node or a pod", &ObjectEvent{}),
+		scriptrt.MakeStarType("Events returned by read_node_events and read_pod_events", &ObjectEventList{}),
+		scriptrt.MakeStarType("The end of a container log, returned by read_pod_log_tail", &PodLogTail{}),
 	}
 }
 
@@ -1496,6 +1507,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		),
 	}
 	m.addDiagnosticReadFunctions(members)
+	m.addNodeReadFunctions(members)
 	return members
 }
 

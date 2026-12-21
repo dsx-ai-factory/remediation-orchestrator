@@ -1,0 +1,218 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="980" viewBox="0 0 1480 980" font-family="Helvetica, Arial, sans-serif" font-size="12">
+  <title>Read flows through Teleport: components and data flow</title>
+  <desc>An operator or an assistant starts a read-only program in the Remediation Orchestrator. The program reads through the SSH module or the Kubernetes module, both through Teleport with a bot's read-only identity. An agent picks further reads and ends with one outcome. Boxes are coloured by whether the pull request adds them, changes them, or leaves them as they are.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#333"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a33"/></marker>
+  </defs>
+  <rect x="0" y="0" width="1480" height="980" fill="#ffffff"/>
+
+  <text x="20" y="30" font-size="18" font-weight="bold">Read flows through Teleport: the components and the data flow of one lookup</text>
+
+  <!-- legend -->
+  <rect x="20" y="44" width="14" height="14" fill="#e8f5e3" stroke="#3f8f3a" stroke-width="2"/>
+  <text x="40" y="56">new in this pull request</text>
+  <rect x="210" y="44" width="14" height="14" fill="#fff4d9" stroke="#b9770e" stroke-width="2"/>
+  <text x="230" y="56">changed in this pull request</text>
+  <rect x="424" y="44" width="14" height="14" fill="#f1f1f1" stroke="#777"/>
+  <text x="444" y="56">in the repository, unchanged</text>
+  <rect x="640" y="44" width="14" height="14" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="660" y="56">outside the repository</text>
+  <rect x="826" y="43" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="835" y="55" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">1</text>
+  <text x="850" y="56">a step of the data flow, listed at the bottom</text>
+
+  <!-- callers -->
+  <rect x="20" y="100" width="180" height="60" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="110" y="126" text-anchor="middle" font-size="14" font-weight="bold">Operator</text>
+  <text x="110" y="146" text-anchor="middle">start form or script API</text>
+  <rect x="20" y="196" width="180" height="60" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="110" y="222" text-anchor="middle" font-size="14" font-weight="bold">Assistant</text>
+  <text x="110" y="242" text-anchor="middle">any MCP client</text>
+
+  <!-- MCP server -->
+  <rect x="240" y="184" width="180" height="100" rx="8" fill="#e8f5e3" stroke="#3f8f3a" stroke-width="2"/>
+  <text x="250" y="206" font-size="14" font-weight="bold">read-flows-mcp</text>
+  <text x="250" y="226">cmd/read-flows-mcp, stdio;</text>
+  <text x="250" y="242">three tools over the</text>
+  <text x="250" y="258">script API, with the</text>
+  <text x="250" y="274">caller's own token</text>
+
+  <!-- model endpoint -->
+  <rect x="240" y="356" width="180" height="84" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="250" y="378" font-size="14" font-weight="bold">Model endpoint</text>
+  <text x="250" y="398">sees the facts and each</text>
+  <text x="250" y="414">read's output; picks the</text>
+  <text x="250" y="430">next read and the outcome</text>
+
+  <!-- orchestrator -->
+  <rect x="450" y="68" width="500" height="512" rx="10" fill="#f7f9fc" stroke="#4a6fa5"/>
+  <text x="700" y="90" text-anchor="middle" font-size="14" font-weight="bold">Remediation Orchestrator</text>
+
+  <rect x="470" y="100" width="460" height="56" rx="6" fill="#fff4d9" stroke="#b9770e" stroke-width="2"/>
+  <text x="480" y="122" font-size="13" font-weight="bold">Script API and start form (sdk/workflowserver)</text>
+  <text x="480" y="142">the start form shows an argument's examples; the API is unchanged</text>
+
+  <rect x="470" y="176" width="460" height="150" rx="6" fill="#e8f5e3" stroke="#3f8f3a" stroke-width="2"/>
+  <text x="480" y="197" font-size="13" font-weight="bold">Programs (examples/starlark/teleport-read-flows)</text>
+  <rect x="478" y="208" width="146" height="108" rx="5" fill="#ffffff" stroke="#3f8f3a"/>
+  <text x="486" y="227" font-size="11" font-weight="bold">node_lookup.star</text>
+  <text x="486" y="247">a Slurm node:</text>
+  <text x="486" y="263">fixed reads, then</text>
+  <text x="486" y="279">16 read tools,</text>
+  <text x="486" y="295">8 outcomes</text>
+  <rect x="632" y="208" width="146" height="108" rx="5" fill="#ffffff" stroke="#3f8f3a"/>
+  <text x="640" y="227" font-size="11" font-weight="bold">kube_node_lookup.star</text>
+  <text x="640" y="247">a Kubernetes node:</text>
+  <text x="640" y="263">fixed reads, then</text>
+  <text x="640" y="279">6 read tools,</text>
+  <text x="640" y="295">8 outcomes</text>
+  <rect x="786" y="208" width="136" height="108" rx="5" fill="#ffffff" stroke="#3f8f3a"/>
+  <text x="794" y="227" font-size="11" font-weight="bold">node_watch.star</text>
+  <text x="794" y="247">one text, a plan of</text>
+  <text x="794" y="263">fixed checks,</text>
+  <text x="794" y="279">repeat on a timer,</text>
+  <text x="794" y="295">then a report</text>
+
+  <rect x="470" y="350" width="220" height="96" rx="6" fill="#f1f1f1" stroke="#777"/>
+  <text x="480" y="371" font-size="13" font-weight="bold">Agent and LLM modules</text>
+  <text x="480" y="391">the tool loop that ends in</text>
+  <text x="480" y="407">choose(outcome, answer);</text>
+  <text x="480" y="423">llm.chat for the watch's plan</text>
+  <text x="480" y="439">and report</text>
+
+  <rect x="470" y="462" width="220" height="96" rx="6" fill="#f1f1f1" stroke="#777"/>
+  <text x="480" y="483" font-size="13" font-weight="bold">Node registry, kv, Temporal</text>
+  <text x="480" y="503">which nodes exist; the watch's</text>
+  <text x="480" y="519">limits; durable timers between</text>
+  <text x="480" y="535">checks; the run and its history</text>
+
+  <rect x="710" y="350" width="220" height="96" rx="6" fill="#fff4d9" stroke="#b9770e" stroke-width="2"/>
+  <text x="720" y="371" font-size="13" font-weight="bold">SSH module (modules/ssh)</text>
+  <text x="720" y="391">a call names a Teleport identity</text>
+  <text x="720" y="407">and the hosts it may reach;</text>
+  <text x="720" y="423">the session id comes back;</text>
+  <text x="720" y="439">a refusal is reported as one</text>
+
+  <rect x="710" y="462" width="220" height="96" rx="6" fill="#fff4d9" stroke="#b9770e" stroke-width="2"/>
+  <text x="720" y="483" font-size="13" font-weight="bold">Kubernetes module</text>
+  <text x="720" y="503">four bounded reads of one node:</text>
+  <text x="720" y="519">its pods, its events, a pod's</text>
+  <text x="720" y="535">events, the end of a pod's log</text>
+  <text x="720" y="551">(modules/kubernetes)</text>
+
+  <!-- tbot -->
+  <rect x="1030" y="176" width="200" height="88" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="1040" y="198" font-size="13" font-weight="bold">tbot (Teleport Machine ID)</text>
+  <text x="1040" y="218">the bot joins and renews its</text>
+  <text x="1040" y="234">one-hour certificates; writes</text>
+  <text x="1040" y="250">an identity file, a kubeconfig</text>
+
+  <!-- teleport -->
+  <rect x="1030" y="300" width="200" height="270" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="1040" y="322" font-size="13" font-weight="bold">Teleport proxy and auth</text>
+  <text x="1040" y="344">the bot's role decides:</text>
+  <text x="1040" y="362">SSH: one login without sudo,</text>
+  <text x="1040" y="378">the nodes of one cluster,</text>
+  <text x="1040" y="394">no forwarding, no file copy;</text>
+  <text x="1040" y="412">Kubernetes: get, list, watch.</text>
+  <text x="1040" y="430">Reached through its agents</text>
+  <rect x="1042" y="456" width="176" height="100" rx="5" fill="#fafafa" stroke="#555"/>
+  <text x="1050" y="477" font-weight="bold">audit log of every read</text>
+  <text x="1050" y="497">SSH: session id, bot, login,</text>
+  <text x="1050" y="513">host, command;</text>
+  <text x="1050" y="529">Kubernetes: one request</text>
+  <text x="1050" y="545">event per call</text>
+
+  <!-- targets -->
+  <rect x="1270" y="300" width="190" height="74" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="1280" y="322" font-size="13" font-weight="bold">Slurm control host</text>
+  <text x="1280" y="342">scontrol, sacctmgr, squeue,</text>
+  <text x="1280" y="358">sacct, the cluster manager</text>
+  <rect x="1270" y="386" width="190" height="74" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="1280" y="408" font-size="13" font-weight="bold">The node asked about</text>
+  <text x="1280" y="428">nvidia-smi, journalctl, ibstat,</text>
+  <text x="1280" y="444">df, lfs, a health check, BMC</text>
+  <rect x="1270" y="472" width="190" height="74" rx="8" fill="#ffffff" stroke="#555" stroke-dasharray="4 3"/>
+  <text x="1280" y="494" font-size="13" font-weight="bold">Kubernetes API server</text>
+  <text x="1280" y="514">the node, the pods on it,</text>
+  <text x="1280" y="530">events, the end of pod logs</text>
+  <rect x="1270" y="558" width="190" height="56" rx="8" fill="#fbeeee" stroke="#a33"/>
+  <text x="1280" y="580" font-size="13" font-weight="bold">Another host, or a change</text>
+  <text x="1280" y="600">refused by Teleport or the host</text>
+
+  <!-- test stand -->
+  <rect x="450" y="640" width="1010" height="104" rx="8" fill="#e8f5e3" stroke="#3f8f3a" stroke-width="2"/>
+  <text x="462" y="662" font-size="13" font-weight="bold">Test stand in this pull request (mcs/examples/teleportstand)</text>
+  <text x="462" y="684">Stand-in hosts run a Teleport SSH agent. The login shell of each login is the forwarder (fwd): it passes every command to the simulator runner,</text>
+  <text x="462" y="702">which is the repository's cluster simulator with jobs, events, logs, fabric ports, file systems, Lustre, a health check and BMC reads.</text>
+  <text x="462" y="720">A change sent with the read-only login is refused there as a real host refuses it. The Kubernetes side of the tests is a three-node</text>
+  <text x="462" y="738">test cluster behind a Teleport Kubernetes agent.</text>
+
+  <!-- arrows -->
+  <line x1="202" y1="128" x2="468" y2="128" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="202" y1="226" x2="238" y2="226" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="422" y1="200" x2="468" y2="150" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="580" y1="328" x2="580" y2="348" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="422" y1="398" x2="468" y2="398" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="820" y1="326" x2="820" y2="348" stroke="#333" marker-end="url(#a)"/>
+  <line x1="700" y1="326" x2="700" y2="510" stroke="#333"/>
+  <line x1="700" y1="510" x2="708" y2="510" stroke="#333" marker-end="url(#a)"/>
+  <line x1="932" y1="398" x2="1028" y2="398" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="932" y1="510" x2="1028" y2="510" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="1232" y1="337" x2="1268" y2="337" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="1232" y1="423" x2="1268" y2="423" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="1232" y1="509" x2="1268" y2="509" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="1232" y1="560" x2="1268" y2="584" stroke="#a33" stroke-dasharray="6 4" marker-end="url(#r)"/>
+  <line x1="1130" y1="266" x2="1130" y2="298" stroke="#333" marker-start="url(#a)" marker-end="url(#a)"/>
+  <line x1="1028" y1="220" x2="952" y2="220" stroke="#333" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="990" y="212" text-anchor="middle" font-size="11">files</text>
+  <line x1="1365" y1="616" x2="1365" y2="638" stroke="#333" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="1356" y="632" text-anchor="end" font-size="11">stand-ins on the test stand</text>
+
+  <!-- step badges -->
+  <rect x="300" y="106" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="309" y="118" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">1</text>
+  <rect x="324" y="106" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="333" y="118" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">5</text>
+  <rect x="426" y="160" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="435" y="172" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">1</text>
+  <rect x="826" y="329" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="835" y="341" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">2</text>
+  <rect x="691" y="446" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="700" y="458" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">2</text>
+  <rect x="971" y="378" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="980" y="390" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">3</text>
+  <rect x="971" y="490" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="980" y="502" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">3</text>
+  <rect x="586" y="330" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="595" y="342" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">4</text>
+  <rect x="436" y="378" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="445" y="390" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">4</text>
+
+  <!-- data flow -->
+  <rect x="20" y="764" width="1440" height="196" rx="8" fill="#fafafa" stroke="#bbb"/>
+  <text x="36" y="788" font-size="14" font-weight="bold">Data flow of one lookup</text>
+  <rect x="36" y="800" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="45" y="812" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">1</text>
+  <text x="62" y="813" font-size="13">The caller sends a node name and, if it has one, a question. The MCP server passes the same call on with the caller's token.</text>
+  <rect x="36" y="822" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="45" y="834" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">2</text>
+  <text x="62" y="835" font-size="13">The program checks that the node exists (the node registry, or the cluster's node list) and makes its fixed reads through the SSH or the Kubernetes module.</text>
+  <rect x="36" y="844" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="45" y="856" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">3</text>
+  <text x="62" y="857" font-size="13">Every read goes through Teleport with the bot's read-only identity. The output comes back, for SSH together with the Teleport session id.</text>
+  <rect x="36" y="866" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="45" y="878" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">4</text>
+  <text x="62" y="879" font-size="13">The facts and the catalog go to the agent. The model picks one read at a time (a tool takes no argument: the program binds the node), sees its output, and ends with one outcome and a short answer.</text>
+  <rect x="36" y="888" width="18" height="16" rx="8" fill="#1f3b63"/>
+  <text x="45" y="900" text-anchor="middle" fill="#ffffff" font-weight="bold" font-size="11">5</text>
+  <text x="62" y="901" font-size="13">The program checks the outcome against the facts it computed itself, and returns the outcome, the answer, the facts, the list of reads and the session ids.</text>
+  <text x="36" y="928" font-size="13" font-weight="bold">The watch</text>
+  <text x="120" y="928" font-size="13">uses the same path for its reads: the model turns the operator's text into a plan of fixed checks once, the program repeats them on a timer, and the model writes the report from what was recorded.</text>
+  <text x="36" y="948" font-size="13" font-weight="bold">Read-only</text>
+  <text x="120" y="948" font-size="13">The catalogs hold reads only, the model never names a host or writes a command, and the bot's Teleport role has no login with sudo and only get, list and watch in Kubernetes.</text>
+</svg>

@@ -111,9 +111,14 @@ Types returned by Remediation Orchestrator globals and modules.
 - [kubernetes.NodeDetailList](./types/kubernetes.nodedetaillist.mdx): List of nodes returned by list_node_details
 - [kubernetes.NodeInfo](./types/kubernetes.nodeinfo.mdx): A node in a Kubernetes cluster
 - [kubernetes.NodeList](./types/kubernetes.nodelist.mdx): List of nodes returned by list_nodes
+- [kubernetes.NodePod](./types/kubernetes.nodepod.mdx): A pod scheduled on a node, with the state of its containers in words
+- [kubernetes.NodePodList](./types/kubernetes.nodepodlist.mdx): The pods on one node, returned by list_node_workload
+- [kubernetes.ObjectEvent](./types/kubernetes.objectevent.mdx): A Kubernetes event about a node or a pod
+- [kubernetes.ObjectEventList](./types/kubernetes.objecteventlist.mdx): Events returned by read_node_events and read_pod_events
 - [kubernetes.PodDetail](./types/kubernetes.poddetail.mdx): Details about any pod, including its labels
 - [kubernetes.PodHandle](./types/kubernetes.podhandle.mdx): Handle to a session pod created by create_pod
 - [kubernetes.PodList](./types/kubernetes.podlist.mdx): List of pods returned by list_pods
+- [kubernetes.PodLogTail](./types/kubernetes.podlogtail.mdx): The end of a container log, returned by read_pod_log_tail
 - [kubernetes.RunPodResult](./types/kubernetes.runpodresult.mdx): Result of running a command in a Kubernetes pod
 - [kubernetes.SessionPodDetail](./types/kubernetes.sessionpoddetail.mdx): Details about a Remediation Orchestrator session pod
 - [kubernetes.SessionPodList](./types/kubernetes.sessionpodlist.mdx): List of session pods returned by list_session_pods

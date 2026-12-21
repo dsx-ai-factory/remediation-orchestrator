@@ -1,0 +1,85 @@
+---
+title: "kubernetes.NodePod"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A pod scheduled on a node, with the state of its containers in words
+
+## Members
+
+- [created_at](#created_at)
+- [healthy](#healthy)
+- [last_state](#last_state)
+- [name](#name)
+- [namespace](#namespace)
+- [owner](#owner)
+- [phase](#phase)
+- [ready](#ready)
+- [restarts](#restarts)
+- [state](#state)
+
+## created_at
+
+<StarlarkMember signature="kubernetes.NodePod.created_at" type="time">
+Pod creation timestamp.
+</StarlarkMember>
+
+## healthy
+
+<StarlarkMember signature="kubernetes.NodePod.healthy" type="bool">
+True when the pod runs with every container ready, or has completed.
+</StarlarkMember>
+
+## last_state
+
+<StarlarkMember signature="kubernetes.NodePod.last_state" type="string">
+How the most restarted container last ended: reason, exit code and time; empty when nothing restarted.
+</StarlarkMember>
+
+## name
+
+<StarlarkMember signature="kubernetes.NodePod.name" type="string">
+Pod name.
+</StarlarkMember>
+
+## namespace
+
+<StarlarkMember signature="kubernetes.NodePod.namespace" type="string">
+Pod namespace.
+</StarlarkMember>
+
+## owner
+
+<StarlarkMember signature="kubernetes.NodePod.owner" type="string">
+The owning object as Kind/name, e.g. DaemonSet/kube-proxy; empty for a bare pod.
+</StarlarkMember>
+
+## phase
+
+<StarlarkMember signature="kubernetes.NodePod.phase" type="string">
+Pod phase (Pending, Running, Succeeded, Failed, Unknown).
+</StarlarkMember>
+
+## ready
+
+<StarlarkMember signature="kubernetes.NodePod.ready" type="string">
+Ready containers over all containers, e.g. "1/2".
+</StarlarkMember>
+
+## restarts
+
+<StarlarkMember signature="kubernetes.NodePod.restarts" type="int">
+Container restarts, summed over the pod's containers.
+</StarlarkMember>
+
+## state
+
+<StarlarkMember signature="kubernetes.NodePod.state" type="string">
+The pod's state in words; for an unhealthy pod, the container at fault and its waiting or termination reason.
+</StarlarkMember>
