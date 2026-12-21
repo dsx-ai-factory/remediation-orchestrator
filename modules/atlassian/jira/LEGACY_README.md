@@ -89,7 +89,7 @@ Opens a Service Management connection. Project key and issue type are resolved f
 - `request_type_id` (int): JSM request type ID
 - `default_create_fields` (dict, optional): additional default fields for `create_request()`; resolved project/issuetype take precedence
 - `default_query_fields` (dict, optional): additional JQL fields prepended to `query_requests()`
-- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns the issue's own values, with rich text as wiki markup. `query_requests()` also scopes to the issue type and request type, and returns nothing for an empty query. `ticket.comments()` comes newest first, and a comment's `author` has `email`, `name` and `id`. Scripts moving off jirasm pass `True`.
+- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns the issue's own values, with rich text other than comment bodies as wiki markup. `ticket.fields()` and `ticket.update_custom_field()` match field names on the request type's create screen. `query_requests()` also scopes to the issue type and request type, and returns nothing for an empty query. `ticket.comments()` comes newest first, and a comment's `author` has `email`, `name` and `id`. Scripts moving off jirasm pass `True`.
 
 Returns a `LegacyConnection`.
 
@@ -220,6 +220,8 @@ Updates a single field.
 - `field_name_or_id` (string): field name or ID (e.g. `"customfield_10001"`)
 - `value` (any): new value
 
+With `jirasm_compat=True`, a name matches the first field with that name on the request type's create screen, as on jirasm.
+
 ```python
 ticket.update_custom_field("Root Cause", "Memory controller failure")
 ```
@@ -254,7 +256,7 @@ Retrieves field values.
 
 - `fields` (list[string]): field names
 
-Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the issue's own values instead, as jirasm returned them: an option's `{"value": ...}` dict, a list of components, `None` for an unassigned assignee, and a rich text field as wiki markup. The comment page from `fields(["comment"])` keeps its comment bodies in Jira's format, as on jirasm. Fields can be named by ID or display name. A display name matches the field on the issue's edit screen, and a name that matches no field fails, as on jirasm.
+Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the issue's own values instead, as jirasm returned them: an option's `{"value": ...}` dict, a list of components, `None` for an unassigned assignee, and a rich text field as wiki markup. The comment page from `fields(["comment"])` keeps its comment bodies in Jira's format, as on jirasm. Fields can be named by ID or display name. A name matches a field on the create screen of the connection's project and request type, and a name that matches none there fails, as on jirasm.
 
 ```python
 values = ticket.fields(["Asset Name", "Service Region"])

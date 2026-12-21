@@ -6,9 +6,9 @@ package jira
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -437,10 +437,25 @@ func legacyCommentBody(rev *messaging.Revision) string {
 	return ""
 }
 
-// updateField updates a single field on a work item
-func updateField(ctx workflow.Context, wi *WorkItem, fieldNameOrID string, value any) error {
-	rev := createFieldRevision(fieldNameOrID, value)
-	if err := wi.Write(ctx, []*messaging.Revision{rev}); err != nil {
+// updateField updates a single field on a work item. With jirasm_compat it
+// writes the field jirasm did: the first one in the create metadata with that
+// name or ID.
+func updateField(ctx workflow.Context, lw *LegacyRequest, fieldNameOrID string, value any) error {
+	field := fieldNameOrID
+	if lw.jirasmCompat {
+		meta, err := lw.jirasmCreateMeta(ctx)
+		if err != nil {
+			return err
+		}
+		for _, f := range meta {
+			if strings.EqualFold(f.Name, fieldNameOrID) || f.FieldID == fieldNameOrID {
+				field = f.FieldID
+				break
+			}
+		}
+	}
+	rev := createFieldRevision(field, value)
+	if err := lw.wi.Write(ctx, []*messaging.Revision{rev}); err != nil {
 		return fmt.Errorf("failed to update field %q: %w", fieldNameOrID, err)
 	}
 	return nil
@@ -669,11 +684,11 @@ func waitForChange(ctx workflow.Context, request *LegacyRequest, jql string, tim
 }
 
 // getFields retrieves specific field values as a dict
-func getFields(ctx workflow.Context, wi *WorkItem, fields []string, jirasmCompat bool) (map[string]any, error) {
-	if jirasmCompat {
-		return getRawFields(ctx, wi, fields)
+func getFields(ctx workflow.Context, lw *LegacyRequest, fields []string) (map[string]any, error) {
+	if lw.jirasmCompat {
+		return getRawFields(ctx, lw, fields)
 	}
-	revisions, err := wi.Read(ctx, WithFieldParticipation(fields))
+	revisions, err := lw.wi.Read(ctx, WithFieldParticipation(fields))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read fields: %w", err)
 	}
@@ -687,63 +702,35 @@ func getFields(ctx workflow.Context, wi *WorkItem, fields []string, jirasmCompat
 }
 
 // getRawFields returns fields as the issue holds them, as jirasm did. Like
-// jirasm, it matches each name to one field before fetching values, and
-// fails on a name it can't match.
-func getRawFields(ctx workflow.Context, wi *WorkItem, fields []string) (map[string]any, error) {
+// jirasm, it matches each name against the create metadata of the
+// connection's project and request type, fails on a name it can't match, and
+// then reads every value in one fetch.
+func getRawFields(ctx workflow.Context, lw *LegacyRequest, fields []string) (map[string]any, error) {
 	if len(fields) == 0 {
 		return map[string]any{}, nil
 	}
-	// Jira's fields parameter only takes IDs, so this returns the fields
-	// named by ID, and the edit metadata names the fields on the edit screen.
-	first, err := wi.executeWorkItemGet(ctx, fields, nil)
+	meta, err := lw.jirasmCreateMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defs, err := meta.Reconcile(slices.Values(fields))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, field := range workflow.DeterministicKeys(defs) {
+		if id := defs[field].FieldID; !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	got, err := lw.wi.executeWorkItemGet(ctx, ids, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get fields: %w", err)
-	}
-	values := maps.Clone(first.FieldMap.Fields)
-	if values == nil {
-		values = map[string]any{}
-	}
-	ids, unresolved := matchFieldIDs(first.FieldMap, fields)
-	var missing []string
-	for _, field := range fields {
-		id, ok := ids[field]
-		if _, fetched := values[id]; ok && !fetched && !slices.Contains(missing, id) {
-			missing = append(missing, id)
-		}
-	}
-
-	switch {
-	case len(unresolved) > 0:
-		// A name off the edit screen, such as Created, needs every field.
-		// Comments come only when asked for, as in the read path.
-		all := []string{"*all"}
-		if !slices.Contains(missing, "comment") {
-			all = append(all, "-comment")
-		}
-		second, err := wi.executeWorkItemGet(ctx, all, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get fields: %w", err)
-		}
-		maps.Copy(values, second.FieldMap.Fields)
-		named := fieldIDsByName(second.FieldMap)
-		for _, field := range unresolved {
-			id, ok := named[strings.ToLower(field)]
-			if !ok {
-				return nil, fmt.Errorf("could not find a field named %q", field)
-			}
-			ids[field] = id
-		}
-	case len(missing) > 0:
-		second, err := wi.executeWorkItemGet(ctx, missing, nil)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get fields: %w", err)
-		}
-		maps.Copy(values, second.FieldMap.Fields)
 	}
 
 	result := make(map[string]any, len(fields))
 	for _, field := range fields {
-		v := values[ids[field]]
+		v := got.FieldMap.Fields[defs[field].FieldID]
 		// Rich text becomes wiki markup, as jirasm returned it.
 		if doc, ok := v.(map[string]any); ok {
 			if wiki, err := atlassian.ADFToWikiMarkup(doc); err == nil {
@@ -755,53 +742,28 @@ func getRawFields(ctx workflow.Context, wi *WorkItem, fields []string) (map[stri
 	return result, nil
 }
 
-// matchFieldIDs matches each field to a field ID: one the fetch returned,
-// comment, or one on the issue's edit screen, by ID or display name. Like
-// jirasm's create metadata, the edit screen holds only the fields of the
-// issue's project and type, so another context's field with the same name
-// does not compete. It returns the fields it could not match.
-func matchFieldIDs(item *atlassian.WorkItemScheme, fields []string) (map[string]string, []string) {
-	known := map[string]string{"comment": "comment"}
-	if item.EditMeta != nil {
-		for _, id := range workflow.DeterministicKeys(item.EditMeta.Fields) {
-			name := strings.ToLower(item.EditMeta.Fields[id].Name)
-			if _, taken := known[name]; name != "" && !taken {
-				known[name] = id
-			}
-		}
-		for _, id := range workflow.DeterministicKeys(item.EditMeta.Fields) {
-			known[strings.ToLower(id)] = id
-		}
+// jirasmCreateMeta returns the create metadata of the connection's project
+// and its request type's issue type, which jirasm matched field names against.
+func (lw *LegacyRequest) jirasmCreateMeta(ctx workflow.Context) (atlassian.FieldCreateMetadatas, error) {
+	if lw.serviceDeskID == 0 || lw.requestTypeID == 0 {
+		return nil, errors.New("jirasm_compat needs a service desk and request type")
 	}
-	for _, id := range workflow.DeterministicKeys(item.Fields) {
-		known[strings.ToLower(id)] = id
+	serviceDeskID := strconv.Itoa(lw.serviceDeskID)
+	sd, err := executeSMGetServiceDesk(ctx, lw.wi.ConnectionName, serviceDeskID)
+	if err != nil {
+		return nil, err
 	}
-
-	ids := make(map[string]string, len(fields))
-	var unresolved []string
-	for _, field := range fields {
-		if id, ok := known[strings.ToLower(field)]; ok {
-			ids[field] = id
-		} else {
-			unresolved = append(unresolved, field)
-		}
+	rt, err := executeSMGetRequestType(ctx, lw.wi.ConnectionName, serviceDeskID, strconv.Itoa(lw.requestTypeID))
+	if err != nil {
+		return nil, err
 	}
-	return ids, unresolved
-}
-
-// fieldIDsByName maps the lowercase display name and ID of every field the
-// fetch returned to its ID. IDs win over names, and of two fields with one
-// name the lower ID wins.
-func fieldIDsByName(item *atlassian.WorkItemScheme) map[string]string {
-	ids := make(map[string]string, 2*len(item.Fields))
-	for _, id := range workflow.DeterministicKeys(item.Fields) {
-		name := strings.ToLower(item.Names[id])
-		if _, taken := ids[name]; name != "" && !taken {
-			ids[name] = id
-		}
+	fields, err := getAllCreateMeta(ctx, &Connection{Name: lw.wi.ConnectionName}, sd.ProjectID, rt.IssueTypeID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get field metadata: %w", err)
 	}
-	for _, id := range workflow.DeterministicKeys(item.Fields) {
-		ids[strings.ToLower(id)] = id
+	meta := make(atlassian.FieldCreateMetadatas, 0, len(fields))
+	for _, f := range fields {
+		meta = append(meta, &atlassian.FieldCreateMetadata{FieldID: f.FieldID, Key: f.Key, Name: f.Name})
 	}
-	return ids
+	return meta, nil
 }

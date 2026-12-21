@@ -100,7 +100,7 @@ func (ln *ServiceManagementLegacyNamespace) Attrs() scriptrt.StarDict {
 				{Name: "request_type_id", Doc: "JSM request type ID. Resolved to issue type ID via the SM API at request time."},
 				{Name: "default_create_fields", Doc: "Additional default fields for create_request(). Merged with resolved project/issuetype; explicit fields= override these.", Optional: true, Default: map[string]any{}},
 				{Name: "default_query_fields", Doc: "Additional JQL fields prepended to query_requests(). Merged with the resolved project, and with jirasm_compat also the issue type and request type.", Optional: true, Default: map[string]any{}},
-				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns the issue's own values with rich text as wiki markup, query_requests() also scopes to the issue type and request type and returns nothing for an empty query, and comments() comes newest first with authors that have email, name and id.", Optional: true, Default: false},
+				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns the issue's own values with rich text other than comment bodies as wiki markup, fields() and update_custom_field() match field names on the request type's create screen, query_requests() also scopes to the issue type and request type and returns nothing for an empty query, and comments() comes newest first with authors that have email, name and id.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
 				{Name: "connection", Doc: "A connection with jirasm-compatible methods."},
@@ -139,6 +139,8 @@ func (lc *ServiceManagementLegacyConnection) legacyRequest(wi *WorkItem) *Legacy
 		wi:                  wi,
 		isServiceManagement: lc.serviceDeskID != 0,
 		jirasmCompat:        lc.jirasmCompat,
+		serviceDeskID:       lc.serviceDeskID,
+		requestTypeID:       lc.requestTypeID,
 		rt:                  lc.conn.session.Runtime(),
 	}
 }
@@ -397,7 +399,11 @@ type LegacyRequest struct {
 	wi                  *WorkItem
 	isServiceManagement bool
 	jirasmCompat        bool
-	rt                  *scriptrt.Runtime
+	// The connection's service desk and request type, whose create metadata
+	// jirasm matched field names against.
+	serviceDeskID int
+	requestTypeID int
+	rt            *scriptrt.Runtime
 }
 
 func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
@@ -479,7 +485,7 @@ func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
 				if !ok {
 					return fmt.Errorf("update_custom_field must be called within a temporal context")
 				}
-				return updateField(ctx, lw.wi, fieldNameOrID, value)
+				return updateField(ctx, lw, fieldNameOrID, value)
 			}),
 
 		"status": scriptrt.MakeStarFn(
@@ -559,7 +565,7 @@ func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
 				if !ok {
 					return nil, fmt.Errorf("fields must be called within a temporal context")
 				}
-				return getFields(ctx, lw.wi, fields, lw.jirasmCompat)
+				return getFields(ctx, lw, fields)
 			}),
 
 		"as_workitem": scriptrt.MakeStarFn("Get the jira.open() work item handle for the same underlying Jira issue.",

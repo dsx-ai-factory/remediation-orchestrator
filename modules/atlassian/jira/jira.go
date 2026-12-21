@@ -461,6 +461,10 @@ func startWorkflowWhenJQL(ctx workflow.Context, opts *startWorkflowWhenOpts) (st
 	if workflow.GetVersion(ctx, "jira-sm-legacy-start-workflow-when-scope", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 		return opts.Query, nil
 	}
+	// Scoped, a blank query would match every request in the scope.
+	if strings.TrimSpace(opts.Query) == "" {
+		return "", errors.New("cannot use empty query")
+	}
 	scope, err := requestTypeQueryScope(ctx, opts.ConnectionName, opts.ServiceDeskID, opts.RequestTypeID)
 	if err != nil {
 		return "", err
@@ -488,7 +492,7 @@ func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.Entrypo
 		if err != nil {
 			return fmt.Errorf("couldn't get opts: %w", err)
 		}
-		if strings.TrimSpace(opts.Query) == "" {
+		if opts.Query == "" {
 			return errors.New("cannot use empty query")
 		}
 		if opts.ConnectionName == "" {

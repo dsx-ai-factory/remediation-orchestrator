@@ -366,7 +366,7 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 				if !yield(
 					messaging.Comment(
 						append(opts,
-							messaging.Description(fmt.Sprintf("%s created a comment on %s", updateAuthor.DisplayName, comment.created)),
+							messaging.Description(fmt.Sprintf("%s created a comment on %s", author.DisplayName, comment.created)),
 							messaging.SetContent(messaging.FormatText, comment.Text),
 							messaging.SetContent(messaging.FormatHTML, comment.HTML),
 							messaging.SetContent(FormatComment, adf),
