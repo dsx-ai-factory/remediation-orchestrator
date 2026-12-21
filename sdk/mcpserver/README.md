@@ -98,12 +98,20 @@ Look up one node in the caller’s tenant.
 |----------------------|--------|--------------------------------|---------|
 | `hostname`           | string | Hostname to look up.           | —       |
 | `datacenter_node_id` | string | Datacenter node ID to look up. | —       |
+| `system_name`        | string | System that assigned the ID.   | —       |
+| `system_node_id`     | string | Node ID in that system.        | —       |
 
-Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`.
+Supply one selector per request. Use `{"hostname":"worker-17"}`, `{"datacenter_node_id":"serial-17"}`, or a system name and node ID together.
+
+```json
+{"system_name":"inventory","system_node_id":"machine-17"}
+```
 
 ### Response
 
 The registry returns the latest matching record, including system identifiers and sync status.
+
+Lookup by system identifier checks only the latest ID recorded for each node in that system, regardless of sync status. If no node matches, the tool returns a not-found error. If several nodes match, the error lists their datacenter node IDs so you can retry with a single `datacenter_node_id`.
 
 - **Node fields:** `tenant_uuid`, `datacenter_node_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
 - **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
