@@ -44,7 +44,7 @@ ticket = jirasm_example.create_request("Summary", fields={...})
 
 **After (jira.sm.legacy — keeps numeric IDs):**
 ```python
-conn = jira.sm.legacy.open("example", 123, 456)
+conn = jira.sm.legacy.open("example", 123, 456, jirasm_compat=True)
 ticket = conn.create_request("Summary", fields={...})
 ```
 
@@ -89,7 +89,7 @@ Opens a Service Management connection. Project key and issue type are resolved f
 - `request_type_id` (int): JSM request type ID
 - `default_create_fields` (dict, optional): additional default fields for `create_request()`; resolved project/issuetype take precedence
 - `default_query_fields` (dict, optional): additional JQL fields prepended to `query_requests()`
-- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns raw Jira values, with rich text as wiki markup, and `query_requests()` also scopes to the issue type and request type. Scripts moving off jirasm pass `True`.
+- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns the issue's own values, with rich text as wiki markup. `query_requests()` also scopes to the issue type and request type, and returns nothing for an empty query. A comment's `author` has `email`, `name` and `id`. Scripts moving off jirasm pass `True`.
 
 Returns a `LegacyConnection`.
 
@@ -156,16 +156,16 @@ ticket = conn.get_request("DEMO-456")
 
 #### `conn.query_requests(query)`
 
-Searches for work items using JQL. Project key and any `default_query_fields` from `open()` are prepended as JQL clauses:
+Searches for work items using JQL. Project key and any `default_query_fields` from `open()` are prepended as JQL clauses, and your query is parenthesised so a top-level `OR` stays inside them. A trailing `ORDER BY` stays outside the parentheses:
 
 ```
-(project = "DEMO") AND <your query>
+(project = "DEMO") AND (<your query>) ORDER BY <your order>
 ```
 
 A `jira.sm.legacy` connection opened with `jirasm_compat=True` also adds the issue type and request type, as jirasm did:
 
 ```
-("Request Type" = "Example" AND issuetype = 10001 AND project = "DEMO") AND <your query>
+("Request Type" = "Example" AND issuetype = 10001 AND project = "DEMO") AND (<your query>)
 ```
 
 - `query` (string): JQL query
@@ -178,7 +178,7 @@ tickets = conn.query_requests('status != "CLOSED" AND assignee = currentUser()')
 
 #### `conn.start_workflow_when(callback_name, workflow, query)`
 
-Registers a workflow to run when work items match a JQL query. Must be called at registration time (top-level of a workflow script), not during workflow execution. For a `jira.sm.legacy` connection the query runs inside the connection's project, issue type and request type, the same clause `query_requests()` adds with `jirasm_compat=True`. The workflow receives a `jira.WorkItem`; call `conn.get_request(work_item.key)` for the legacy methods.
+Registers a workflow to run when work items match a JQL query. Must be called at registration time (top-level of a workflow script), not during workflow execution. For a `jira.sm.legacy` connection the query runs inside the connection's project, issue type and request type, as `("Request Type" = "Example" AND issuetype = 10001 AND project = "DEMO") AND (<your query>)`, without `default_query_fields`. The workflow receives a `jira.WorkItem`; call `conn.get_request(work_item.key)` for the legacy methods.
 
 - `callback_name` (string): name for this registration
 - `workflow` (Workflow): workflow to execute
@@ -254,7 +254,7 @@ Retrieves field values.
 
 - `fields` (list[string]): field names
 
-Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the raw Jira values instead, such as an option's `{"value": ...}` dict or a list of components, with rich text as wiki markup.
+Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the issue's own values instead, as jirasm returned them: an option's `{"value": ...}` dict, a list of components, `None` for an unassigned assignee, and rich text as wiki markup. Fields can be named by ID or display name.
 
 ```python
 values = ticket.fields(["Asset Name", "Service Region"])
@@ -277,7 +277,7 @@ Returns all attachments as a list of `File` objects.
 
 #### `ticket.comments()`
 
-Returns all comments as a list of `Comment` objects. Each has `id`, `author`, `body`, `created`, and `public` properties. `author` has `email`, `name` and `id` (the account id).
+Returns all comments as a list of `Comment` objects. Each has `id`, `author`, `body`, `created`, and `public` properties. With `jirasm_compat=True`, `author` has `email`, `name` and `id` (the account id), as on jirasm.
 
 #### `ticket.wait_for_change(query, timeout="", retry_timeout_fn=None)`
 

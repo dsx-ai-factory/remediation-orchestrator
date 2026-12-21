@@ -426,24 +426,16 @@ func Transition(name string, options ...messaging.Option) *messaging.Revision {
 }
 
 func FieldValue(spec []*messaging.Revision, field, format string) any {
-	return fieldValue(spec, field, func(rev *messaging.Revision) (any, bool) {
-		return rev.Content(format)
-	})
-}
-
-// fieldValue returns content from the latest revision of field, matched by
-// name or field id, that has it.
-func fieldValue(spec []*messaging.Revision, field string, content func(*messaging.Revision) (any, bool)) any {
 	for i := len(spec) - 1; i >= 0; i-- {
 		rev := spec[i]
 		if k, ok := rev.Key(); ok && strings.EqualFold(k, field) {
-			if v, ok := content(rev); ok {
+			if v, ok := rev.Content(format); ok {
 				return v
 			}
 		}
 		var id string
 		if ok := rev.Header(MetadataKeyFieldID, &id); ok && strings.EqualFold(id, field) {
-			if v, ok := content(rev); ok {
+			if v, ok := rev.Content(format); ok {
 				return v
 			}
 		}
@@ -471,9 +463,22 @@ func startWorkflowWhenJQL(ctx workflow.Context, opts *startWorkflowWhenOpts) (st
 	}
 	scope, err := requestTypeQueryScope(ctx, opts.ConnectionName, opts.ServiceDeskID, opts.RequestTypeID)
 	if err != nil {
-		return "", fmt.Errorf("couldn't resolve the request type scope: %w", err)
+		return "", fmt.Errorf("couldn't resolve the scope of request type %s in service desk %s: %w", opts.RequestTypeID, opts.ServiceDeskID, err)
 	}
 	return buildQueryJQL(scope, opts.Query), nil
+}
+
+// startWorkflowWhenSearch runs a registration's query.
+func startWorkflowWhenSearch(ctx workflow.Context, opts *startWorkflowWhenOpts) (*searchWorkItemsResult, error) {
+	jql, err := startWorkflowWhenJQL(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	queried, err := executeSearchWorkItems(ctx, &Connection{Name: opts.ConnectionName}, jql)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query work items: %w", err)
+	}
+	return queried, nil
 }
 
 func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.EntrypointFilterArgs) (*core.EntrypointFilterResult, error) {
@@ -490,14 +495,9 @@ func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.Entrypo
 			return errors.New("a connection name was not specified")
 		}
 
-		jql, err := startWorkflowWhenJQL(ctx, opts)
+		queried, err := startWorkflowWhenSearch(ctx, opts)
 		if err != nil {
 			return err
-		}
-		conn := &Connection{Name: opts.ConnectionName}
-		queried, err := executeSearchWorkItems(ctx, conn, jql)
-		if err != nil {
-			return fmt.Errorf("failed to query work items: %w", err)
 		}
 
 		if len(entrypoint.ArgTypes().GetPositionalArgs()) != 1 {
@@ -518,15 +518,13 @@ func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.Entrypo
 		return nil
 	}
 
-	var errs []error
+	// One poller serves every registration in the tenant, so a registration
+	// that fails, such as one whose request type was deleted, is skipped
+	// rather than stopping the rest.
 	for _, entrypoint := range args.Entrypoints {
 		if err := handleEntrypoint(entrypoint); err != nil {
-			errs = append(errs, err)
+			workflow.GetLogger(ctx).Error("skipping jira query registration", "entrypoint", entrypoint.Name(), "error", err)
 		}
-	}
-
-	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
 	}
 
 	return &results, nil

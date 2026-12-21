@@ -6,6 +6,7 @@ package jira
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,9 +22,12 @@ import (
 )
 
 // buildQueryJQL prepends default_query_fields as JQL clauses before the user query.
-// Each key=value pair is formatted as `key = "value"` and joined into a parenthesised
-// AND group, mirroring how jirasm prepends project/issuetype to all queries.
-// If defaultQueryFields is empty the user query is returned unmodified.
+// Each key=value pair is formatted as `key = value`, with strings quoted as Go
+// quotes them, and joined into a parenthesised AND group, mirroring how jirasm
+// prepends project/issuetype to all queries. The user query's filter is
+// parenthesised too, so a top-level OR stays inside the scope, and a trailing
+// ORDER BY stays outside it. If defaultQueryFields is empty the user query is
+// returned unmodified.
 func buildQueryJQL(defaultQueryFields map[string]any, userQuery string) string {
 	if len(defaultQueryFields) == 0 {
 		return userQuery
@@ -34,18 +38,60 @@ func buildQueryJQL(defaultQueryFields map[string]any, userQuery string) string {
 		v := defaultQueryFields[k]
 		var formatted string
 		if s, ok := v.(string); ok {
-			formatted = `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+			formatted = fmt.Sprintf("%q", s)
 		} else {
 			formatted = fmt.Sprint(v)
 		}
 		clauses = append(clauses, fmt.Sprintf("%s = %s", k, formatted))
 	}
 
-	prefix := "(" + strings.Join(clauses, " AND ") + ")"
-	if userQuery == "" {
-		return prefix
+	jql := "(" + strings.Join(clauses, " AND ") + ")"
+	filter, orderBy := splitOrderBy(userQuery)
+	if filter != "" {
+		jql += " AND (" + filter + ")"
 	}
-	return prefix + " AND " + userQuery
+	if orderBy != "" {
+		jql += " " + orderBy
+	}
+	return jql
+}
+
+// orderByPattern matches the ORDER BY keyword pair. JQL keywords are case
+// insensitive.
+var orderByPattern = regexp.MustCompile(`(?i)(^|\s)order\s+by\s`)
+
+// splitOrderBy splits a JQL query into its filter and its ORDER BY clause,
+// ignoring ORDER BY inside quoted strings. Both are trimmed.
+func splitOrderBy(jql string) (filter, orderBy string) {
+	quoted := make([]bool, len(jql))
+	var quote byte
+	for i := 0; i < len(jql); i++ {
+		c := jql[i]
+		switch {
+		case quote != 0:
+			quoted[i] = true
+			if c == '\\' && i+1 < len(jql) {
+				i++
+				quoted[i] = true
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+			quoted[i] = true
+		}
+	}
+	for _, m := range orderByPattern.FindAllStringIndex(jql, -1) {
+		start := m[0]
+		if start < len(jql) && jql[start] != 'o' && jql[start] != 'O' {
+			// The match starts at the whitespace before ORDER.
+			start++
+		}
+		if !quoted[start] {
+			return strings.TrimSpace(jql[:start]), strings.TrimSpace(jql[start:])
+		}
+	}
+	return strings.TrimSpace(jql), ""
 }
 
 // fieldsToRevisionsWithDefaults converts jirasm-style field dict to revisions,
@@ -191,15 +237,15 @@ func addComment(ctx workflow.Context, wi *WorkItem, comment string) error {
 // would non-determinism-panic any in-flight workflow recorded against the
 // old shape. New executions take the wi.Read path so legacy callers stop
 // seeing the raw HTML RenderedBody leak through.
-func getComments(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) {
+func getComments(ctx workflow.Context, wi *WorkItem, jirasmCompat bool) ([]*Comment, error) {
 	v := workflow.GetVersion(ctx, "legacy-getcomments-via-wi-read", workflow.DefaultVersion, 1)
 	if v == workflow.DefaultVersion {
-		return getCommentsLegacy(ctx, wi)
+		return getCommentsLegacy(ctx, wi, jirasmCompat)
 	}
-	return getCommentsViaRead(ctx, wi)
+	return getCommentsViaRead(ctx, wi, jirasmCompat)
 }
 
-func getCommentsLegacy(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) {
+func getCommentsLegacy(ctx workflow.Context, wi *WorkItem, jirasmCompat bool) ([]*Comment, error) {
 	var allCommentSchemes []*atlassian.WorkItemCommentScheme
 	startAt := 0
 	pageSize := 100
@@ -224,9 +270,15 @@ func getCommentsLegacy(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) {
 
 	comments := make([]*Comment, 0, len(allCommentSchemes))
 	for _, c := range allCommentSchemes {
-		comment := &Comment{ID: c.ID, Author: &CommentAuthor{}}
+		comment := &Comment{ID: c.ID}
 		if c.Author != nil {
-			comment.Author = &CommentAuthor{Email: c.Author.EmailAddress, Name: c.Author.DisplayName, ID: c.Author.AccountID}
+			comment.Author = c.Author.DisplayName
+		}
+		if jirasmCompat {
+			comment.jirasmAuthor = &CommentAuthor{}
+			if c.Author != nil {
+				comment.jirasmAuthor = &CommentAuthor{Email: c.Author.EmailAddress, Name: c.Author.DisplayName, ID: c.Author.AccountID}
+			}
 		}
 		if c.Body != nil {
 			if c.RenderedBody != "" {
@@ -246,7 +298,7 @@ func getCommentsLegacy(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) {
 	return comments, nil
 }
 
-func getCommentsViaRead(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) {
+func getCommentsViaRead(ctx workflow.Context, wi *WorkItem, jirasmCompat bool) ([]*Comment, error) {
 	revisions, err := wi.Read(ctx,
 		WithFieldParticipation([]string{"comment"}),
 		SetPrivateComments(true),
@@ -260,7 +312,7 @@ func getCommentsViaRead(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) 
 		if rev.Element() != messaging.ElementComment {
 			continue
 		}
-		comments = append(comments, commentRevisionToLegacy(rev))
+		comments = append(comments, commentRevisionToLegacy(rev, jirasmCompat))
 	}
 	return comments, nil
 }
@@ -268,7 +320,7 @@ func getCommentsViaRead(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) 
 // commentRevisionToLegacy emits Body as wiki markup so legacy callers can
 // round-trip it back into Jira; raw HTML or ADF JSON would corrupt the
 // destination.
-func commentRevisionToLegacy(rev *messaging.Revision) *Comment {
+func commentRevisionToLegacy(rev *messaging.Revision, jirasmCompat bool) *Comment {
 	c := &Comment{Body: legacyCommentBody(rev)}
 
 	var itemHint string
@@ -278,12 +330,18 @@ func commentRevisionToLegacy(rev *messaging.Revision) *Comment {
 		}
 	}
 
-	c.Author = &CommentAuthor{}
-	var author *messaging.Author
-	if rev.Header("author", &author) && author != nil {
-		c.Author.Email, c.Author.Name = author.Address, author.Name
+	var author string
+	if rev.Header("author", &author) {
+		c.Author = author
 	}
-	rev.Header(MetadataKeyAuthorAccountID, &c.Author.ID)
+	if jirasmCompat {
+		c.jirasmAuthor = &CommentAuthor{}
+		var sender *messaging.Author
+		if rev.Header("author", &sender) && sender != nil {
+			c.jirasmAuthor.Email, c.jirasmAuthor.Name = sender.Address, sender.Name
+		}
+		rev.Header(MetadataKeyAuthorAccountID, &c.jirasmAuthor.ID)
+	}
 
 	var ts time.Time
 	if rev.Header(messaging.HeaderTimestamp, &ts) {
@@ -570,43 +628,68 @@ func waitForChange(ctx workflow.Context, request *LegacyRequest, jql string, tim
 
 // getFields retrieves specific field values as a dict
 func getFields(ctx workflow.Context, wi *WorkItem, fields []string, jirasmCompat bool) (map[string]any, error) {
+	if jirasmCompat {
+		return getRawFields(ctx, wi, fields)
+	}
 	revisions, err := wi.Read(ctx, WithFieldParticipation(fields))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read fields: %w", err)
 	}
-	return legacyFieldValues(revisions, fields, jirasmCompat), nil
+
+	result := make(map[string]any)
+	for _, fieldName := range fields {
+		result[fieldName] = FieldValue(revisions, fieldName, messaging.FormatText)
+	}
+
+	return result, nil
 }
 
-// legacyFieldValues returns each field's text or, with jirasmCompat, the raw
-// value jirasm returned.
-func legacyFieldValues(revisions []*messaging.Revision, fields []string, jirasmCompat bool) map[string]any {
-	result := make(map[string]any, len(fields))
-	for _, fieldName := range fields {
-		if jirasmCompat {
-			result[fieldName] = rawFieldValue(revisions, fieldName)
-		} else {
-			result[fieldName] = FieldValue(revisions, fieldName, messaging.FormatText)
+// getRawFields returns fields as the issue holds them, as jirasm did. It
+// fetches the fields by ID, and fetches every field when one is named by
+// display name, since Jira's fields parameter only takes IDs.
+func getRawFields(ctx workflow.Context, wi *WorkItem, fields []string) (map[string]any, error) {
+	result, err := wi.executeWorkItemGet(ctx, fields, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get fields: %w", err)
+	}
+	if len(unresolvedFields(fields, result.FieldMap)) > 0 {
+		result, err = wi.executeWorkItemGet(ctx, []string{"*all"}, nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get fields: %w", err)
 		}
 	}
-	return result
+	return rawFieldValues(result.FieldMap, fields), nil
 }
 
-// rawFieldValue returns a field's value as the Jira API sent it, which the
-// read path keeps under the field's schema format. Rich text becomes wiki
-// markup, as jirasm returned it.
-func rawFieldValue(revisions []*messaging.Revision, field string) any {
-	v := fieldValue(revisions, field, func(rev *messaging.Revision) (any, bool) {
-		for ct := range rev.ContentTypes() {
-			if strings.HasPrefix(ct, FormatJiraJsonPrefix+".") && strings.HasSuffix(ct, "+json") {
-				return rev.Content(ct)
+// rawFieldValues returns each field's value from the issue, matching it to a
+// field ID or, failing that, a display name. Rich text becomes wiki markup,
+// as jirasm returned it.
+func rawFieldValues(item *atlassian.WorkItemScheme, fields []string) map[string]any {
+	ids := make(map[string]string, 2*len(item.Fields))
+	for _, id := range workflow.DeterministicKeys(item.Fields) {
+		name := strings.ToLower(item.Names[id])
+		if _, taken := ids[name]; name != "" && !taken {
+			ids[name] = id
+		}
+	}
+	for _, id := range workflow.DeterministicKeys(item.Fields) {
+		ids[strings.ToLower(id)] = id
+	}
+
+	result := make(map[string]any, len(fields))
+	for _, field := range fields {
+		id, ok := ids[strings.ToLower(field)]
+		if !ok {
+			result[field] = nil
+			continue
+		}
+		v := item.Fields[id]
+		if doc, ok := v.(map[string]any); ok {
+			if wiki, err := atlassian.ADFToWikiMarkup(doc); err == nil {
+				v = wiki
 			}
 		}
-		return nil, false
-	})
-	if doc, ok := v.(map[string]any); ok {
-		if wiki, err := atlassian.ADFToWikiMarkup(doc); err == nil {
-			return wiki
-		}
+		result[field] = v
 	}
-	return v
+	return result
 }

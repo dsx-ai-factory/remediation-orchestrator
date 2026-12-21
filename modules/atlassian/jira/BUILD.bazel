@@ -80,6 +80,7 @@ go_test(
         "jira_sm_legacy_test.go",
         "jira_sm_status_replay_test.go",
         "jira_sm_status_test.go",
+        "jira_start_workflow_when_replay_test.go",
         "jira_test.go",
         "jira_wait_replay_test.go",
         "request_type_scope_test.go",

@@ -490,18 +490,15 @@ func TestCommentRevisionToLegacy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rev := messaging.Comment(tt.opts...)
-			c := commentRevisionToLegacy(rev)
+			c := commentRevisionToLegacy(rev, true)
 			if c.ID != tt.wantID {
 				t.Errorf("ID = %q, want %q", c.ID, tt.wantID)
 			}
 			if c.Body != tt.wantBody {
 				t.Errorf("Body = %q, want %q", c.Body, tt.wantBody)
 			}
-			if c.Author == nil {
-				t.Fatal("Author = nil, want an author")
-			}
-			if *c.Author != tt.wantAuthor {
-				t.Errorf("Author = %+v, want %+v", *c.Author, tt.wantAuthor)
+			if author, ok := c.author().(*CommentAuthor); !ok || *author != tt.wantAuthor {
+				t.Errorf("author() = %#v, want %+v", c.author(), tt.wantAuthor)
 			}
 			if !c.Created.Equal(tt.wantCreated) {
 				t.Errorf("Created = %v, want %v", c.Created, tt.wantCreated)
@@ -648,50 +645,95 @@ func TestWaitForChangeReusesRegistration(t *testing.T) {
 	}
 }
 
-// Comment pages read before the read path carry the same author as jirasm:
-// email, display name and account id.
-func TestGetCommentsLegacyAuthor(t *testing.T) {
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.RegisterActivityWithOptions(func(_ context.Context, _ workItemCommentPageArgs) (*workItemCommentPageResult, error) {
-		page := &atlassian.WorkItemCommentPageScheme{Comments: []*atlassian.WorkItemCommentScheme{{
-			IssueCommentScheme: models.IssueCommentScheme{
-				ID:     "10042",
-				Author: &models.UserScheme{AccountID: "acc-alice", DisplayName: "Alice", EmailAddress: "alice@example.com"},
-			},
-		}}}
-		return &workItemCommentPageResult{Page: page}, nil
-	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemCommentPage})
-
-	env.ExecuteWorkflow(func(ctx workflow.Context) ([]*Comment, error) {
-		return getCommentsLegacy(ctx, &WorkItem{ConnectionName: "test", Key: "TEST-1"})
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("workflow failed: %v", err)
-	}
-	var comments []*Comment
-	if err := env.GetWorkflowResult(&comments); err != nil {
-		t.Fatalf("workflow result: %v", err)
-	}
-	if len(comments) != 1 || comments[0].Author == nil {
-		t.Fatalf("comments = %+v, want one comment with an author", comments)
-	}
-	want := CommentAuthor{Email: "alice@example.com", Name: "Alice", ID: "acc-alice"}
-	if *comments[0].Author != want {
-		t.Errorf("Author = %+v, want %+v", *comments[0].Author, want)
+// Without jirasm_compat, the author stays the string running workflows
+// recorded: always empty on the read path, since its author header is not a
+// string.
+func TestCommentAuthorWithoutJirasmCompat(t *testing.T) {
+	rev := messaging.Comment(
+		messaging.SetHeader("author", &messaging.Author{Name: "Alice", Address: "alice@example.com"}),
+		messaging.SetHeader(MetadataKeyAuthorAccountID, "acc-alice"),
+		messaging.SetContent(messaging.FormatText, "hi"),
+	)
+	if got := commentRevisionToLegacy(rev, false).author(); got != "" {
+		t.Errorf("author() = %#v, want \"\"", got)
 	}
 }
 
-// With jirasm_compat, fields() returns the raw Jira values jirasm returned,
-// with rich text as wiki markup. Without it, every value is text.
-func TestLegacyFieldValues(t *testing.T) {
-	severity := map[string]any{"self": "https://jira.example.com/rest/api/3/customFieldOption/1", "value": "High", "id": "1"}
-	impact := []any{
-		map[string]any{"value": "Compute", "id": "2"},
-		map[string]any{"value": "Network", "id": "3"},
+// Comment pages read before the read path give the display name, or with
+// jirasm_compat the email, display name and account id jirasm gave.
+func TestGetCommentsLegacyAuthor(t *testing.T) {
+	tests := []struct {
+		name         string
+		jirasmCompat bool
+		want         any
+	}{
+		{name: "default gives the display name", want: "Alice"},
+		{name: "jirasm_compat gives the author", jirasmCompat: true, want: &CommentAuthor{Email: "alice@example.com", Name: "Alice", ID: "acc-alice"}},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(func(_ context.Context, _ workItemCommentPageArgs) (*workItemCommentPageResult, error) {
+				page := &atlassian.WorkItemCommentPageScheme{Comments: []*atlassian.WorkItemCommentScheme{{
+					IssueCommentScheme: models.IssueCommentScheme{
+						ID:     "10042",
+						Author: &models.UserScheme{AccountID: "acc-alice", DisplayName: "Alice", EmailAddress: "alice@example.com"},
+					},
+				}}}
+				return &workItemCommentPageResult{Page: page}, nil
+			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemCommentPage})
+
+			var comments []*Comment
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				var err error
+				comments, err = getCommentsLegacy(ctx, &WorkItem{ConnectionName: "test", Key: "TEST-1"}, tt.jirasmCompat)
+				return err
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			if len(comments) != 1 {
+				t.Fatalf("comments = %+v, want one", comments)
+			}
+			if got := comments[0].author(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("author() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+// issueFieldsActivity answers the issue fetch from issue (field ID to value)
+// and names (field ID to display name). Like Jira, it returns only the
+// requested fields that are IDs, unless *all is requested.
+func issueFieldsActivity(issue map[string]any, names map[string]string, fetches *[][]string) func(context.Context, workItemGetArgs) (*workItemGetResult, error) {
+	return func(_ context.Context, args workItemGetArgs) (*workItemGetResult, error) {
+		*fetches = append(*fetches, args.Fields)
+		fields := map[string]any{}
+		returned := map[string]string{}
+		for id, v := range issue {
+			if slices.Contains(args.Fields, "*all") || slices.Contains(args.Fields, id) {
+				fields[id] = v
+				returned[id] = names[id]
+			}
+		}
+		return &workItemGetResult{FieldMap: &atlassian.WorkItemScheme{
+			ID:       "10001",
+			Key:      "DEMO-1",
+			Fields:   fields,
+			Names:    returned,
+			EditMeta: &atlassian.WorkItemEditMeta{Fields: map[string]*atlassian.WorkItemFieldMetadata{}},
+		}}, nil
+	}
+}
+
+// With jirasm_compat, fields() returns the values on the issue, as jirasm
+// did: by field ID or display name, with rich text as wiki markup, and
+// nulls, empty lists and zeros as they are.
+func TestGetFieldsJirasmCompat(t *testing.T) {
+	severity := map[string]any{"self": "https://jira.example.com/rest/api/3/customFieldOption/1", "value": "High", "id": "1"}
 	rootCause := map[string]any{
 		"type":    "doc",
-		"version": 1,
+		"version": float64(1),
 		"content": []any{
 			map[string]any{
 				"type":    "paragraph",
@@ -699,57 +741,203 @@ func TestLegacyFieldValues(t *testing.T) {
 			},
 		},
 	}
-	// Built the way the read path builds field revisions: text plus the raw
-	// value under the field's schema format.
-	field := func(id, name, custom, text string, raw any) *messaging.Revision {
-		return messaging.Field(name,
-			messaging.SetContent(messaging.FormatText, text),
-			messaging.SetContent(fieldSchemaFormat(&models.IssueFieldSchemaScheme{Custom: custom}), raw),
-			messaging.SetHeader(MetadataKeyFieldID, id),
-		)
+	comments := map[string]any{"comments": []any{map[string]any{"id": "10042"}}, "maxResults": float64(1), "startAt": float64(0), "total": float64(1)}
+	issue := map[string]any{
+		"summary":           "[demo] node failure",
+		"labels":            []any{"hold"},
+		"assignee":          nil,
+		"comment":           comments,
+		"created":           "2026-06-29T12:00:00.000+0000",
+		"customfield_10005": severity,
+		"customfield_10006": []any{},
+		"customfield_10007": rootCause,
+		"customfield_10008": float64(0),
 	}
-	revisions := []*messaging.Revision{
-		field("customfield_10005", "Severity", "com.atlassian.jira.plugin.system.customfieldtypes:select", "map[id:1 value:High]", severity),
-		field("customfield_10006", "Impact", "com.atlassian.jira.plugin.system.customfieldtypes:multiselect", "[map[id:2 value:Compute] map[id:3 value:Network]]", impact),
-		field("customfield_10007", "Root Cause", "com.atlassian.jira.plugin.system.customfieldtypes:textarea", "Bad DIMM", rootCause),
-		field("customfield_10004", "Test Case ID", "com.atlassian.jira.plugin.system.customfieldtypes:textfield", "TC-1", "TC-1"),
+	names := map[string]string{
+		"summary":           "Summary",
+		"labels":            "Labels",
+		"assignee":          "Assignee",
+		"comment":           "Comment",
+		"created":           "Created",
+		"customfield_10005": "Severity",
+		"customfield_10006": "Asset Serial",
+		"customfield_10007": "Root Cause",
+		"customfield_10008": "Story Points",
 	}
-	names := []string{"Severity", "Impact", "Root Cause", "customfield_10004", "Missing"}
 
 	tests := []struct {
-		name         string
-		jirasmCompat bool
-		want         map[string]any
+		name        string
+		fields      []string
+		want        map[string]any
+		wantFetches int
 	}{
 		{
-			name: "default returns text",
+			name:   "fields named by display name",
+			fields: []string{"summary", "labels", "assignee", "Severity", "Asset Serial", "Root Cause", "Story Points", "created", "Missing"},
 			want: map[string]any{
-				"Severity":          "map[id:1 value:High]",
-				"Impact":            "[map[id:2 value:Compute] map[id:3 value:Network]]",
-				"Root Cause":        "Bad DIMM",
-				"customfield_10004": "TC-1",
-				"Missing":           nil,
+				"summary":      "[demo] node failure",
+				"labels":       []any{"hold"},
+				"assignee":     nil,
+				"Severity":     severity,
+				"Asset Serial": []any{},
+				"Root Cause":   "*Bad DIMM*",
+				"Story Points": float64(0),
+				"created":      "2026-06-29T12:00:00.000+0000",
+				"Missing":      nil,
 			},
+			wantFetches: 2,
 		},
 		{
-			name:         "jirasm_compat returns raw values and rich text as wiki markup",
-			jirasmCompat: true,
-			want: map[string]any{
-				"Severity":          severity,
-				"Impact":            impact,
-				"Root Cause":        "*Bad DIMM*",
-				"customfield_10004": "TC-1",
-				"Missing":           nil,
-			},
+			name:        "fields named by ID take one fetch",
+			fields:      []string{"summary", "customfield_10005"},
+			want:        map[string]any{"summary": "[demo] node failure", "customfield_10005": severity},
+			wantFetches: 1,
+		},
+		{
+			name:        "comment is the comment page",
+			fields:      []string{"comment"},
+			want:        map[string]any{"comment": comments},
+			wantFetches: 1,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := legacyFieldValues(revisions, names, tt.jirasmCompat)
+			var fetches [][]string
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(issueFieldsActivity(issue, names, &fetches),
+				activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemFieldMap})
+			// The read path also reads properties and the server URL.
+			env.RegisterActivityWithOptions(func(_ context.Context, _ workItemPropertiesArgs) (*workItemPropertiesResult, error) {
+				return &workItemPropertiesResult{}, nil
+			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemProperties})
+			env.RegisterActivityWithOptions(func(_ context.Context, _ serverInfoArgs) (*serverInfoResult, error) {
+				return &serverInfoResult{Info: &models.ServerInformationScheme{BaseURL: "https://jira.example.com"}}, nil
+			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityServerInfo})
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) (map[string]any, error) {
+				return getFields(ctx, &WorkItem{ConnectionName: "test", ID: "10001", Key: "DEMO-1"}, tt.fields, true)
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			var got map[string]any
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatalf("workflow result: %v", err)
+			}
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("legacyFieldValues() = %#v, want %#v", got, tt.want)
+				t.Errorf("getFields() = %#v, want %#v", got, tt.want)
+			}
+			if len(fetches) != tt.wantFetches {
+				t.Errorf("fetched %d times (%v), want %d", len(fetches), fetches, tt.wantFetches)
 			}
 		})
+	}
+}
+
+// A read for comments that sets no start time returns every comment.
+func TestReadCommentsWithoutSince(t *testing.T) {
+	var fetches [][]string
+	issue := map[string]any{
+		"comment": map[string]any{"comments": []any{map[string]any{
+			"id":           "10042",
+			"author":       map[string]any{"accountId": "acc-alice", "displayName": "Alice"},
+			"updateAuthor": map[string]any{"accountId": "acc-alice", "displayName": "Alice"},
+			"body":         map[string]any{"type": "doc", "version": 1, "content": []any{}},
+			"created":      "2026-06-29T12:00:00.000+0000",
+			"updated":      "2026-06-29T12:00:00.000+0000",
+		}}, "total": 1},
+	}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(func(ctx context.Context, args workItemGetArgs) (*workItemGetResult, error) {
+		result, err := issueFieldsActivity(issue, map[string]string{"comment": "Comment"}, &fetches)(ctx, args)
+		if err == nil {
+			result.FieldMap.EditMeta.Fields["comment"] = &atlassian.WorkItemFieldMetadata{Key: "comment", Name: "Comment"}
+		}
+		return result, err
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemFieldMap})
+	env.RegisterActivityWithOptions(func(_ context.Context, _ workItemPropertiesArgs) (*workItemPropertiesResult, error) {
+		return &workItemPropertiesResult{}, nil
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemProperties})
+	env.RegisterActivityWithOptions(func(_ context.Context, _ serverInfoArgs) (*serverInfoResult, error) {
+		return &serverInfoResult{Info: &models.ServerInformationScheme{BaseURL: "https://jira.example.com"}}, nil
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityServerInfo})
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) (int, error) {
+		revisions, err := (&WorkItem{ConnectionName: "test", ID: "10001", Key: "DEMO-1"}).Read(ctx, WithFieldParticipation([]string{"comment"}))
+		if err != nil {
+			return 0, err
+		}
+		n := 0
+		for _, rev := range revisions {
+			if rev.Element() == messaging.ElementComment {
+				n++
+			}
+		}
+		return n, nil
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("workflow failed: %v", err)
+	}
+	var got int
+	if err := env.GetWorkflowResult(&got); err != nil {
+		t.Fatalf("workflow result: %v", err)
+	}
+	if got != 1 {
+		t.Errorf("read %d comments, want 1", got)
+	}
+}
+
+// buildQueryJQL keeps the user query inside the scope: it wraps the filter
+// and keeps a trailing ORDER BY outside the parentheses.
+func TestBuildQueryJQL(t *testing.T) {
+	project := map[string]any{"project": "DEMO"}
+	tests := []struct {
+		name  string
+		scope map[string]any
+		query string
+		want  string
+	}{
+		{name: "no scope runs the query as written", query: "a = 1 OR b = 2", want: "a = 1 OR b = 2"},
+		{name: "filter", scope: project, query: "status = Open", want: `(project = "DEMO") AND (status = Open)`},
+		{name: "a top-level OR stays inside the scope", scope: project, query: "issuetype = Bug OR issuetype = Task", want: `(project = "DEMO") AND (issuetype = Bug OR issuetype = Task)`},
+		{name: "ORDER BY stays outside", scope: project, query: "status = Open ORDER BY created ASC", want: `(project = "DEMO") AND (status = Open) ORDER BY created ASC`},
+		{name: "lower-case order by", scope: project, query: "status = Open\norder  by created", want: `(project = "DEMO") AND (status = Open) order  by created`},
+		{name: "only ORDER BY", scope: project, query: "ORDER BY created DESC", want: `(project = "DEMO") ORDER BY created DESC`},
+		{name: "ORDER BY in a quoted string is part of the filter", scope: project, query: `summary ~ "order by me" OR summary ~ 'order by you'`, want: `(project = "DEMO") AND (summary ~ "order by me" OR summary ~ 'order by you')`},
+		{name: "empty query", scope: project, query: "", want: `(project = "DEMO")`},
+		{name: "strings are quoted as Go quotes them", scope: map[string]any{`"Request Type"`: `IT\Desk "A"`}, query: "status = Open", want: `("Request Type" = "IT\\Desk \"A\"") AND (status = Open)`},
+		{name: "numbers are not quoted", scope: map[string]any{"issuetype": 200}, query: "status = Open", want: `(issuetype = 200) AND (status = Open)`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := buildQueryJQL(tt.scope, tt.query); got != tt.want {
+				t.Errorf("buildQueryJQL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// jirasm returned no requests for an empty query, without searching.
+func TestQueryRequestsEmptyQueryJirasmCompat(t *testing.T) {
+	// No activities are registered, so any lookup or search fails the test.
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	lc := &ServiceManagementLegacyConnection{
+		conn:          &Connection{Name: "test"},
+		serviceDeskID: 35,
+		requestTypeID: 69,
+		jirasmCompat:  true,
+	}
+	var got []*LegacyRequest
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		var err error
+		got, err = lc.queryRequests(ctx, "")
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("workflow failed: %v", err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Errorf("queryRequests(\"\") = %#v, want an empty list", got)
 	}
 }
 
@@ -784,12 +972,12 @@ func TestLegacyQueryJQL(t *testing.T) {
 	}{
 		{
 			name: "default scopes to the project",
-			want: `(project = "DEMO") AND status = Open ORDER BY created ASC`,
+			want: `(project = "DEMO") AND (status = Open) ORDER BY created ASC`,
 		},
 		{
 			name:         "jirasm_compat scopes to the project, issue type and request type",
 			jirasmCompat: true,
-			want:         `("Request Type" = "Incident" AND issuetype = 200 AND project = "DEMO") AND status = Open ORDER BY created ASC`,
+			want:         `("Request Type" = "Incident" AND issuetype = 200 AND project = "DEMO") AND (status = Open) ORDER BY created ASC`,
 		},
 	}
 	for _, tt := range tests {
@@ -835,7 +1023,7 @@ func TestStartWorkflowWhenJQL(t *testing.T) {
 		{
 			name: "jira.sm.legacy query is scoped to its request type",
 			opts: startWorkflowWhenOpts{ConnectionName: "test", Query: "status = Open", ServiceDeskID: "35", RequestTypeID: "69"},
-			want: `("Request Type" = "Incident" AND issuetype = 200 AND project = "DEMO") AND status = Open`,
+			want: `("Request Type" = "Incident" AND issuetype = 200 AND project = "DEMO") AND (status = Open)`,
 		},
 		{
 			name:          "a poller started before the scope replays the query as written",

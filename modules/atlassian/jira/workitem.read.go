@@ -186,6 +186,10 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 		}
 
 		conn := &Connection{Name: cfg.WorkItem.ConnectionName}
+		since := time.Time{}
+		if cfg.Since != nil {
+			since = *cfg.Since
+		}
 
 		// Use comments from the issue GET response when available (up to 5000 most
 		// recent, returned by Jira in ascending creation order). Fall back to the
@@ -253,7 +257,7 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 			if err != nil {
 				continue
 			}
-			if updated.After(*cfg.Since) {
+			if updated.After(since) {
 				html := comment.RenderedBody
 				if html == "" {
 					html = renderedBodies[comment.ID]
@@ -339,7 +343,7 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 			// A comment created exactly at the read's start time was returned by
 			// an earlier read, so only its edit is new. Report the edit time so
 			// the caller's cursor moves past it.
-			if !comment.created.After(*cfg.Since) {
+			if !comment.created.After(since) {
 				if !yield(
 					messaging.Comment(
 						append(opts,

@@ -99,8 +99,8 @@ func (ln *ServiceManagementLegacyNamespace) Attrs() scriptrt.StarDict {
 				{Name: "service_desk_id", Doc: "JSM service desk ID. Resolved to project key via the SM API at request time."},
 				{Name: "request_type_id", Doc: "JSM request type ID. Resolved to issue type ID via the SM API at request time."},
 				{Name: "default_create_fields", Doc: "Additional default fields for create_request(). Merged with resolved project/issuetype; explicit fields= override these.", Optional: true, Default: map[string]any{}},
-				{Name: "default_query_fields", Doc: "Additional JQL fields prepended to query_requests(). Merged with resolved project/issuetype.", Optional: true, Default: map[string]any{}},
-				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns raw Jira values with rich text as wiki markup, and query_requests() also scopes to the issue type and request type.", Optional: true, Default: false},
+				{Name: "default_query_fields", Doc: "Additional JQL fields prepended to query_requests(). Merged with the resolved project, and with jirasm_compat also the issue type and request type.", Optional: true, Default: map[string]any{}},
+				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns the issue's own values with rich text as wiki markup, query_requests() also scopes to the issue type and request type and returns nothing for an empty query, and comment authors have email, name and id.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
 				{Name: "connection", Doc: "A connection with jirasm-compatible methods."},
@@ -130,7 +130,7 @@ type ServiceManagementLegacyConnection struct {
 	// time, mirroring jirasm's getProjectIDActivity and getIssueTypeActivity lookups.
 	serviceDeskID int
 	requestTypeID int
-	// jirasmCompat makes fields() and query_requests() behave like jirasm.
+	// jirasmCompat makes fields(), query_requests() and comment authors behave like jirasm.
 	jirasmCompat bool
 }
 
@@ -150,6 +150,29 @@ func (lc *ServiceManagementLegacyConnection) queryJQL(ctx workflow.Context, quer
 		return "", err
 	}
 	return buildQueryJQL(queryDefaults, query), nil
+}
+
+// queryRequests returns the work items query matches within the connection's scope.
+func (lc *ServiceManagementLegacyConnection) queryRequests(ctx workflow.Context, query string) ([]*LegacyRequest, error) {
+	// jirasm returned nothing for an empty query rather than the whole scope.
+	if lc.jirasmCompat && query == "" {
+		return []*LegacyRequest{}, nil
+	}
+	jql, err := lc.queryJQL(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+
+	wis, err := lc.conn.SearchWorkItems(ctx, jql)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]*LegacyRequest, len(wis))
+	for i, wi := range wis {
+		result[i] = lc.legacyRequest(wi)
+	}
+	return result, nil
 }
 
 // resolveCreateDefaults returns the effective create defaults for this connection.
@@ -309,22 +332,7 @@ func (lc *ServiceManagementLegacyConnection) Attrs() scriptrt.StarDict {
 				if !ok {
 					return nil, fmt.Errorf("query_requests must be called within a temporal context")
 				}
-
-				jql, err := lc.queryJQL(ctx, query)
-				if err != nil {
-					return nil, err
-				}
-
-				wis, err := lc.conn.SearchWorkItems(ctx, jql)
-				if err != nil {
-					return nil, err
-				}
-
-				result := make([]*LegacyRequest, len(wis))
-				for i, wi := range wis {
-					result[i] = lc.legacyRequest(wi)
-				}
-				return result, nil
+				return lc.queryRequests(ctx, query)
 			}),
 
 		"start_workflow_when": scriptrt.MakeStarFn(
@@ -456,7 +464,7 @@ func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
 				if !ok {
 					return nil, fmt.Errorf("comments must be called within a temporal context")
 				}
-				return getComments(ctx, lw.wi)
+				return getComments(ctx, lw.wi, lw.jirasmCompat)
 			}),
 
 		"update_custom_field": scriptrt.MakeStarFn(
@@ -567,10 +575,22 @@ func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
 // Comment represents a Jira comment (for jirasm legacy compatibility)
 type Comment struct {
 	ID      string
-	Author  *CommentAuthor
+	Author  string
 	Body    string
 	Created time.Time
 	Public  bool
+	// jirasmAuthor is set with jirasm_compat, and author returns it in place
+	// of Author. Without the option author stays a string, as running
+	// workflows recorded it.
+	jirasmAuthor *CommentAuthor
+}
+
+// author returns the comment's author attribute.
+func (c *Comment) author() any {
+	if c.jirasmAuthor != nil {
+		return c.jirasmAuthor
+	}
+	return c.Author
 }
 
 // CommentAuthor is a comment's author, with the attributes jirasm gave it.
@@ -595,7 +615,7 @@ func (a *CommentAuthor) Attrs() scriptrt.StarDict {
 func (c *Comment) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"id":      scriptrt.MakeStarValue("The comment ID.", c.ID),
-		"author":  scriptrt.MakeStarValue("The comment author, with email, name and id.", c.Author),
+		"author":  scriptrt.MakeStarValue("The comment author. With jirasm_compat, a jira.CommentAuthor with email, name and id.", c.author()),
 		"body":    scriptrt.MakeStarValue("The comment body text.", c.Body),
 		"created": scriptrt.MakeStarValue("The comment creation time.", c.Created),
 		"public":  scriptrt.MakeStarValue("Whether the comment is public.", c.Public),

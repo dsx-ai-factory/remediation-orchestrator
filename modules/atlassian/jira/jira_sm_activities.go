@@ -337,7 +337,8 @@ func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig)
 		}
 		scheme, err := atlassian.ErrorFromResponseWithValue(client.ServiceDesk.Get(ctx, args.KeyOrID))
 		if err != nil {
-			return nil, fmt.Errorf("failed to get service desk %q: %w", args.KeyOrID, err)
+			// Not wrapped, so a 403 or 404 stays non-retryable.
+			return nil, err
 		}
 		return &smGetServiceDeskResult{
 			ServiceDeskID: scheme.ID,
@@ -358,7 +359,8 @@ func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig)
 		}
 		scheme, err := atlassian.ErrorFromResponseWithValue(client.Request.Type.Get(ctx, sdID, rtID))
 		if err != nil {
-			return nil, fmt.Errorf("failed to get request type %s: %w", args.RequestTypeID, err)
+			// Not wrapped, so a 403 or 404 stays non-retryable.
+			return nil, err
 		}
 		return &smGetRequestTypeResult{
 			ID:          scheme.ID,
