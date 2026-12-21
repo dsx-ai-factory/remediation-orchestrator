@@ -169,22 +169,17 @@ func (s *Server) getWorkflowsTableData(ctx context.Context, req htmlutil.TableRe
 
 	// Apply sorting
 	if req.SortColumn != "" {
-		sort.Slice(filtered, func(i, j int) bool {
-			var less bool
+		htmlutil.SortTableRows(filtered, req.SortDir, func(a, b workflowWithStatus) bool {
 			switch req.SortColumn {
 			case "script":
-				less = filtered[i].Workflow.ScriptName < filtered[j].Workflow.ScriptName
+				return a.Workflow.ScriptName < b.Workflow.ScriptName
 			case "workflow":
-				less = filtered[i].Workflow.WorkflowName < filtered[j].Workflow.WorkflowName
+				return a.Workflow.WorkflowName < b.Workflow.WorkflowName
 			case "status":
-				less = filtered[i].IsEnabled && !filtered[j].IsEnabled
+				return a.IsEnabled && !b.IsEnabled
 			default:
-				less = filtered[i].Workflow.ScriptName < filtered[j].Workflow.ScriptName
+				return a.Workflow.ScriptName < b.Workflow.ScriptName
 			}
-			if req.SortDir == htmlutil.SortDesc {
-				return !less
-			}
-			return less
 		})
 	}
 

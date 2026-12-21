@@ -40,6 +40,26 @@ type csvErrorCode int
 
 func (csvErrorCode) Error() string { return "@error" }
 
+func TestSortTableRowsPreservesTies(t *testing.T) {
+	for _, tt := range []struct {
+		direction SortDirection
+		want      []string
+	}{
+		{SortAsc, []string{"a1", "a2", "b1", "b2"}},
+		{SortDesc, []string{"b1", "b2", "a1", "a2"}},
+	} {
+		t.Run(string(tt.direction), func(t *testing.T) {
+			rows := []string{"b1", "a1", "b2", "a2"}
+			SortTableRows(rows, tt.direction, func(a, b string) bool {
+				return a[0] < b[0]
+			})
+			if !slices.Equal(rows, tt.want) {
+				t.Errorf("sorted rows = %v, want %v", rows, tt.want)
+			}
+		})
+	}
+}
+
 func TestTableExportCSVText(t *testing.T) {
 	type label string
 	type ratio float32
