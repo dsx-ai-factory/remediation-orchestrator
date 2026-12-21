@@ -46,9 +46,12 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [NODE_LOCK_MODE_ALL_OR_NOTHING](#node_lock_mode_all_or_nothing)
 - [NODE_LOCK_MODE_BEST_EFFORT](#node_lock_mode_best_effort)
 - [NODE_LOCK_MODE_NONE](#node_lock_mode_none)
+- [RELEASE_OUTCOME_FAILED](#release_outcome_failed)
+- [RELEASE_OUTCOME_PASSED](#release_outcome_passed)
 - [append_e2e_eligible_nodes_filter](#append_e2e_eligible_nodes_filter)
 - [apply_node_transition](#apply_node_transition)
 - [batch_apply_node_transition](#batch_apply_node_transition)
+- [claim_nodes](#claim_nodes)
 - [create_e2e_domain_threshold_override](#create_e2e_domain_threshold_override)
 - [create_orchestration_event](#create_orchestration_event)
 - [create_phase_event](#create_phase_event)
@@ -88,6 +91,7 @@ The screentest module provides multi-rack screen testing orchestration capabilit
 - [record_phase_event](#record_phase_event)
 - [record_sniff_coverage](#record_sniff_coverage)
 - [record_sniff_tick_summary](#record_sniff_tick_summary)
+- [release_nodes](#release_nodes)
 - [reparse_results](#reparse_results)
 - [send_pipeline_notification](#send_pipeline_notification)
 - [send_pipeline_notifications](#send_pipeline_notifications)
@@ -175,6 +179,18 @@ node\_lock\_mode: acquire locks on free nodes, drop already-locked nodes, procee
 node\_lock\_mode: skip locking entirely; all candidate nodes proceed (relies on Slurm for exclusivity)
 </StarlarkMember>
 
+## RELEASE_OUTCOME_FAILED
+
+<StarlarkMember signature="screentest.RELEASE_OUTCOME_FAILED" type="string">
+release\_nodes outcome: the node failed screening; delete its instance and request repair
+</StarlarkMember>
+
+## RELEASE_OUTCOME_PASSED
+
+<StarlarkMember signature="screentest.RELEASE_OUTCOME_PASSED" type="string">
+release\_nodes outcome: the node passed screening; delete its instance only
+</StarlarkMember>
+
 ## append_e2e_eligible_nodes_filter
 
 <StarlarkMember signature="screentest.append_e2e_eligible_nodes_filter(node_id_filter, reason?, pipeline_entrypoint_name?)">
@@ -219,6 +235,23 @@ Record one pipeline node transition and state projection across a cohort of node
 <StarlarkParams label="Returns">
 <StarlarkParam name="skipped_hostnames" type="list[string]">Hostnames with no datacenter\_node\_id in the registry. These were not written; every other node was.</StarlarkParam>
 <StarlarkParam name="failed_hostnames" type="list[string]">Hostnames whose write failed. These were not written; every other node was.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## claim_nodes
+
+<StarlarkMember signature="screentest.claim_nodes(machine_ids, vpc_id, wait?)">
+Claim NICo machines for screening. The call starts one screentest\_claim\_nodes batch workflow for the list. The batch starts one screentest\_claim\_node workflow per machine ID. Each one creates an instance on that machine in the given VPC, boots the current screening OS, and labels it so screentest.list\_claimed\_nodes returns the node once the node registry has it. Each claim finds the data hall whose NICo has the machine, so one call may hold machines from several data halls. The VPC must exist under the same ID in each of those data halls. NICo picks the network inside the VPC. Listing claimed nodes also requires claim\_scoped\_selection\_enabled in the screentest module config, and the default listing returns only Ready instances that have an overlay IP. Per-machine workflow IDs are deterministic (screentest-claim-&lt;machine\_id&gt;), so a second call for a machine whose claim is still running does not start another claim and reports that machine as failed. Fail-forward: per-machine failures come back in the result while successes stand, with no rollback. Example: r = screentest.claim\_nodes(\["fm100..."\], "&lt;vpc-id&gt;")
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="machine_ids" type="list[string]">NICo machine IDs to claim; a machine may appear only once.</StarlarkParam>
+<StarlarkParam name="vpc_id" type="string">NICo VPC the instances are created in.</StarlarkParam>
+<StarlarkParam name="wait" type="bool" optional>Wait for every instance to reach Ready. False returns once the batch workflow has started, with its workflow ID. The batch keeps running on its own, and its result holds the per-machine outcomes.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="result" type="screentest.ClaimNodesResult">ClaimNodesResult with per-machine outcomes and counts.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -877,6 +910,24 @@ Record the one tick-scoped TICK\_SUMMARY event for a sniff dispatcher tick. Flee
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="event_id" type="int">Id of the TICK\_SUMMARY event</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## release_nodes
+
+<StarlarkMember signature="screentest.release_nodes(instance_ids, outcome, data_hall?, machine_ids?)">
+Release screened NICo instances from the break-fix VPC: one screentest\_release\_node workflow per instance ID. Each workflow deletes the screening instance. With outcome screentest.RELEASE\_OUTCOME\_FAILED it then raises the request-repair health override on the machine, so break-fix takes it. Only instances with the screening claim label are released. Every step is safe to repeat, and an instance that is already gone counts as deleted. To raise the repair request after the instance is gone, pass its machine in machine\_ids. Workflow IDs are fixed per instance (screentest-release-&lt;instance\_id&gt;), so a second call for an instance whose release is still running does not start another release and reports that instance as failed. One instance's failure does not stop the others. Each release finds the data hall that has its instance, so one call may hold instances from several data halls. Example: r = screentest.release\_nodes(\[n.instance\_id\], screentest.RELEASE\_OUTCOME\_FAILED)
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="instance_ids" type="list[string]">NICo instance IDs to release, as screentest.list\_claimed\_nodes reports them; an instance may appear only once.</StarlarkParam>
+<StarlarkParam name="outcome" type="string">screentest.RELEASE\_OUTCOME\_PASSED or screentest.RELEASE\_OUTCOME\_FAILED.</StarlarkParam>
+<StarlarkParam name="data_hall" type="string" optional>Data hall every instance is in. Empty finds the hall of each instance.</StarlarkParam>
+<StarlarkParam name="machine_ids" type="dict[string:string]" optional>Optional NICo machine ID per instance ID. A failed release needs it once the instance is gone.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="result" type="screentest.ReleaseNodesResult">ReleaseNodesResult with per-instance outcomes and counts.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
