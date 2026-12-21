@@ -20,7 +20,7 @@ import (
 
 // mcpIsolationTenantTOML is the minimal tenant config for MCP history tools:
 // the history module backs node_history, and recidivism rides history.
-// node_registry_lookup needs no table: noderegistry loads on every tenant.
+// The node registry tools need no table: noderegistry loads on every tenant.
 const mcpIsolationTenantTOML = `
 [modules.history]
 `
@@ -194,6 +194,16 @@ func TestMCPTenantIsolation(t *testing.T) {
 				}
 				requireSeededRegistryRecord(t, body, tenant.uuid, tc.wantHostname, tc.wantID)
 			}
+
+			request := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"node_registry_list","arguments":{}}}`
+			listStatus, _, listBody := mcpPost(t, env, tenant.id, "", session, request)
+			if listStatus != http.StatusOK {
+				t.Fatalf("%s list: status %d, body %s", tenant.id, listStatus, listBody)
+			}
+			requireSeededRegistryPage(t, listBody, tenant.uuid, map[string]string{
+				tenant.id + "-node": hostname,
+				sharedID:            tenant.id + "-hostname",
+			})
 		}
 	})
 }

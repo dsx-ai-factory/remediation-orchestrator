@@ -28,10 +28,13 @@ const mcpSessionIDHeader = "Mcp-Session-Id"
 var expectedMCPToolNames = []string{
 	"node_history",
 	"node_history_batch",
+	"node_registry_list",
 	"node_registry_lookup",
 	"node_status",
 	"recidivist_check",
 	"recidivist_check_batch",
+	"validation_artifact_download_url",
+	"validation_artifacts",
 	"validation_metrics_catalog",
 	"validation_metrics_data",
 	"validation_node_group_run",

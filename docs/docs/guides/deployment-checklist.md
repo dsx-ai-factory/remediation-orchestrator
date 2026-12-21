@@ -334,6 +334,34 @@ a TCP or authenticated HTTP probe in that topology.
 - If Temporal is self-hosted, provision its persistence separately from the
   Remediation Orchestrator database. Managed Temporal handles this itself.
 
+### Retiring Kubernetes annotation writers
+
+To stop workflows from publishing a retired annotation, configure its exact key
+on the tenant's Kubernetes module:
+
+```toml
+[modules.kubernetes]
+denied_annotation_keys = ["example.com/retired-check"]
+```
+
+`kubernetes.update_cr_metadata` rejects a nonempty value for a listed key with
+the non-retryable `KubernetesAnnotationWriteDenied` activity error before any
+Kubernetes request. The entire metadata operation is rejected, including any
+labels or finalizers in the same call. Empty values remain allowed for cleanup,
+and updates that omit the denied key preserve its existing value. An empty list
+preserves the default behavior.
+
+The denial is visible in the activity history. A script that requests
+`maestro={"use_result": True}` receives the error in its result and can handle
+it; the guard does not terminate that workflow.
+
+The activity enforces the policy from its resolved module configuration, so
+ordinary existing workflows use the active tenant policy on their next call.
+Onboarding smoke tests that explicitly pin a config version use that version's
+policy. The setting does not remove existing annotations or control writes made
+outside `update_cr_metadata`. Deploy the runtime support before adding this
+setting, then reconcile existing annotations separately.
+
 ## Next Steps
 
 With a running, protected Remediation Orchestrator deployment, continue to

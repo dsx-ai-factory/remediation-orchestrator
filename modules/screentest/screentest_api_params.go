@@ -18,7 +18,6 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
 )
 
 // Request validation and response helpers shared by the /api/v1/screen-test read endpoints.
@@ -58,16 +57,6 @@ type pageResponse[T any] struct {
 // hasMorePages stops at maxPage so clients are never directed to a page the API rejects.
 func hasMorePages(page, pageSize, returned, total, maxPage int) bool {
 	return page < maxPage && (page-1)*pageSize+returned < total
-}
-
-// ensureOrchestrationExists reports whether workflowID names an orchestration
-// this tenant can see, writing the 404 or 500 itself when it does not.
-func (m *Module) ensureOrchestrationExists(w http.ResponseWriter, r *http.Request, workflowID string) bool {
-	if err := m.checkOrchestrationExists(r.Context(), workflowID); err != nil {
-		httpresponse.WriteError(w, r, m.logger, err)
-		return false
-	}
-	return true
 }
 
 // checkOrchestrationExists returns a 404 *httpresponse.Error when workflowID names no
@@ -174,38 +163,6 @@ func (e *queryParamError) publicMessage() string {
 		name = name[:cut]
 	}
 	return prefix + strconv.Quote(name)
-}
-
-// parseCSVParam splits a comma-separated parameter, rejecting one that is present
-// but yields no entries, such as ",," — the store would read that as no filter.
-func parseCSVParam(query url.Values, name string) ([]string, error) {
-	raw := query.Get(name)
-	values := sliceutil.SplitAndTrim(raw)
-	if raw != "" && len(values) == 0 {
-		return nil, fmt.Errorf("invalid %s: no values", name)
-	}
-	return values, nil
-}
-
-// parsePositiveIntParam reads a 1-or-greater integer query parameter, returning
-// defaultValue when absent and rejecting anything above maxValue.
-func parsePositiveIntParam(query url.Values, name string, defaultValue, maxValue int) (int, error) {
-	raw := strings.TrimSpace(query.Get(name))
-	if raw == "" {
-		return defaultValue, nil
-	}
-
-	parsed, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0, fmt.Errorf("invalid %s: must be an integer between 1 and %d", name, maxValue)
-	}
-	if parsed < 1 {
-		return 0, fmt.Errorf("invalid %s: must be at least 1", name)
-	}
-	if parsed > maxValue {
-		return 0, fmt.Errorf("invalid %s: %d exceeds the maximum of %d", name, parsed, maxValue)
-	}
-	return parsed, nil
 }
 
 // parseSortDirParam reads a sort direction, defaulting to descending when absent.

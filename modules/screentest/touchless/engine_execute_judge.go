@@ -230,7 +230,7 @@ func (t *tickRun) planGroup(ctx workflow.Context, group GroupReadiness) (planned
 		return plannedGroup{}, err
 	}
 	// a park withholds launches only, so the planner's observation records still land
-	observed, launches, err := planPhaseLaunches(t.phase, group.Group, snapshots, read, group.EffectiveQuorum, verdicts, t.tick.repairingHoldsChange)
+	observed, launches, err := planPhaseLaunches(t.phase, group.Group, snapshots, read, group.EffectiveQuorum, verdicts)
 	if err != nil {
 		return plannedGroup{}, err
 	}

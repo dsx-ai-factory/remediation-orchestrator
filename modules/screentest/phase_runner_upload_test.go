@@ -396,7 +396,7 @@ func TestPhaseRunnerDispatchPreflightFailureDoesNotStartValidator(t *testing.T) 
 		{name: "different actual nodes", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {
 			input.Groups[0].Nodes = []string{"node-2"}
 		}, want: "do not match locked nodes", wantCalls: 1},
-		{name: "different declared framework", registration: `, contract="dispatch", dispatch_framework="sample-framework"`, change: func(_ *PhaseRunInput, state *phaseUploadTestState) {
+		{name: "different declared framework", registration: `, contract="dispatch", framework_name="sample-framework"`, change: func(_ *PhaseRunInput, state *phaseUploadTestState) {
 			state.contract = strings.Replace(state.contract, `"message_id":`, `"framework":{"name":"other-framework"},"message_id":`, 1)
 		}, want: "must match the validator framework", wantCalls: 1},
 		{name: "node lock override", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {

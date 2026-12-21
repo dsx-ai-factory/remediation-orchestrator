@@ -144,11 +144,11 @@ loads.
   run-tag length limit.
 - `suites` (top level): each named suite is one validator test dict
   (`script_name`, `workflow_name`, and optionally `advisory_on_failure`,
-  `tags`, `invocations`, `framework_config`, `dispatch_framework`). Every
+  `tags`, `invocations`, `framework_config`, `framework_name`). Every
   declared suite must be named by a phase, and no suite runs at two phases.
-- `dispatch_framework` (on a suite): an optional framework name for a suite
+- `framework_name` (on a suite): an optional framework name for a suite
   with `invocations`, copied to dispatch `framework.name`. A dispatch validator
-  can register `dispatch_framework` to reject a different declared name before
+  can register `framework_name` to reject a different declared name before
   execution. Results report the version that ran.
 - `framework_config` (on a suite): an optional dict of run-wide settings for
   a suite with `invocations`. Touchless copies it to
@@ -462,8 +462,7 @@ rack level for a rack-grouped phase, at the domain level otherwise; reads
 mark it dangling if its phase is absent from the active spec or uses a different level. A
 registered scope's transitions are held to its spec's phases and its resets
 require a domain and hostnames; an unregistered scope's transitions are held
-only to the phase token form. A tick recorded before registration still
-checks its spec's phases against the catalog.
+only to the phase token form.
 
 ## How a member is judged
 
@@ -578,7 +577,7 @@ wrapper reads the dry-run flag, so none can behave differently on a dry run.
 Grow the `screentestModule` interface (screentest_module.go) and add the
 exported method on `screentest.Module`. Shared arg/result structs live in
 the `pipeline` subpackage. The touchless package must not import the parent
-screentest package; screentest wires touchless in through `TouchlessSeam`. The launch pins live in `TouchlessSeam`
+screentest package; screentest wires touchless in through `TouchlessSeam`
 (`touchless.go` in the parent screentest module), whose `init` also registers
 the touchless module's constructor.
 

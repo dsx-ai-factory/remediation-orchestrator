@@ -57,9 +57,9 @@ func TestValidatorContractRegistration(t *testing.T) {
 		{name: "omitted"},
 		{name: "empty", args: `, contract=""`},
 		{name: "dispatch literal", args: `, contract="dispatch"`, contract: ContractDispatch},
-		{name: "dispatch with framework", args: `, contract="dispatch", dispatch_framework="sample-framework"`, contract: ContractDispatch, framework: "sample-framework"},
-		{name: "framework requires contract", args: `, dispatch_framework="sample-framework"`, wantError: "dispatch_framework requires the dispatch contract"},
-		{name: "framework with surrounding whitespace", args: `, contract="dispatch", dispatch_framework=" sample-framework "`, wantError: "dispatch_framework must have no surrounding whitespace"},
+		{name: "dispatch with framework", args: `, contract="dispatch", framework_name="sample-framework"`, contract: ContractDispatch, framework: "sample-framework"},
+		{name: "framework requires contract", args: `, framework_name="sample-framework"`, wantError: "framework_name requires the dispatch contract"},
+		{name: "framework with surrounding whitespace", args: `, contract="dispatch", framework_name=" sample-framework "`, wantError: "framework_name must have no surrounding whitespace"},
 		{name: "explicit all-or-nothing", args: `, contract="dispatch", node_lock_mode=screentest.NODE_LOCK_MODE_ALL_OR_NOTHING`, contract: ContractDispatch},
 		{name: "unknown", args: `, contract="other"`, wantError: "unknown validator contract"},
 		{name: "dispatch best effort", args: `, contract="dispatch", node_lock_mode=screentest.NODE_LOCK_MODE_BEST_EFFORT`, wantError: "requires all_or_nothing"},
@@ -85,7 +85,7 @@ func TestValidatorContractRegistration(t *testing.T) {
 			if got := validator.Contract(); got != test.contract {
 				t.Fatalf("resolved contract = %q, want %q", got, test.contract)
 			}
-			framework, err := scriptrt.GetOptionalEntrypointOpt[string](entrypoint, screenTestDispatchFrameworkOptionsKey)
+			framework, err := scriptrt.GetOptionalEntrypointOpt[string](entrypoint, screenTestFrameworkNameOptionsKey)
 			if err != nil {
 				t.Fatal(err)
 			}
