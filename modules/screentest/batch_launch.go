@@ -86,9 +86,8 @@ func launchScreenTestsTimeout(requests int, stagger time.Duration) temporalutil.
 
 type (
 	launchScreenTestsArgs struct {
-		// RunID comes from the launching workflow so a contract's identities are
-		// those of its run, never of the worker that built it. The send time
-		// feeds no identity, so each start stamps its own
+		// The launching run owns message and invocation IDs. The correlation
+		// ID names the individual screen test started by the activity.
 		RunID               string
 		StaggerSeconds      int
 		StartedEarlier      bool
@@ -308,11 +307,16 @@ func (sta *screentestActivities) launchScreenTests(ctx context.Context, args lau
 			if err != nil {
 				return nil, fmt.Errorf("failed to read screen test options: %w", err)
 			}
+			framework, err := scriptrt.GetOptionalEntrypointOpt[string](entrypoint, screenTestFrameworkNameOptionsKey)
+			if err != nil {
+				return nil, fmt.Errorf("read validator framework: %w", err)
+			}
 			return &launchableScreenTest{gate: func(ctx context.Context, hostnames []string) ([]string, error) {
 				logger := log.With(activity.GetLogger(ctx), "script_name", scriptName, "entrypoint_name", entrypointName)
 				return sta.runCanLaunchFn(ctx, logger, entrypoint, hostnames, cancelWhenDone(ctx))
-			}, options: options}, nil
+			}, options: options, frameworkName: *framework}, nil
 		},
+		clusterName:             m.datacenter,
 		executor:                m.tenantWorkflowExecutor,
 		temporalClient:          func(ctx context.Context) client.Client { return activity.GetClient(ctx) },
 		taskQueue:               m.Worker.TaskQueue(),
@@ -348,11 +352,13 @@ func cancelWhenDone(ctx context.Context) scriptrt.ThreadModifier {
 
 // launchableScreenTest is one registered test loaded on the worker
 type launchableScreenTest struct {
-	gate    func(ctx context.Context, hostnames []string) ([]string, error)
-	options *screenTestOptions
+	gate          func(ctx context.Context, hostnames []string) ([]string, error)
+	options       *screenTestOptions
+	frameworkName string
 }
 
 type screenTestBatchLauncher struct {
+	clusterName             string
 	loadTest                func(ctx context.Context, scriptName, entrypointName string) (*launchableScreenTest, error)
 	executor                *workflowexec.TenantExecutor
 	temporalClient          func(context.Context) client.Client
@@ -496,10 +502,29 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 		return pipeline.LaunchScreenTestResult{Kind: pipeline.LaunchScreenTestRefused, Accepted: subset}, nil
 	}
 
+	// Resolve the actual start ID once, inside the activity. Replays consume
+	// the recorded launch result and never regenerate a dispatch.
+	var correlationPrefix string
+	if req.Dispatch != nil {
+		framework := cmp.Or(req.Dispatch.FrameworkName, entry.test.frameworkName, req.WorkflowName)
+		if strings.TrimSpace(framework) == "" || strings.Contains(framework, ":") {
+			return fail("dispatch needs a framework or workflow name without ':'")
+		}
+		if strings.TrimSpace(l.clusterName) == "" || strings.Contains(l.clusterName, ":") {
+			return fail("dispatch needs a cluster name without ':'")
+		}
+		correlationPrefix = framework + ":" + l.clusterName + ":"
+	}
+	sentAt := l.now()
+	limit := min(MaxWorkflowIDLength, sharedresultstore.MaxDocumentIDBytes-len(correlationPrefix))
+	workflowID, err := l.workflowID(ctx, req, entrypointName, sentAt, limit)
+	if err != nil {
+		return fail("resolve workflow ID: %w", err)
+	}
 	var overrides map[string]any
 	if req.Dispatch != nil {
 		var contract string
-		if contract, err = dispatchContract(args, req, accepted, l.now()); err != nil {
+		if contract, err = dispatchContract(args, req, accepted, sentAt, correlationPrefix+workflowID); err != nil {
 			return fail("build launch arguments: %w", err)
 		}
 		overrides = map[string]any{sharedresultstore.DispatchContractLaunchArg: contract}
@@ -538,10 +563,6 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 	if err = completeScreenTestOptions(&options, l.defaultMaxParallelTests); err != nil {
 		return fail("%w", err)
 	}
-	workflowID, err := l.workflowID(ctx, req, entrypointName)
-	if err != nil {
-		return fail("resolve workflow ID: %w", err)
-	}
 	startCtx, cancel := context.WithTimeout(ctx, l.startTimeout)
 	defer cancel()
 	run, err := l.executor.Execute(startCtx, l.temporalClient(ctx), workflowexec.TenantStartRequest{
@@ -576,7 +597,7 @@ func (l *screenTestBatchLauncher) launch(ctx context.Context, args launchScreenT
 
 // dispatchContract targets the gate's accepted nodes, which withinRequest has
 // already held to the request, by both names the request planned for them
-func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestRequest, accepted []string, sentAt time.Time) (string, error) {
+func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestRequest, accepted []string, sentAt time.Time, correlationID string) (string, error) {
 	nodeIDs := make(map[string]string, len(req.Hostnames))
 	for i, hostname := range req.Hostnames {
 		nodeIDs[hostname] = req.Dispatch.DatacenterNodeIDs[i]
@@ -586,6 +607,7 @@ func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestR
 		nodes[i] = sharedresultstore.DispatchNode{Hostname: hostname, DatacenterNodeID: nodeIDs[hostname]}
 	}
 	return sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
+		CorrelationID:   correlationID,
 		RunID:           args.RunID,
 		LaunchSequence:  req.Dispatch.LaunchSequence,
 		SentAt:          sentAt,
@@ -606,17 +628,23 @@ func dispatchContract(args launchScreenTestsArgs, req pipeline.LaunchScreenTestR
 // in one phase apart. The stagger does not carry from one phase's call to the
 // next, so an ID that does not name a suite, which belongs to one phase,
 // names the launching phase instead. A collision still fails at start
-func (l *screenTestBatchLauncher) workflowID(ctx context.Context, req pipeline.LaunchScreenTestRequest, entrypointName string) (string, error) {
+func (l *screenTestBatchLauncher) workflowID(ctx context.Context, req pipeline.LaunchScreenTestRequest, entrypointName string, sentAt time.Time, limit int) (string, error) {
 	naming := screenTestWorkflowNaming{Prefix: req.ScriptName + "-" + string(req.Phase)}
 	if req.WorkflowIDPipelineName != "" {
 		naming = screenTestWorkflowNaming{PipelineName: req.WorkflowIDPipelineName, PhaseName: cmp.Or(req.PhaseName, string(req.Phase))}
 	}
-	logical := generateScreenTestWorkflowIDWithTimestamp(naming, req.ScriptName, entrypointName, func() int64 { return l.now().Unix() })
+	logical := generateScreenTestWorkflowIDWithTimestamp(naming, req.ScriptName, entrypointName, sentAt.Unix)
 	workflowID, err := l.executor.ResolveID(ctx, workflowexec.LogicalID(logical))
 	if err != nil {
 		return "", err
 	}
-	return ClampWorkflowID(workflowID, MaxWorkflowIDLength), nil
+	// Clamp the ID we start, so the correlation ID always contains the full
+	// lookup key. Losing any tenant prefix would make Execute add it again.
+	tenantPrefixLen := len(workflowID) - len(logical)
+	if len(workflowID) > limit && limit < tenantPrefixLen+workflowIDHashSuffixLen {
+		return "", fmt.Errorf("dispatch correlation_id leaves too little room for the workflow ID")
+	}
+	return ClampWorkflowID(workflowID, limit), nil
 }
 
 func withinRequest(requested, accepted []string) error {

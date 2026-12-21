@@ -13,6 +13,9 @@ import (
 
 const contentHashPrefix = "sha256:"
 
+// MaxDocumentIDBytes is the receiver's limit for document and correlation IDs.
+const MaxDocumentIDBytes = 256
+
 // DocumentIdentity lets publication confirm the receiver stored the exact
 // document inspected inside an activity, without reading its bytes in a workflow.
 type DocumentIdentity struct {
@@ -23,7 +26,7 @@ type DocumentIdentity struct {
 // ValidDocumentID applies the receiver's shared document ID constraints to
 // documents and receipts: a non-empty string of at most 256 bytes without NUL.
 func ValidDocumentID(id string) bool {
-	return id != "" && len(id) <= 256 && !strings.ContainsRune(id, '\x00')
+	return id != "" && len(id) <= MaxDocumentIDBytes && !strings.ContainsRune(id, '\x00')
 }
 
 // ValidContentHash recognizes the canonical SHA-256 digest format shared by
