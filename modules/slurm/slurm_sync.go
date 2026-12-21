@@ -39,6 +39,7 @@ type slurmSyncActivities struct {
 }
 
 type slurmSyncWriter struct {
+	publishFactType                 bool
 	pool                            *pgxpool.Pool
 	metrics                         *metrics.Module
 	kg                              knowledge.Graph
@@ -688,7 +689,7 @@ func (sw *slurmSyncWriter) syncToKnowledgeGraph(ctx context.Context, rowContents
 			reason:          node.Reason,
 			reasonSetByUser: node.ReasonSetByUser,
 			reservations:    node.Reservations,
-		}))
+		}, sw.publishFactType))
 	}
 	_, err := sw.kg.Insert(ctx, facts, knowledge.WithFullSnapshotSystem(slurmKnowledgeGraphSystem))
 	return err
