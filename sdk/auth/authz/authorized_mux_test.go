@@ -5,6 +5,8 @@ package authz
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -125,23 +127,30 @@ func TestNewAuthorizedMuxNilAuthorizerUsesAllowAll(t *testing.T) {
 }
 
 func TestTemporalWebAuthorization(t *testing.T) {
-	t.Parallel()
-
 	tests := []struct {
 		name       string
 		role       *rbac.Role
 		authorizer Authorizer
 		claims     *token.Claims
 		wantStatus int
+		wantReason string
 	}{
 		{name: "site admin", role: &rbac.RoleViewer, authorizer: NewRBACAuthorizer("site-admins"), claims: &token.Claims{Groups: []string{"site-admins"}}, wantStatus: http.StatusNoContent},
-		{name: "tenant admin", role: &rbac.RoleAdmin, authorizer: NewRBACAuthorizer("site-admins"), claims: &token.Claims{Groups: []string{"tenant-admins"}}, wantStatus: http.StatusForbidden},
-		{name: "missing claims", authorizer: NewRBACAuthorizer("site-admins"), wantStatus: http.StatusUnauthorized},
-		{name: "authorization disabled", role: &rbac.RoleAdmin, authorizer: NewAllowAllAuthorizer(), claims: &token.Claims{Groups: []string{"site-admins"}}, wantStatus: http.StatusForbidden},
+		{name: "tenant admin", role: &rbac.RoleAdmin, authorizer: NewRBACAuthorizer("site-admins"), claims: &token.Claims{Groups: []string{"tenant-admins"}}, wantStatus: http.StatusForbidden, wantReason: "forbidden"},
+		{name: "missing claims", authorizer: NewRBACAuthorizer("site-admins"), wantStatus: http.StatusUnauthorized, wantReason: "unauthorized"},
+		{name: "missing claims with authorization disabled", authorizer: NewAllowAllAuthorizer(), wantStatus: http.StatusUnauthorized, wantReason: "unauthorized"},
+		{name: "authorization disabled", role: &rbac.RoleAdmin, authorizer: NewAllowAllAuthorizer(), claims: &token.Claims{Groups: []string{"site-admins"}}, wantStatus: http.StatusForbidden, wantReason: "forbidden"},
+		{name: "authorizer unauthorized", authorizer: &staticAuthorizer{err: &UnauthorizedError{Reason: "expired"}}, claims: &token.Claims{}, wantStatus: http.StatusUnauthorized, wantReason: "unauthorized"},
+		{name: "authorizer failure", authorizer: &staticAuthorizer{err: errors.New("lookup failed")}, claims: &token.Claims{}, wantStatus: http.StatusForbidden, wantReason: "error"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			h := newRecordingHandler()
+			prev := slog.Default()
+			slog.SetDefault(slog.New(h))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
 			originalMux := http.NewServeMux()
 			mux := NewAuthorizedMux(originalMux, tt.authorizer)
 			RegisterTemporalWebAuthorization(mux)
@@ -163,6 +172,20 @@ func TestTemporalWebAuthorization(t *testing.T) {
 			}
 			if rec.Body.Len() != 0 {
 				t.Errorf("body = %q, want empty", rec.Body.String())
+			}
+
+			records := h.all()
+			if len(records) != 1 {
+				t.Fatalf("audit records = %d, want 1", len(records))
+			}
+			wantOutcome := "allow"
+			if tt.wantReason != "" {
+				wantOutcome = "deny"
+			}
+			got := records[0]
+			if got.msg != "authz decision" || got.attrs["scope"] != rbac.ScopeSiteAdmin ||
+				got.attrs["outcome"] != wantOutcome || got.attrs["reason"] != tt.wantReason {
+				t.Errorf("audit = %+v, want site admin decision with outcome %q and reason %q", got, wantOutcome, tt.wantReason)
 			}
 		})
 	}
