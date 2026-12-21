@@ -65,6 +65,7 @@ func (mod *Service) cdcManifest(ctx context.Context) (*cdcManifest, error) {
 func (mod *Service) cdcSeedActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoResult, error) {
 	stop := startActivityHeartbeat(ctx)
 	defer stop()
+	mod.recordActivityAttempt(ctx, cdcMetricActivitySeed)
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
 	defer ctrl.close()
 	if err := ctrl.bootstrapSeed(ctx); err != nil {
@@ -78,7 +79,9 @@ func (mod *Service) cdcViewsActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoRe
 	defer stop()
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
 	defer ctrl.close()
-	if err := ctrl.bootstrapViews(ctx); err != nil {
+	err := ctrl.bootstrapViews(ctx)
+	mod.metrics.recordViewsPass(ctx, err)
+	if err != nil {
 		return nil, err
 	}
 	return &cdcNoResult{}, nil
@@ -87,6 +90,7 @@ func (mod *Service) cdcViewsActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoRe
 func (mod *Service) cdcStagerActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoResult, error) {
 	stop := startActivityHeartbeat(ctx)
 	defer stop()
+	mod.recordActivityAttempt(ctx, cdcMetricActivityStager)
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
 	defer ctrl.close()
 	if err := ctrl.stagerRun(ctx); err != nil {
@@ -98,7 +102,9 @@ func (mod *Service) cdcStagerActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoR
 func (mod *Service) cdcApplierActivity(ctx context.Context, _ cdcNoArgs) (*cdcNoResult, error) {
 	stop := startActivityHeartbeat(ctx)
 	defer stop()
+	mod.recordActivityAttempt(ctx, cdcMetricActivityApplier)
 	ctrl := newCDCController(mod.cfg, mod.pool, mod.logger)
+	ctrl.metrics = mod.metrics
 	defer ctrl.close()
 	if err := ctrl.applierRun(ctx); err != nil {
 		return nil, err
@@ -135,6 +141,7 @@ func (mod *Service) cdcWatchdogTickActivity(ctx context.Context, args cdcWatchdo
 		budget:     mod.cfg.CDCSlotBudgetBytes,
 		maxIdle:    time.Duration(mod.cfg.CDCSlotMaxIdleSeconds) * time.Second,
 		logger:     mod.logger,
+		metrics:    mod.metrics,
 	}
 	next, err := wd.tick(ctx, pool, args.State)
 	if err != nil {

@@ -48,8 +48,12 @@ func (mod *Module) Doc() string {
 	return "The lakehouse module replicates Maestro's PostgreSQL tables into Databricks Delta in near real time (CDC) and exposes deduplicated current-state views."
 }
 
-// ToStarDict exposes module functions to Starlark scripts (none today).
+// ToStarDict exposes module functions to Starlark scripts: the CDC surface of
+// cdc/starlark.go when cdc_script_api_enabled is set beside cdc_enabled, nothing otherwise.
 func (mod *Module) ToStarDict(s *scriptrt.Session, logger *slog.Logger) scriptrt.StarDict {
+	if mod.svc.ScriptAPIEnabled() {
+		return mod.svc.StarDict()
+	}
 	return scriptrt.StarDict{}
 }
 

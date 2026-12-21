@@ -66,6 +66,9 @@ type applier struct {
 	// maxRecordBytes is cdc_max_record_bytes: every change's record goes
 	// through fitRecord (cdc_record_size.go) before ingest. 0 = no cap.
 	maxRecordBytes int64
+	// metrics samples the applier's lag (cdc_metrics.go). Optional: a nil
+	// value records nothing.
+	metrics *cdcMetrics
 
 	// openStream opens the ingest stream for a delta table; nil means zb.OpenStream.
 	openStream func(deltaTable string) (ingestStream, error)
@@ -483,6 +486,7 @@ func (a *applier) applySegment(ctx context.Context, key string, data []byte) (in
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	applied, txns := 0, 0
+	lagSampled := false
 	for {
 		var txn decodedTxn
 		if err := dec.Decode(&txn); err != nil {
@@ -494,6 +498,12 @@ func (a *applier) applySegment(ctx context.Context, key string, data []byte) (in
 		txns++
 		if cdcCoveredBySeed(uint64(txn.CommitLSN), a.cFloor) {
 			continue // committed strictly before C — provably in the seed snapshot
+		}
+		if !lagSampled {
+			// Sampled before the write: an applier that keeps failing on this
+			// segment then reports the segment's growing age instead of nothing.
+			a.metrics.recordApplierLag(ctx, txn.CommitTimeUS)
+			lagSampled = true
 		}
 		n, err := a.applyChanges(ctx, txn.Changes)
 		applied += n

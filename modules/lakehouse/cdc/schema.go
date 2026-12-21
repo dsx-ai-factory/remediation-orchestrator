@@ -42,13 +42,20 @@ type databricksConfig struct {
 // ---------------------------------------------------------------------------
 
 type schemaManager struct {
-	cfg               databricksConfig
-	pat               string
-	logger            *slog.Logger
-	client            *http.Client
-	knownColumns      map[string]map[string]bool
+	cfg          databricksConfig
+	pat          string
+	logger       *slog.Logger
+	client       *http.Client
+	knownColumns map[string]map[string]bool
+	// knownColumnTypes holds, per table DESCRIBE answered for, each column's
+	// Delta type as the catalog prints it. Only the drift report reads it (a
+	// table this process created has no entry: its types are the mapping's).
+	knownColumnTypes  map[string]map[string]string
 	schemaInitialized bool
 	warehouseID       string
+	// pollEvery is the wait between two polls of a statement that is not
+	// terminal yet.
+	pollEvery time.Duration
 }
 
 func newSchemaManager(cfg databricksConfig, pat string, logger *slog.Logger) (*schemaManager, error) {
@@ -60,21 +67,28 @@ func newSchemaManager(cfg databricksConfig, pat string, logger *slog.Logger) (*s
 		return nil, fmt.Errorf("cannot extract warehouse ID from databricks_http_path: %q", cfg.DatabricksHTTPPath)
 	}
 	return &schemaManager{
-		cfg:          cfg,
-		pat:          pat,
-		logger:       logger,
-		client:       &http.Client{Timeout: 60 * time.Second},
-		knownColumns: make(map[string]map[string]bool),
-		warehouseID:  warehouseID,
+		cfg:              cfg,
+		pat:              pat,
+		logger:           logger,
+		client:           &http.Client{Timeout: 60 * time.Second},
+		knownColumns:     make(map[string]map[string]bool),
+		knownColumnTypes: make(map[string]map[string]string),
+		warehouseID:      warehouseID,
+		pollEvery:        3 * time.Second,
 	}, nil
 }
 
+// extractWarehouseID returns the warehouse id a databricks_http_path names: its
+// last segment (/sql/1.0/warehouses/<warehouse-id>, or the id alone). A path
+// that ends at the warehouses collection names no warehouse, like an empty
+// path or one of slashes only, and the id is empty.
 func extractWarehouseID(httpPath string) string {
 	parts := strings.Split(strings.TrimRight(httpPath, "/"), "/")
-	if len(parts) > 0 {
-		return parts[len(parts)-1]
+	id := parts[len(parts)-1]
+	if id == "warehouses" {
+		return ""
 	}
-	return ""
+	return id
 }
 
 type sqlStatementRequest struct {
@@ -101,6 +115,34 @@ type sqlStatementResponse struct {
 	Result *struct {
 		DataArray [][]interface{} `json:"data_array"`
 	} `json:"result,omitempty"`
+}
+
+// databricksAPIError is a Databricks REST call answered with a status other
+// than 200. It keeps the HTTP status and the error_code of the API's JSON
+// error body beside the message, so a caller classifies the failure from them
+// and not from the message text.
+type databricksAPIError struct {
+	call   string // which call was refused: the message's prefix
+	Status int
+	Code   string // the body's error_code; empty when the body carries none
+	Body   string
+}
+
+func (e *databricksAPIError) Error() string {
+	return fmt.Sprintf("%s %d: %s", e.call, e.Status, e.Body)
+}
+
+// newDatabricksAPIError builds the error of a non-200 answer. A body that is
+// not the API's JSON error (a proxy's page, for instance) leaves Code empty.
+func newDatabricksAPIError(call string, status int, body string) *databricksAPIError {
+	e := &databricksAPIError{call: call, Status: status, Body: body}
+	var parsed struct {
+		ErrorCode interface{} `json:"error_code"`
+	}
+	if json.Unmarshal([]byte(body), &parsed) == nil {
+		e.Code, _ = parsed.ErrorCode.(string)
+	}
+	return e
 }
 
 // cancelStatement cancels a server-side statement this client is about to
@@ -153,6 +195,45 @@ func (sm *schemaManager) cancelStatement(id string) {
 	}
 }
 
+// tokenInfo is one entry of the workspace token API's list for the caller.
+type tokenInfo struct {
+	TokenID      string `json:"token_id"`
+	CreationTime int64  `json:"creation_time"`
+	ExpiryTime   int64  `json:"expiry_time"`
+	Comment      string `json:"comment"`
+}
+
+// listTokens returns the caller's personal access tokens (GET /api/2.0/token/list):
+// the token in use is not identified by the API, so the caller reasons over the
+// set (the nearest expiry is the reminder's trigger).
+func (sm *schemaManager) listTokens(ctx context.Context) ([]tokenInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET",
+		strings.TrimRight(sm.cfg.DatabricksWorkspace, "/")+"/api/2.0/token/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+sm.pat)
+	resp, err := sm.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("token list: read body: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, newDatabricksAPIError("token list: HTTP", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		TokenInfos []tokenInfo `json:"token_infos"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("token list: decode: %w", err)
+	}
+	return out.TokenInfos, nil
+}
+
 // getStatementState fetches a statement's current state (GET, no result data).
 func (sm *schemaManager) getStatementState(ctx context.Context, id string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET",
@@ -203,7 +284,7 @@ func (sm *schemaManager) executeSQL(ctx context.Context, statement string) (*sql
 
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("SQL API returned %d: %s", resp.StatusCode, string(respBody))
+		return nil, newDatabricksAPIError("SQL API returned", resp.StatusCode, string(respBody))
 	}
 
 	var result sqlStatementResponse
@@ -219,7 +300,6 @@ func (sm *schemaManager) executeSQL(ctx context.Context, statement string) (*sql
 // success would let DDL and the bootstrap's phantom-row TRUNCATE silently
 // not run. Non-terminal states are polled via GET until they resolve.
 func (sm *schemaManager) awaitSQLResult(ctx context.Context, result *sqlStatementResponse) (*sqlStatementResponse, error) {
-	const pollEvery = 3 * time.Second
 	deadline := time.Now().Add(10 * time.Minute) // warehouse cold start budget
 	for {
 		switch result.Status.State {
@@ -256,7 +336,7 @@ func (sm *schemaManager) awaitSQLResult(ctx context.Context, result *sqlStatemen
 		case <-ctx.Done():
 			sm.cancelStatement(result.StatementID) // see the poll-budget note above
 			return nil, ctx.Err()
-		case <-time.After(pollEvery):
+		case <-time.After(sm.pollEvery):
 		}
 		req, err := http.NewRequestWithContext(ctx, "GET",
 			strings.TrimRight(sm.cfg.DatabricksWorkspace, "/")+"/api/2.0/sql/statements/"+result.StatementID, nil)
@@ -266,12 +346,30 @@ func (sm *schemaManager) awaitSQLResult(ctx context.Context, result *sqlStatemen
 		req.Header.Set("Authorization", "Bearer "+sm.pat)
 		resp, err := sm.client.Do(req)
 		if err != nil {
+			if ctx.Err() != nil {
+				// The caller's context ended during the poll request: the
+				// statement is abandoned here as in the wait above, so it is
+				// cancelled here too.
+				sm.cancelStatement(result.StatementID)
+			}
 			return nil, fmt.Errorf("SQL poll request failed: %w", err)
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
+		if err != nil {
+			// The poll's answer did not arrive whole: the caller's context
+			// ended after the headers came, or the connection broke. The
+			// statement's state is not known and the statement is abandoned,
+			// so it is cancelled before the read's error is returned.
+			sm.cancelStatement(result.StatementID)
+			return nil, fmt.Errorf("reading SQL poll response: %w", err)
+		}
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("SQL poll returned %d: %s", resp.StatusCode, string(body))
+			// A poll the API does not answer leaves the statement's state
+			// unknown and the statement abandoned, as in the wait above: it
+			// is cancelled before the poll's error is returned.
+			sm.cancelStatement(result.StatementID)
+			return nil, newDatabricksAPIError("SQL poll returned", resp.StatusCode, string(body))
 		}
 		var polled sqlStatementResponse
 		if err := json.Unmarshal(body, &polled); err != nil {
@@ -310,6 +408,18 @@ func (sm *schemaManager) ensureSchemaAndGrants(ctx context.Context) error {
 	return nil
 }
 
+// describeSectionRow reports a DESCRIBE row that is not a column: the blank
+// separator, a section header such as "# Partition Information" or
+// "# Clustering Information" (it has no data type), or a section's column
+// titles ("# col_name", "data_type"). A column whose name starts with "#" has
+// a data type, so it is a column.
+func describeSectionRow(name, dataType string) bool {
+	if name == "" {
+		return true
+	}
+	return strings.HasPrefix(name, "#") && (dataType == "" || dataType == "data_type")
+}
+
 func (sm *schemaManager) loadExistingColumns(ctx context.Context, table string) error {
 	resp, err := sm.executeSQL(ctx, fmt.Sprintf("DESCRIBE TABLE %s", sm.fullTableName(table)))
 	if err != nil {
@@ -331,15 +441,31 @@ func (sm *schemaManager) loadExistingColumns(ctx context.Context, table string) 
 	}
 
 	cols := make(map[string]bool)
+	// The types are taken from the column list only: DESCRIBE prints the
+	// columns first, and a blank row or a section header starts the
+	// partitioning and clustering sections, whose rows are not column types.
+	types := make(map[string]string)
+	inColumnList := true
 	for _, row := range resp.Result.DataArray {
-		if len(row) > 0 {
-			colName, ok := row[0].(string)
-			if ok && !strings.HasPrefix(colName, "#") {
-				cols[colName] = true
-			}
+		if len(row) == 0 {
+			continue
+		}
+		colName, _ := row[0].(string)
+		dataType, hasType := "", false
+		if len(row) > 1 {
+			dataType, hasType = row[1].(string)
+		}
+		if describeSectionRow(colName, dataType) {
+			inColumnList = false
+			continue
+		}
+		cols[colName] = true
+		if inColumnList && hasType {
+			types[colName] = dataType
 		}
 	}
 	sm.knownColumns[table] = cols
+	sm.knownColumnTypes[table] = types
 	sm.logger.Info("loaded existing columns", "table", table, "count", len(cols))
 	return nil
 }
