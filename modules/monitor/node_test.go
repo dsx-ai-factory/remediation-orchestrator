@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
@@ -427,6 +429,64 @@ func TestResolveSerialToHostname(t *testing.T) {
 			t.Errorf("expected ErrNotFound, got %v", err)
 		}
 	})
+}
+
+func TestNodeHistoryTableProvider_SortsSameTimestampByEventID(t *testing.T) {
+	ctx := t.Context()
+	pool := dbtest.NewMaestroTestDB(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "http://localhost:4444/", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatalf("couldn't initialize test history module: %v", err)
+	}
+
+	const nodeID = "test-node"
+	occurredAt := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO node_history (id, hostname, workflow_id, occurred_at, tenant_uuid, event_type, tags)
+		VALUES
+			(51, @hostname, 'test-workflow', @occurred_at, @tenant_uuid, @closure_type, '{"ticket":"OPS-101","status":"CLOSED","resolved":"true"}'),
+			(52, @hostname, 'test-workflow', @occurred_at, @tenant_uuid, @exit_type, '{}')
+	`, pgx.NamedArgs{
+		"hostname":     nodeID,
+		"occurred_at":  occurredAt,
+		"tenant_uuid":  tenant.DefaultTenantUUID,
+		"closure_type": history.ASSIGNED_TO_ENGINEER,
+		"exit_type":    history.EXITED_BREAKFIX,
+	})
+	if err != nil {
+		t.Fatalf("failed to seed node history: %v", err)
+	}
+
+	provider := &nodeHistoryTableProvider{history: hm, nodeID: nodeID}
+	for _, column := range []string{"timestamp", "occurred_at"} {
+		for _, tt := range []struct {
+			direction htmlutil.SortDirection
+			want      [2]string
+		}{
+			{htmlutil.SortAsc, [2]string{history.ASSIGNED_TO_ENGINEER, history.EXITED_BREAKFIX}},
+			{htmlutil.SortDesc, [2]string{history.EXITED_BREAKFIX, history.ASSIGNED_TO_ENGINEER}},
+		} {
+			t.Run(column+"/"+string(tt.direction), func(t *testing.T) {
+				data, err := provider.GetData(t.Context(), htmlutil.TableRequest{
+					Page:       1,
+					PageSize:   2,
+					SortColumn: column,
+					SortDir:    tt.direction,
+				})
+				if err != nil {
+					t.Fatalf("GetData() error: %v", err)
+				}
+				if len(data.Rows) != len(tt.want) {
+					t.Fatalf("GetData() returned %d rows, want %d", len(data.Rows), len(tt.want))
+				}
+				for i, want := range tt.want {
+					if got := data.Rows[i].(map[string]any)["event_type"]; got != want {
+						t.Errorf("row %d event type = %v, want %s", i, got, want)
+					}
+				}
+			})
+		}
+	}
 }
 
 func TestNodeHistoryTable_CSVExport(t *testing.T) {

@@ -204,22 +204,24 @@ func filterTableRows(events []*history.NodeHistory, filters map[string]string) (
 
 func sortTableRows(events []*history.NodeHistory, sortBy string, sortOrder htmlutil.SortDirection) []*history.NodeHistory {
 	sort.Slice(events, func(i, j int) bool {
-		var less bool
+		if sortOrder == htmlutil.SortDesc {
+			i, j = j, i
+		}
+
 		switch sortBy {
 		case "hostname":
-			less = events[i].Hostname < events[j].Hostname
+			return events[i].Hostname < events[j].Hostname
 		case "event_type":
-			less = events[i].EventType < events[j].EventType
+			return events[i].EventType < events[j].EventType
 		case "occurred_at", "timestamp":
-			less = events[i].OccurredAt.Before(events[j].OccurredAt)
+			if events[i].OccurredAt.Equal(events[j].OccurredAt) {
+				// Match the history query's ID order for events that share a timestamp.
+				return events[i].ID < events[j].ID
+			}
+			return events[i].OccurredAt.Before(events[j].OccurredAt)
 		default:
-			// default to sort by occurred_at descending
-			less = events[i].OccurredAt.After(events[j].OccurredAt)
+			return events[i].OccurredAt.After(events[j].OccurredAt)
 		}
-		if sortOrder == htmlutil.SortDesc {
-			return !less
-		}
-		return less
 	})
 	return events
 }
@@ -238,13 +240,6 @@ func paginateTableRows(events []*history.NodeHistory, page, pageSize int) []*his
 		end = totalCount
 	}
 	return events[start:end]
-}
-
-func reverseTableRows(events []*history.NodeHistory) []*history.NodeHistory {
-	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
-		events[i], events[j] = events[j], events[i]
-	}
-	return events
 }
 
 func toEnumOptions(options []string) map[string]string {
