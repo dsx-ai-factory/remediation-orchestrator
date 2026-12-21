@@ -47,6 +47,7 @@ type DispatchContractInput struct {
 	Sender          string
 	Nodes           []DispatchNode
 	Invocations     []DispatchInvocation
+	FrameworkName   string
 	FrameworkConfig json.RawMessage
 }
 
@@ -95,7 +96,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		})
 	}
 
-	messageJSON, err := json.Marshal(v3.TestInvocationMessage{
+	message := v3.TestInvocationMessage{
 		Metadata:      input.Metadata,
 		SchemaVersion: v3.SchemaVersion300,
 		MessageID:     uuid.NewSHA1(launchNamespace, []byte("message")).String(),
@@ -107,7 +108,11 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 			Invocations:     invocations,
 			FrameworkConfig: input.FrameworkConfig,
 		},
-	})
+	}
+	if input.FrameworkName != "" {
+		message.Framework = &v3.Framework{Name: input.FrameworkName}
+	}
+	messageJSON, err := json.Marshal(message)
 	if err != nil {
 		return "", fmt.Errorf("encode dispatch contract for suite %s: %w", input.SuiteName, err)
 	}

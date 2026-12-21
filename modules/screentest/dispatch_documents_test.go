@@ -184,6 +184,38 @@ func TestValidateDispatchContractTargetsAndSchema(t *testing.T) {
 	}
 }
 
+func TestValidateDispatchContractFramework(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		expected string
+		declared string
+		wantErr  bool
+	}{
+		{name: "optional field omitted", expected: "sample-framework"},
+		{name: "validator accepts any framework", declared: "sample-framework"},
+		{name: "matching name", expected: "sample-framework", declared: "sample-framework"},
+		{name: "mismatched name", expected: "sample-framework", declared: "other-framework", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			contract := testDispatchDocument(t, func(message *v3.TestInvocationMessage) {
+				if test.declared != "" {
+					message.Framework = &v3.Framework{Name: test.declared}
+				}
+			})
+			args := dispatchValidationTestArgs([]string{"node-1"})
+			args.ExpectedFramework = test.expected
+			_, err := dispatchValidationTestActivities(contract).validateDispatchContract(t.Context(), args)
+			if test.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "must match the validator framework") {
+					t.Fatalf("framework mismatch error = %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestValidateDispatchContractRejectsAmbiguousTargets(t *testing.T) {
 	tests := []struct {
 		name   string

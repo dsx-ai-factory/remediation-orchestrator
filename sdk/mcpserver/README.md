@@ -88,6 +88,53 @@ Example (partial):
 
 The example is abridged: every value carries all `recidivist_check` fields.
 
+## Tool: `node_registry_lookup`
+
+Look up one node in the caller’s tenant.
+
+### Request (MCP arguments)
+
+| Parameter            | Type   | Description                    | Default |
+|----------------------|--------|--------------------------------|---------|
+| `hostname`           | string | Hostname to look up.           | —       |
+| `datacenter_node_id` | string | Datacenter node ID to look up. | —       |
+
+Supply exactly one identifier, for example `{"hostname":"worker-17"}` or `{"datacenter_node_id":"serial-17"}`.
+
+### Response
+
+The registry returns the latest matching record, including system identifiers and sync status.
+
+- **Node fields:** `tenant_uuid`, `datacenter_node_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
+- **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
+- **sync:** `status` is `current`, `stale` or `unknown`. `last_synced_at` and `synced_by` are present only when they have a value.
+
+## Tool: `node_registry_list`
+
+List the nodes in the node registry of the caller’s tenant, sorted by `hostname`. When `sync_status` is `any`, the result has the current nodes first, sorted by `hostname`, and then the `stale` and `unknown` nodes, sorted by `hostname`. The tool reads the same data as `GET /api/v1/noderegistry/nodes`, with the same parameters, limits and errors.
+
+### Request (MCP arguments)
+
+| Parameter            | Type     | Description                                                                 | Default   |
+|----------------------|----------|-----------------------------------------------------------------------------|-----------|
+| `hostname`           | string[] | Hostnames to include (exact match).                                         | —         |
+| `datacenter_node_id` | string[] | Datacenter node IDs to include (exact match).                               | —         |
+| `system_name`        | string   | System of the `system_node_id` values, for example `slurm`.                 | —         |
+| `system_node_id`     | string[] | Node IDs in that system (exact match). Supply it with `system_name`.        | —         |
+| `tags`               | string[] | A node matches when it has all of these tags.                               | —         |
+| `categories`         | string[] | A node matches when it has one or more of these categories.                 | —         |
+| `sync_status`        | string   | `current`, `stale`, `unknown` or `any`.                                     | `current` |
+| `page`               | integer  | Page number, from 1 to 10000.                                               | 1         |
+| `page_size`          | integer  | Number of nodes on one page, from 1 to 200.                                 | 100       |
+
+The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma.
+
+### Response
+
+One page: `data`, `total_count`, `page`, `page_size` and `has_more`. Each item in `data` is one node registry record: the node fields, `identifiers` and `sync`. When `has_more` is `true`, increase `page` by 1 to get the next page.
+
+`stale` nodes are nodes that the most recent registry sync did not report. The registry keeps them. The registry has only the nodes that the registry sync of the tenant reports, so it can have fewer nodes than Slurm. An empty result with no filter can show that the registry sync did not run on the tenant.
+
 ## Tool: `node_history`
 
 Get node history (breakfix and state events for a single node).
@@ -195,7 +242,7 @@ The events of one response are at most 256 KB. A page ends before an event that 
 
 ## Validation tools
 
-The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the same parameters, limits and errors.
+The validation tools read the screen test data of the `screentest` module. They are available only when the tenant loads this module. Each tool reads the same data as one REST route, with the parameters, limits and errors of that route. Some tools add parameters, limits and errors. `validation_metrics_catalog` has `names_only` and `test_name`. `validation_metrics_data` has `include` and `max_scatter_points`. The two metrics tools have a size limit.
 
 | Tool | REST route | Parameters |
 |------|------------|------------|
@@ -205,14 +252,24 @@ The validation tools read the screen test data of the `screentest` module. They 
 | `validation_run_failures` | `GET /api/v1/screen-test/runs/{workflow_id}/failures` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
 | `validation_node_groups` | `GET /api/v1/screen-test/runs/{workflow_id}/node-groups` | `workflow_id` (required), `phase_number`, `page`, `page_size` (1 to 200) |
 | `validation_node_group_run` | `GET /api/v1/screen-test/node-group-runs/{run_id}` | `run_id` (required) |
+| `validation_artifacts` | `GET /api/v1/screen-test/runs/{workflow_id}/artifacts` | `workflow_id` (required), `page`, `page_size` (1 to 200) |
+| `validation_artifact_download_url` | `GET /api/v1/screen-test/run-artifacts/{artifact_id}/download-url` | `artifact_id` (required) |
+| `validation_metrics_catalog` | `GET /api/v1/screen-test/metrics/catalog` | `names_only`, `test_name` |
+| `validation_metrics_data` | `GET /api/v1/screen-test/metrics/data` | `test_name`, `metric_name`, `from`, `to` (required), `node_filter`, `tags` (list), `hw_config`, `sw_config`, `include` (list), `max_scatter_points` (1 to 5000) |
 
 The tool sends a list parameter to the route as one comma-separated value. A list item cannot contain a comma. The default `page` is 1 and the default `page_size` is 100.
 
 ### Response
 
-`validation_node_group_run` returns `workflow_id` and `child_run_id`. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
+`validation_node_group_run` returns `workflow_id` and `child_run_id`. `validation_artifact_download_url` returns `artifact_id`, `name`, `url`, `method` and `expires_at`. The metrics tools return the fields in the next paragraphs. The other tools return one page: `data`, `total_count`, `page`, `page_size` and `has_more`. The rows in `data` have the same fields as the REST route. When `has_more` is `true`, increase `page` by 1 to get the next page.
+
+The `url` of `validation_artifact_download_url` is a presigned bearer credential for one object. It is valid for one hour. The tool-call logs do not contain it. The tool does not download the artifact. The computer that downloads the artifact must have access to the object-store host.
 
 An empty page from `validation_test_results`, `validation_run_summaries` or `validation_run_failures` does not show that an orchestration was healthy. A validator that fails during setup records its error only on the node groups.
+
+`validation_metrics_catalog` returns `test_metrics` and `lookback_days`, as the REST route does. With `test_name`, `test_metrics` has only that test. With `names_only`, the tool returns `test_names` and `lookback_days`. `validation_metrics_data` returns `unit` and only the sections in `include`: `stats`, `trend_buckets`, `hist_buckets`, `box_buckets` and `scatter_points`. The default is `stats` and `trend_buckets`. With `scatter_points`, the result also has `scatter_points_total` and `scatter_points_truncated`. The tool keeps the oldest points, at most `max_scatter_points` (default 500).
+
+The JSON text of a metrics result is at most 128 KB. The data tool removes the newer scatter points when the result would be larger, and sets `scatter_points_truncated` to `true`. If the result without scatter points is larger than 128 KB, the tool returns an error. Then use a shorter window or fewer sections. If the catalog is larger than 128 KB, the catalog tool returns an error. Then set `names_only` to get the test names. Then set `test_name` to get the metric names of one test.
 
 ## Transport
 

@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/neilotoole/slogt"
-	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
@@ -97,38 +96,6 @@ func TestRegistrationFailureFailsTheTick(t *testing.T) {
 			}
 			if !slices.Equal(cluster.calls, []string{"register_pipeline"}) {
 				t.Errorf("calls = %v, want nothing after the failed registration", cluster.calls)
-			}
-		})
-	}
-}
-
-// a tick recorded before registration existed replays without it
-func TestRegistrationIsVersionGated(t *testing.T) {
-	t.Parallel()
-	for name, version := range map[string]workflow.Version{"recorded before": workflow.DefaultVersion, "recorded after": 1} {
-		name, version := name, version
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cluster := newFakeCluster().withRole("screening", "n1", "n2")
-			module := New(cluster.deps())
-			spec, err := module.resolveSpec(engineRootDict())
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope := liveScope(t)
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.OnGetVersion(pipelineRegistrationChangeID, workflow.DefaultVersion, 1).Return(version)
-			wf := func(ctx workflow.Context) error {
-				_, tickErr := module.beginTick(ctx, spec, scope, false)
-				return tickErr
-			}
-			env.RegisterWorkflow(wf)
-			env.ExecuteWorkflow(wf)
-			if err = env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
-			if registered := len(cluster.registered) == 1; registered != (version == 1) {
-				t.Errorf("registered = %+v at version %d", cluster.registered, version)
 			}
 		})
 	}

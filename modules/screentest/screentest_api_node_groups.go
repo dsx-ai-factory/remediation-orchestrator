@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/queryparam"
 )
 
 // validatorResultResponse is the verdict a phase's validator returned for one
@@ -66,7 +68,7 @@ type nodeGroupsResponse = pageResponse[nodeGroupResponse]
 func (m *Module) apiRunNodeGroups(w http.ResponseWriter, r *http.Request) {
 	page, err := m.RunNodeGroups(r.Context(), r.PathValue("workflowID"), r.URL.Query())
 	if err != nil {
-		m.writeAPIError(w, r, err)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
 	m.writeJSON(w, r, page)
@@ -88,19 +90,19 @@ func (m *Module) RunNodeGroups(ctx context.Context, workflowID string, query url
 		return RunNodeGroupsPage{}, badRequest(err)
 	}
 
-	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
+	page, err := queryparam.PositiveInt(query, "page", 1, results.MaxPage)
 	if err != nil {
 		return RunNodeGroupsPage{}, badRequest(err)
 	}
 
-	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
+	pageSize, err := queryparam.PositiveInt(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
 	if err != nil {
 		return RunNodeGroupsPage{}, badRequest(err)
 	}
 
 	var phaseNumber *int
 	if query.Has("phase_number") {
-		n, phaseErr := parsePositiveIntParam(query, "phase_number", 1, maxPhaseNumber)
+		n, phaseErr := queryparam.PositiveInt(query, "phase_number", 1, maxPhaseNumber)
 		if phaseErr != nil {
 			return RunNodeGroupsPage{}, badRequest(phaseErr)
 		}

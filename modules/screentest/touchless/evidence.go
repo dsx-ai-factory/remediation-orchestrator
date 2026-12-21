@@ -30,6 +30,7 @@ type suite struct {
 	// another suite using the same validator could satisfy this test.
 	Invocations     []specInvocation
 	FrameworkConfig json.RawMessage `json:",omitempty"`
+	FrameworkName   string          `json:",omitempty"`
 }
 
 // recordedPhaseName is the phase name a run of s at phase is recorded under,

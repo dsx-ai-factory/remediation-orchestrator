@@ -162,6 +162,7 @@ func TestStoryFieldDecisionIsExplicit(t *testing.T) {
 		"TestWorkflowName": "excluded: effect field, not record content",
 		"Invocations":      "excluded: effect field, not record content",
 		"FrameworkConfig":  "excluded: dispatch launch settings, not record content",
+		"FrameworkName":    "excluded: framework name launch metadata",
 		"RunTags":          "excluded: effect field, not record content",
 		"MinLaunchable":    "excluded: effect field, not record content",
 		"StaggerSeconds":   "excluded: effect field, not record content",

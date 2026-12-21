@@ -47,10 +47,10 @@ type TickContext struct {
 	// routed are the participants our own record last sent to breakfix, with
 	// the nodes routed away earlier this tick
 	routed []string
-	// repairingHoldsChange is the tick's one answer to the touchless_repairing_holds
-	// replay gate: false only on a tick recorded before it, which replays the old
-	// rule; deleted with the gate
-	repairingHoldsChange bool
+	// noLaunchPartnerChange is the tick's one answer to the
+	// touchless_no_launch_partner replay gate: false only on a tick recorded
+	// before it, which raises no partner notice; deleted with the gate
+	noLaunchPartnerChange bool
 	// memo holds the tick's lazily filled reads and derived verdicts
 	memo tickMemo
 	log  tickLog
@@ -260,18 +260,16 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	if err = deps.complete(); err != nil {
 		return nil, err
 	}
-	if changeVersion(ctx, pipelineRegistrationChangeID) != workflow.DefaultVersion {
-		// first of the tick's effects, so readers learn the pipeline even from
-		// a tick that fails later. A dry tick records nothing, this included
-		if !dryRun {
-			if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
-				Scope:    scope.Scope(),
-				ScriptID: scope.ScriptID(),
-				Name:     spec.Name,
-				Spec:     spec.encoded,
-			}); err != nil {
-				return nil, fmt.Errorf("begin_tick: %w", err)
-			}
+	// first of the tick's effects, so readers learn the pipeline even from a
+	// tick that fails later. A dry tick records nothing, this included
+	if !dryRun {
+		if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
+			Scope:    scope.Scope(),
+			ScriptID: scope.ScriptID(),
+			Name:     spec.Name,
+			Spec:     spec.encoded,
+		}); err != nil {
+			return nil, fmt.Errorf("begin_tick: %w", err)
 		}
 	}
 	// before any node work: a test the spec names but no script registers
@@ -329,7 +327,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	}
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
-	tick.repairingHoldsChange = changeVersion(ctx, repairingHoldsChangeID) != workflow.DefaultVersion
+	tick.noLaunchPartnerChange = changeVersion(ctx, noLaunchPartnerChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {
 		participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, phase.Name, phase.Suite)
 		if readErr != nil {
@@ -541,12 +539,8 @@ func (m *Module) classifyMemo(ctx workflow.Context, tick *TickContext, hostnames
 }
 
 // lookupNodeIDs answers the registry lookup from the tick's memo, asking only
-// hostnames not yet asked this tick. A tick recorded before the memo asked
-// every call
+// hostnames not yet asked this tick
 func lookupNodeIDs(ctx workflow.Context, tick *TickContext, hostnames []string) (map[string]string, error) {
-	if changeVersion(ctx, compactReadsChangeID) == workflow.DefaultVersion {
-		return tick.deps.Registry.LookupNodeIDs(ctx, hostnames)
-	}
 	if missing := tick.memo.nodeIDs.missing(hostnames); len(missing) > 0 {
 		found, err := tick.deps.Registry.LookupNodeIDs(ctx, missing)
 		if err != nil {
@@ -611,16 +605,11 @@ func (m *Module) placementForPhase(ctx workflow.Context, tick *TickContext, phas
 		return read, nil
 	}
 	roles := slices.Sorted(maps.Keys(tick.spec.roles))
-	// the flag derives from executor results, so replay reproduces it; a tick
-	// recorded before the change waited on every read
+	// the flag derives from executor results, so replay reproduces it
 	freshness := placementRecent
-	legacy := changeVersion(ctx, changeDrivenSlurmSyncChangeID) == workflow.DefaultVersion
 	effected := tick.exec.takeEffected()
 	if len(tick.memo.placementByPhase) == 0 || effected {
 		freshness = placementFresh
-	}
-	if legacy {
-		freshness = placementFreshEveryRead
 	}
 	read, err := tick.deps.Placement.NodesInRoles(ctx, roles, tick.routed, freshness)
 	if err != nil {
