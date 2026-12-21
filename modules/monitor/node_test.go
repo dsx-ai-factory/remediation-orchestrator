@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
@@ -443,9 +444,15 @@ func TestNodeHistoryTableProvider_SortsSameTimestampByEventID(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO node_history (id, hostname, workflow_id, occurred_at, tenant_uuid, event_type, tags)
 		VALUES
-			(51, $1, 'test-workflow', $2, $3, $4, '{"ticket":"OPS-101","status":"CLOSED","resolved":"true"}'),
-			(52, $1, 'test-workflow', $2, $3, $5, '{}')
-	`, nodeID, occurredAt, tenant.DefaultTenantUUID, history.ASSIGNED_TO_ENGINEER, history.EXITED_BREAKFIX)
+			(51, @hostname, 'test-workflow', @occurred_at, @tenant_uuid, @closure_type, '{"ticket":"OPS-101","status":"CLOSED","resolved":"true"}'),
+			(52, @hostname, 'test-workflow', @occurred_at, @tenant_uuid, @exit_type, '{}')
+	`, pgx.NamedArgs{
+		"hostname":     nodeID,
+		"occurred_at":  occurredAt,
+		"tenant_uuid":  tenant.DefaultTenantUUID,
+		"closure_type": history.ASSIGNED_TO_ENGINEER,
+		"exit_type":    history.EXITED_BREAKFIX,
+	})
 	if err != nil {
 		t.Fatalf("failed to seed node history: %v", err)
 	}
