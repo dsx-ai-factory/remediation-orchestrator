@@ -9,7 +9,6 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -76,28 +75,23 @@ func (p *replListTableProvider) GetData(ctx context.Context, req htmlutil.TableR
 
 	// Apply sorting
 	if req.SortColumn != "" {
-		sort.Slice(filteredSessions, func(i, j int) bool {
-			var less bool
+		htmlutil.SortTableRows(filteredSessions, req.SortDir, func(a, b replSessionForUI) bool {
 			switch req.SortColumn {
 			case "workflow_id":
-				less = filteredSessions[i].WorkflowID < filteredSessions[j].WorkflowID
+				return a.WorkflowID < b.WorkflowID
 			case "session_name":
-				less = filteredSessions[i].SessionName < filteredSessions[j].SessionName
+				return a.SessionName < b.SessionName
 			case "status":
-				less = filteredSessions[i].Status < filteredSessions[j].Status
+				return a.Status < b.Status
 			case "author":
-				less = filteredSessions[i].Author < filteredSessions[j].Author
+				return a.Author < b.Author
 			case "start_time":
-				less = filteredSessions[i].StartTime.Before(filteredSessions[j].StartTime)
+				return a.StartTime.Before(b.StartTime)
 			case "last_update":
-				less = filteredSessions[i].LastUpdate.Before(filteredSessions[j].LastUpdate)
+				return a.LastUpdate.Before(b.LastUpdate)
 			default:
-				less = filteredSessions[i].StartTime.After(filteredSessions[j].StartTime)
+				return a.StartTime.After(b.StartTime)
 			}
-			if req.SortDir == htmlutil.SortDesc {
-				return !less
-			}
-			return less
 		})
 	}
 
