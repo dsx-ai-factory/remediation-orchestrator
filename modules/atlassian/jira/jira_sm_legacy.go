@@ -100,17 +100,19 @@ func (ln *ServiceManagementLegacyNamespace) Attrs() scriptrt.StarDict {
 				{Name: "request_type_id", Doc: "JSM request type ID. Resolved to issue type ID via the SM API at request time."},
 				{Name: "default_create_fields", Doc: "Additional default fields for create_request(). Merged with resolved project/issuetype; explicit fields= override these.", Optional: true, Default: map[string]any{}},
 				{Name: "default_query_fields", Doc: "Additional JQL fields prepended to query_requests(). Merged with resolved project/issuetype.", Optional: true, Default: map[string]any{}},
+				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns raw Jira values with rich text as wiki markup, and query_requests() also scopes to the issue type and request type.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
 				{Name: "connection", Doc: "A connection with jirasm-compatible methods."},
 			},
-			func(t *starlark.Thread, name string, serviceDeskID, requestTypeID int, defaultCreateFields, defaultQueryFields map[string]any) (*ServiceManagementLegacyConnection, error) {
+			func(t *starlark.Thread, name string, serviceDeskID, requestTypeID int, defaultCreateFields, defaultQueryFields map[string]any, jirasmCompat bool) (*ServiceManagementLegacyConnection, error) {
 				return &ServiceManagementLegacyConnection{
 					conn:                &Connection{Name: name, session: ln.session},
 					defaultCreateFields: defaultCreateFields,
 					defaultQueryFields:  defaultQueryFields,
 					serviceDeskID:       serviceDeskID,
 					requestTypeID:       requestTypeID,
+					jirasmCompat:        jirasmCompat,
 				}, nil
 			},
 			scriptrt.AllowDuringValidation(),
@@ -128,14 +130,26 @@ type ServiceManagementLegacyConnection struct {
 	// time, mirroring jirasm's getProjectIDActivity and getIssueTypeActivity lookups.
 	serviceDeskID int
 	requestTypeID int
+	// jirasmCompat makes fields() and query_requests() behave like jirasm.
+	jirasmCompat bool
 }
 
 func (lc *ServiceManagementLegacyConnection) legacyRequest(wi *WorkItem) *LegacyRequest {
 	return &LegacyRequest{
 		wi:                  wi,
 		isServiceManagement: lc.serviceDeskID != 0,
+		jirasmCompat:        lc.jirasmCompat,
 		rt:                  lc.conn.session.Runtime(),
 	}
+}
+
+// queryJQL returns the JQL query_requests sends for query.
+func (lc *ServiceManagementLegacyConnection) queryJQL(ctx workflow.Context, query string) (string, error) {
+	queryDefaults, err := lc.resolveQueryDefaults(ctx)
+	if err != nil {
+		return "", err
+	}
+	return buildQueryJQL(queryDefaults, query), nil
 }
 
 // resolveCreateDefaults returns the effective create defaults for this connection.
@@ -164,22 +178,59 @@ func (lc *ServiceManagementLegacyConnection) resolveCreateDefaults(ctx workflow.
 }
 
 // resolveQueryDefaults returns the effective query defaults for this connection.
-// For jira.sm.legacy, only project is prepended (matching jira.legacy which also omits issuetype from queries).
+// For jira.sm.legacy, only project is prepended (matching jira.legacy which also omits issuetype from queries),
+// or with jirasm_compat the project, issue type and request type, as jirasm did.
 // For jira.legacy, they are pre-computed from the string args passed to open().
 func (lc *ServiceManagementLegacyConnection) resolveQueryDefaults(ctx workflow.Context) (map[string]any, error) {
 	if lc.serviceDeskID == 0 {
 		return lc.defaultQueryFields, nil
 	}
-	sd, err := executeSMGetServiceDesk(ctx, lc.conn.Name, strconv.Itoa(lc.serviceDeskID))
-	if err != nil {
-		return nil, err
+	var scope map[string]any
+	if lc.jirasmCompat {
+		var err error
+		scope, err = requestTypeQueryScope(ctx, lc.conn.Name, strconv.Itoa(lc.serviceDeskID), strconv.Itoa(lc.requestTypeID))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		sd, err := executeSMGetServiceDesk(ctx, lc.conn.Name, strconv.Itoa(lc.serviceDeskID))
+		if err != nil {
+			return nil, err
+		}
+		scope = map[string]any{"project": sd.ProjectKey}
 	}
-	resolved := make(map[string]any, len(lc.defaultQueryFields)+1)
+	resolved := make(map[string]any, len(lc.defaultQueryFields)+len(scope))
 	for _, k := range workflow.DeterministicKeys(lc.defaultQueryFields) {
 		resolved[k] = lc.defaultQueryFields[k]
 	}
-	resolved["project"] = sd.ProjectKey
+	for _, k := range workflow.DeterministicKeys(scope) {
+		resolved[k] = scope[k]
+	}
 	return resolved, nil
+}
+
+// requestTypeQueryScope returns the JQL fields jirasm scoped its queries to:
+// the service desk's project, the request type's issue type, and the request
+// type by name, since JQL does not match it by id.
+func requestTypeQueryScope(ctx workflow.Context, connectionName, serviceDeskID, requestTypeID string) (map[string]any, error) {
+	sd, err := executeSMGetServiceDesk(ctx, connectionName, serviceDeskID)
+	if err != nil {
+		return nil, err
+	}
+	rt, err := executeSMGetRequestType(ctx, connectionName, serviceDeskID, requestTypeID)
+	if err != nil {
+		return nil, err
+	}
+	// An int, so buildQueryJQL leaves the id unquoted as jirasm did.
+	issueTypeID, err := strconv.Atoi(rt.IssueTypeID)
+	if err != nil {
+		return nil, fmt.Errorf("request type %s has a non-numeric issue type id %q: %w", requestTypeID, rt.IssueTypeID, err)
+	}
+	return map[string]any{
+		"project":        sd.ProjectKey,
+		"issuetype":      issueTypeID,
+		`"Request Type"`: rt.Name,
+	}, nil
 }
 
 func (lc *ServiceManagementLegacyConnection) Attrs() scriptrt.StarDict {
@@ -259,12 +310,12 @@ func (lc *ServiceManagementLegacyConnection) Attrs() scriptrt.StarDict {
 					return nil, fmt.Errorf("query_requests must be called within a temporal context")
 				}
 
-				queryDefaults, err := lc.resolveQueryDefaults(ctx)
+				jql, err := lc.queryJQL(ctx, query)
 				if err != nil {
 					return nil, err
 				}
 
-				wis, err := lc.conn.SearchWorkItems(ctx, buildQueryJQL(queryDefaults, query))
+				wis, err := lc.conn.SearchWorkItems(ctx, jql)
 				if err != nil {
 					return nil, err
 				}
@@ -277,7 +328,7 @@ func (lc *ServiceManagementLegacyConnection) Attrs() scriptrt.StarDict {
 			}),
 
 		"start_workflow_when": scriptrt.MakeStarFn(
-			"Register callback for JQL matches (jirasm-compatible).",
+			"Register callback for JQL matches (jirasm-compatible). For jira.sm.legacy the query runs inside the connection's project, issue type and request type.",
 			[]scriptrt.Param{
 				{Name: "callback_name", Doc: "The name of the callback to register."},
 				{Name: "workflow", Doc: "The workflow to launch when a work item matches the query."},
@@ -291,12 +342,17 @@ func (lc *ServiceManagementLegacyConnection) Attrs() scriptrt.StarDict {
 				if lc.conn.session == nil {
 					return fmt.Errorf("start_workflow_when requires a script-load session")
 				}
+				opts := startWorkflowWhenOpts{
+					ConnectionName: lc.conn.Name,
+					Query:          query,
+				}
+				if lc.serviceDeskID != 0 {
+					opts.ServiceDeskID = strconv.Itoa(lc.serviceDeskID)
+					opts.RequestTypeID = strconv.Itoa(lc.requestTypeID)
+				}
 				return core.RegisterEntrypoint(lc.conn.session, wf.Spec,
 					callbackName, scriptrt.EntrypointTypeOnJiraRequestQuery, nil, map[string]any{
-						"opts": startWorkflowWhenOpts{
-							ConnectionName: lc.conn.Name,
-							Query:          query,
-						},
+						"opts": opts,
 					})
 			},
 			scriptrt.AllowDuringValidation(),
@@ -332,6 +388,7 @@ func (lc *ServiceManagementLegacyConnection) transitionGraph(ctx workflow.Contex
 type LegacyRequest struct {
 	wi                  *WorkItem
 	isServiceManagement bool
+	jirasmCompat        bool
 	rt                  *scriptrt.Runtime
 }
 
@@ -494,7 +551,7 @@ func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
 				if !ok {
 					return nil, fmt.Errorf("fields must be called within a temporal context")
 				}
-				return getFields(ctx, lw.wi, fields)
+				return getFields(ctx, lw.wi, fields, lw.jirasmCompat)
 			}),
 
 		"as_workitem": scriptrt.MakeStarFn("Get the jira.open() work item handle for the same underlying Jira issue.",
@@ -510,16 +567,35 @@ func (lw *LegacyRequest) Attrs() scriptrt.StarDict {
 // Comment represents a Jira comment (for jirasm legacy compatibility)
 type Comment struct {
 	ID      string
-	Author  string
+	Author  *CommentAuthor
 	Body    string
 	Created time.Time
 	Public  bool
 }
 
+// CommentAuthor is a comment's author, with the attributes jirasm gave it.
+type CommentAuthor struct {
+	Email string
+	Name  string
+	ID    string
+}
+
+func (a *CommentAuthor) Attrs() scriptrt.StarDict {
+	var email, name, id string
+	if a != nil {
+		email, name, id = a.Email, a.Name, a.ID
+	}
+	return scriptrt.StarDict{
+		"email": scriptrt.MakeStarValue("The author's email address.", email),
+		"name":  scriptrt.MakeStarValue("The author's display name.", name),
+		"id":    scriptrt.MakeStarValue("The author's account id.", id),
+	}
+}
+
 func (c *Comment) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"id":      scriptrt.MakeStarValue("The comment ID.", c.ID),
-		"author":  scriptrt.MakeStarValue("The comment author.", c.Author),
+		"author":  scriptrt.MakeStarValue("The comment author, with email, name and id.", c.Author),
 		"body":    scriptrt.MakeStarValue("The comment body text.", c.Body),
 		"created": scriptrt.MakeStarValue("The comment creation time.", c.Created),
 		"public":  scriptrt.MakeStarValue("Whether the comment is public.", c.Public),

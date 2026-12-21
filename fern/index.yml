@@ -339,6 +339,9 @@ navigation:
               - page: "jira.Comment"
                 slug: "jira.comment"
                 path: ./pages/reference/starlark/types/jira.comment.mdx
+              - page: "jira.CommentAuthor"
+                slug: "jira.commentauthor"
+                path: ./pages/reference/starlark/types/jira.commentauthor.mdx
               - page: "jira.CommentVisibility"
                 slug: "jira.commentvisibility"
                 path: ./pages/reference/starlark/types/jira.commentvisibility.mdx

@@ -77,7 +77,7 @@ Query work items using JQL (jirasm-compatible).
 ## start_workflow_when
 
 <StarlarkMember signature="jira.ServiceManagementLegacyConnection.start_workflow_when(callback_name, workflow, query)">
-Register callback for JQL matches (jirasm-compatible).
+Register callback for JQL matches (jirasm-compatible). For jira.sm.legacy the query runs inside the connection's project, issue type and request type.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="callback_name" type="string">The name of the callback to register.</StarlarkParam>

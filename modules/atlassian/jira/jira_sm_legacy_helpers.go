@@ -224,9 +224,9 @@ func getCommentsLegacy(ctx workflow.Context, wi *WorkItem) ([]*Comment, error) {
 
 	comments := make([]*Comment, 0, len(allCommentSchemes))
 	for _, c := range allCommentSchemes {
-		comment := &Comment{ID: c.ID}
+		comment := &Comment{ID: c.ID, Author: &CommentAuthor{}}
 		if c.Author != nil {
-			comment.Author = c.Author.DisplayName
+			comment.Author = &CommentAuthor{Email: c.Author.EmailAddress, Name: c.Author.DisplayName, ID: c.Author.AccountID}
 		}
 		if c.Body != nil {
 			if c.RenderedBody != "" {
@@ -278,10 +278,12 @@ func commentRevisionToLegacy(rev *messaging.Revision) *Comment {
 		}
 	}
 
-	var author string
-	if rev.Header("author", &author) {
-		c.Author = author
+	c.Author = &CommentAuthor{}
+	var author *messaging.Author
+	if rev.Header("author", &author) && author != nil {
+		c.Author.Email, c.Author.Name = author.Address, author.Name
 	}
+	rev.Header(MetadataKeyAuthorAccountID, &c.Author.ID)
 
 	var ts time.Time
 	if rev.Header(messaging.HeaderTimestamp, &ts) {
@@ -567,16 +569,44 @@ func waitForChange(ctx workflow.Context, request *LegacyRequest, jql string, tim
 }
 
 // getFields retrieves specific field values as a dict
-func getFields(ctx workflow.Context, wi *WorkItem, fields []string) (map[string]any, error) {
+func getFields(ctx workflow.Context, wi *WorkItem, fields []string, jirasmCompat bool) (map[string]any, error) {
 	revisions, err := wi.Read(ctx, WithFieldParticipation(fields))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read fields: %w", err)
 	}
+	return legacyFieldValues(revisions, fields, jirasmCompat), nil
+}
 
-	result := make(map[string]any)
+// legacyFieldValues returns each field's text or, with jirasmCompat, the raw
+// value jirasm returned.
+func legacyFieldValues(revisions []*messaging.Revision, fields []string, jirasmCompat bool) map[string]any {
+	result := make(map[string]any, len(fields))
 	for _, fieldName := range fields {
-		result[fieldName] = FieldValue(revisions, fieldName, messaging.FormatText)
+		if jirasmCompat {
+			result[fieldName] = rawFieldValue(revisions, fieldName)
+		} else {
+			result[fieldName] = FieldValue(revisions, fieldName, messaging.FormatText)
+		}
 	}
+	return result
+}
 
-	return result, nil
+// rawFieldValue returns a field's value as the Jira API sent it, which the
+// read path keeps under the field's schema format. Rich text becomes wiki
+// markup, as jirasm returned it.
+func rawFieldValue(revisions []*messaging.Revision, field string) any {
+	v := fieldValue(revisions, field, func(rev *messaging.Revision) (any, bool) {
+		for ct := range rev.ContentTypes() {
+			if strings.HasPrefix(ct, FormatJiraJsonPrefix+".") && strings.HasSuffix(ct, "+json") {
+				return rev.Content(ct)
+			}
+		}
+		return nil, false
+	})
+	if doc, ok := v.(map[string]any); ok {
+		if wiki, err := atlassian.ADFToWikiMarkup(doc); err == nil {
+			return wiki
+		}
+	}
+	return v
 }

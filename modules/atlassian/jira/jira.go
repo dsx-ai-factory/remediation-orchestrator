@@ -328,6 +328,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("DEPRECATED: jirasm-compatible connection. Use jira.Connection for new code.", &ServiceManagementLegacyConnection{}),
 		scriptrt.MakeStarType("DEPRECATED: jirasm-compatible work item. Use jira.WorkItem for new code.", &LegacyRequest{}),
 		scriptrt.MakeStarType("A Jira comment.", &Comment{}),
+		scriptrt.MakeStarType("The author of a Jira comment.", &CommentAuthor{}),
 		scriptrt.MakeStarType("Jira comment visibility. Built via jira.comment_visibility(value, type=\"role\") and passed to messaging.comment(..., headers=...).", &CommentVisibility{}),
 		scriptrt.MakeStarType("A Jira remote-link application grouping. Built via jira.remote_link_application(name, type) and passed to jira.remote_link.", &RemoteLinkApplication{}),
 		scriptrt.MakeStarType("An Atlassian Assets workspace scope. Returned by connection.assets(workspace_id).", &AssetsWorkspace{}),
@@ -425,16 +426,24 @@ func Transition(name string, options ...messaging.Option) *messaging.Revision {
 }
 
 func FieldValue(spec []*messaging.Revision, field, format string) any {
+	return fieldValue(spec, field, func(rev *messaging.Revision) (any, bool) {
+		return rev.Content(format)
+	})
+}
+
+// fieldValue returns content from the latest revision of field, matched by
+// name or field id, that has it.
+func fieldValue(spec []*messaging.Revision, field string, content func(*messaging.Revision) (any, bool)) any {
 	for i := len(spec) - 1; i >= 0; i-- {
 		rev := spec[i]
 		if k, ok := rev.Key(); ok && strings.EqualFold(k, field) {
-			if v, ok := rev.Content(format); ok {
+			if v, ok := content(rev); ok {
 				return v
 			}
 		}
 		var id string
 		if ok := rev.Header(MetadataKeyFieldID, &id); ok && strings.EqualFold(id, field) {
-			if v, ok := rev.Content(format); ok {
+			if v, ok := content(rev); ok {
 				return v
 			}
 		}
@@ -445,6 +454,26 @@ func FieldValue(spec []*messaging.Revision, field, format string) any {
 type startWorkflowWhenOpts struct {
 	ConnectionName string
 	Query          string
+	// ServiceDeskID and RequestTypeID are set by jira.sm.legacy, whose
+	// queries run inside that request type.
+	ServiceDeskID string
+	RequestTypeID string
+}
+
+// startWorkflowWhenJQL returns the JQL the poller runs for a registration.
+func startWorkflowWhenJQL(ctx workflow.Context, opts *startWorkflowWhenOpts) (string, error) {
+	if opts.ServiceDeskID == "" {
+		return opts.Query, nil
+	}
+	// Pollers started before the scope existed ran the query as written.
+	if workflow.GetVersion(ctx, "jira-sm-legacy-start-workflow-when-scope", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return opts.Query, nil
+	}
+	scope, err := requestTypeQueryScope(ctx, opts.ConnectionName, opts.ServiceDeskID, opts.RequestTypeID)
+	if err != nil {
+		return "", fmt.Errorf("couldn't resolve the request type scope: %w", err)
+	}
+	return buildQueryJQL(scope, opts.Query), nil
 }
 
 func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.EntrypointFilterArgs) (*core.EntrypointFilterResult, error) {
@@ -461,8 +490,12 @@ func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.Entrypo
 			return errors.New("a connection name was not specified")
 		}
 
+		jql, err := startWorkflowWhenJQL(ctx, opts)
+		if err != nil {
+			return err
+		}
 		conn := &Connection{Name: opts.ConnectionName}
-		queried, err := executeSearchWorkItems(ctx, conn, opts.Query)
+		queried, err := executeSearchWorkItems(ctx, conn, jql)
 		if err != nil {
 			return fmt.Errorf("failed to query work items: %w", err)
 		}

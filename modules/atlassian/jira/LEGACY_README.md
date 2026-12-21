@@ -80,7 +80,7 @@ Per-connection defaults (project, issue type, etc.) are configured on `open()`, 
 
 ## API Reference
 
-### `jira.sm.legacy.open(name, service_desk_id, request_type_id, default_create_fields={}, default_query_fields={})`
+### `jira.sm.legacy.open(name, service_desk_id, request_type_id, default_create_fields={}, default_query_fields={}, jirasm_compat=False)`
 
 Opens a Service Management connection. Project key and issue type are resolved from the SM API at request time using the numeric IDs.
 
@@ -89,6 +89,7 @@ Opens a Service Management connection. Project key and issue type are resolved f
 - `request_type_id` (int): JSM request type ID
 - `default_create_fields` (dict, optional): additional default fields for `create_request()`; resolved project/issuetype take precedence
 - `default_query_fields` (dict, optional): additional JQL fields prepended to `query_requests()`
+- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns raw Jira values, with rich text as wiki markup, and `query_requests()` also scopes to the issue type and request type. Scripts moving off jirasm pass `True`.
 
 Returns a `LegacyConnection`.
 
@@ -161,6 +162,12 @@ Searches for work items using JQL. Project key and any `default_query_fields` fr
 (project = "DEMO") AND <your query>
 ```
 
+A `jira.sm.legacy` connection opened with `jirasm_compat=True` also adds the issue type and request type, as jirasm did:
+
+```
+("Request Type" = "Example" AND issuetype = 10001 AND project = "DEMO") AND <your query>
+```
+
 - `query` (string): JQL query
 
 Returns a list of `LegacyWorkItem`.
@@ -171,7 +178,7 @@ tickets = conn.query_requests('status != "CLOSED" AND assignee = currentUser()')
 
 #### `conn.start_workflow_when(callback_name, workflow, query)`
 
-Registers a workflow to run when work items match a JQL query. Must be called at registration time (top-level of a workflow script), not during workflow execution.
+Registers a workflow to run when work items match a JQL query. Must be called at registration time (top-level of a workflow script), not during workflow execution. For a `jira.sm.legacy` connection the query runs inside the connection's project, issue type and request type, the same clause `query_requests()` adds with `jirasm_compat=True`. The workflow receives a `jira.WorkItem`; call `conn.get_request(work_item.key)` for the legacy methods.
 
 - `callback_name` (string): name for this registration
 - `workflow` (Workflow): workflow to execute
@@ -247,7 +254,7 @@ Retrieves field values.
 
 - `fields` (list[string]): field names
 
-Returns a dict mapping field names to values.
+Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the raw Jira values instead, such as an option's `{"value": ...}` dict or a list of components, with rich text as wiki markup.
 
 ```python
 values = ticket.fields(["Asset Name", "Service Region"])
@@ -270,7 +277,7 @@ Returns all attachments as a list of `File` objects.
 
 #### `ticket.comments()`
 
-Returns all comments as a list of `Comment` objects. Each has `id`, `author`, `body`, `created`, and `public` properties.
+Returns all comments as a list of `Comment` objects. Each has `id`, `author`, `body`, `created`, and `public` properties. `author` has `email`, `name` and `id` (the account id).
 
 #### `ticket.wait_for_change(query, timeout="", retry_timeout_fn=None)`
 
