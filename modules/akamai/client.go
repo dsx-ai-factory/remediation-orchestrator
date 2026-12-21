@@ -52,6 +52,7 @@ type result struct {
 	Pools     *LKENodePoolPage   `json:"pools,omitempty"`
 	Node      *LKENode           `json:"node,omitempty"`
 	Ticket    *Ticket            `json:"ticket,omitempty"`
+	Tickets   *TicketPage        `json:"tickets,omitempty"`
 	Receipt   *SubmissionReceipt `json:"receipt,omitempty"`
 }
 
@@ -171,6 +172,8 @@ func (r request) spec() (requestSpec, error) {
 			body["severity"] = *r.Severity
 		}
 		return post("/support/tickets", body)
+	case "list_support_tickets":
+		return paginated("/support/tickets")
 	case "get_support_ticket", "attach_support_ticket_file":
 		if r.TicketID <= 0 {
 			return requestSpec{}, invalid("ticket_id must be positive")
@@ -457,6 +460,9 @@ func decodeResponse(r request, b []byte) (*result, error) {
 			}
 			return nil
 		})
+	case "list_support_tickets":
+		p, err := readPage(r, b, validateTicket)
+		v.Tickets, e = (*TicketPage)(p), err
 	case "get_lke_node_pool":
 		v.Pool, e = readObject[LKENodePool](b, func(v *LKENodePool) error {
 			if err := validatePool(v); err != nil {
