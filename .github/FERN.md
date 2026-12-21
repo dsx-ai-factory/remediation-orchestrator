@@ -87,13 +87,50 @@ already be independently reviewed and published in the private policy repository
 A missing snapshot or a failed disclosure scan blocks preview and production.
 
 Default-branch pushes then update one stable preview named
-`remediation-orchestrator-staging`. Manual preview runs use the same ID. These
-runs retain `organization: nvidia-authed`; viewers must authenticate. The Fern
+`remediation-orchestrator-staging`. Manual previews without a release tag use
+the same ID. These runs retain `organization: nvidia-authed`; viewers must
+authenticate. The Fern
 CLI prints the preview URL in the job log. The `--preview` flag alone does not
 provide authentication; the target organization does.
 
 GitHub Pages has its own visibility settings and remains controlled by
 `DOCS_PAGES_ENABLED`. Changing Fern settings does not alter Pages access.
+
+## Publish documentation for a release
+
+Run **Publish Fern documentation** from `main` with a signed release
+candidate tag. The workflow verifies that the candidate belongs to its release
+branch, uses Bazel to check its committed `fern/` export, and publishes a
+dedicated authenticated preview.
+
+```sh
+gh workflow run fern.yml \
+  --repo dsx-ai-factory/remediation-orchestrator \
+  --ref main \
+  -f target=preview \
+  -f release_tag=v1.2.3-rc.2
+```
+
+Review the preview URL in the successful run summary and save its run ID. The
+verified export is retained for 30 days.
+
+After the stable GitHub release goes public, use its stable tag and the
+reviewed preview run ID. Replace `123456789` with that run ID.
+
+```sh
+gh workflow run fern.yml \
+  --repo dsx-ai-factory/remediation-orchestrator \
+  --ref main \
+  -f target=production \
+  -f release_tag=v1.2.3 \
+  -f preview_run_id=123456789
+```
+
+The workflow confirms both tags point to the same commit, verifies the saved
+export against the tag, and runs the current publication checks. Review the
+summary before approving the `docs-production` deployment. Production
+reuses the export without running Bazel. If the preview export has expired,
+rerun the preview for the same RC and use the new successful run ID.
 
 ## Production activation
 
@@ -122,20 +159,21 @@ when the workflow starts. Review that commit and the validation results before
 approving its `docs-production` deployment. Documentation can be published
 independently of the application release; no tag is needed for this path.
 
-To publish a tagged revision instead, enter a reviewed stable release or docs-only
-tag such as `v1.2.3` or `docs-v1.2.3-1`. Three- and four-component release versions
-are accepted; prerelease tags such as `v1.2.3-rc.1` are rejected. The tagged commit
-must belong to default-branch history and contain the Fern migration and
-committed `fern/` export. The `docs-production` environment allows only `main`,
-where the trusted workflow runs, for both tagged and untagged publication.
+Standard stable release tags use the [release publishing flow](#publish-documentation-for-a-release).
+For a docs-only publication, use a tag such as `docs-v1.2.3-1`. Docs-only
+tags and legacy four-component tags select a commit from default-branch
+history that contains the Fern migration and committed `fern/` export.
+The `docs-production` environment allows only `main`, where the trusted
+workflow runs for both tagged and untagged publication.
 
 The validation job's summary shows the publishing target and links to the
 independently verified commit before the production deployment is approved.
 
-Generation and freshness checks use the selected commit. Independent validation
+When the workflow runs generation and freshness checks, it uses the selected
+commit. Independent validation
 uses the current default branch's checkers and disclosure policy. Production file
-links point to `blob/<selected SHA>/` so developer manuals and repository files
-match the published documentation. Preview
+links and RC preview file links point to `blob/<selected SHA>/` so repository
+references match the published documentation. The default staging preview
 keeps default-branch links. If the default branch changes during validation or
 environment approval, start a new workflow dispatch from `main` with the current
 checkers; rerunning the original run retains its original workflow revision.

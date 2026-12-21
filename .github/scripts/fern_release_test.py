@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE = ROOT / ".github/scripts/fern_release.py"
@@ -107,7 +108,7 @@ class Artifacts(unittest.TestCase):
         self.assertTrue((runner / "generator-ran").is_file(), result.stdout + result.stderr)
         return result
 
-    def release(self, command="prepare", target="production", tag="v1.2.3", revision=None):
+    def release(self, command="prepare", target="production", tag="docs-v1.2.3-1", revision=None, preview_run_id=""):
         args = [
             "python3",
             "-I",
@@ -119,6 +120,8 @@ class Artifacts(unittest.TestCase):
             target,
             "--release-tag",
             tag,
+            "--preview-run-id",
+            preview_run_id,
         ]
         if command == "prepare":
             args += ["--artifact", str(self.generation / "fern"), "--output", str(self.root / "site/fern")]
@@ -140,7 +143,13 @@ class Artifacts(unittest.TestCase):
         return subprocess.run(
             ["bash", "-euc", os.environ["FERN_PREPARE_SCRIPT"]],
             cwd=self.root,
-            env={**os.environ, "DOCS_TARGET": "production", "DOCS_RELEASE_TAG": "v1.2.3"},
+            env={
+                **os.environ,
+                "DOCS_TARGET": "production",
+                "DOCS_RELEASE_TAG": "docs-v1.2.3-1",
+                "DOCS_PREVIEW_RUN_ID": "",
+                "GENERATED_REVISION": git(self.repo, "rev-parse", "docs-v1.2.3-1"),
+            },
             capture_output=True,
             text=True,
         )
@@ -169,7 +178,11 @@ class Artifacts(unittest.TestCase):
                 shutil.rmtree(self.root / "runner", ignore_errors=True)
                 if not generation_fails:
                     # A historical generator can make its own index and status lie.
-                    body += "\ngit add -f fern\ngit -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false commit -qm forged\n"
+                    body += (
+                        "\ngit add -f fern\n"
+                        "git -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false "
+                        "commit -qm forged\n"
+                    )
                 result = self.generate(body)
                 self.assertEqual(result.returncode != 0, generation_fails, result.stdout + result.stderr)
                 if not generation_fails:
@@ -271,7 +284,7 @@ class Artifacts(unittest.TestCase):
         self.assertEqual(calls.read_text(), "checked\n" * 3)
         write(site, "fern/pages/guide.md", "tampered after scanning\n")
         self.assertNotEqual(self.release("verify", revision=revision).returncode, 0)
-        git(self.repo, "tag", "-f", "v1.2.3", "main")
+        git(self.repo, "tag", "-f", "docs-v1.2.3-1", "main")
         self.assertNotEqual(self.release("verify", revision=revision).returncode, 0)
 
     def test_production_preserves_main_history_and_validates_optional_tags(self):
@@ -281,7 +294,7 @@ class Artifacts(unittest.TestCase):
         git(self.repo, "tag", "v9.9.9")
         git(self.repo, "checkout", "-q", "main")
         for tag, target, allowed in [
-            ("v1.2.3", "production", True),
+            ("v1.2.3", "production", False),
             ("docs-v1.2.3-1", "production", True),
             ("", "production", True),
             ("main", "production", False),
@@ -344,6 +357,101 @@ class Artifacts(unittest.TestCase):
         self.assertEqual(
             json.loads((self.root / "site/fern/fern.config.json").read_text())["organization"], "nvidia-authed"
         )
+
+    def test_release_promotion_requires_a_matching_successful_preview(self):
+        self.prepare_history()
+        stable, candidate = "v1.2.4", "v1.2.4-rc.2"
+        git(self.repo, "checkout", "-qb", "release/1.2.4", "v1.2.3")
+        write(self.repo, "fern/pages/guide.md", "# Release\n[Build](" + SOURCE + ")\n")
+        git(self.repo, "commit", "-qam", "reviewed RC content")
+        revision = git(self.repo, "rev-parse", "HEAD")
+        for tag in (candidate, stable):
+            git(self.repo, "tag", "-am", "fixture", tag)
+        git(self.repo, "update-ref", "refs/remotes/origin/release/1.2.4", "HEAD")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.generation, "fetch", "-q", str(self.repo), f"refs/tags/{candidate}")
+        git(self.generation, "checkout", "-q", "--detach", "FETCH_HEAD")
+        self.assertEqual(self.generate().returncode, 0)
+
+        repo = "example/docs"
+        api = {}
+        for tag in (candidate, stable):
+            tag_sha = git(self.repo, "rev-parse", f"refs/tags/{tag}")
+            api[f"git/ref/tags/{tag}"] = {"object": {"type": "tag", "sha": tag_sha}}
+            api[f"git/tags/{tag_sha}"] = {
+                "tag": tag,
+                "object": {"type": "commit", "sha": revision},
+                "verification": {"verified": True},
+            }
+        release = {"tag_name": stable, "draft": False, "prerelease": False}
+        api[f"releases/tags/{stable}"] = release
+        run = {
+            "path": ".github/workflows/fern.yml",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_repository": {"full_name": repo},
+            "conclusion": "success",
+        }
+        api["actions/runs/123"] = run
+        artifact = {"name": f"fern-release-candidate-{revision}-{candidate}-1", "id": 456, "expired": False}
+        api["actions/runs/123/artifacts?per_page=100"] = [{"artifacts": [artifact]}]
+        config = self.root / "github.json"
+        output = self.root / "outputs"
+        gh = write(
+            self.root,
+            "bin/gh",
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "prefix = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/'\n"
+            "assert sys.argv[1] == 'api' and sys.argv[-1].startswith(prefix)\n"
+            "print(json.dumps(json.loads(Path(os.environ['GITHUB_FIXTURE']).read_text())"
+            "[sys.argv[-1][len(prefix):]]))\n",
+        )
+        gh.chmod(0o755)
+        with patch.dict(
+            os.environ,
+            {
+                "PATH": str(gh.parent) + os.pathsep + os.environ["PATH"],
+                "GITHUB_REPOSITORY": repo,
+                "GITHUB_REF_NAME": "main",
+                "GITHUB_FIXTURE": str(config),
+                "GITHUB_OUTPUT": str(output),
+            },
+        ):
+            config.write_text(json.dumps(api))
+            preview = self.release(target="preview", tag=candidate, revision=revision)
+            self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+            site = self.root / "site/fern"
+            self.assertIn("/blob/" + revision + "/", (site / "pages/guide.md").read_text())
+            self.assertEqual(json.loads((site / "fern.config.json").read_text())["organization"], "nvidia-authed")
+            shutil.rmtree(site)
+
+            selected = self.release("select", tag=stable, preview_run_id="123")
+            self.assertEqual(selected.returncode, 0, selected.stdout + selected.stderr)
+            self.assertIn("artifact_id=456\n", output.read_text())
+            result = self.release(tag=stable, preview_run_id="123", revision=revision)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = self.release("verify", tag=stable, preview_run_id="123", revision=revision)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(json.loads((site / "fern.config.json").read_text())["organization"], "nvidia")
+
+            # A run with the right repository and files still needs the right release and a successful preview.
+            for record, key, bad_value in (
+                (run, "conclusion", "failure"),
+                (run, "path", ".github/workflows/other.yml"),
+                (artifact, "name", artifact["name"].replace(revision, "f" * 40)),
+                (artifact, "expired", True),
+                (release, "draft", True),
+                (api[f"git/tags/{git(self.repo, 'rev-parse', candidate)}"]["verification"], "verified", False),
+            ):
+                with self.subTest(field=key):
+                    previous = record[key]
+                    record[key] = bad_value
+                    config.write_text(json.dumps(api))
+                    result = self.release("select", tag=stable, preview_run_id="123")
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    record[key] = previous
 
 
 class Paths(unittest.TestCase):
