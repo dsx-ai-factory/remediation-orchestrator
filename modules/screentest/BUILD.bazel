@@ -317,6 +317,7 @@ go_test(
         "screentest_override_test.go",
         "screentest_pipeline_reads_test.go",
         "screentest_pipeline_test.go",
+        "screentest_registry_test.go",
         "screentest_reset_binding_test.go",
         "screentest_status_phase_binding_test.go",
         "screentest_sync_config_test.go",

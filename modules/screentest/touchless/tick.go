@@ -260,12 +260,6 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	if err = deps.complete(); err != nil {
 		return nil, err
 	}
-	// views still select a cataloged pipeline's runs by its catalog tag, so a
-	// spec named otherwise would hide the pipeline's runs from its pages
-	if spec.Name != scope.RunSelectionTag() {
-		return nil, fmt.Errorf("begin_tick: spec name %q differs from %q, the tag pipeline %s/%s's pages select its runs by; name the spec %q",
-			spec.Name, scope.RunSelectionTag(), scope.Scope().ScriptName, scope.Scope().EntrypointName, scope.RunSelectionTag())
-	}
 	// first of the tick's effects, so readers learn the pipeline even from a
 	// tick that fails later. A dry tick records nothing, this included
 	if !dryRun {
