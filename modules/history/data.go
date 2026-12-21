@@ -6,7 +6,6 @@ package history
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -18,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
@@ -35,8 +35,6 @@ type postgresOperator interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
-
-const distinctTagKeysLookback = 30 * 24 * time.Hour
 
 // Insert inserts a single node history record.
 func (mod *Module) Insert(ctx context.Context, rec *NodeHistory) (err error) {
@@ -128,10 +126,8 @@ func (mod *Module) seedInsert(ctx context.Context, pg postgresOperator, rec *Nod
 // Delete deletes a history record identified by its ID.
 // Use with caution. This is a low level function and there is no check of data integrity.
 // Deleting events might create gaps in the timeline.
-func (mod *Module) Delete(ctx context.Context, id int) (err error) {
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	_, err = mod.pool.Exec(ctx, "DELETE FROM node_history WHERE id=$1 AND tenant_uuid=$2", id, tenantUUID)
-	return err
+func (mod *Module) Delete(ctx context.Context, id int) error {
+	return historysdk.NewStore(mod.pool).Delete(ctx, id)
 }
 
 // DeleteBreakfix deletes all history records of a breakfix identified by its ID.
@@ -143,29 +139,15 @@ func (mod *Module) DeleteBreakfix(ctx context.Context, breakfixID int) (err erro
 
 // SetTagValues sets the values of the specified tags of a history record.
 // Tags that already exist are overwritten. New tags are added.
-func (mod *Module) SetTagValues(ctx context.Context, id int, tagValues map[string]string) (err error) {
-	if len(tagValues) == 0 {
-		return nil
-	}
-	m, err := json.Marshal(tagValues)
-	if err != nil {
-		return err
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	_, err = mod.pool.Exec(ctx, `UPDATE node_history SET tags = tags || $1::jsonb WHERE id=$2 AND tenant_uuid=$3`, string(m), id, tenantUUID)
-	return err
+func (mod *Module) SetTagValues(ctx context.Context, id int, tagValues map[string]string) error {
+	return historysdk.NewStore(mod.pool).SetTagValues(ctx, id, tagValues)
 }
 
 // SetOccurredAt updates the occurred at timestamp of the history record identified by its ID.
 // Use with caution. This is a low level function and there is no check of data integrity.
 // Setting an incorrect timestamp can put the event out of place.
-func (mod *Module) SetOccurredAt(ctx context.Context, id int, occurredAt time.Time) (err error) {
-	if occurredAt.IsZero() {
-		return errors.New("zero time can't be set")
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	_, err = mod.pool.Exec(ctx, `UPDATE node_history SET occurred_at=$1 WHERE id=$2 AND tenant_uuid=$3`, occurredAt, id, tenantUUID)
-	return err
+func (mod *Module) SetOccurredAt(ctx context.Context, id int, occurredAt time.Time) error {
+	return historysdk.NewStore(mod.pool).SetOccurredAt(ctx, id, occurredAt)
 }
 
 // SetBreakfixID updates the breakfix ID of the history record identified by its ID.
@@ -374,19 +356,9 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 	case SEEN, UNSEEN, GPURTM_FAILURE_PREDICTED,
 		ROUTED_TO_POOR_PERFORMERS, SLOW_NODES_TESTING, SLOW_NODES_RELEASED,
 		SLOW_NODES_TEST_FAILED, SLOW_NODES_TEST_DISCARDED, SLOW_NODES_REVIEW_PENDING:
-		// These events are not associated with a breakfix_id. The canary and the slow-node
-		// pipeline run outside breakfix, so the default branch below would either adopt the
-		// node's last breakfix, dropping these events into a timeline that already closed, or
-		// take a sequence number and invent a breakfix nothing else belongs to.
-		_, err = pg.Exec(ctx,
-			`INSERT INTO node_history (hostname, workflow_id, run_id, event_type, tags, created_at, occurred_at, cluster_id, tenant_uuid)
-			VALUES ($1, $2, $3, $4, $5,
-				COALESCE($6, now()),
-				COALESCE($7, now()),
-				$8,
-				$9
-			)`,
-			rec.Hostname, rec.WorkflowID, rec.RunID, rec.EventType, tags, createdAt, occurredAt, rec.ClusterID, tenantUUID)
+		record := historysdk.Record(*rec)
+		record.BreakfixID = 0
+		_, err = historysdk.NewStore(pg).Append(ctx, &record)
 	default:
 		_, err = pg.Exec(ctx,
 			`INSERT INTO node_history (hostname, workflow_id, run_id, event_type, tags, created_at, occurred_at, breakfix_id, cluster_id, tenant_uuid)
@@ -424,65 +396,34 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 }
 
 func (mod *Module) query(ctx context.Context, pg postgresOperator, filter QueryConditions, lock bool) ([]*NodeHistory, error) {
-	if err := filter.Validate(); err != nil {
-		return nil, err
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	selectClause, whereClause, orderByClause, limitClause, args := filter.prepareSQL(tenantUUID)
-	statement := selectClause + " FROM node_history " + whereClause + orderByClause + limitClause
+	store := historysdk.NewStore(pg)
+	var records []*historysdk.Record
+	var err error
 	if lock {
-		statement += " FOR UPDATE"
+		records, err = store.SelectForUpdate(ctx, filter)
+	} else {
+		records, err = store.Select(ctx, filter)
 	}
-	rows, err := pg.Query(ctx, statement, args)
-	if err != nil {
-		return nil, fmt.Errorf("failed to execute query: %w", err)
-	}
-	records, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
-	if err != nil {
-		return nil, fmt.Errorf("failed to collect query results: %w", err)
-	}
-	return records, nil
+	return nodeHistoryRecords(records), err
 }
 
 // Query returns all node history records that match a set of query conditions.
 // The number of records returned is limited by the query conditions.
 // The total count of all matching records is returned separately.
-func (mod *Module) Query(ctx context.Context, filter QueryConditions) (totalCount int, records []*NodeHistory, err error) {
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	if err := filter.Validate(); err != nil {
-		return 0, nil, err
-	}
-	_, whereClause, _, _, queryArgs := filter.prepareSQL(tenantUUID)
+func (mod *Module) Query(ctx context.Context, filter QueryConditions) (int, []*NodeHistory, error) {
+	count, records, err := historysdk.NewStore(mod.pool).Query(ctx, filter)
+	return count, nodeHistoryRecords(records), err
+}
 
-	// Execute the count and actual queries in parallel
-	var wg sync.WaitGroup
-	wg.Add(2)
-	errs := make(chan error, 2)
-	go func() {
-		defer wg.Done()
-		var queryErr error
-		records, queryErr = mod.query(ctx, mod.pool, filter, false)
-		if queryErr != nil {
-			errs <- queryErr
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		query := `SELECT COUNT(id) FROM node_history ` + whereClause
-		row := mod.pool.QueryRow(ctx, query, queryArgs)
-		scanErr := row.Scan(&totalCount)
-		if scanErr != nil {
-			errs <- fmt.Errorf("failed to scan query results: %w", scanErr)
-		}
-	}()
-	wg.Wait()
-	close(errs)
-	firstErr := <-errs
-	if firstErr != nil {
-		return 0, nil, firstErr
+func nodeHistoryRecords(records []*historysdk.Record) []*NodeHistory {
+	if records == nil {
+		return nil
 	}
-
-	return totalCount, records, nil
+	result := make([]*NodeHistory, len(records))
+	for i, record := range records {
+		result[i] = (*NodeHistory)(record)
+	}
+	return result
 }
 
 // QueryBreakfix returns all node history records belonging to breafixes that match a set of query conditions.
@@ -498,7 +439,7 @@ func (mod *Module) QueryBreakfix(ctx context.Context, filter QueryConditions) (t
 	if err := filter.Validate(); err != nil {
 		return 0, nil, err
 	}
-	selectClause, whereClause, orderByClause, limitClause, queryArgs := filter.prepareSQL(tenantUUID)
+	selectClause, whereClause, orderByClause, limitClause, queryArgs := filter.PrepareSQL(tenantUUID)
 
 	// Execute the count and actual queries in parallel
 	var wg sync.WaitGroup
@@ -728,40 +669,16 @@ func (mod *Module) LastEvent(ctx context.Context, clusterID string, hostname str
 // an entry attestation survives beside the exit that followed it. No
 // cluster_id parameter — cluster identity is legacy
 func (mod *Module) LastEventsByType(ctx context.Context, hostnames []string, eventTypes []string) (map[string]map[string]*NodeHistory, error) {
-	if len(hostnames) == 0 {
-		return map[string]map[string]*NodeHistory{}, nil
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	rows, err := mod.pool.Query(ctx, `
-		SELECT DISTINCT ON (hostname, event_type)
-			id, created_at, occurred_at, hostname, workflow_id, run_id, event_type, tags, breakfix_id, cluster_id
-		FROM node_history
-		WHERE tenant_uuid = @tenant_uuid
-		  AND hostname = ANY(@hostnames)
-		  AND event_type = ANY(@event_types)
-		ORDER BY hostname, event_type, occurred_at DESC, id DESC`,
-		pgx.NamedArgs{
-			"tenant_uuid": tenantUUID,
-			"hostnames":   hostnames,
-			"event_types": eventTypes,
-		})
+	records, err := historysdk.NewStore(mod.pool).LastEventsByType(ctx, hostnames, eventTypes)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get last events for %d hostnames: %w", len(hostnames), err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	records, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[NodeHistory])
-	if err != nil {
-		return nil, fmt.Errorf("failed to collect last events: %w", err)
-	}
-	result := make(map[string]map[string]*NodeHistory, len(hostnames))
-	for _, record := range records {
-		byType, ok := result[record.Hostname]
-		if !ok {
-			byType = make(map[string]*NodeHistory, len(eventTypes))
-			result[record.Hostname] = byType
+	result := make(map[string]map[string]*NodeHistory, len(records))
+	for hostname, byType := range records {
+		result[hostname] = make(map[string]*NodeHistory, len(byType))
+		for eventType, record := range byType {
+			result[hostname][eventType] = (*NodeHistory)(record)
 		}
-		byType[record.EventType] = record
 	}
 	return result, nil
 }
@@ -916,62 +833,18 @@ func (mod *Module) RecordSeenNodes(ctx context.Context, workflowID string, runID
 }
 
 // TotalCount returns the total number of history records in the database.
-func (mod *Module) TotalCount(ctx context.Context) (totalCount int, err error) {
-	if err := mod.pool.QueryRow(ctx, `SELECT COUNT(*) FROM node_history WHERE tenant_uuid = @tenant_uuid`, pgx.NamedArgs{
-		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-	}).Scan(&totalCount); err != nil {
-		return 0, fmt.Errorf("failed to get total event count: %w", err)
-	}
-	return totalCount, nil
+func (mod *Module) TotalCount(ctx context.Context) (int, error) {
+	return historysdk.NewStore(mod.pool).TotalCount(ctx)
 }
 
 // DistinctEventTypes returns the list of event types with events.
-func (mod *Module) DistinctEventTypes(ctx context.Context) (states []string, err error) {
-	rows, err := mod.pool.Query(ctx, `
-		SELECT candidate.event_type
-		FROM unnest(enum_range(NULL::node_history_event_type)) AS candidate(event_type)
-		WHERE EXISTS (
-			SELECT 1
-			FROM node_history
-			WHERE tenant_uuid = @tenant_uuid
-			  AND event_type = candidate.event_type
-		)`, pgx.NamedArgs{
-		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var s string
-		err = rows.Scan(&s)
-		if err != nil {
-			return nil, err
-		}
-		states = append(states, s)
-	}
-	return states, nil
+func (mod *Module) DistinctEventTypes(ctx context.Context) ([]string, error) {
+	return historysdk.NewStore(mod.pool).DistinctEventTypes(ctx)
 }
 
 // DistinctTagKeys returns all distinct top-level keys present in the tags column.
 func (mod *Module) DistinctTagKeys(ctx context.Context) ([]string, error) {
-	rows, err := mod.pool.Query(ctx, `SELECT DISTINCT jsonb_object_keys(tags) FROM node_history WHERE tenant_uuid = @tenant_uuid AND occurred_at >= @since AND tags IS NOT NULL AND tags != '{}' ORDER BY 1`, pgx.NamedArgs{
-		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-		"since":       time.Now().Add(-distinctTagKeysLookback).UTC(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to query distinct tag keys: %w", err)
-	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	return keys, nil
+	return historysdk.NewStore(mod.pool).DistinctTagKeys(ctx)
 }
 
 // DistinctTicketStatuses returns the list of ticket statuses with events.

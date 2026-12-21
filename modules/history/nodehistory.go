@@ -6,8 +6,8 @@ package history
 import (
 	"fmt"
 	"sort"
-	"time"
 
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
@@ -26,9 +26,9 @@ const (
 	SCREENTEST            = "SCREENTEST"
 
 	// Child workflow lifecycle events
-	CHILD_WORKFLOW_SCHEDULED = "CHILD_WORKFLOW_SCHEDULED"
-	CHILD_WORKFLOW_STARTED   = "CHILD_WORKFLOW_STARTED"
-	CHILD_WORKFLOW_COMPLETED = "CHILD_WORKFLOW_COMPLETED"
+	CHILD_WORKFLOW_SCHEDULED = historysdk.CHILD_WORKFLOW_SCHEDULED
+	CHILD_WORKFLOW_STARTED   = historysdk.CHILD_WORKFLOW_STARTED
+	CHILD_WORKFLOW_COMPLETED = historysdk.CHILD_WORKFLOW_COMPLETED
 
 	// Workload canary and slow-node pipeline events. Neither pipeline drains the node it hands
 	// over, so Slurm holds no reason for it and these records are the only account of the hand-off.
@@ -40,8 +40,8 @@ const (
 	SLOW_NODES_REVIEW_PENDING = "SLOW_NODES_REVIEW_PENDING"
 
 	// Other events
-	SEEN                     = "SEEN"
-	UNSEEN                   = "UNSEEN"
+	SEEN                     = historysdk.SEEN
+	UNSEEN                   = historysdk.UNSEEN
 	GPURTM_FAILURE_PREDICTED = "GPURTM_FAILURE_PREDICTED"
 )
 
@@ -105,18 +105,8 @@ func ValidateEventTypes(candidates []string) error {
 	return nil
 }
 
-type NodeHistory struct {
-	ID         int               `json:"id,omitempty"`
-	CreatedAt  time.Time         `json:"created_at,omitempty"`
-	OccurredAt time.Time         `json:"occurred_at,omitempty"`
-	Hostname   string            `json:"hostname,omitempty"`
-	WorkflowID string            `json:"workflow_id,omitempty"`
-	RunID      string            `json:"run_id,omitempty"`
-	EventType  string            `json:"event_type,omitempty"`
-	Tags       map[string]string `json:"tags,omitempty"`
-	BreakfixID int               `json:"breakfix_id,omitempty"`
-	ClusterID  string            `json:"cluster_id,omitempty"`
-}
+// NodeHistory retains the script-facing type identity while sharing the stored shape.
+type NodeHistory historysdk.Record
 
 // HasAttrs interface implementation for scriptrt
 func (nh *NodeHistory) Attrs() scriptrt.StarDict {
