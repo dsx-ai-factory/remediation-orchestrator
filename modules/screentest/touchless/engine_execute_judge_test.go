@@ -908,35 +908,6 @@ func parkWithheld(phase phaseSpec, discovered *DiscoverResult, parked string, qu
 	}
 }
 
-// a member an earlier phase reset back this tick settles nothing here: its
-// pass is evidence from before the reset, and recording it or moving it on
-// would write a story the reset already took back
-func TestJudgeMemberSettlesNothingForAResetBackMember(t *testing.T) {
-	t.Parallel()
-	phase := phaseByName(t, resolvedTestPhases(t), "MNST")
-	snapshot := nodePhaseSnapshot{NodeRef: NodeRef{Hostname: "n4", DatacenterNodeID: "d-n4"}, LatestEvent: EventPassed, NumberOfRuns: 1, Disposition: dispositionSettledPass}
-	judge := func(verdict memberVerdict) memberJudgment {
-		t.Helper()
-		run := &tickRun{
-			tick: &TickContext{}, phase: phase, failureRoute: testFailureRole(), outcome: newPhaseOutcome(),
-			classificationByHostname: map[string]NodeClassification{"n4": {NodeRef: snapshot.NodeRef, Launchability: Launchable}},
-		}
-		judged, err := run.judgeMember(snapshot, testRead{}, false, verdict)
-		if err != nil {
-			t.Fatalf("judgeMember: %v", err)
-		}
-		return judged
-	}
-	// the same pass settled by its own verdict records and graduates, so the
-	// empty judgment below is the arm's
-	if settled := judge(memberVerdict{State: stateSettled, Owed: "MNST"}); len(settled.actions) == 0 {
-		t.Fatalf("a settled pass planned nothing; the control no longer exercises settlement")
-	}
-	if reset := judge(memberVerdict{State: stateComing, Coming: comingResetBack, Owed: "SNST"}); len(reset.actions) != 0 || reset.graduated {
-		t.Errorf("judgment = %+v, want no record and no move for a member reset back", reset)
-	}
-}
-
 func TestExecuteDispositionSwitchesAreTotal(t *testing.T) {
 	phase := phaseByName(t, resolvedTestPhases(t), "SNST")
 	for _, class := range allDispositions {

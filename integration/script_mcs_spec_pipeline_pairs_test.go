@@ -92,8 +92,8 @@ def run_tick():
     Run one spec-driven engine tick over every phase.
 
     Returns:
-        dict: launched hostnames, withheld phase:group labels, and the tick's
-        netted raised condition keys for the harness to assert on.
+        dict: launched hostnames, withheld phase:group labels, and the
+        condition keys the tick's flush raised, for the harness to assert on.
     """
     spec = touchless.resolve_spec(SPEC)
     tick = touchless.begin_tick(spec)
@@ -112,22 +112,9 @@ def run_tick():
         for group in selected.withheld_groups:
             withheld.append(phase + ":" + group)
 
-    # raised keys are netted from the primitives' condition sets (last word
-    # per key wins, mirroring the flush) rather than from the flush result:
-    # the harness runs no chat sender, so raise sends fail while the
-    # condition data itself stays exact
-    last_word = {}
-    for conds in condition_sets:
-        for key in conds.raised:
-            last_word[key] = True
-        for key in conds.clearing:
-            last_word[key] = False
-    raised = []
-    for key in last_word:
-        if last_word[key]:
-            raised.append(key)
-    touchless.flush_notifications(tick, condition_sets)
-    return {"launched": launched, "withheld": withheld, "raised": raised, "errors": errors}
+    # what operators are told is what the flush sent, after its netting
+    flushed = touchless.flush_notifications(tick, condition_sets)
+    return {"launched": launched, "withheld": withheld, "raised": flushed.raised, "errors": errors}
 
 def tick_expect(launch_options, expected_withheld, expected_raised):
     """

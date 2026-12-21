@@ -72,7 +72,7 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 				// a member under repair holds its group as an away one does; the flag
 				// is the touchless_repairing_holds replay gate's answer
 				coming = coming || repairingHoldsChange
-			case comingInFlight, comingUpstream, comingResetBack:
+			case comingInFlight, comingUpstream:
 			default:
 				return nil, nil, refuseState(snapshot.Hostname, verdict, "launch planning")
 			}
@@ -271,15 +271,19 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 	return sets, waiting, nil
 }
 
-// unitMember is one member of a launch unit as the partner check sees it:
-// label is the unit it would join at this phase, verdict its state at the
-// phase that judged it, and hostname names it in a refusal. ref places it at
-// any other phase's launch unit
+// unitMember is one member of a launch unit as the partner check and a
+// lender see it: label is the unit it would join at this phase, verdict its
+// state at the phase that judged it, and hostname names it in a refusal. ref
+// places it at any other phase's launch unit. own says the judging phase
+// discovered it in its role, and cannotLaunch that live state there keeps it
+// from launching, which a settled verdict never carries
 type unitMember struct {
-	hostname string
-	label    string
-	verdict  memberVerdict
-	ref      NodeRef
+	hostname     string
+	label        string
+	verdict      memberVerdict
+	ref          NodeRef
+	own          bool
+	cannotLaunch bool
 }
 
 // partnerExpected reports whether a launch unit outside the waiting ones is
@@ -333,40 +337,27 @@ func noLaunchPartnerReason(phase phaseSpec, waiting []string) string {
 }
 
 // pulledUnit is one launch unit reset back to a combining phase to pair: its
-// members the reset takes back, and the phase the farthest of them came from
+// members the reset takes back, and the phase the farthest of them owes
 type pulledUnit struct {
 	label string
 	from  pipeline.PhaseType
 	nodes []NodeRef
 }
 
-// pullBackUnits picks the units the combining phase resets back to it so its
-// waiting units can pair. chain is the pass chain from the phase, the phase
-// first; each member's verdict is its state at the phase its walk owes. A
-// member is taken when its latest pass is one the phase borrows: due at the
-// phase after it, or settled at the terminal phase it passed and not yet
-// released from. A unit qualifies only whole: every member taken or out of
-// the work for a reason the reset does not touch, at least one taken. A unit
-// is never taken from a phase that can seat a set of its own this tick.
-// Nearest latest pass first, since the reset erases every phase from this one
-// on; fewer qualifying units than the wait needs pull none, since a partial
-// pull pairs nobody
+// lendableUnits are the lender's units the borrower may take, each labelled at
+// the borrower's launch unit. A member is taken when it is the lender's
+// own and idle there, it can launch, nothing took it this tick (taken: a
+// launch or an earlier lend), and its latest pass is one the borrower borrows: the
+// lender itself for a member settled there, the lender's prerequisite for one
+// due there. A unit is lendable whole: every member taken or out of the work
+// for a reason the reset does not touch, at least one taken. Units with no
+// settled member come first, their latest pass nearer the borrower, then by
+// label
 //
 //workflowcheck:ignore map ranges only collect units that are sorted before use
-func pullBackUnits(phase phaseSpec, chain []phaseSpec, waiting []string, members []unitMember) ([]pulledUnit, error) {
-	need := phase.LaunchCombine - len(waiting)
-	if len(waiting) == 0 || need < 1 {
-		return nil, fmt.Errorf("phase %s pull-back got %d waiting units for combine %d; refusing a producer bug", phase.Name, len(waiting), phase.LaunchCombine)
-	}
-	if len(chain) == 0 || chain[0].Name != phase.Name {
-		return nil, fmt.Errorf("phase %s pull-back got a pass chain that does not start at it; refusing a producer bug", phase.Name)
-	}
-	position := make(map[pipeline.PhaseType]int, len(chain))
-	for i, step := range chain {
-		position[step.Name] = i
-	}
-	borrows := func(passed int) bool {
-		return passed >= 0 && slices.Contains(phase.BorrowPassed, chain[passed].Name)
+func lendableUnits(lender, borrower phaseSpec, waiting []string, members []unitMember, taken map[string]bool) ([]pulledUnit, error) {
+	borrows := func(passed pipeline.PhaseType) bool {
+		return passed != "" && slices.Contains(borrower.BorrowPassed, passed)
 	}
 	waits := make(map[string]bool, len(waiting))
 	for _, label := range waiting {
@@ -374,42 +365,25 @@ func pullBackUnits(phase phaseSpec, chain []phaseSpec, waiting []string, members
 	}
 	type candidate struct {
 		pulledUnit
-		farthest     int
-		owes         map[pipeline.PhaseType]bool
+		settled      bool
 		disqualified bool
 	}
 	units := map[string]*candidate{}
-	// dueAt counts, per phase, the units at its own launch unit with due work
-	// there: the sets that phase could seat this tick
-	dueAt := map[pipeline.PhaseType]map[string]bool{}
 	for _, member := range members {
-		unit := units[member.label]
+		label := groupOf(member.ref, borrower.LaunchUnit)
+		unit := units[label]
 		if unit == nil {
-			unit = &candidate{pulledUnit: pulledUnit{label: member.label}, farthest: -1, owes: map[pipeline.PhaseType]bool{}}
-			units[member.label] = unit
+			unit = &candidate{pulledUnit: pulledUnit{label: label}}
+			units[label] = unit
 		}
-		at, onChain := position[member.verdict.Owed]
-		// the latest pass behind the member's state: the phase before the one
-		// it is due at, or the one it settled at
-		passed := -1
+		var passed pipeline.PhaseType
 		switch member.verdict.State {
-		case stateDue:
-			if onChain && at > 0 {
-				passed = at - 1
-				if label := groupOf(member.ref, chain[at].LaunchUnit); label != "" {
-					if dueAt[member.verdict.Owed] == nil {
-						dueAt[member.verdict.Owed] = map[string]bool{}
-					}
-					dueAt[member.verdict.Owed][label] = true
-				}
-				unit.owes[member.verdict.Owed] = true
-			}
 		case stateSettled:
-			// at the phase its walk owes, only a pass at the terminal phase
-			// settles: the walk moves past any other
-			if onChain {
-				passed = at
-			}
+			// passed here and not moved on
+			passed = lender.Name
+		case stateDue:
+			// arrived from the prerequisite and waiting here
+			passed = lender.PrerequisitePhase
 		case stateIgnored:
 			switch member.verdict.Ignored {
 			case ignoredHandedOff:
@@ -418,7 +392,7 @@ func pullBackUnits(phase phaseSpec, chain []phaseSpec, waiting []string, members
 			case ignoredWrittenOff, ignoredOverdue, ignoredReturnedLate, ignoredVanished, ignoredExcluded:
 				// out of the work wherever the unit goes, so the reset leaves it be
 			default:
-				return nil, refuseState(member.hostname, member.verdict, "the launch pull-back")
+				return nil, refuseState(member.hostname, member.verdict, "the launch lend")
 			}
 			continue
 		case stateMovedOn, stateComing, stateHeldByOthers, stateParked, stateStranded:
@@ -427,45 +401,42 @@ func pullBackUnits(phase phaseSpec, chain []phaseSpec, waiting []string, members
 			unit.disqualified = true
 			continue
 		default:
-			return nil, refuseState(member.hostname, member.verdict, "the launch pull-back")
+			return nil, refuseState(member.hostname, member.verdict, "the launch lend")
 		}
-		if !borrows(passed) {
+		// a member due here from another role is the role's to move, and one
+		// that cannot launch would lose its pass and still leave the wait
+		// without a partner
+		if !member.own || member.cannotLaunch || taken[member.hostname] || !borrows(passed) {
 			unit.disqualified = true
 			continue
 		}
 		unit.nodes = append(unit.nodes, member.ref)
-		if passed > unit.farthest {
-			unit.farthest, unit.from = passed, member.verdict.Owed
+		if !unit.settled {
+			unit.from = member.verdict.Owed
 		}
+		unit.settled = unit.settled || member.verdict.State == stateSettled
 	}
-	eligible := make([]*candidate, 0, len(units))
+	lendable := make([]*candidate, 0, len(units))
 	for _, unit := range units {
-		if unit.label == "" || waits[unit.label] || unit.disqualified || len(unit.nodes) == 0 {
-			continue
-		}
-		seats := false
-		for owed := range unit.owes {
-			seats = seats || len(dueAt[owed]) >= chain[position[owed]].LaunchCombine
-		}
-		if !seats {
-			eligible = append(eligible, unit)
+		if unit.label != "" && !waits[unit.label] && !unit.disqualified && len(unit.nodes) > 0 {
+			lendable = append(lendable, unit)
 		}
 	}
-	if len(eligible) < need {
-		return nil, nil
-	}
-	slices.SortFunc(eligible, func(a, b *candidate) int {
-		if a.farthest != b.farthest {
-			return a.farthest - b.farthest
+	slices.SortFunc(lendable, func(a, b *candidate) int {
+		if a.settled != b.settled {
+			if a.settled {
+				return 1
+			}
+			return -1
 		}
 		return strings.Compare(a.label, b.label)
 	})
-	pulled := make([]pulledUnit, 0, need)
-	for _, unit := range eligible[:need] {
+	out := make([]pulledUnit, 0, len(lendable))
+	for _, unit := range lendable {
 		slices.SortFunc(unit.nodes, func(a, b NodeRef) int { return strings.Compare(a.Hostname, b.Hostname) })
-		pulled = append(pulled, unit.pulledUnit)
+		out = append(out, unit.pulledUnit)
 	}
-	return pulled, nil
+	return out, nil
 }
 
 // pulledBackReason names the pull-back from facts that hold still across

@@ -126,48 +126,6 @@ func (p *phaseMembers) verdict(spec *pipelineSpec, hostname string) (memberVerdi
 	return v, nil
 }
 
-// owedVerdict is the member's state at the phase its walk owes, or graduated
-// from, judged over the facts that phase's own build sets
-func (p *phaseMembers) owedVerdict(spec *pipelineSpec, hostname string) (memberVerdict, error) {
-	f, known := p.facts[hostname]
-	if !known {
-		return memberVerdict{}, fmt.Errorf("member %s has no facts at %s; refusing a producer bug", hostname, p.phase.Name)
-	}
-	return classifyMember(spec, f.Walk.Phase, f.atOwedPhase(p.refs[hostname]), p.now)
-}
-
-// atOwedPhase re-places the facts at the phase the walk owes, through the
-// steps that phase's own build takes; the walk, live state and repair facts
-// do not depend on the judged phase. The walk's snapshot there is that
-// phase's own fold, read by the same readPhaseSnapshots its build calls
-func (f memberFacts) atOwedPhase(ref NodeRef) memberFacts {
-	judged := f.Walk.Phase
-	f.placeIn(judged)
-	f.Evidence = ""
-	if f.Discovered {
-		f.Evidence = f.Walk.Snapshot.Disposition
-	}
-	f.stampGroup(ref, judged.GroupingUnit)
-	// the owed phase never marks a member owing it (markPeerPassedOn), so its build leaves the mark unset
-	f.PeerPassedOn = false
-	return f
-}
-
-// stampGroup files the member under its group at the unit; a vanished member
-// has no place to be filed by
-func (f *memberFacts) stampGroup(ref NodeRef, unit groupingUnit) {
-	f.Group = ""
-	if !f.vanished() {
-		f.Group = groupOf(ref, unit)
-	}
-}
-
-// placeIn marks the member discovered when the role holding it is the judged
-// phase's own
-func (f *memberFacts) placeIn(judged phaseSpec) {
-	f.Discovered = f.Located != nil && f.Located.name == judged.Role
-}
-
 // setFacts replaces a located member's facts and drops its verdict, so no
 // reader judges the member by facts it no longer has; a member the build
 // never located would sit outside every scan of the sorted hostnames
@@ -420,8 +378,7 @@ func (m *Module) locateSeeds(ctx workflow.Context, tick *TickContext, judged pha
 				record = &declared
 				records[seed.role] = record
 			}
-			f.Located = record
-			f.placeIn(judged)
+			f.Located, f.Discovered = record, seed.role == judged.Role
 		}
 		members.facts[seed.Hostname], members.refs[seed.Hostname] = f, seed.NodeRef
 		names = append(names, seed.Hostname)
@@ -431,11 +388,15 @@ func (m *Module) locateSeeds(ctx workflow.Context, tick *TickContext, judged pha
 	return members, nil
 }
 
-// stampGroups files each member under its group at the judged unit
+// stampGroups files each member under its group at the judged unit; a
+// vanished member has no place to be filed by
 func stampGroups(members *phaseMembers) error {
 	for _, hostname := range members.hostnames() {
 		f := members.facts[hostname]
-		f.stampGroup(members.refs[hostname], members.phase.GroupingUnit)
+		if f.vanished() {
+			continue
+		}
+		f.Group = groupOf(members.refs[hostname], members.phase.GroupingUnit)
 		if err := members.setFacts(hostname, f); err != nil {
 			return err
 		}

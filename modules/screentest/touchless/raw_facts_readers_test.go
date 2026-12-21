@@ -58,6 +58,7 @@ var launchabilityReaders = map[string]string{
 	"tallyGroup":      "whether a present member counts toward the cohort",
 	"hostnamesWith":   "the unlaunchable-pass pick, the complement of the cohort the gate counted",
 	"graduationWaits": "whether a settled pass may move now, which no state carries",
+	"lenderMembers":   "whether a member a lend would take can launch now, which a settled verdict never carries",
 	// the reads that turn launchability into what the rest consume, before
 	// any member has a state
 	"applyLiveOverlay":    "the BCM and lock overlay that produces the launchability the rest read",

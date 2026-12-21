@@ -113,6 +113,9 @@ type tickMemo struct {
 	// membersByPhase holds each build of member facts; keyed per phase like
 	// the census it reads, since moves land between phases
 	membersByPhase map[membersKey]*phaseMembers
+	// partnerWaits holds a borrowing phase's waiting launch-unit labels once
+	// its wait found no partner on the way; it and the phases after it lend to it
+	partnerWaits map[pipeline.PhaseType][]string
 	// foldByPhase holds each phase's first fold: it reads only the memoized
 	// reads above, the spec and participation, which is fixed once the tick
 	// begins, so a later read of the same nodes folds the same answer
@@ -354,6 +357,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 			nodeIDs:          readMemo[string, string]{},
 			repairNowByPhase: map[pipeline.PhaseType]time.Time{},
 			membersByPhase:   map[membersKey]*phaseMembers{},
+			partnerWaits:     map[pipeline.PhaseType][]string{},
 		},
 	}
 	if tick.launchTags, err = tick.deps.OperatorInputs.DynamicLaunchTags(ctx); err != nil {

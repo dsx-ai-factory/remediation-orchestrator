@@ -72,7 +72,6 @@ type groupTick struct {
 	batchIndex   int
 	allGraduated bool
 	failed       bool
-	due          *dueLaunches
 	// refused and refusalReason are the gate-refused launch: who was blocked
 	// and why, the first reason winning
 	refused       []string
@@ -98,8 +97,9 @@ type tickRun struct {
 	batches    []groupBatch
 
 	groups map[string]*groupTick
-	// dueGroups orders the groups with a due launch plan, for composition
-	dueGroups []string
+	// allocation is the tick's launch allocation, decided before any member
+	// settles
+	allocation launchAllocation
 
 	failureRoute failureRoute
 	// refusedLaunchCount counts one per platform-refused launch, whatever the
@@ -112,13 +112,14 @@ type tickRun struct {
 	// outcome data, never as the primitive's error
 	failures    []error
 	stageCursor int
-	// pullBack is the compose stage's planned pull-back, raised once performed
-	pullBack pullBackPlan
+	// pullBack is the compose stage's planned lends, raised once performed
+	pullBack []plannedLend
 }
 
 type tickStage string
 
 const (
+	stageAllocateLaunches          tickStage = "allocate_launches"
 	stageWithheldObservations      tickStage = "withheld_observations"
 	stageUnlaunchablePass          tickStage = "unlaunchable_pass"
 	stageReadyGroups               tickStage = "ready_groups"
@@ -130,9 +131,10 @@ const (
 	stageDecideFitness             tickStage = "decide_fitness"
 )
 
-// each stage enters through the cursor so a reordered or skipped call refuses whole instead of judging over half-built state
+// each stage enters through the cursor so a reordered or skipped call refuses whole instead of judging over half-built state;
+// allocation leads because a passed member's move-or-wait reads whom the tick borrows
 var tickStageOrder = []tickStage{
-	stageWithheldObservations, stageUnlaunchablePass, stageReadyGroups, stageComposeLaunches,
+	stageAllocateLaunches, stageWithheldObservations, stageUnlaunchablePass, stageReadyGroups, stageComposeLaunches,
 	stageFinalizeBatches, stagePerformBatches, stageConsumeThresholdOverrides, stageTickConditions,
 	stageDecideFitness,
 }
@@ -236,13 +238,16 @@ func (m *Module) executeTestRounds(
 		outcome:                  newPhaseOutcome(),
 		groups:                   map[string]*groupTick{},
 	}
+	if err := t.allocateLaunches(ctx, selected); err != nil {
+		return nil, nil, err
+	}
 	if err := t.judgeWithheldGroups(ctx, selected); err != nil {
 		return nil, nil, err
 	}
 	if err := t.judgeUnlaunchablePass(ctx, discovered); err != nil {
 		return nil, nil, err
 	}
-	if err := t.judgeReadyGroups(ctx, selected); err != nil {
+	if err := t.judgeReadyGroups(selected); err != nil {
 		return nil, nil, err
 	}
 	if err := t.composeLaunches(); err != nil {

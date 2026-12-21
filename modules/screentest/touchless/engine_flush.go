@@ -110,6 +110,7 @@ func settleTickNotices(tick *TickContext, sets []*ConditionSet) ([]NotificationC
 			return nil, fmt.Errorf("condition %s for group %s raises naming no hostnames; refusing a producer bug", condition.Kind, condition.Group)
 		}
 	}
+	flat = dropFilledPartnerWaits(flat, tick.spec, tick.memo.partnerWaits)
 	flat = keepMovesBlocked(flat, tick.memo.standing)
 	return settleNotices(tick.spec, mergeConditionsByKey(flat), tick.memo.standing, tick.memo.membersByPhase), nil
 }

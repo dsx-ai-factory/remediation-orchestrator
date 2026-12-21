@@ -266,45 +266,71 @@ that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
 
-`launch.borrow_passed` (a list of phase names, optional) lets a combining
-phase reset a whole unit back to itself to pair with a waiting one, when the
-unit's latest pass is at a listed phase and it was neither released nor
-handed off. Absent or empty, the phase never borrows. The list is a set:
-its order means nothing. Loading refuses it without `launch.combine`, with an
-entry listed twice, naming a phase the spec does not declare, or naming a
-phase before this one on its pass chain (`parseBorrowPassed`,
-`validateBorrowPassed`, spec.go). The phase itself and the terminal phase are
+`launch.borrow_passed` (a list of phase names, optional) lets the pipeline
+reset a whole unit back to a combining phase to pair with a unit waiting
+there, when the unit's latest pass is at a listed phase and it was neither
+released nor handed off. Absent or empty, the phase never borrows. The list
+is a set: its order means nothing. Loading refuses it without
+`launch.combine`, with an entry listed twice, naming a phase the spec does
+not declare, or naming a phase before this one on its pass chain
+(`parseBorrowPassed`, `validateBorrowPassed`, spec.go). The phase itself and the terminal phase are
 allowed. Listing the terminal phase lets a unit that passed it and was not
 yet released be reset back instead of released, which delays its delivery.
 A waiting unit that keeps failing can pull the same unit back on each retry
 until its own attempts run out (`max_test_runs`), since each reset clears the
 borrowed unit's runs from this phase on.
 
-A launch unit that waits for partners follows four rules
-(`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
+A launch unit that waits for partners follows these rules
+(`allocateLaunches`, `lend` and `composeLaunches`, engine_execute_pairs.go;
+`partnerExpected` and `lendableUnits`, launch.go):
 
 1. A set formed this tick: the waiting unit is the rotation's leftover and
    stays silent.
 2. A partner is on its way: it stays silent. That is any member outside the
    waiting units, at this phase or a phase that passes into it, that is
    `coming`, `due`, `held_by_others`, or `parked`.
-3. Otherwise a phase with `borrow_passed` pulls a partner back
-   (`pullBackUnits`, launch.go): it resets a unit back to this one, the
-   nearest latest pass first, and raises `launch_partner_pulled_back` once
-   the reset lands. A unit qualifies only whole: every member either due at
-   the phase after a listed pass or settled at a listed terminal phase, or
-   written off, overdue, returned late, excluded or vanished; at least one of
-   the first kind; and never from a phase that could seat a set of its own
-   this tick. A member running, dispatched this tick, held, parked, stranded,
-   handed off or released keeps the unit. Only the first kind resets.
-4. With fewer qualifying units than the wait needs, or a reset that fails,
-   each waiting group raises `no_launch_partner`, which clears once the unit
-   launches or a partner appears.
+3. Otherwise each waiting group raises `no_launch_partner` that tick. With
+   `borrow_passed`, the phase also records its waiting units' labels in the
+   tick memo (`partnerWaits`, tick.go); nothing else about the wait is stored.
+4. Each phase, the borrowing phase first and every later phase in its turn,
+   goes through the recorded waits in spec order and resets its lendable
+   units back to the borrowing phase until the set would seat or it has none
+   left. The units still wanted are `launch.combine`, less the waiting units,
+   less the units a performed reset sent back to the borrowing phase this
+   tick (the executor's memory, `resetBackUnits`, engine_execute_pairs.go),
+   less the units this phase has already picked for it. It lends to earlier
+   waits before it judges its own wait, so a waiting unit it lends records no
+   wait and raises nothing; its own wait is the last it serves. A unit is
+   measured in the borrowing phase's launch unit, and the lending phase
+   judges it over its own verdicts: every member is the lending
+   phase's own (in its role), idle there, able to launch now and not launching
+   this tick, or out of the work as written off, overdue, returned late,
+   excluded or vanished; at least one is of the first kind; and the latest
+   pass of each of the first kind is listed. Idle is `settled`, whose latest
+   pass is the lending phase, or `due`, whose latest pass is the lending
+   phase's prerequisite. A member running, coming, held, parked, stranded,
+   handed off or moved on keeps the unit, and so does a `due` member outside
+   the lending phase's role. A unit waiting at the borrowing phase is never its
+   own partner. Units with no `settled` member go first, then by label.
+   Only the first kind resets.
+5. A lend raises `launch_partner_pulled_back` under the borrowing phase once
+   its reset performs, or from the plan on a dry tick (`raisePullBack`,
+   engine_execute_pairs.go). A failed reset raises nothing and counts
+   nothing, so a later phase may still lend. A dry tick performs nothing, so
+   a later phase may plan a unit for a wait an earlier phase already planned
+   for. A unit lent this tick is not moved on by
+   its phase that tick: its pass is still recorded and the reset applies
+   (`graduationWaits`, engine_execute_judge.go).
+6. The flush leaves a borrowing phase's `no_launch_partner` out of what it
+   sends when the tick's `launch_partner_pulled_back` raises under that phase
+   name cover at least `launch.combine` less its waiting units
+   (`dropFilledPartnerWaits`, engine_execute_pairs.go, called from
+   `settleTickNotices`, engine_flush.go). A wait still short sends both
+   notices. The notice clears once the unit launches or a partner appears.
 
 The check does not see a never-run node outside every testing role, and it
 raises nothing when a phase that passes into this one was not judged earlier
-in the tick. A unit judged at a later phase is judged there by the facts that
-phase's own build sets (`owedVerdict`, engine_select.go).
+in the tick.
 
 The tick's evidence reads predate a reset, so the executor remembers each
 reset and launch it performs (`laterPhaseLearns`, mechanics.go). A later
@@ -490,7 +516,9 @@ phase was judged or left the spec. `moves_blocked` also has a keep rule of
 its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
 is never cleared by the engine. `no_launch_partner`'s and
 `launch_partner_pulled_back`'s decider is the compose stage
-(`composeLaunches`, engine_execute_pairs.go).
+(`composeLaunches`, engine_execute_pairs.go); the flush leaves out a
+borrowing phase's `no_launch_partner` once lends filled its wait
+(`dropFilledPartnerWaits`).
 
 `conditionDispositions` (types.go) splits the vocabulary: a notified kind
 carries its one-sentence operator action, a data-only kind is tick data that
