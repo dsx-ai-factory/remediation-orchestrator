@@ -261,12 +261,9 @@ func (dp *nodeHistoryTableProvider) GetData(ctx context.Context, req htmlutil.Ta
 		return htmlutil.TableData{}, err
 	}
 
-	// Sorting (default is occurred_at desc, but support asc)
+	// The query already returns newest first when no sort column is requested.
 	if req.SortColumn != "" {
 		filtered = sortTableRows(filtered, req.SortColumn, req.SortDir)
-	}
-	if req.SortColumn == "occurred_at" && req.SortDir == htmlutil.SortAsc {
-		filtered = reverseTableRows(filtered)
 	}
 
 	total := len(filtered)
