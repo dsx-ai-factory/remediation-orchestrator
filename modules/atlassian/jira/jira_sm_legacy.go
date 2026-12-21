@@ -100,7 +100,7 @@ func (ln *ServiceManagementLegacyNamespace) Attrs() scriptrt.StarDict {
 				{Name: "request_type_id", Doc: "JSM request type ID. Resolved to issue type ID via the SM API at request time."},
 				{Name: "default_create_fields", Doc: "Additional default fields for create_request(). Merged with resolved project/issuetype; explicit fields= override these.", Optional: true, Default: map[string]any{}},
 				{Name: "default_query_fields", Doc: "Additional JQL fields prepended to query_requests(). Merged with the resolved project, and with jirasm_compat also the issue type and request type.", Optional: true, Default: map[string]any{}},
-				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns the issue's own values with rich text as wiki markup, query_requests() also scopes to the issue type and request type and returns nothing for an empty query, and comment authors have email, name and id.", Optional: true, Default: false},
+				{Name: "jirasm_compat", Doc: "Behave like jirasm: fields() returns the issue's own values with rich text as wiki markup, query_requests() also scopes to the issue type and request type and returns nothing for an empty query, and comments() comes newest first with authors that have email, name and id.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
 				{Name: "connection", Doc: "A connection with jirasm-compatible methods."},
@@ -155,7 +155,7 @@ func (lc *ServiceManagementLegacyConnection) queryJQL(ctx workflow.Context, quer
 // queryRequests returns the work items query matches within the connection's scope.
 func (lc *ServiceManagementLegacyConnection) queryRequests(ctx workflow.Context, query string) ([]*LegacyRequest, error) {
 	// jirasm returned nothing for an empty query rather than the whole scope.
-	if lc.jirasmCompat && query == "" {
+	if lc.jirasmCompat && strings.TrimSpace(query) == "" {
 		return []*LegacyRequest{}, nil
 	}
 	jql, err := lc.queryJQL(ctx, query)
@@ -579,16 +579,16 @@ type Comment struct {
 	Body    string
 	Created time.Time
 	Public  bool
-	// jirasmAuthor is set with jirasm_compat, and author returns it in place
-	// of Author. Without the option author stays a string, as running
-	// workflows recorded it.
-	jirasmAuthor *CommentAuthor
+	// JirasmAuthor is set with jirasm_compat, and author returns it in place
+	// of Author. Without the option author stays a string, so workflows that
+	// read it replay unchanged. Exported so it survives serialisation.
+	JirasmAuthor *CommentAuthor `json:",omitempty"`
 }
 
 // author returns the comment's author attribute.
 func (c *Comment) author() any {
-	if c.jirasmAuthor != nil {
-		return c.jirasmAuthor
+	if c.JirasmAuthor != nil {
+		return c.JirasmAuthor
 	}
 	return c.Author
 }

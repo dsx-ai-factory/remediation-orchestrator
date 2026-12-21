@@ -339,6 +339,7 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 				opts = append(opts, messaging.SetHeader(MetadataKeyCommentVisibility, (*CommentVisibility)(comment.Value.Visibility)))
 			}
 			opts = appendJSDPublicHeader(opts, comment.jsdPublic)
+			author, updateAuthor := orAnonymous(comment.Value.Author), orAnonymous(comment.Value.UpdateAuthor)
 
 			// A comment created exactly at the read's start time was returned by
 			// an earlier read, so only its edit is new. Report the edit time so
@@ -347,16 +348,16 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 				if !yield(
 					messaging.Comment(
 						append(opts,
-							messaging.Description(fmt.Sprintf("%s updated a comment on %s", comment.Value.UpdateAuthor.DisplayName, comment.updated)),
+							messaging.Description(fmt.Sprintf("%s updated a comment on %s", updateAuthor.DisplayName, comment.updated)),
 							messaging.SetContent(messaging.FormatText, comment.Text),
 							messaging.SetContent(messaging.FormatHTML, comment.HTML),
 							messaging.SetContent(FormatComment, adf),
 							messaging.Timestamp(comment.updated),
 							messaging.SetHeader("author", &messaging.Author{
-								Name:    comment.Value.UpdateAuthor.DisplayName,
-								Address: comment.Value.UpdateAuthor.EmailAddress,
+								Name:    updateAuthor.DisplayName,
+								Address: updateAuthor.EmailAddress,
 							}),
-							messaging.SetHeader(MetadataKeyAuthorAccountID, comment.Value.UpdateAuthor.AccountID),
+							messaging.SetHeader(MetadataKeyAuthorAccountID, updateAuthor.AccountID),
 							messaging.SetHeader(MetadataKeyItemHint, comment.Value.Self),
 						)...), nil) {
 					return
@@ -365,16 +366,16 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 				if !yield(
 					messaging.Comment(
 						append(opts,
-							messaging.Description(fmt.Sprintf("%s created a comment on %s", comment.Value.UpdateAuthor.DisplayName, comment.created)),
+							messaging.Description(fmt.Sprintf("%s created a comment on %s", updateAuthor.DisplayName, comment.created)),
 							messaging.SetContent(messaging.FormatText, comment.Text),
 							messaging.SetContent(messaging.FormatHTML, comment.HTML),
 							messaging.SetContent(FormatComment, adf),
 							messaging.Timestamp(comment.created),
 							messaging.SetHeader("author", &messaging.Author{
-								Name:    comment.Value.Author.DisplayName,
-								Address: comment.Value.Author.EmailAddress,
+								Name:    author.DisplayName,
+								Address: author.EmailAddress,
 							}),
-							messaging.SetHeader(MetadataKeyAuthorAccountID, comment.Value.Author.AccountID),
+							messaging.SetHeader(MetadataKeyAuthorAccountID, author.AccountID),
 							messaging.SetHeader(MetadataKeyItemHint, comment.Value.Self),
 						)...), nil) {
 					return
@@ -652,4 +653,13 @@ func standardMessagingOptions(ctx workflow.Context, cfg *config, fieldID string,
 		opts = append(opts, messaging.SetContent(messaging.FormatTokenList, names))
 	}
 	return opts
+}
+
+// orAnonymous returns u, or a user with no name, email or account id when
+// Jira gives none, as for an anonymous comment.
+func orAnonymous(u *models.UserScheme) *models.UserScheme {
+	if u == nil {
+		return &models.UserScheme{}
+	}
+	return u
 }

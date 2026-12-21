@@ -119,7 +119,8 @@ conn.start_workflow_when("on_request_query_test_nomatch", wf, "issuetype = NotAn
 // jirasm ran start_workflow_when queries inside the connection's project,
 // issue type and request type. jira.sm.legacy does the same, so neither a
 // request of another type nor an issue of the same type without the request
-// type starts a run.
+// type starts a run. A blank query is rejected like an empty one, rather than
+// matching the whole request type.
 func TestJiraSMLegacy_StartWorkflowWhenScopedToRequestType(t *testing.T) {
 	t.Parallel()
 
@@ -130,6 +131,14 @@ PLATFORM = jira.open("test")
 
 def on_bug_request(work_item):
 	"""Callback invoked for each Bug request matching the JQL query.
+
+	Args:
+		work_item: jira.WorkItem, the matching work item.
+	"""
+	print("work_item.key: %s" % work_item.key)
+
+def on_blank_query(work_item):
+	"""Callback registered with a blank query, which must never run.
 
 	Args:
 		work_item: jira.WorkItem, the matching work item.
@@ -154,6 +163,7 @@ def seed_requests():
 register_workflow(seed_requests)
 
 BUG.start_workflow_when("on_bug_request", register_workflow(on_bug_request), "issuetype in (Bug, Task)")
+BUG.start_workflow_when("on_blank_query", register_workflow(on_blank_query), "   ")
 `
 	scriptName := "test_jira_sm_legacy_start_workflow_when.star"
 
@@ -183,12 +193,15 @@ BUG.start_workflow_when("on_bug_request", register_workflow(on_bug_request), "is
 		t.Fatalf("no run for the Bug request %s: %v", bugKey, err)
 	}
 
-	for what, key := range map[string]string{"the Task request": taskKey, "the Bug with no request type": plainBugKey} {
-		wfID := "jira-request-query-on_bug_request-" + key
+	for what, wfID := range map[string]string{
+		"the Task request":             "jira-request-query-on_bug_request-" + taskKey,
+		"the Bug with no request type": "jira-request-query-on_bug_request-" + plainBugKey,
+		"the blank query":              "jira-request-query-on_blank_query-" + bugKey,
+	} {
 		_, err := env.TemporalService.GetClient().DescribeWorkflowExecution(t.Context(), wfID, "")
 		var notFound *serviceerror.NotFound
 		if !errors.As(err, &notFound) {
-			t.Errorf("%s %s started a run (describe error: %v), want none", what, key, err)
+			t.Errorf("%s started run %s (describe error: %v), want none", what, wfID, err)
 		}
 	}
 }

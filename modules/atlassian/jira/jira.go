@@ -463,7 +463,7 @@ func startWorkflowWhenJQL(ctx workflow.Context, opts *startWorkflowWhenOpts) (st
 	}
 	scope, err := requestTypeQueryScope(ctx, opts.ConnectionName, opts.ServiceDeskID, opts.RequestTypeID)
 	if err != nil {
-		return "", fmt.Errorf("couldn't resolve the scope of request type %s in service desk %s: %w", opts.RequestTypeID, opts.ServiceDeskID, err)
+		return "", err
 	}
 	return buildQueryJQL(scope, opts.Query), nil
 }
@@ -488,7 +488,7 @@ func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.Entrypo
 		if err != nil {
 			return fmt.Errorf("couldn't get opts: %w", err)
 		}
-		if opts.Query == "" {
+		if strings.TrimSpace(opts.Query) == "" {
 			return errors.New("cannot use empty query")
 		}
 		if opts.ConnectionName == "" {

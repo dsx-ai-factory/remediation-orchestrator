@@ -6,6 +6,7 @@ package jira
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,8 +27,9 @@ import (
 // quotes them, and joined into a parenthesised AND group, mirroring how jirasm
 // prepends project/issuetype to all queries. The user query's filter is
 // parenthesised too, so a top-level OR stays inside the scope, and a trailing
-// ORDER BY stays outside it. If defaultQueryFields is empty the user query is
-// returned unmodified.
+// ORDER BY stays outside it. A filter with unbalanced parentheses is left
+// unwrapped, so Jira rejects it rather than the wrapping making it valid. If
+// defaultQueryFields is empty the user query is returned unmodified.
 func buildQueryJQL(defaultQueryFields map[string]any, userQuery string) string {
 	if len(defaultQueryFields) == 0 {
 		return userQuery
@@ -47,8 +49,12 @@ func buildQueryJQL(defaultQueryFields map[string]any, userQuery string) string {
 
 	jql := "(" + strings.Join(clauses, " AND ") + ")"
 	filter, orderBy := splitOrderBy(userQuery)
-	if filter != "" {
+	switch {
+	case filter == "":
+	case balancedParens(filter):
 		jql += " AND (" + filter + ")"
+	default:
+		jql += " AND " + filter
 	}
 	if orderBy != "" {
 		jql += " " + orderBy
@@ -57,12 +63,46 @@ func buildQueryJQL(defaultQueryFields map[string]any, userQuery string) string {
 }
 
 // orderByPattern matches the ORDER BY keyword pair. JQL keywords are case
-// insensitive.
-var orderByPattern = regexp.MustCompile(`(?i)(^|\s)order\s+by\s`)
+// insensitive, and a parenthesis or quote can sit right next to them.
+var orderByPattern = regexp.MustCompile(`(?i)\border\s+by\b`)
 
 // splitOrderBy splits a JQL query into its filter and its ORDER BY clause,
 // ignoring ORDER BY inside quoted strings. Both are trimmed.
 func splitOrderBy(jql string) (filter, orderBy string) {
+	quoted := quotedChars(jql)
+	for _, m := range orderByPattern.FindAllStringIndex(jql, -1) {
+		if !quoted[m[0]] {
+			return strings.TrimSpace(jql[:m[0]]), strings.TrimSpace(jql[m[0]:])
+		}
+	}
+	return strings.TrimSpace(jql), ""
+}
+
+// balancedParens reports whether every parenthesis outside quoted strings
+// closes one opened before it.
+func balancedParens(jql string) bool {
+	quoted := quotedChars(jql)
+	depth := 0
+	for i := 0; i < len(jql); i++ {
+		if quoted[i] {
+			continue
+		}
+		switch jql[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// quotedChars marks the bytes of jql that are inside a quoted string,
+// quotes and backslash escapes included.
+func quotedChars(jql string) []bool {
 	quoted := make([]bool, len(jql))
 	var quote byte
 	for i := 0; i < len(jql); i++ {
@@ -81,17 +121,7 @@ func splitOrderBy(jql string) (filter, orderBy string) {
 			quoted[i] = true
 		}
 	}
-	for _, m := range orderByPattern.FindAllStringIndex(jql, -1) {
-		start := m[0]
-		if start < len(jql) && jql[start] != 'o' && jql[start] != 'O' {
-			// The match starts at the whitespace before ORDER.
-			start++
-		}
-		if !quoted[start] {
-			return strings.TrimSpace(jql[:start]), strings.TrimSpace(jql[start:])
-		}
-	}
-	return strings.TrimSpace(jql), ""
+	return quoted
 }
 
 // fieldsToRevisionsWithDefaults converts jirasm-style field dict to revisions,
@@ -238,11 +268,23 @@ func addComment(ctx workflow.Context, wi *WorkItem, comment string) error {
 // old shape. New executions take the wi.Read path so legacy callers stop
 // seeing the raw HTML RenderedBody leak through.
 func getComments(ctx workflow.Context, wi *WorkItem, jirasmCompat bool) ([]*Comment, error) {
-	v := workflow.GetVersion(ctx, "legacy-getcomments-via-wi-read", workflow.DefaultVersion, 1)
-	if v == workflow.DefaultVersion {
-		return getCommentsLegacy(ctx, wi, jirasmCompat)
+	var comments []*Comment
+	var err error
+	if workflow.GetVersion(ctx, "legacy-getcomments-via-wi-read", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		comments, err = getCommentsLegacy(ctx, wi, jirasmCompat)
+	} else {
+		comments, err = getCommentsViaRead(ctx, wi, jirasmCompat)
 	}
-	return getCommentsViaRead(ctx, wi, jirasmCompat)
+	if err != nil {
+		return nil, err
+	}
+	if jirasmCompat {
+		// jirasm returned comments newest first by created time.
+		slices.SortStableFunc(comments, func(a, b *Comment) int {
+			return b.Created.Compare(a.Created)
+		})
+	}
+	return comments, nil
 }
 
 func getCommentsLegacy(ctx workflow.Context, wi *WorkItem, jirasmCompat bool) ([]*Comment, error) {
@@ -275,9 +317,9 @@ func getCommentsLegacy(ctx workflow.Context, wi *WorkItem, jirasmCompat bool) ([
 			comment.Author = c.Author.DisplayName
 		}
 		if jirasmCompat {
-			comment.jirasmAuthor = &CommentAuthor{}
+			comment.JirasmAuthor = &CommentAuthor{}
 			if c.Author != nil {
-				comment.jirasmAuthor = &CommentAuthor{Email: c.Author.EmailAddress, Name: c.Author.DisplayName, ID: c.Author.AccountID}
+				comment.JirasmAuthor = &CommentAuthor{Email: c.Author.EmailAddress, Name: c.Author.DisplayName, ID: c.Author.AccountID}
 			}
 		}
 		if c.Body != nil {
@@ -335,12 +377,12 @@ func commentRevisionToLegacy(rev *messaging.Revision, jirasmCompat bool) *Commen
 		c.Author = author
 	}
 	if jirasmCompat {
-		c.jirasmAuthor = &CommentAuthor{}
+		c.JirasmAuthor = &CommentAuthor{}
 		var sender *messaging.Author
 		if rev.Header("author", &sender) && sender != nil {
-			c.jirasmAuthor.Email, c.jirasmAuthor.Name = sender.Address, sender.Name
+			c.JirasmAuthor.Email, c.JirasmAuthor.Name = sender.Address, sender.Name
 		}
-		rev.Header(MetadataKeyAuthorAccountID, &c.jirasmAuthor.ID)
+		rev.Header(MetadataKeyAuthorAccountID, &c.JirasmAuthor.ID)
 	}
 
 	var ts time.Time
@@ -644,27 +686,113 @@ func getFields(ctx workflow.Context, wi *WorkItem, fields []string, jirasmCompat
 	return result, nil
 }
 
-// getRawFields returns fields as the issue holds them, as jirasm did. It
-// fetches the fields by ID, and fetches every field when one is named by
-// display name, since Jira's fields parameter only takes IDs.
+// getRawFields returns fields as the issue holds them, as jirasm did. Like
+// jirasm, it matches each name to one field before fetching values, and
+// fails on a name it can't match.
 func getRawFields(ctx workflow.Context, wi *WorkItem, fields []string) (map[string]any, error) {
-	result, err := wi.executeWorkItemGet(ctx, fields, nil)
+	if len(fields) == 0 {
+		return map[string]any{}, nil
+	}
+	// Jira's fields parameter only takes IDs, so this returns the fields
+	// named by ID, and the edit metadata names the fields on the edit screen.
+	first, err := wi.executeWorkItemGet(ctx, fields, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get fields: %w", err)
 	}
-	if len(unresolvedFields(fields, result.FieldMap)) > 0 {
-		result, err = wi.executeWorkItemGet(ctx, []string{"*all"}, nil)
+	values := maps.Clone(first.FieldMap.Fields)
+	if values == nil {
+		values = map[string]any{}
+	}
+	ids, unresolved := matchFieldIDs(first.FieldMap, fields)
+	var missing []string
+	for _, field := range fields {
+		id, ok := ids[field]
+		if _, fetched := values[id]; ok && !fetched && !slices.Contains(missing, id) {
+			missing = append(missing, id)
+		}
+	}
+
+	switch {
+	case len(unresolved) > 0:
+		// A name off the edit screen, such as Created, needs every field.
+		// Comments come only when asked for, as in the read path.
+		all := []string{"*all"}
+		if !slices.Contains(missing, "comment") {
+			all = append(all, "-comment")
+		}
+		second, err := wi.executeWorkItemGet(ctx, all, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get fields: %w", err)
 		}
+		maps.Copy(values, second.FieldMap.Fields)
+		named := fieldIDsByName(second.FieldMap)
+		for _, field := range unresolved {
+			id, ok := named[strings.ToLower(field)]
+			if !ok {
+				return nil, fmt.Errorf("could not find a field named %q", field)
+			}
+			ids[field] = id
+		}
+	case len(missing) > 0:
+		second, err := wi.executeWorkItemGet(ctx, missing, nil)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get fields: %w", err)
+		}
+		maps.Copy(values, second.FieldMap.Fields)
 	}
-	return rawFieldValues(result.FieldMap, fields), nil
+
+	result := make(map[string]any, len(fields))
+	for _, field := range fields {
+		v := values[ids[field]]
+		// Rich text becomes wiki markup, as jirasm returned it.
+		if doc, ok := v.(map[string]any); ok {
+			if wiki, err := atlassian.ADFToWikiMarkup(doc); err == nil {
+				v = wiki
+			}
+		}
+		result[field] = v
+	}
+	return result, nil
 }
 
-// rawFieldValues returns each field's value from the issue, matching it to a
-// field ID or, failing that, a display name. Rich text becomes wiki markup,
-// as jirasm returned it.
-func rawFieldValues(item *atlassian.WorkItemScheme, fields []string) map[string]any {
+// matchFieldIDs matches each field to a field ID: one the fetch returned,
+// comment, or one on the issue's edit screen, by ID or display name. Like
+// jirasm's create metadata, the edit screen holds only the fields of the
+// issue's project and type, so another context's field with the same name
+// does not compete. It returns the fields it could not match.
+func matchFieldIDs(item *atlassian.WorkItemScheme, fields []string) (map[string]string, []string) {
+	known := map[string]string{"comment": "comment"}
+	if item.EditMeta != nil {
+		for _, id := range workflow.DeterministicKeys(item.EditMeta.Fields) {
+			name := strings.ToLower(item.EditMeta.Fields[id].Name)
+			if _, taken := known[name]; name != "" && !taken {
+				known[name] = id
+			}
+		}
+		for _, id := range workflow.DeterministicKeys(item.EditMeta.Fields) {
+			known[strings.ToLower(id)] = id
+		}
+	}
+	for _, id := range workflow.DeterministicKeys(item.Fields) {
+		known[strings.ToLower(id)] = id
+	}
+
+	ids := make(map[string]string, len(fields))
+	var unresolved []string
+	for _, field := range fields {
+		if id, ok := known[strings.ToLower(field)]; ok {
+			ids[field] = id
+		} else {
+			unresolved = append(unresolved, field)
+		}
+	}
+	return ids, unresolved
+}
+
+// fieldIDsByName maps the lowercase display name and ID of every field the
+// fetch returned to its ID. IDs win over names, and of two fields with one
+// name the lower ID wins.
+func fieldIDsByName(item *atlassian.WorkItemScheme) map[string]string {
 	ids := make(map[string]string, 2*len(item.Fields))
 	for _, id := range workflow.DeterministicKeys(item.Fields) {
 		name := strings.ToLower(item.Names[id])
@@ -675,21 +803,5 @@ func rawFieldValues(item *atlassian.WorkItemScheme, fields []string) map[string]
 	for _, id := range workflow.DeterministicKeys(item.Fields) {
 		ids[strings.ToLower(id)] = id
 	}
-
-	result := make(map[string]any, len(fields))
-	for _, field := range fields {
-		id, ok := ids[strings.ToLower(field)]
-		if !ok {
-			result[field] = nil
-			continue
-		}
-		v := item.Fields[id]
-		if doc, ok := v.(map[string]any); ok {
-			if wiki, err := atlassian.ADFToWikiMarkup(doc); err == nil {
-				v = wiki
-			}
-		}
-		result[field] = v
-	}
-	return result
+	return ids
 }

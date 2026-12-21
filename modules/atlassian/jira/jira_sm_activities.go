@@ -119,23 +119,35 @@ type (
 	}
 )
 
+// executeSMGetServiceDesk names the service desk in its error here rather
+// than in the activity, where wrapping would make a 404 retryable.
 func executeSMGetServiceDesk(ctx workflow.Context, connectionName, keyOrID string) (*smGetServiceDeskResult, error) {
 	fn := temporalutil.NewExecuteActivityFunc[smGetServiceDeskArgs, smGetServiceDeskResult](
 		ModuleName, ActivitySMGetServiceDesk, nil, temporalutil.DefaultFastTimeout)
-	return fn(ctx, smGetServiceDeskArgs{
+	result, err := fn(ctx, smGetServiceDeskArgs{
 		ConnectionName: connectionName,
 		KeyOrID:        keyOrID,
 	}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get service desk %q: %w", keyOrID, err)
+	}
+	return result, nil
 }
 
+// executeSMGetRequestType names the request type in its error here rather
+// than in the activity, where wrapping would make a 404 retryable.
 func executeSMGetRequestType(ctx workflow.Context, connectionName, serviceDeskID, requestTypeID string) (*smGetRequestTypeResult, error) {
 	fn := temporalutil.NewExecuteActivityFunc[smGetRequestTypeArgs, smGetRequestTypeResult](
 		ModuleName, ActivitySMGetRequestType, nil, temporalutil.DefaultFastTimeout)
-	return fn(ctx, smGetRequestTypeArgs{
+	result, err := fn(ctx, smGetRequestTypeArgs{
 		ConnectionName: connectionName,
 		ServiceDeskID:  serviceDeskID,
 		RequestTypeID:  requestTypeID,
 	}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get request type %s in service desk %s: %w", requestTypeID, serviceDeskID, err)
+	}
+	return result, nil
 }
 
 func executeSMGetCustomerRequest(ctx workflow.Context, connectionName, issueKeyOrID string) (*smGetCustomerRequestResult, error) {
@@ -337,7 +349,8 @@ func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig)
 		}
 		scheme, err := atlassian.ErrorFromResponseWithValue(client.ServiceDesk.Get(ctx, args.KeyOrID))
 		if err != nil {
-			// Not wrapped, so a 403 or 404 stays non-retryable.
+			// Not wrapped, so a 403 or 404 stays non-retryable. The
+			// workflow-side helper names the ID.
 			return nil, err
 		}
 		return &smGetServiceDeskResult{
@@ -359,7 +372,8 @@ func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig)
 		}
 		scheme, err := atlassian.ErrorFromResponseWithValue(client.Request.Type.Get(ctx, sdID, rtID))
 		if err != nil {
-			// Not wrapped, so a 403 or 404 stays non-retryable.
+			// Not wrapped, so a 403 or 404 stays non-retryable. The
+			// workflow-side helper names the ID.
 			return nil, err
 		}
 		return &smGetRequestTypeResult{

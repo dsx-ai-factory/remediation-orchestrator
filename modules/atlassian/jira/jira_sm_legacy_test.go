@@ -5,6 +5,8 @@ package jira
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -645,9 +647,9 @@ func TestWaitForChangeReusesRegistration(t *testing.T) {
 	}
 }
 
-// Without jirasm_compat, the author stays the string running workflows
-// recorded: always empty on the read path, since its author header is not a
-// string.
+// Without jirasm_compat, the author stays a string, so workflows that read it
+// replay unchanged: always empty on the read path, since its author header is
+// not a string.
 func TestCommentAuthorWithoutJirasmCompat(t *testing.T) {
 	rev := messaging.Comment(
 		messaging.SetHeader("author", &messaging.Author{Name: "Alice", Address: "alice@example.com"}),
@@ -702,33 +704,43 @@ func TestGetCommentsLegacyAuthor(t *testing.T) {
 	}
 }
 
-// issueFieldsActivity answers the issue fetch from issue (field ID to value)
-// and names (field ID to display name). Like Jira, it returns only the
-// requested fields that are IDs, unless *all is requested.
-func issueFieldsActivity(issue map[string]any, names map[string]string, fetches *[][]string) func(context.Context, workItemGetArgs) (*workItemGetResult, error) {
+// issueFieldsActivity answers the issue fetch from issue (field ID to value),
+// names (field ID to display name) and editable (the IDs on the edit screen).
+// Like Jira, it returns only the requested fields that are IDs, unless *all
+// is requested, leaves out a field excluded with "-<id>", and describes every
+// editable field in the edit metadata.
+func issueFieldsActivity(issue map[string]any, names map[string]string, editable []string, fetches *[][]string) func(context.Context, workItemGetArgs) (*workItemGetResult, error) {
 	return func(_ context.Context, args workItemGetArgs) (*workItemGetResult, error) {
 		*fetches = append(*fetches, args.Fields)
 		fields := map[string]any{}
 		returned := map[string]string{}
 		for id, v := range issue {
+			if slices.Contains(args.Fields, "-"+id) {
+				continue
+			}
 			if slices.Contains(args.Fields, "*all") || slices.Contains(args.Fields, id) {
 				fields[id] = v
 				returned[id] = names[id]
 			}
+		}
+		editMeta := map[string]*atlassian.WorkItemFieldMetadata{}
+		for _, id := range editable {
+			editMeta[id] = &atlassian.WorkItemFieldMetadata{Key: id, Name: names[id]}
 		}
 		return &workItemGetResult{FieldMap: &atlassian.WorkItemScheme{
 			ID:       "10001",
 			Key:      "DEMO-1",
 			Fields:   fields,
 			Names:    returned,
-			EditMeta: &atlassian.WorkItemEditMeta{Fields: map[string]*atlassian.WorkItemFieldMetadata{}},
+			EditMeta: &atlassian.WorkItemEditMeta{Fields: editMeta},
 		}}, nil
 	}
 }
 
 // With jirasm_compat, fields() returns the values on the issue, as jirasm
 // did: by field ID or display name, with rich text as wiki markup, and
-// nulls, empty lists and zeros as they are.
+// nulls, empty lists and zeros as they are. Like jirasm, it matches each name
+// to one field before fetching, and fails on a name it can't match.
 func TestGetFieldsJirasmCompat(t *testing.T) {
 	severity := map[string]any{"self": "https://jira.example.com/rest/api/3/customFieldOption/1", "value": "High", "id": "1"}
 	rootCause := map[string]any{
@@ -743,11 +755,14 @@ func TestGetFieldsJirasmCompat(t *testing.T) {
 	}
 	comments := map[string]any{"comments": []any{map[string]any{"id": "10042"}}, "maxResults": float64(1), "startAt": float64(0), "total": float64(1)}
 	issue := map[string]any{
-		"summary":           "[demo] node failure",
-		"labels":            []any{"hold"},
-		"assignee":          nil,
-		"comment":           comments,
-		"created":           "2026-06-29T12:00:00.000+0000",
+		"summary":  "[demo] node failure",
+		"labels":   []any{"hold"},
+		"assignee": nil,
+		"comment":  comments,
+		"created":  "2026-06-29T12:00:00.000+0000",
+		// Another context's field with the same name, not on this issue's
+		// edit screen.
+		"customfield_10004": nil,
 		"customfield_10005": severity,
 		"customfield_10006": []any{},
 		"customfield_10007": rootCause,
@@ -759,21 +774,24 @@ func TestGetFieldsJirasmCompat(t *testing.T) {
 		"assignee":          "Assignee",
 		"comment":           "Comment",
 		"created":           "Created",
+		"customfield_10004": "Severity",
 		"customfield_10005": "Severity",
 		"customfield_10006": "Asset Serial",
 		"customfield_10007": "Root Cause",
 		"customfield_10008": "Story Points",
 	}
+	editable := []string{"summary", "labels", "assignee", "customfield_10005", "customfield_10006", "customfield_10007", "customfield_10008"}
 
 	tests := []struct {
 		name        string
 		fields      []string
 		want        map[string]any
-		wantFetches int
+		wantErr     string
+		wantFetches [][]string
 	}{
 		{
-			name:   "fields named by display name",
-			fields: []string{"summary", "labels", "assignee", "Severity", "Asset Serial", "Root Cause", "Story Points", "created", "Missing"},
+			name:   "names on the edit screen fetch only their fields",
+			fields: []string{"summary", "labels", "assignee", "Severity", "Asset Serial", "Root Cause", "Story Points", "created"},
 			want: map[string]any{
 				"summary":      "[demo] node failure",
 				"labels":       []any{"hold"},
@@ -783,41 +801,75 @@ func TestGetFieldsJirasmCompat(t *testing.T) {
 				"Root Cause":   "*Bad DIMM*",
 				"Story Points": float64(0),
 				"created":      "2026-06-29T12:00:00.000+0000",
-				"Missing":      nil,
 			},
-			wantFetches: 2,
+			wantFetches: [][]string{
+				{"summary", "labels", "assignee", "Severity", "Asset Serial", "Root Cause", "Story Points", "created"},
+				{"customfield_10005", "customfield_10006", "customfield_10007", "customfield_10008"},
+			},
 		},
 		{
 			name:        "fields named by ID take one fetch",
 			fields:      []string{"summary", "customfield_10005"},
 			want:        map[string]any{"summary": "[demo] node failure", "customfield_10005": severity},
-			wantFetches: 1,
+			wantFetches: [][]string{{"summary", "customfield_10005"}},
 		},
 		{
 			name:        "comment is the comment page",
 			fields:      []string{"comment"},
 			want:        map[string]any{"comment": comments},
-			wantFetches: 1,
+			wantFetches: [][]string{{"comment"}},
+		},
+		{
+			name:        "Comment by display name is the comment page",
+			fields:      []string{"Comment"},
+			want:        map[string]any{"Comment": comments},
+			wantFetches: [][]string{{"Comment"}, {"comment"}},
+		},
+		{
+			name:        "a duplicate name is the field on the edit screen",
+			fields:      []string{"Severity"},
+			want:        map[string]any{"Severity": severity},
+			wantFetches: [][]string{{"Severity"}, {"customfield_10005"}},
+		},
+		{
+			name:        "a name off the edit screen fetches every field but comments",
+			fields:      []string{"Created"},
+			want:        map[string]any{"Created": "2026-06-29T12:00:00.000+0000"},
+			wantFetches: [][]string{{"Created"}, {"*all", "-comment"}},
+		},
+		{
+			name:        "an unknown name fails",
+			fields:      []string{"Missing"},
+			wantErr:     `could not find a field named "Missing"`,
+			wantFetches: [][]string{{"Missing"}, {"*all", "-comment"}},
+		},
+		{
+			name:   "no fields, no fetch",
+			fields: []string{},
+			want:   map[string]any{},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var fetches [][]string
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.RegisterActivityWithOptions(issueFieldsActivity(issue, names, &fetches),
+			env.RegisterActivityWithOptions(issueFieldsActivity(issue, names, editable, &fetches),
 				activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemFieldMap})
-			// The read path also reads properties and the server URL.
-			env.RegisterActivityWithOptions(func(_ context.Context, _ workItemPropertiesArgs) (*workItemPropertiesResult, error) {
-				return &workItemPropertiesResult{}, nil
-			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemProperties})
-			env.RegisterActivityWithOptions(func(_ context.Context, _ serverInfoArgs) (*serverInfoResult, error) {
-				return &serverInfoResult{Info: &models.ServerInformationScheme{BaseURL: "https://jira.example.com"}}, nil
-			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityServerInfo})
 
 			env.ExecuteWorkflow(func(ctx workflow.Context) (map[string]any, error) {
 				return getFields(ctx, &WorkItem{ConnectionName: "test", ID: "10001", Key: "DEMO-1"}, tt.fields, true)
 			})
-			if err := env.GetWorkflowError(); err != nil {
+			if !reflect.DeepEqual(fetches, tt.wantFetches) {
+				t.Errorf("fetches = %q, want %q", fetches, tt.wantFetches)
+			}
+			err := env.GetWorkflowError()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("workflow error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("workflow failed: %v", err)
 			}
 			var got map[string]any
@@ -826,9 +878,6 @@ func TestGetFieldsJirasmCompat(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("getFields() = %#v, want %#v", got, tt.want)
-			}
-			if len(fetches) != tt.wantFetches {
-				t.Errorf("fetched %d times (%v), want %d", len(fetches), fetches, tt.wantFetches)
 			}
 		})
 	}
@@ -849,11 +898,7 @@ func TestReadCommentsWithoutSince(t *testing.T) {
 	}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(func(ctx context.Context, args workItemGetArgs) (*workItemGetResult, error) {
-		result, err := issueFieldsActivity(issue, map[string]string{"comment": "Comment"}, &fetches)(ctx, args)
-		if err == nil {
-			result.FieldMap.EditMeta.Fields["comment"] = &atlassian.WorkItemFieldMetadata{Key: "comment", Name: "Comment"}
-		}
-		return result, err
+		return issueFieldsActivity(issue, map[string]string{"comment": "Comment"}, []string{"comment"}, &fetches)(ctx, args)
 	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemFieldMap})
 	env.RegisterActivityWithOptions(func(_ context.Context, _ workItemPropertiesArgs) (*workItemPropertiesResult, error) {
 		return &workItemPropertiesResult{}, nil
@@ -887,6 +932,144 @@ func TestReadCommentsWithoutSince(t *testing.T) {
 	}
 }
 
+// commentsIssue returns an issue whose comment page holds one comment per
+// created time, each with that author. updated, if set, is when the first
+// comment was edited.
+func commentsIssue(created []string, updated string) map[string]any {
+	comments := []any{}
+	for i, c := range created {
+		u := c
+		if i == 0 && updated != "" {
+			u = updated
+		}
+		user := map[string]any{"accountId": fmt.Sprintf("acc-%d", i), "displayName": fmt.Sprintf("User %d", i)}
+		comments = append(comments, map[string]any{
+			"id":           fmt.Sprint(10040 + i),
+			"author":       user,
+			"updateAuthor": user,
+			"body":         map[string]any{"type": "doc", "version": 1, "content": []any{}},
+			"created":      c,
+			"updated":      u,
+		})
+	}
+	return map[string]any{"comment": map[string]any{"comments": comments, "total": len(comments)}}
+}
+
+// registerReadActivities registers what a comment read needs: the issue
+// fetch, properties and the server URL.
+func registerReadActivities(env *testsuite.TestWorkflowEnvironment, issue map[string]any) {
+	var fetches [][]string
+	env.RegisterActivityWithOptions(issueFieldsActivity(issue, map[string]string{"comment": "Comment"}, []string{"comment"}, &fetches),
+		activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemFieldMap})
+	env.RegisterActivityWithOptions(func(_ context.Context, _ workItemPropertiesArgs) (*workItemPropertiesResult, error) {
+		return &workItemPropertiesResult{}, nil
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemProperties})
+	env.RegisterActivityWithOptions(func(_ context.Context, _ serverInfoArgs) (*serverInfoResult, error) {
+		return &serverInfoResult{Info: &models.ServerInformationScheme{BaseURL: "https://jira.example.com"}}, nil
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityServerInfo})
+}
+
+// jirasm returned comments newest first by created time. With jirasm_compat,
+// comments() does too; without it, they keep the read path's order, oldest
+// update first.
+func TestGetCommentsOrder(t *testing.T) {
+	// The 09:00 comment was edited at 12:00.
+	issue := commentsIssue([]string{
+		"2026-06-29T09:00:00.000+0000",
+		"2026-06-29T10:00:00.000+0000",
+		"2026-06-29T11:00:00.000+0000",
+	}, "2026-06-29T12:00:00.000+0000")
+	tests := []struct {
+		name         string
+		jirasmCompat bool
+		want         []int
+	}{
+		{name: "default keeps the oldest update first", want: []int{10, 11, 9}},
+		{name: "jirasm_compat gives the newest first", jirasmCompat: true, want: []int{11, 10, 9}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			registerReadActivities(env, issue)
+			env.ExecuteWorkflow(func(ctx workflow.Context) ([]int, error) {
+				comments, err := getComments(ctx, &WorkItem{ConnectionName: "test", ID: "10001", Key: "DEMO-1"}, tt.jirasmCompat)
+				if err != nil {
+					return nil, err
+				}
+				hours := make([]int, len(comments))
+				for i, c := range comments {
+					hours[i] = c.Created.UTC().Hour()
+				}
+				return hours, nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			var got []int
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatalf("workflow result: %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("comment hours = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A comment with no author, such as an anonymous one, is read like any other.
+func TestReadCommentWithoutAuthor(t *testing.T) {
+	for _, missing := range []string{"author", "updateAuthor"} {
+		t.Run(missing, func(t *testing.T) {
+			issue := commentsIssue([]string{"2026-06-29T09:00:00.000+0000"}, "")
+			comment := issue["comment"].(map[string]any)["comments"].([]any)[0].(map[string]any)
+			delete(comment, missing)
+
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			registerReadActivities(env, issue)
+			env.ExecuteWorkflow(func(ctx workflow.Context) (int, error) {
+				comments, err := getComments(ctx, &WorkItem{ConnectionName: "test", ID: "10001", Key: "DEMO-1"}, true)
+				return len(comments), err
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			var got int
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatalf("workflow result: %v", err)
+			}
+			if got != 1 {
+				t.Errorf("read %d comments, want 1", got)
+			}
+		})
+	}
+}
+
+// Values that cross a workflow boundary are serialised as DurableValues. The
+// jirasm_compat author survives that.
+func TestJirasmCompatAuthorSurvivesSerialisation(t *testing.T) {
+	scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithBuiltin(scriptrt.ModuleFunc(
+		"Jira types.",
+		func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict { return scriptrt.StarDict{} },
+		(&Module{}).StarTypes()...,
+	))))
+	want := &CommentAuthor{Email: "alice@example.com", Name: "Alice", ID: "acc-alice"}
+	encoded, err := json.Marshal(&scriptrt.DurableValue{Value: &Comment{ID: "10042", JirasmAuthor: want}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded scriptrt.DurableValue
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	c, ok := decoded.Value.(*Comment)
+	if !ok {
+		t.Fatalf("decoded %T, want *Comment", decoded.Value)
+	}
+	if got := c.author(); !reflect.DeepEqual(got, want) {
+		t.Errorf("author() = %#v, want %#v", got, want)
+	}
+}
+
 // buildQueryJQL keeps the user query inside the scope: it wraps the filter
 // and keeps a trailing ORDER BY outside the parentheses.
 func TestBuildQueryJQL(t *testing.T) {
@@ -905,6 +1088,12 @@ func TestBuildQueryJQL(t *testing.T) {
 		{name: "only ORDER BY", scope: project, query: "ORDER BY created DESC", want: `(project = "DEMO") ORDER BY created DESC`},
 		{name: "ORDER BY in a quoted string is part of the filter", scope: project, query: `summary ~ "order by me" OR summary ~ 'order by you'`, want: `(project = "DEMO") AND (summary ~ "order by me" OR summary ~ 'order by you')`},
 		{name: "empty query", scope: project, query: "", want: `(project = "DEMO")`},
+		{name: "blank query", scope: project, query: "  \n ", want: `(project = "DEMO")`},
+		{name: "ORDER BY right after a parenthesis", scope: project, query: "(a = 1 OR b = 2)ORDER BY created", want: `(project = "DEMO") AND ((a = 1 OR b = 2)) ORDER BY created`},
+		{name: "ORDER BY right after a quoted string", scope: project, query: `status = "Open"ORDER BY created`, want: `(project = "DEMO") AND (status = "Open") ORDER BY created`},
+		{name: "ORDER BY right before a quoted field", scope: project, query: `status = Open ORDER BY"Due Date"`, want: `(project = "DEMO") AND (status = Open) ORDER BY"Due Date"`},
+		{name: "an unbalanced filter stays unwrapped, so Jira rejects it", scope: project, query: "issuetype = Bug) OR (issuetype = Task", want: `(project = "DEMO") AND issuetype = Bug) OR (issuetype = Task`},
+		{name: "a parenthesis in a quoted string is not counted", scope: project, query: `summary ~ "a)"`, want: `(project = "DEMO") AND (summary ~ "a)")`},
 		{name: "strings are quoted as Go quotes them", scope: map[string]any{`"Request Type"`: `IT\Desk "A"`}, query: "status = Open", want: `("Request Type" = "IT\\Desk \"A\"") AND (status = Open)`},
 		{name: "numbers are not quoted", scope: map[string]any{"issuetype": 200}, query: "status = Open", want: `(issuetype = 200) AND (status = Open)`},
 	}
@@ -917,27 +1106,89 @@ func TestBuildQueryJQL(t *testing.T) {
 	}
 }
 
-// jirasm returned no requests for an empty query, without searching.
+// jirasm returned no requests for an empty query, without searching. A
+// blank query is empty too.
 func TestQueryRequestsEmptyQueryJirasmCompat(t *testing.T) {
-	// No activities are registered, so any lookup or search fails the test.
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	lc := &ServiceManagementLegacyConnection{
-		conn:          &Connection{Name: "test"},
-		serviceDeskID: 35,
-		requestTypeID: 69,
-		jirasmCompat:  true,
+	for _, query := range []string{"", "  \n "} {
+		t.Run(fmt.Sprintf("%q", query), func(t *testing.T) {
+			// No activities are registered, so any lookup or search fails the test.
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			lc := &ServiceManagementLegacyConnection{
+				conn:          &Connection{Name: "test"},
+				serviceDeskID: 35,
+				requestTypeID: 69,
+				jirasmCompat:  true,
+			}
+			var got []*LegacyRequest
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				var err error
+				got, err = lc.queryRequests(ctx, query)
+				return err
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			if got == nil || len(got) != 0 {
+				t.Errorf("queryRequests(%q) = %#v, want an empty list", query, got)
+			}
+		})
 	}
-	var got []*LegacyRequest
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		var err error
-		got, err = lc.queryRequests(ctx, "")
-		return err
-	})
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("workflow failed: %v", err)
+}
+
+// A failed service desk or request type lookup says which one failed, and
+// Jira's 404 stays non-retryable.
+func TestSMLookupErrorsNameTheIDs(t *testing.T) {
+	notFound := func() error {
+		return temporal.NewNonRetryableApplicationError("non-retryable Jira error", "404 Not Found", nil)
 	}
-	if got == nil || len(got) != 0 {
-		t.Errorf("queryRequests(\"\") = %#v, want an empty list", got)
+	tests := []struct {
+		name   string
+		lookup func(workflow.Context) error
+		want   string
+	}{
+		{
+			name: "service desk",
+			lookup: func(ctx workflow.Context) error {
+				_, err := executeSMGetServiceDesk(ctx, "test", "35")
+				return err
+			},
+			want: `service desk "35"`,
+		},
+		{
+			name: "request type",
+			lookup: func(ctx workflow.Context) error {
+				_, err := executeSMGetRequestType(ctx, "test", "35", "69")
+				return err
+			},
+			want: "request type 69 in service desk 35",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(func(_ context.Context, _ smGetServiceDeskArgs) (*smGetServiceDeskResult, error) {
+				return nil, notFound()
+			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivitySMGetServiceDesk})
+			env.RegisterActivityWithOptions(func(_ context.Context, _ smGetRequestTypeArgs) (*smGetRequestTypeResult, error) {
+				return nil, notFound()
+			}, activity.RegisterOptions{Name: ModuleName + "/" + ActivitySMGetRequestType})
+
+			var lookupErr error
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				lookupErr = tt.lookup(ctx)
+				return nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			if lookupErr == nil || !strings.Contains(lookupErr.Error(), tt.want) {
+				t.Errorf("error = %v, want it to name %s", lookupErr, tt.want)
+			}
+			var appErr *temporal.ApplicationError
+			if !errors.As(lookupErr, &appErr) || !appErr.NonRetryable() {
+				t.Errorf("error = %v, want a non-retryable application error", lookupErr)
+			}
+		})
 	}
 }
 

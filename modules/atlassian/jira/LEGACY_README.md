@@ -89,7 +89,7 @@ Opens a Service Management connection. Project key and issue type are resolved f
 - `request_type_id` (int): JSM request type ID
 - `default_create_fields` (dict, optional): additional default fields for `create_request()`; resolved project/issuetype take precedence
 - `default_query_fields` (dict, optional): additional JQL fields prepended to `query_requests()`
-- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns the issue's own values, with rich text as wiki markup. `query_requests()` also scopes to the issue type and request type, and returns nothing for an empty query. A comment's `author` has `email`, `name` and `id`. Scripts moving off jirasm pass `True`.
+- `jirasm_compat` (bool, optional): behave like jirasm. `ticket.fields()` returns the issue's own values, with rich text as wiki markup. `query_requests()` also scopes to the issue type and request type, and returns nothing for an empty query. `ticket.comments()` comes newest first, and a comment's `author` has `email`, `name` and `id`. Scripts moving off jirasm pass `True`.
 
 Returns a `LegacyConnection`.
 
@@ -254,7 +254,7 @@ Retrieves field values.
 
 - `fields` (list[string]): field names
 
-Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the issue's own values instead, as jirasm returned them: an option's `{"value": ...}` dict, a list of components, `None` for an unassigned assignee, and rich text as wiki markup. Fields can be named by ID or display name.
+Returns a dict mapping field names to their values as text. With `jirasm_compat=True` the values are the issue's own values instead, as jirasm returned them: an option's `{"value": ...}` dict, a list of components, `None` for an unassigned assignee, and a rich text field as wiki markup. The comment page from `fields(["comment"])` keeps its comment bodies in Jira's format, as on jirasm. Fields can be named by ID or display name. A display name matches the field on the issue's edit screen, and a name that matches no field fails, as on jirasm.
 
 ```python
 values = ticket.fields(["Asset Name", "Service Region"])
@@ -277,7 +277,7 @@ Returns all attachments as a list of `File` objects.
 
 #### `ticket.comments()`
 
-Returns all comments as a list of `Comment` objects. Each has `id`, `author`, `body`, `created`, and `public` properties. With `jirasm_compat=True`, `author` has `email`, `name` and `id` (the account id), as on jirasm.
+Returns all comments as a list of `Comment` objects. Each has `id`, `author`, `body`, `created`, and `public` properties. With `jirasm_compat=True`, the newest comment comes first and `author` has `email`, `name` and `id` (the account id), as on jirasm.
 
 #### `ticket.wait_for_change(query, timeout="", retry_timeout_fn=None)`
 
