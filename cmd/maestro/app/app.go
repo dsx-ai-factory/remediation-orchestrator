@@ -811,14 +811,12 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// Initialize script indexer (always enabled). Keep it uncached so bulk
 	// historical replays retain no runtime heap and never evict active tenants
 	// from the live runtime cache.
-	scriptIndexerConfig := scriptindexer.DefaultConfig()
-	scriptIndexerConfig.WorkflowLogsBaseURL = modulesConfig.WorkflowLogsBaseURL
-	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptIndexerConfig, temporalWorker, authMux, tenantWorkflowExecutor, uncachedRuntimeBuilder)
+	scriptindexer.New(ctx, pgxStore, pgxStore.Pool(), c, rt, logger, scriptindexer.DefaultConfig(), temporalWorker, authMux, tenantWorkflowExecutor, uncachedRuntimeBuilder)
 
 	// Initialize temporal workflow indexer
 	err = temporalindexer.SetupTemporalWorkflowIndexer(ctx, pgxStore, pgxStore.Pool(), c, temporalindexer.DefaultConfig(),
 		temporalindexer.TemporalWorkflowTypesToIndex,
-		temporalWorker, authMux, modulesConfig.WorkflowLogsBaseURL, tenantWorkflowExecutor)
+		temporalWorker, authMux, "", tenantWorkflowExecutor)
 	if err != nil {
 		return fmt.Errorf("failed to setup temporal workflow indexer: %w", err)
 	}

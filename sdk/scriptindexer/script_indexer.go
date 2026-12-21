@@ -49,12 +49,11 @@ type WorkflowEvent struct {
 }
 
 type Config struct {
-	WorkflowLogsBaseURL string        `json:"workflow_logs_base_url,omitempty"`
-	BatchSize           int           `json:"batch_size"`
-	PollInterval        time.Duration `json:"poll_interval"`
-	EnabledScripts      []string      `json:"enabled_scripts"`
-	EnableSchedules     bool          `json:"enable_schedules"`
-	IgnoredFunctions    []string      `json:"ignored_functions"`
+	BatchSize        int           `json:"batch_size"`
+	PollInterval     time.Duration `json:"poll_interval"`
+	EnabledScripts   []string      `json:"enabled_scripts"`
+	EnableSchedules  bool          `json:"enable_schedules"`
+	IgnoredFunctions []string      `json:"ignored_functions"`
 }
 
 func DefaultConfig() Config {
@@ -154,7 +153,6 @@ func New(
 
 	idx := indexer.NewIndexer(scriptStore, temporalClient, scriptStore, core.ScriptWorkflowName, indexFn, indexerConfig)
 	server := NewServer(scriptStore, worker.TaskQueue(), mux.Authorizer(), tenantWorkflowExecutor)
-	server.workflowLogsBaseURL = config.WorkflowLogsBaseURL
 
 	idx.IndexBatchActivityFn = temporalutil.RegisterActivity(
 		worker,

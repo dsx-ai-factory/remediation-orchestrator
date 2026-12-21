@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	commonpb "go.temporal.io/api/common/v1"
@@ -70,6 +71,42 @@ func (m *mockBulkReindexWorkflowRun) GetID() string                  { return m.
 func (m *mockBulkReindexWorkflowRun) GetFirstExecutionRunID() string { return m.GetRunID() }
 
 func (m *mockBulkReindexWorkflowRun) GetRunID() string { return m.runID }
+
+func TestWorkflowRunsGrafanaDashboard(t *testing.T) {
+	store, mainStore := newTestServerStore(t)
+	server := NewServer(store, nil, "queue", "https://default.example/logs", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	if err := mainStore.InsertTemporalWorkflowRun(ctx, "example-workflow", "example-run", "test_workflow_type", time.Now(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, dashboard := range []string{"https://tenant.example/logs", ""} {
+		requestCtx := tenant.NewContext(ctx, &tenant.TenantContext{
+			SelectedTenants:     []uuid.UUID{tenantUUID},
+			WorkflowLogsBaseURL: dashboard,
+		})
+		req := httptest.NewRequestWithContext(requestCtx, http.MethodGet, "/temporal-indexer/workflow_runs", nil)
+		req.Header.Set("HX-Request", "true")
+		w := httptest.NewRecorder()
+		server.getWorkflowRuns(w, req)
+
+		body := w.Body.String()
+		if w.Code != http.StatusOK || !strings.Contains(body, "example-workflow") {
+			t.Fatalf("expected workflow in response, got status %d: %s", w.Code, body)
+		}
+		if strings.Contains(body, "default.example") {
+			t.Error("unexpected link to the default dashboard")
+		}
+		if dashboard == "" {
+			if strings.Contains(body, "Grafana Logs") {
+				t.Error("Grafana Logs should be hidden without a dashboard")
+			}
+		} else if !strings.Contains(body, `href="`+dashboard+"?") {
+			t.Errorf("missing Grafana link to %s", dashboard)
+		}
+	}
+}
 
 func TestTemporalWorkflowHref(t *testing.T) {
 	tests := []struct {

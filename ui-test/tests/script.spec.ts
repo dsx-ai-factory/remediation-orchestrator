@@ -515,9 +515,13 @@ test.describe('Script Explorer', () => {
     }) => {
         const workflowID = testData['SCRIPT_ANALYSIS_WORKFLOW_ID']
         const runID = testData['SCRIPT_ANALYSIS_RUN_ID']
+        let startTime: number
+        let closeTime: number
         await page.route('**/api/v1/script/debug?**', async (route) => {
             const response = await route.fetch()
             const analysis = await response.json()
+            startTime = Date.parse(analysis.workflow_start_time)
+            closeTime = Date.parse(analysis.workflow_close_time)
             const recorded = analysis.events.find(
                 (event: WorkflowAnalysisEvent) =>
                     event.type === 'ActivityComplete' &&
@@ -540,8 +544,12 @@ test.describe('Script Explorer', () => {
         expect(link.origin).toBe('https://dashboards.example.com')
         expect(link.searchParams.getAll('var-WorkflowID')).toEqual([workflowID])
         expect(link.searchParams.getAll('var-RunID')).toEqual([runID])
-        expect(link.searchParams.get('from')).toMatch(/^\d+$/)
-        expect(link.searchParams.get('to')).toMatch(/^\d+$/)
+        expect(link.searchParams.get('from')).toBe(
+            String(startTime! - 5 * 60_000)
+        )
+        expect(link.searchParams.get('to')).toBe(
+            String(closeTime! + 30 * 60_000)
+        )
     })
 
     test('screenshot test debug view', async ({ page, testData }, testInfo) => {

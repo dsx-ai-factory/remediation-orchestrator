@@ -254,7 +254,7 @@ function WorkflowAnalysisApp() {
               previousRunID
           )
         : ''
-    // Historical activity results can point to a previous dashboard.
+    // Use the configured dashboard because historical activity results can contain stale URLs.
     const grafanaBasePath =
         document
             .getElementById('workflow-analysis-root')
