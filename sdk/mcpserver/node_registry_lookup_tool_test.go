@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +69,7 @@ func TestNodeRegistryLookup(t *testing.T) {
 		IP:               netip.MustParseAddr("192.0.2.17"),
 		UpdatedAt:        syncedAt,
 		Identifiers: map[string]*noderegistry.SystemNodeIdentifier{
-			"slurm": {DatacenterNodeID: "serial-17", SystemName: "slurm", SystemNodeID: "worker-17", UpdatedAt: syncedAt, Version: 2},
+			"Slurm": {DatacenterNodeID: "serial-17", SystemName: "Slurm", SystemNodeID: "Worker-17", UpdatedAt: syncedAt, Version: 2},
 		},
 		Version:    3,
 		Tags:       []string{"gpu"},
@@ -81,19 +80,27 @@ func TestNodeRegistryLookup(t *testing.T) {
 	for _, params := range []nodeRegistryLookupParams{
 		{Hostname: want.Hostname},
 		{DatacenterNodeID: want.DatacenterNodeID},
-		{SystemName: "slurm", SystemNodeID: "worker-17"},
+		{SystemName: "Slurm", SystemNodeID: "Worker-17"},
 	} {
+		node := *want
 		registry := &recordingNodeRegistry{
-			node:       want,
-			listResult: noderegistry.ListNodesWithFiltersResult{Nodes: []*noderegistry.DatacenterNode{want}, Total: 1},
+			node:       &node,
+			listResult: noderegistry.ListNodesWithFiltersResult{Nodes: []*noderegistry.DatacenterNode{&node}, Total: 1},
 		}
 		result, _, err := handleNodeRegistryLookup(registry)(ctx, nil, &params)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if params.SystemName != "" {
-			wantFilter := noderegistry.SystemIdentifierFilter{SystemName: params.SystemName, ExactSystemNodeIDs: []string{params.SystemNodeID}}
-			if len(registry.calls) != 0 || len(registry.listArgs) != 1 || !reflect.DeepEqual(registry.listArgs[0].SystemIdentifierFilter, wantFilter) {
+			wantArgs := noderegistry.ListNodesWithFiltersArgs{
+				SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
+					SystemName:         params.SystemName,
+					ExactSystemNodeIDs: []string{params.SystemNodeID},
+				},
+				Page:     1,
+				PageSize: 10,
+			}
+			if len(registry.calls) != 0 || !reflect.DeepEqual(registry.listArgs, []noderegistry.ListNodesWithFiltersArgs{wantArgs}) {
 				t.Fatalf("lookup for %+v made calls %+v and list requests %+v", params, registry.calls, registry.listArgs)
 			}
 		} else if !reflect.DeepEqual(registry.calls, []nodeRegistryLookupParams{params}) || registry.scope != "" || len(registry.listArgs) != 0 {
@@ -128,6 +135,8 @@ func TestNodeRegistryLookupRejectsInvalidSelectors(t *testing.T) {
 		{SystemName: "slurm"},
 		{SystemNodeID: "worker-17"},
 		{Hostname: "worker-17", SystemName: "slurm"},
+		{Hostname: "worker-17", SystemNodeID: "worker-17"},
+		{DatacenterNodeID: "serial-17", SystemName: "slurm"},
 		{DatacenterNodeID: "serial-17", SystemNodeID: "worker-17"},
 		{Hostname: "worker-17", SystemName: "slurm", SystemNodeID: "worker-17"},
 		{DatacenterNodeID: "serial-17", SystemName: "slurm", SystemNodeID: "worker-17"},
@@ -144,25 +153,38 @@ func TestNodeRegistryLookupSystemIdentifierRequiresOneMatch(t *testing.T) {
 	params := &nodeRegistryLookupParams{SystemName: "inventory", SystemNodeID: "machine-17"}
 	registry := &recordingNodeRegistry{}
 	lookup := handleNodeRegistryLookup(registry)
-	if result, _, err := lookup(t.Context(), nil, params); result != nil || !errors.Is(err, noderegistry.ErrNodeNotFound) {
-		t.Fatalf("no matches: result = %+v, error = %v, want ErrNodeNotFound", result, err)
+	const notFound = `node not found in noderegistry: system_name "inventory", system_node_id "machine-17"`
+	if result, _, err := lookup(t.Context(), nil, params); result != nil || !errors.Is(err, noderegistry.ErrNodeNotFound) || err.Error() != notFound {
+		t.Fatalf("no matches: result = %+v, error = %v, want ErrNodeNotFound with text %q", result, err, notFound)
 	}
 
-	registry.listResult = noderegistry.ListNodesWithFiltersResult{
-		Nodes: []*noderegistry.DatacenterNode{
-			{DatacenterNodeID: "serial-17"},
-			{DatacenterNodeID: "serial-18"},
-			{DatacenterNodeID: "serial-19"},
-		},
-		Total: 3,
+	nodes := []*noderegistry.DatacenterNode{
+		{DatacenterNodeID: "serial-17"},
+		{DatacenterNodeID: "serial-18"},
+		{DatacenterNodeID: "serial-19"},
+		{DatacenterNodeID: "serial-20"},
+		{DatacenterNodeID: "serial-21"},
+		{DatacenterNodeID: "serial-22"},
+		{DatacenterNodeID: "serial-23"},
+		{DatacenterNodeID: "serial-24"},
+		{DatacenterNodeID: "serial-25"},
+		{DatacenterNodeID: "serial-26"},
 	}
-	result, _, err := lookup(t.Context(), nil, params)
-	if result != nil || err == nil {
-		t.Fatalf("multiple matches: result = %+v, error = %v, want an error", result, err)
-	}
-	for _, node := range registry.listResult.Nodes {
-		if !strings.Contains(err.Error(), node.DatacenterNodeID) {
-			t.Errorf("error %q does not name node %q", err, node.DatacenterNodeID)
+	const prefix = `multiple nodes match system_name "inventory" and system_node_id "machine-17" `
+	const firstTen = `["serial-17" "serial-18" "serial-19" "serial-20" "serial-21" "serial-22" "serial-23" "serial-24" "serial-25" "serial-26"]`
+	for _, tc := range []struct {
+		total int
+		want  string
+	}{
+		{2, prefix + `(datacenter node IDs ["serial-17" "serial-18"])`},
+		{10, prefix + "(datacenter node IDs " + firstTen + ")"},
+		{11, prefix + "(showing 10 of 11 datacenter node IDs " + firstTen + ")"},
+		{25, prefix + "(showing 10 of 25 datacenter node IDs " + firstTen + ")"},
+	} {
+		registry.listResult = noderegistry.ListNodesWithFiltersResult{Nodes: nodes[:min(tc.total, len(nodes))], Total: tc.total}
+		result, _, err := lookup(t.Context(), nil, params)
+		if result != nil || err == nil || err.Error() != tc.want {
+			t.Errorf("%d matches: result = %+v, error = %v, want %q", tc.total, result, err, tc.want)
 		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,7 +30,19 @@ type nodeRegistryLookupParams struct {
 	Hostname         string `json:"hostname,omitempty" jsonschema:"Hostname to look up. Supply exactly one identifier."`
 	DatacenterNodeID string `json:"datacenter_node_id,omitempty" jsonschema:"Datacenter node ID to look up. Supply exactly one identifier."`
 	SystemName       string `json:"system_name,omitempty" jsonschema:"Name of the system that assigned the ID. Requires system_node_id."`
-	SystemNodeID     string `json:"system_node_id,omitempty" jsonschema:"Current node ID in that system. Requires system_name."`
+	SystemNodeID     string `json:"system_node_id,omitempty" jsonschema:"Latest node ID in that system. Requires system_name."`
+}
+
+func (p *nodeRegistryLookupParams) hasHostnameOnly() bool {
+	return p.Hostname != "" && p.DatacenterNodeID == "" && p.SystemName == "" && p.SystemNodeID == ""
+}
+
+func (p *nodeRegistryLookupParams) hasDatacenterNodeIDOnly() bool {
+	return p.DatacenterNodeID != "" && p.Hostname == "" && p.SystemName == "" && p.SystemNodeID == ""
+}
+
+func (p *nodeRegistryLookupParams) hasSystemIdentifierOnly() bool {
+	return p.SystemName != "" && p.SystemNodeID != "" && p.Hostname == "" && p.DatacenterNodeID == ""
 }
 
 func handleNodeRegistryLookup(registry nodeRegistryReader) mcp.ToolHandlerFor[*nodeRegistryLookupParams, any] {
@@ -39,17 +50,14 @@ func handleNodeRegistryLookup(registry nodeRegistryReader) mcp.ToolHandlerFor[*n
 		if params == nil {
 			params = &nodeRegistryLookupParams{}
 		}
-		byHostname := params.Hostname != ""
-		byID := params.DatacenterNodeID != ""
-		bySystem := params.SystemName != "" || params.SystemNodeID != ""
 		var node *noderegistry.DatacenterNode
 		var err error
 		switch {
-		case byHostname && !byID && !bySystem:
+		case params.hasHostnameOnly():
 			node, err = registry.GetNodeByHostnameCtx(ctx, "", params.Hostname)
-		case byID && !byHostname && !bySystem:
+		case params.hasDatacenterNodeIDOnly():
 			node, err = registry.GetNodeCtx(ctx, params.DatacenterNodeID)
-		case !byHostname && !byID && params.SystemName != "" && params.SystemNodeID != "":
+		case params.hasSystemIdentifierOnly():
 			node, err = lookupNodeBySystemIdentifier(ctx, registry, params.SystemName, params.SystemNodeID)
 		default:
 			return nil, nil, errors.New("provide exactly one of hostname, datacenter_node_id, or the pair system_name and system_node_id")
@@ -67,9 +75,9 @@ func lookupNodeBySystemIdentifier(ctx context.Context, registry nodeRegistryRead
 			SystemName:         systemName,
 			ExactSystemNodeIDs: []string{systemNodeID},
 		},
-		// Keep all matches in one snapshot so an ambiguity error can name every node.
+		// Bound the IDs in the error while Total still counts every match.
 		Page:     1,
-		PageSize: math.MaxInt32,
+		PageSize: 10,
 	})
 	if err != nil {
 		return nil, err
@@ -83,6 +91,9 @@ func lookupNodeBySystemIdentifier(ctx context.Context, registry nodeRegistryRead
 		ids := make([]string, len(result.Nodes))
 		for i, node := range result.Nodes {
 			ids[i] = node.DatacenterNodeID
+		}
+		if len(ids) < result.Total {
+			return nil, fmt.Errorf("multiple nodes match system_name %q and system_node_id %q (showing %d of %d datacenter node IDs %q)", systemName, systemNodeID, len(ids), result.Total, ids)
 		}
 		return nil, fmt.Errorf("multiple nodes match system_name %q and system_node_id %q (datacenter node IDs %q)", systemName, systemNodeID, ids)
 	}

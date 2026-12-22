@@ -144,12 +144,15 @@ func TestStreamableHTTPHandler_ToolsList(t *testing.T) {
 	for _, tool := range out.Result.Tools {
 		gotNames[tool.Name] = true
 		if tool.Name == "node_registry_lookup" {
+			if !strings.Contains(tool.Description, "the pair system_name and system_node_id") {
+				t.Errorf("registry lookup description omits the system identifier pair: %q", tool.Description)
+			}
 			props, ok := tool.InputSchema["properties"].(map[string]any)
 			descriptions := map[string]string{
 				"hostname":           "Hostname to look up. Supply exactly one identifier.",
 				"datacenter_node_id": "Datacenter node ID to look up. Supply exactly one identifier.",
 				"system_name":        "Name of the system that assigned the ID. Requires system_node_id.",
-				"system_node_id":     "Current node ID in that system. Requires system_name.",
+				"system_node_id":     "Latest node ID in that system. Requires system_name.",
 			}
 			if !ok || len(props) != len(descriptions) {
 				t.Errorf("registry lookup properties = %v, want %d properties", props, len(descriptions))

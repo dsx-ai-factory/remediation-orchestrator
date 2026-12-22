@@ -111,7 +111,7 @@ Supply one selector per request. Use `{"hostname":"worker-17"}`, `{"datacenter_n
 
 The registry returns the latest matching record, including system identifiers and sync status.
 
-Lookup by system identifier checks only the latest ID recorded for each node in that system, regardless of sync status. If no node matches, the tool returns a not-found error. If several nodes match, the error lists their datacenter node IDs so you can retry with a single `datacenter_node_id`.
+Lookup by system identifier checks only the latest ID recorded for each node in that system, regardless of sync status. If no node matches, the tool returns a not-found error. If several nodes match, the error lists up to 10 datacenter node IDs so you can retry with a single `datacenter_node_id`. When more than 10 nodes match, the error also gives the total count.
 
 - **Node fields:** `tenant_uuid`, `datacenter_node_id`, `hostname`, `ip`, `tags`, `categories`, `version` and `updated_at`.
 - **identifiers:** The ID of the node in each system, keyed by system name. Each identifier has `datacenter_node_id`, `system_name`, `system_node_id`, `updated_at` and `version`.
