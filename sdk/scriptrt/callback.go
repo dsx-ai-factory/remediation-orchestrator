@@ -6,6 +6,8 @@ package scriptrt
 import (
 	"context"
 
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -31,10 +33,21 @@ func (c *Callback) Name() string {
 
 // Execute calls the function in a workflow using the runtime that loaded it.
 func (c *Callback) Execute(ctx workflow.Context, args map[string]any) (*ExecuteHandle, error) {
-	return ExecuteFn(ctx, c.owner.rt, c.fn, args)
+	logger := temporalScriptLogger(workflow.GetLogger(ctx), c.owner.name)
+	return c.executeFn(logger, workflow.GetMetricsHandler(ctx), args, WithTemporalThreadModifier(ctx))
 }
 
 // ExecuteInActivity calls the function on a fresh activity thread.
 func (c *Callback) ExecuteInActivity(ctx context.Context, args map[string]any, modifiers ...ThreadModifier) (*ExecuteHandle, error) {
-	return ExecuteFnInActivity(ctx, c.owner.rt, c.fn, args, modifiers...)
+	logger := temporalScriptLogger(activity.GetLogger(ctx), c.owner.name)
+	return c.executeFn(logger, activity.GetMetricsHandler(ctx), args, modifiers...)
+}
+
+// ExecuteWithArgs uses arguments already prepared against the main workflow's signature.
+func (c *Callback) ExecuteWithArgs(ctx context.Context, args *Args) (*ExecuteHandle, error) {
+	name := c.owner.name
+	if activity.IsActivity(ctx) {
+		return c.callFn(temporalScriptLogger(activity.GetLogger(ctx), name), activity.GetMetricsHandler(ctx), args)
+	}
+	return c.callFn(c.owner.rt.logger.With("script_name", name), client.MetricsNopHandler, args)
 }

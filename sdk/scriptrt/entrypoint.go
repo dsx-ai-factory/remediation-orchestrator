@@ -15,7 +15,7 @@ import (
 
 type Workflow struct {
 	MainFn     *starlark.Function
-	IDFn       *starlark.Function
+	IDFn       *Callback
 	OnErrorFn  *starlark.Function
 	QueryFn    *starlark.Function
 	OnCancelFn *starlark.Function

@@ -5,6 +5,7 @@ package scriptrt
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -120,16 +121,7 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 
 	var output strings.Builder
 
-	thread := s.getThread()
-	// Override thread.Print so print() calls from loaded modules (which use the
-	// thread's Print function rather than the REPL globals' print builtin) are
-	// also captured in the output buffer.
-	thread.Print = func(_ *starlark.Thread, msg string) {
-		output.WriteString(msg)
-		output.WriteString("\n")
-	}
-	thread.SetLocal(replPrintCaptureLocalKey, true)
-
+	thread := s.newThread(&output)
 	for _, tm := range s.tms {
 		tm(thread)
 	}
@@ -138,6 +130,10 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 	for _, tm := range opts.tms {
 		tm(thread)
 	}
+
+	invLogger := resolveThreadLogger(thread, s.logger, "session", "repl")
+	thread.SetLocal(scriptLoggerLocalKey, invLogger)
+	s.attachLoader(thread, invLogger)
 
 	s.globals["print"] = starlark.NewBuiltin("print", func(thread *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		output.WriteString(replPrint(args, kwargs))
@@ -270,28 +266,45 @@ func (s *REPLSession) buildNamedModule(name string, module Module, builtIns star
 	return nil
 }
 
-// getThread creates a new thread for REPL execution
-func (s *REPLSession) getThread() *starlark.Thread {
+var errREPLLoaderDuringSetup = errors.New("scriptrt: REPL loader is unavailable during thread setup")
+
+// newThread creates a REPL execution thread for configuration before settling
+// the invocation logger and attaching the real loader.
+func (s *REPLSession) newThread(output *strings.Builder) *starlark.Thread {
 	t := &starlark.Thread{
-		Print: func(thread *starlark.Thread, msg string) {
-			s.logger.Info(msg, slog.String("session", "repl"))
+		// Override thread.Print so print() calls from loaded modules (which use the
+		// thread's Print function rather than the REPL globals' print builtin) are
+		// also captured in the output buffer.
+		Print: func(_ *starlark.Thread, msg string) {
+			output.WriteString(msg)
+			output.WriteString("\n")
 		},
 	}
+	t.SetLocal(replPrintCaptureLocalKey, true)
 	if s.depScriptLoader != nil {
-		loader := s.depScriptLoader
-		stubSession := &Session{
-			rt:              s.rt,
-			logger:          s.logger,
-			script:          &Script{Name: "<repl>"},
-			entrypoints:     make(map[string]*Entrypoint),
-			workflows:       make(map[string]*Workflow),
-			depScriptLoader: loader,
-		}
-		t.Load = func(thread *starlark.Thread, scriptName string) (starlark.StringDict, error) {
-			return loader.Load(stubSession, thread, scriptName)
+		t.Load = func(*starlark.Thread, string) (starlark.StringDict, error) {
+			return nil, errREPLLoaderDuringSetup
 		}
 	}
 	return t
+}
+
+func (s *REPLSession) attachLoader(t *starlark.Thread, rootLogger *slog.Logger) {
+	if s.depScriptLoader == nil {
+		return
+	}
+	loader := s.depScriptLoader
+	stubSession := &Session{
+		rt:              s.rt,
+		logger:          s.logger,
+		script:          &Script{Name: "<repl>"},
+		entrypoints:     make(map[string]*Entrypoint),
+		workflows:       make(map[string]*Workflow),
+		depScriptLoader: loader,
+	}
+	t.Load = func(_ *starlark.Thread, scriptName string) (starlark.StringDict, error) {
+		return loader.Load(stubSession, rootLogger, scriptName)
+	}
 }
 
 // Reset clears the session state, keeping only the builtin modules

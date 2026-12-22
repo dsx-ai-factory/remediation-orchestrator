@@ -11,12 +11,15 @@ import (
 	"iter"
 	"log/slog"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
+	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -185,6 +188,155 @@ second = greet(name="Ada", prefix=prefix())
 	}
 }
 
+func TestStarFnLoggerIsImplicitAndRequired(t *testing.T) {
+	rt := NewRuntime(slogt.New(t))
+	called := false
+	fn := MakeStarFn("Log a message.", []Param{{Name: "message", Doc: "The message."}}, nil,
+		func(logger *slog.Logger, message string) error {
+			called = true
+			return nil
+		})
+	params, err := fn.Params(rt)
+	if err != nil || len(params) != 1 || params[0].Name != "message" || params[0].Type != "string" {
+		t.Fatalf("script parameters = %+v, %v", params, err)
+	}
+	builtin, err := fn.ToStarValue(rt, "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = starlark.Call(&starlark.Thread{}, builtin, starlark.Tuple{starlark.String("hello")}, nil)
+	if called || err == nil || !strings.Contains(err.Error(), "logger") {
+		t.Fatalf("wanted a missing logger error before calling Go, called=%v, err=%v", called, err)
+	}
+}
+
+func TestWithLoadLogger_IsolationNestedImportsAndNil(t *testing.T) {
+	var runtimeOut bytes.Buffer
+	rt := NewRuntimeWithModules(slog.New(slog.NewJSONHandler(&runtimeOut, nil)), NewModules(
+		WithBuiltin(ModuleFunc("Test logging helpers.", func(s *Session, ctorLogger *slog.Logger) StarDict {
+			return StarDict{
+				"log_call": MakeStarFn("Log via invocation logger.", []Param{{Name: "msg", Doc: "Message."}}, nil,
+					func(logger *slog.Logger, msg string) error {
+						logger.Info(msg)
+						return nil
+					}),
+				"log_ctor": MakeStarFn("Log via legacy constructor logger.", []Param{{Name: "msg", Doc: "Message."}}, nil,
+					func(msg string) error {
+						ctorLogger.Info(msg)
+						return nil
+					}),
+				"keep_session": MakeStarFn("Retain the load session.", nil, nil, func() error {
+					_ = s.Logger()
+					return nil
+				}),
+			}
+		})),
+	))
+
+	deps := WithDependencyScripts(map[string]*Script{
+		"leaf.star": {Name: "leaf.star", Contents: `
+log_call("leaf load")
+def call_both():
+    log_call("leaf call")
+    log_ctor("leaf ctor")
+`},
+		"mid.star": {Name: "mid.star", Contents: `
+load("leaf.star", _call_both="call_both")
+log_call("mid load")
+call_both = _call_both
+`},
+	})
+	root := &Script{Name: "root.star", Contents: `
+load("mid.star", "call_both")
+log_call("root load")
+def run():
+    call_both()
+`}
+
+	// WithLoadLogger(nil) is a no-op and falls back to the runtime logger.
+	if _, err := rt.LoadScript(root, deps, WithLoadLogger(nil)); err != nil {
+		t.Fatalf("LoadScript with nil load logger failed: %v", err)
+	}
+	if !strings.Contains(runtimeOut.String(), `"msg":"root load"`) {
+		t.Fatalf("expected runtime logger output for nil load logger, got: %s", &runtimeOut)
+	}
+	runtimeOut.Reset()
+
+	// Load with an ephemeral load logger and verify nested imports and GC collection.
+	var retainedFn starlark.Value
+	var loadBufRef weak.Pointer[bytes.Buffer]
+	var loadOut string
+	func() {
+		loadBuf := &bytes.Buffer{}
+		loadBufRef = weak.Make(loadBuf)
+		diagnostics := temporallog.NewStructuredLogger(slog.New(slog.NewJSONHandler(loadBuf, nil)))
+		session, err := rt.LoadScript(root, deps, WithLoadLogger(diagnostics))
+		if err != nil {
+			t.Fatalf("LoadScript with load logger failed: %v", err)
+		}
+		fn, err := session.GetGlobal("run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		retainedFn = fn
+		loadOut = loadBuf.String()
+		if _, err := session.Execute(fn, &Args{}); err != nil {
+			t.Fatalf("Execute failed: %v", err)
+		}
+		// Execution must not write to the load logger.
+		if loadBuf.String() != loadOut {
+			t.Fatalf("Execute wrote to load logger:\nbefore: %s\nafter: %s", loadOut, loadBuf.String())
+		}
+	}()
+
+	// Verify nested imports never stack loaded_script keys in load output.
+	lines := strings.Split(strings.TrimSpace(loadOut), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 load log lines, got %d:\n%s", len(lines), loadOut)
+	}
+	for i, want := range []struct {
+		msg          string
+		loadedScript string
+	}{
+		{msg: "leaf load", loadedScript: "leaf.star"},
+		{msg: "mid load", loadedScript: "mid.star"},
+		{msg: "root load", loadedScript: ""},
+	} {
+		line := lines[i]
+		if got := strings.Count(line, `"loaded_script"`); (want.loadedScript == "" && got != 0) || (want.loadedScript != "" && got != 1) {
+			t.Errorf("line %d has %d loaded_script attributes, want %q: %s", i, got, want.loadedScript, line)
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record["msg"] != want.msg || record["script_name"] != "root.star" {
+			t.Errorf("line %d = %v, want msg=%q script_name=root.star", i, record, want.msg)
+		}
+		if want.loadedScript != "" && record["loaded_script"] != want.loadedScript {
+			t.Errorf("line %d loaded_script = %v, want %q", i, record["loaded_script"], want.loadedScript)
+		}
+	}
+
+	// Verify execution routed both invocation and legacy constructor logs to runtimeOut.
+	if !strings.Contains(runtimeOut.String(), `"msg":"leaf call"`) || !strings.Contains(runtimeOut.String(), `"msg":"leaf ctor"`) {
+		t.Errorf("expected execution logs on runtime logger, got: %s", &runtimeOut)
+	}
+	if strings.Contains(runtimeOut.String(), `"loaded_script":"mid.star"`) {
+		t.Errorf("nested dependency stacked mid.star on leaf.star's constructor logger: %s", &runtimeOut)
+	}
+
+	// Even though retainedFn keeps the session and constructor-logger closures alive,
+	// the ephemeral load logger buffer must not be reachable.
+	for range 3 {
+		runtime.GC()
+	}
+	if loadBufRef.Value() != nil {
+		t.Errorf("load logger buffer remained reachable while holding %v", retainedFn)
+	}
+	runtime.KeepAlive(retainedFn)
+}
+
 func TestStarFnRejectsInvalidInputs(t *testing.T) {
 	rt := NewRuntime(slogt.New(t))
 	param := Param{Name: "value", Doc: "Value."}
@@ -198,6 +350,8 @@ func TestStarFnRejectsInvalidInputs(t *testing.T) {
 		{"misplaced thread", []Param{param, {Name: "thread", Doc: "Thread."}}, func(string, *starlark.Thread) error { return nil }, "implicit parameter *starlark.Thread"},
 		{"variadic", []Param{param}, func(...string) error { return nil }, "non-variadic"},
 		{"duplicate", []Param{param, param}, func(string, string) error { return nil }, `duplicate parameter name "value"`},
+		{"misplaced logger", []Param{param, {Name: "logger", Doc: "Logger."}}, func(string, *slog.Logger) error { return nil }, "implicit parameter *slog.Logger"},
+		{"logger before thread", []Param{param}, func(*slog.Logger, *starlark.Thread) error { return nil }, "implicit parameter *starlark.Thread"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			binding := MakeStarFn("Invalid inputs.", tc.params, nil, tc.fn)

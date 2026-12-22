@@ -4,10 +4,20 @@
 package scriptrt
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
+
+	"github.com/neilotoole/slogt"
+	temporallog "go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
@@ -319,5 +329,184 @@ func TestREPLSession_GetSessionVariables_FilterBuiltins(t *testing.T) {
 	// Should still be empty since we didn't create user variables
 	if variables != "{}" {
 		t.Errorf("GetSessionVariables() should return empty object when only using built-ins, got: %s", variables)
+	}
+}
+
+func TestREPLSession_LoaderRejectsSetupPhaseCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sessionMod bool
+		perCallMod bool
+	}{
+		{name: "session modifier", sessionMod: true},
+		{name: "per-call modifier", perCallMod: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			source := func(_ context.Context, scriptName string) (*Script, error) {
+				reads++
+				if scriptName != "shared.star" {
+					return nil, errors.New("unexpected script")
+				}
+				return &Script{Name: "shared.star", Contents: "VALUE = 7\n"}, nil
+			}
+
+			var setupErr error
+			preload := func(thread *starlark.Thread) {
+				_, setupErr = thread.Load(thread, "shared.star")
+			}
+
+			rt := NewRuntime(slogt.New(t))
+			var sessionMods []ThreadModifier
+			var execOpts []REPLExecuteOption
+			if tc.sessionMod {
+				sessionMods = append(sessionMods, preload)
+			}
+			if tc.perCallMod {
+				execOpts = append(execOpts, WithREPLThreadModifiers(preload))
+			}
+
+			repl := NewREPLSession(rt, source, sessionMods...)
+			val, _, err := repl.Execute(`load("shared.star", "VALUE"); VALUE + 1`, execOpts...)
+			if err != nil {
+				t.Fatalf("Execute failed: %v", err)
+			}
+			if !errors.Is(setupErr, errREPLLoaderDuringSetup) {
+				t.Fatalf("setup thread.Load error = %v, want %v", setupErr, errREPLLoaderDuringSetup)
+			}
+			if reads != 1 {
+				t.Fatalf("source reads = %d, want 1 (only from post-setup evaluation)", reads)
+			}
+			if val != nil && val != starlark.None {
+				t.Fatalf("unexpected non-None multi-statement result: %v", val)
+			}
+			res, _, err := repl.Execute("VALUE")
+			if err != nil {
+				t.Fatalf("second Execute failed: %v", err)
+			}
+			if res.String() != "7" {
+				t.Fatalf("VALUE = %v, want 7", res)
+			}
+		})
+	}
+}
+
+func TestREPLSession_ImportDoesNotLeakCommandLogger(t *testing.T) {
+	var runtimeOut bytes.Buffer
+	rt := NewRuntimeWithModules(slog.New(slog.NewJSONHandler(&runtimeOut, nil)), NewModules(
+		WithBuiltin(ModuleFunc("REPL logging probe.", func(_ *Session, ctorLogger *slog.Logger) StarDict {
+			return StarDict{
+				"log_call": MakeStarFn("Log via invocation logger.", []Param{{Name: "msg", Doc: "Message."}}, nil,
+					func(logger *slog.Logger, msg string) error {
+						logger.Info(msg)
+						return nil
+					}),
+				"log_ctor": MakeStarFn("Log via constructor logger.", []Param{{Name: "msg", Doc: "Message."}}, nil,
+					func(msg string) error {
+						ctorLogger.Info(msg)
+						return nil
+					}),
+			}
+		})),
+	))
+
+	scripts := map[string]*Script{
+		"leaf.star": {Name: "leaf.star", Contents: `
+log_call("leaf import")
+def report():
+    log_call("command call")
+    log_ctor("legacy ctor")
+`},
+		"mid.star": {Name: "mid.star", Contents: `
+load("leaf.star", _report="report")
+log_call("mid import")
+report = _report
+`},
+	}
+	repl := NewREPLSession(rt, func(_ context.Context, scriptName string) (*Script, error) {
+		if sc, ok := scripts[scriptName]; ok {
+			return sc, nil
+		}
+		return nil, errors.New("not found")
+	})
+
+	// Command A imports mid.star -> leaf.star under workflow logger A.
+	var cmdABufRef weak.Pointer[bytes.Buffer]
+	var cmdAOut string
+	func() {
+		cmdABuf := &bytes.Buffer{}
+		cmdABufRef = weak.Make(cmdABuf)
+		var suiteA testsuite.WorkflowTestSuite
+		suiteA.SetLogger(temporallog.NewStructuredLogger(slog.New(slog.NewJSONHandler(cmdABuf, nil))))
+		envA := suiteA.NewTestWorkflowEnvironment()
+		envA.ExecuteWorkflow(func(ctx workflow.Context) error {
+			_, _, err := repl.Execute(`load("mid.star", "report")`, WithREPLThreadModifiers(WithTemporalThreadModifier(ctx)))
+			return err
+		})
+		if err := envA.GetWorkflowError(); err != nil {
+			t.Fatalf("command A failed: %v", err)
+		}
+		cmdAOut = cmdABuf.String()
+	}()
+
+	// Verify nested REPL imports went to command A with one loaded_script attribute each.
+	for _, want := range []struct {
+		msg          string
+		loadedScript string
+	}{
+		{msg: "leaf import", loadedScript: "leaf.star"},
+		{msg: "mid import", loadedScript: "mid.star"},
+	} {
+		found := false
+		for line := range strings.SplitSeq(strings.TrimSpace(cmdAOut), "\n") {
+			if !strings.Contains(line, `"`+want.msg+`"`) {
+				continue
+			}
+			found = true
+			if got := strings.Count(line, `"loaded_script"`); got != 1 {
+				t.Errorf("%q line has %d loaded_script attributes: %s", want.msg, got, line)
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatal(err)
+			}
+			if record["session"] != "repl" || record["loaded_script"] != want.loadedScript {
+				t.Errorf("%q record = %v, want session=repl loaded_script=%q", want.msg, record, want.loadedScript)
+			}
+		}
+		if !found {
+			t.Errorf("missing %q in command A output: %s", want.msg, cmdAOut)
+		}
+	}
+
+	// Command A's logger buffer must not be retained by REPL globals or depScriptLoader.cache.
+	for range 3 {
+		runtime.GC()
+	}
+	if cmdABufRef.Value() != nil {
+		t.Errorf("command A logger buffer was retained after command A finished")
+	}
+
+	// Command B calls the imported report() under workflow logger B.
+	var cmdBOut bytes.Buffer
+	var suiteB testsuite.WorkflowTestSuite
+	suiteB.SetLogger(temporallog.NewStructuredLogger(slog.New(slog.NewJSONHandler(&cmdBOut, nil))))
+	envB := suiteB.NewTestWorkflowEnvironment()
+	envB.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, _, err := repl.Execute(`report()`, WithREPLThreadModifiers(WithTemporalThreadModifier(ctx)))
+		return err
+	})
+	if err := envB.GetWorkflowError(); err != nil {
+		t.Fatalf("command B failed: %v", err)
+	}
+
+	if !strings.Contains(cmdBOut.String(), `"msg":"command call"`) {
+		t.Errorf("command B missed invocation log: %s", &cmdBOut)
+	}
+	if strings.Contains(cmdBOut.String(), `"legacy ctor"`) {
+		t.Errorf("unexpected legacy ctor log on command B: %s", &cmdBOut)
+	}
+	if !strings.Contains(runtimeOut.String(), `"msg":"legacy ctor"`) {
+		t.Errorf("legacy constructor log should stay on runtime logger, got: %s", &runtimeOut)
 	}
 }

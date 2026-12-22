@@ -473,7 +473,7 @@ func TestProgramCache_LoadScriptParseSkipErrorsFreezeAndMutation(t *testing.T) {
 		rt.programCache = newProgramCache(1<<20, 4, nil)
 
 		optRan := false
-		_, err := rt.LoadScript(&Script{Name: "bad.star", Contents: "def broken(\n"}, func(_ *Session) {
+		_, err := rt.LoadScript(&Script{Name: "bad.star", Contents: "def broken(\n"}, func(_ *loadConfig) {
 			optRan = true
 		})
 		if err == nil {
@@ -533,12 +533,13 @@ func TestProgramCache_LoadScriptParseSkipErrorsFreezeAndMutation(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// SessionOption mutates both Name and Contents after hasKey.
+		// Mutating script Name and Contents after hasKey must not poison the cache.
+		script := &Script{Name: "orig.star", Contents: "def f():\n    return 1\n"}
 		sMut, err := rt.LoadScript(
-			&Script{Name: "orig.star", Contents: "def f():\n    return 1\n"},
-			func(s *Session) {
-				s.script.Name = "mut.star"
-				s.script.Contents = "def f():\n    return 2\n"
+			script,
+			func(_ *loadConfig) {
+				script.Name = "mut.star"
+				script.Contents = "def f():\n    return 2\n"
 			},
 		)
 		if err != nil {
