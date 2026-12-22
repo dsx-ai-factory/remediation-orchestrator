@@ -354,26 +354,13 @@ func (mod *Module) BrokenNodesGroupedPage(ctx context.Context, q BrokenNodesQuer
 // EventsByBreakfixIDs returns all events for the given breakfix IDs, grouped by breakfix ID
 // and ordered by occurred_at, then id, both ascending within each group.
 func (mod *Module) EventsByBreakfixIDs(ctx context.Context, breakfixIDs []int) (map[int][]*NodeHistory, error) {
-	if len(breakfixIDs) == 0 {
-		return map[int][]*NodeHistory{}, nil
-	}
-	query := `SELECT id, created_at, occurred_at, hostname, workflow_id, run_id, event_type, tags, breakfix_id, cluster_id
-		FROM node_history WHERE tenant_uuid = @tenant_uuid AND breakfix_id = ANY(@breakfix_ids) ORDER BY breakfix_id, occurred_at ASC, id ASC`
-	pgxRows, err := mod.pool.Query(ctx, query, pgx.NamedArgs{
-		"tenant_uuid":  tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-		"breakfix_ids": breakfixIDs,
-	})
+	records, err := mod.episodes(mod.pool).EventsByBreakfixIDs(ctx, breakfixIDs)
 	if err != nil {
-		return nil, fmt.Errorf("events by breakfix IDs query: %w", err)
+		return nil, err
 	}
-	records, err := pgx.CollectRows(pgxRows, pgx.RowToAddrOfStructByName[NodeHistory])
-	if err != nil {
-		return nil, fmt.Errorf("events by breakfix IDs collect: %w", err)
-	}
-
-	result := map[int][]*NodeHistory{}
-	for _, rec := range records {
-		result[rec.BreakfixID] = append(result[rec.BreakfixID], rec)
+	result := make(map[int][]*NodeHistory, len(records))
+	for id, events := range records {
+		result[id] = nodeHistoryRecords(events)
 	}
 	return result, nil
 }

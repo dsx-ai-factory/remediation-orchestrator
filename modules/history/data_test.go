@@ -5,12 +5,15 @@ package history
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
@@ -238,6 +241,49 @@ func TestHistory_CRUD(t *testing.T) {
 	}
 	if events[0].EventType != ENTERED_BREAKFIX || events[0].Hostname != "xpu-h100-1111" || events[0].BreakfixID == 1234 || events[0].BreakfixID == 0 {
 		t.Fatalf("unexpected event data: %v", events[0])
+	}
+}
+
+func TestHistory_SDKSharesLegacyRecords(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err = mod.Insert(ctx, &NodeHistory{Hostname: "node-001", EventType: ENTERED_BREAKFIX}); err != nil {
+		t.Fatal(err)
+	}
+	store := historysdk.NewStore(mod.pool)
+	_, records, err := store.Query(ctx, historysdk.QueryConditions{Hostname: "node-001"})
+	if err != nil || len(records) != 1 || records[0].BreakfixID == 0 {
+		t.Fatalf("SDK cannot read the legacy episode: records=%+v error=%v", records, err)
+	}
+	receipt, err := store.Append(ctx, &historysdk.Record{
+		Hostname: "node-001", EventType: REPAIR, BreakfixID: records[0].BreakfixID,
+		Tags: map[string]string{"status": "PASS"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := mod.CurrentBreakfixEvents(ctx, "node-001")
+	if err != nil || len(events) != 2 || events[1].ID != receipt.ID || events[1].BreakfixID != records[0].BreakfixID {
+		t.Fatalf("legacy reader cannot see the SDK receipt: events=%+v error=%v", events, err)
+	}
+	legacyJSON, err := json.Marshal(events[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdkJSON, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(legacyJSON) != string(sdkJSON) {
+		t.Fatalf("wire shape changed: legacy=%s SDK=%s", legacyJSON, sdkJSON)
+	}
+	starType := mod.StarTypes()[0]
+	name, err := starType.StarType(nil)
+	if err != nil || name != "history.NodeHistory" || starType.ReflectType() != reflect.TypeFor[NodeHistory]() {
+		t.Fatalf("script type identity changed: name=%s type=%v error=%v", name, starType.ReflectType(), err)
 	}
 }
 
