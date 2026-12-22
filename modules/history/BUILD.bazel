@@ -33,6 +33,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//modules",
+        "//modules/breakfix/episode",
         "//modules/slurm/slurmutil",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
