@@ -49,7 +49,7 @@ type describeWorkflowArgs struct{ WorkflowID, RunID string }
 type listWorkflowsArgs struct {
 	ScriptWorkflowName, Status                             string
 	StartedAfter, StartedBefore, ClosedAfter, ClosedBefore string
-	ClusterID, Hostname                                    string
+	Hostname                                               string
 	PageSize                                               int
 	PageToken                                              string
 }
@@ -97,7 +97,7 @@ func (tm *Module) describeWorkflow(ctx workflow.Context, workflowID, runID strin
 
 func (tm *Module) listWorkflows(
 	ctx workflow.Context,
-	scriptWorkflowName, status, startedAfter, startedBefore, closedAfter, closedBefore, clusterID, hostname string,
+	scriptWorkflowName, status, startedAfter, startedBefore, closedAfter, closedBefore, hostname string,
 	pageSize int,
 	pageToken string,
 ) ([]*WorkflowExecution, string, error) {
@@ -108,7 +108,6 @@ func (tm *Module) listWorkflows(
 		StartedBefore:      startedBefore,
 		ClosedAfter:        closedAfter,
 		ClosedBefore:       closedBefore,
-		ClusterID:          clusterID,
 		Hostname:           hostname,
 		PageSize:           pageSize,
 		PageToken:          pageToken,
@@ -204,7 +203,6 @@ func (a *activities) visibilityRequest(ctx context.Context, args listWorkflowsAr
 	clauses := []string{"WorkflowType = '" + core.ScriptWorkflowName + "'"}
 	for _, field := range []struct{ name, value string }{
 		{core.SearchAttributeScriptWorkflowName, args.ScriptWorkflowName},
-		{core.SearchAttributeClusterID, args.ClusterID},
 		{core.SearchAttributeHostname, args.Hostname},
 	} {
 		if field.value != "" {

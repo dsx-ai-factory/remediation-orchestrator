@@ -86,7 +86,7 @@ Gets the hostname of the Remediation Orchestrator instance. This is configured v
 
 ## list_workflows
 
-<StarlarkMember signature="temporal.list_workflows(script_workflow_name?, status?, started_after?, started_before?, closed_after?, closed_before?, cluster_id?, hostname?, page_size?, page_token?)">
+<StarlarkMember signature="temporal.list_workflows(script_workflow_name?, status?, started_after?, started_before?, closed_after?, closed_before?, hostname?, page_size?, page_token?)">
 Lists one eventually consistent page of this tenant's script workflows. Filters are combined with AND. Continue until the token is empty, even after an empty page.
 
 <StarlarkParams label="Parameters">
@@ -96,7 +96,6 @@ Lists one eventually consistent page of this tenant's script workflows. Filters 
 <StarlarkParam name="started_before" type="string" optional>Exclusive RFC3339 start-time upper bound.</StarlarkParam>
 <StarlarkParam name="closed_after" type="string" optional>Inclusive RFC3339 close-time lower bound.</StarlarkParam>
 <StarlarkParam name="closed_before" type="string" optional>Exclusive RFC3339 close-time upper bound.</StarlarkParam>
-<StarlarkParam name="cluster_id" type="string" optional>Exact cluster ID.</StarlarkParam>
 <StarlarkParam name="hostname" type="string" optional>Exact hostname.</StarlarkParam>
 <StarlarkParam name="page_size" type="int" optional>Maximum number of runs to return, from 1 to 100.</StarlarkParam>
 <StarlarkParam name="page_token" type="string" optional>Continuation token from the preceding page with the same filters.</StarlarkParam>

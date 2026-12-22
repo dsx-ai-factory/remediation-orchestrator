@@ -174,7 +174,6 @@ func (tm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 				{Name: "started_before", Doc: "Exclusive RFC3339 start-time upper bound.", Optional: true, Default: ""},
 				{Name: "closed_after", Doc: "Inclusive RFC3339 close-time lower bound.", Optional: true, Default: ""},
 				{Name: "closed_before", Doc: "Exclusive RFC3339 close-time upper bound.", Optional: true, Default: ""},
-				{Name: "cluster_id", Doc: "Exact cluster ID.", Optional: true, Default: ""},
 				{Name: "hostname", Doc: "Exact hostname.", Optional: true, Default: ""},
 				{Name: "page_size", Doc: "Maximum number of runs to return, from 1 to 100.", Optional: true, Default: 100},
 				{Name: "page_token", Doc: "Continuation token from the preceding page with the same filters.", Optional: true, Default: ""},

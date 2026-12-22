@@ -133,7 +133,6 @@ func TestListRuns(t *testing.T) {
 		PageSize:           2,
 		ScriptWorkflowName: "example.star/main",
 		Hostname:           "a'b",
-		ClusterID:          "cluster",
 		Status:             "Running",
 		StartedAfter:       "2026-01-01T01:00:00+01:00",
 	}
@@ -148,7 +147,7 @@ func TestListRuns(t *testing.T) {
 	if len(page.Executions) != 0 || page.NextPageToken == "" || tc.request.PageSize != 2 {
 		t.Fatalf("filtered page: %+v", page)
 	}
-	for _, clause := range []string{id.String(), "WorkflowType = 'script-workflow'", "ScriptWorkflowName = 'example.star/main'", "ExecutionStatus = 'Running'", "Hostname = 'a''b'", "ClusterID = 'cluster'", "StartTime >= '2026-01-01T00:00:00Z'"} {
+	for _, clause := range []string{id.String(), "WorkflowType = 'script-workflow'", "ScriptWorkflowName = 'example.star/main'", "ExecutionStatus = 'Running'", "Hostname = 'a''b'", "StartTime >= '2026-01-01T00:00:00Z'"} {
 		if !strings.Contains(tc.request.Query, clause) {
 			t.Errorf("missing %q in %s", clause, tc.request.Query)
 		}
