@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides workflow identity helpers, scheduling, event entrypoints and host workflow cancellation.
+Provides workflow identity, execution visibility, scheduling, event entrypoints and host workflow cancellation.
 
 ### Prerequisites
 
@@ -28,13 +28,16 @@ This module provides functionality for interacting with Temporal.
 ## Members
 
 - [cancel_host_workflows](#cancel_host_workflows)
+- [describe_workflow](#describe_workflow)
 - [hostname](#hostname)
+- [list_workflows](#list_workflows)
 - [on_circuit_breaker_toggled](#on_circuit_breaker_toggled)
 - [on_workflow_toggle](#on_workflow_toggle)
 - [run_id](#run_id)
 - [schedule](#schedule)
 - [url](#url)
 - [workflow_id](#workflow_id)
+- [workflow_info](#workflow_info)
 
 ## cancel_host_workflows
 
@@ -54,6 +57,22 @@ Cancel running script workflows for a single host. Matches by the Hostname searc
 
 </StarlarkMember>
 
+## describe_workflow
+
+<StarlarkMember signature="temporal.describe_workflow(workflow_id, run_id)">
+Reads one exact run in this tenant. A failed lookup does not establish that a run has closed.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="workflow_id" type="string">Temporal workflow ID as returned by workflow\_id().</StarlarkParam>
+<StarlarkParam name="run_id" type="string">Exact Temporal run ID.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="description" type="temporal.WorkflowDescription">Execution state at the time of the read.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## hostname
 
 <StarlarkMember signature="temporal.hostname()">
@@ -61,6 +80,31 @@ Gets the hostname of the Remediation Orchestrator instance. This is configured v
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="hostname" type="string">The hostname of the Remediation Orchestrator instance.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list_workflows
+
+<StarlarkMember signature="temporal.list_workflows(script_workflow_name?, status?, started_after?, started_before?, closed_after?, closed_before?, cluster_id?, hostname?, page_size?, page_token?)">
+Lists one eventually consistent page of this tenant's script workflows. Filters are combined with AND. Continue until the token is empty, even after an empty page.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="script_workflow_name" type="string" optional>Exact script name and entrypoint, separated by /.</StarlarkParam>
+<StarlarkParam name="status" type="string" optional>Temporal status such as Running, Completed, Failed or Terminated.</StarlarkParam>
+<StarlarkParam name="started_after" type="string" optional>Inclusive RFC3339 start-time lower bound.</StarlarkParam>
+<StarlarkParam name="started_before" type="string" optional>Exclusive RFC3339 start-time upper bound.</StarlarkParam>
+<StarlarkParam name="closed_after" type="string" optional>Inclusive RFC3339 close-time lower bound.</StarlarkParam>
+<StarlarkParam name="closed_before" type="string" optional>Exclusive RFC3339 close-time upper bound.</StarlarkParam>
+<StarlarkParam name="cluster_id" type="string" optional>Exact cluster ID.</StarlarkParam>
+<StarlarkParam name="hostname" type="string" optional>Exact hostname.</StarlarkParam>
+<StarlarkParam name="page_size" type="int" optional>Maximum number of runs to return, from 1 to 100.</StarlarkParam>
+<StarlarkParam name="page_token" type="string" optional>Continuation token from the preceding page with the same filters.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="executions" type="list[temporal.WorkflowExecution]">Matching workflow runs.</StarlarkParam>
+<StarlarkParam name="next_page_token" type="string">Empty after the last page.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -145,6 +189,17 @@ Gets the ID of the current workflow. Can only be called from within a Temporal w
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="workflow_id" type="string">The workflow ID.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## workflow_info
+
+<StarlarkMember signature="temporal.workflow_info()">
+Returns the current run's identity, lineage, start time, attempt, task queue and timeouts without a service call.
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="info" type="dict[string:any]">Dictionary with workflow\_id, run\_id, workflow\_type, first\_run\_id, original\_run\_id, continued\_execution\_run\_id, parent\_workflow\_id, parent\_run\_id, root\_workflow\_id, root\_run\_id, start\_time, attempt, task\_queue, execution\_timeout and run\_timeout. Missing parent and root IDs are empty strings. Timeouts are duration strings.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

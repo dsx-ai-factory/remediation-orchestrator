@@ -82,6 +82,9 @@ func NewModule(
 		hostname:          hostname,
 	}
 
+	visibilityTimeout := temporalutil.Timeout{StartToClose: 10 * time.Second, ScheduleToClose: 30 * time.Second}
+	m.describeWorkflowFn = temporalutil.RegisterActivity(w, "temporal", "describe_workflow", a.describeWorkflow, visibilityTimeout)
+	m.listWorkflowsFn = temporalutil.RegisterActivity(w, "temporal", "list_workflows", a.listWorkflows, visibilityTimeout)
 	m.cancelHostWorkflowsFn = temporalutil.RegisterActivity(w, "temporal", "cancel_host_workflows", a.cancelHostWorkflows, temporalutil.DefaultFastTimeout)
 
 	return m, nil
@@ -105,6 +108,8 @@ type Module struct {
 
 	mu sync.Mutex
 
+	describeWorkflowFn    temporalutil.ExecuteActivityFunc[describeWorkflowArgs, WorkflowDescription]
+	listWorkflowsFn       temporalutil.ExecuteActivityFunc[listWorkflowsArgs, workflowPage]
 	cancelHostWorkflowsFn temporalutil.ExecuteActivityFunc[cancelHostWorkflowsArgs, cancelHostWorkflowsResult]
 }
 
@@ -132,11 +137,45 @@ func (tm *Module) GetHostname(ctx workflow.Context) (string, error) {
 func (tm *Module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
 		scriptrt.MakeStarType("A Temporal schedule spec.", &Schedule{}),
+		scriptrt.MakeStarType("Execution metadata from Temporal visibility.", &WorkflowExecution{}),
+		scriptrt.MakeStarType("A snapshot of an exact workflow run.", &WorkflowDescription{}),
 	}
 }
 
 func (tm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"workflow_info": scriptrt.MakeStarFn(
+			"Returns the current run's identity, lineage, start time, attempt, task queue and timeouts without a service call.",
+			nil,
+			[]scriptrt.Return{{Name: "info", Doc: "Dictionary with workflow_id, run_id, workflow_type, first_run_id, original_run_id, continued_execution_run_id, parent_workflow_id, parent_run_id, root_workflow_id, root_run_id, start_time, attempt, task_queue, execution_timeout and run_timeout. Missing parent and root IDs are empty strings. Timeouts are duration strings."}},
+			currentWorkflowInfo,
+		),
+		"describe_workflow": scriptrt.MakeStarFn(
+			"Reads one exact run in this tenant. A failed lookup does not establish that a run has closed.",
+			[]scriptrt.Param{
+				{Name: "workflow_id", Doc: "Temporal workflow ID as returned by workflow_id()."},
+				{Name: "run_id", Doc: "Exact Temporal run ID."},
+			},
+			[]scriptrt.Return{{Name: "description", Doc: "Execution state at the time of the read."}},
+			tm.describeWorkflow,
+		),
+		"list_workflows": scriptrt.MakeStarFn(
+			"Lists one eventually consistent page of this tenant's script workflows. Filters are combined with AND. Continue until the token is empty, even after an empty page.",
+			[]scriptrt.Param{
+				{Name: "script_workflow_name", Doc: "Exact script name and entrypoint, separated by /.", Optional: true, Default: ""},
+				{Name: "status", Doc: "Temporal status such as Running, Completed, Failed or Terminated.", Optional: true, Default: ""},
+				{Name: "started_after", Doc: "Inclusive RFC3339 start-time lower bound.", Optional: true, Default: ""},
+				{Name: "started_before", Doc: "Exclusive RFC3339 start-time upper bound.", Optional: true, Default: ""},
+				{Name: "closed_after", Doc: "Inclusive RFC3339 close-time lower bound.", Optional: true, Default: ""},
+				{Name: "closed_before", Doc: "Exclusive RFC3339 close-time upper bound.", Optional: true, Default: ""},
+				{Name: "cluster_id", Doc: "Exact cluster ID.", Optional: true, Default: ""},
+				{Name: "hostname", Doc: "Exact hostname.", Optional: true, Default: ""},
+				{Name: "page_size", Doc: "Maximum number of runs to return, from 1 to 100.", Optional: true, Default: 100},
+				{Name: "page_token", Doc: "Continuation token from the preceding page with the same filters.", Optional: true, Default: ""},
+			},
+			[]scriptrt.Return{{Name: "executions", Doc: "Matching workflow runs."}, {Name: "next_page_token", Doc: "Empty after the last page."}},
+			tm.listWorkflows,
+		),
 		"workflow_id": scriptrt.MakeStarFn(
 			"Gets the ID of the current workflow. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{},

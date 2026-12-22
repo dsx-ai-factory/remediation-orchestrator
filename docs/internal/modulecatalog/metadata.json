@@ -378,7 +378,7 @@
     {
         "name": "temporal",
         "prerequisites": "- None.",
-        "guidance": "Provides workflow identity helpers, scheduling, event entrypoints and host workflow cancellation.",
+        "guidance": "Provides workflow identity, execution visibility, scheduling, event entrypoints and host workflow cancellation.",
         "setup": "- Loads automatically; no configuration needed."
     },
     {

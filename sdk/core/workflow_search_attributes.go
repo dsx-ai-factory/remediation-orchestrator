@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
@@ -103,6 +104,16 @@ var ErrWorkflowNotInTenant = errors.New("workflow not found")
 
 // DescribeWorkflowForTenant resolves a run before its status, data, or control is accessed.
 func DescribeWorkflowForTenant(ctx context.Context, temporalClient client.Client, workflowID, runID string) (*workflowpb.WorkflowExecutionInfo, error) {
+	resp, err := DescribeWorkflowExecutionForTenant(ctx, temporalClient, workflowID, runID)
+	if err != nil {
+		return nil, err
+	}
+	return resp.WorkflowExecutionInfo, nil
+}
+
+// DescribeWorkflowExecutionForTenant retains pending work and cancellation details
+// that Temporal returns outside WorkflowExecutionInfo.
+func DescribeWorkflowExecutionForTenant(ctx context.Context, temporalClient client.Client, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	resp, err := temporalClient.DescribeWorkflowExecution(ctx, workflowID, runID)
 	if err != nil {
 		return nil, err
@@ -114,7 +125,7 @@ func DescribeWorkflowForTenant(ctx context.Context, temporalClient client.Client
 	if !WorkflowExecutionMatchesTenant(resp.WorkflowExecutionInfo, selectedTenant) {
 		return nil, ErrWorkflowNotInTenant
 	}
-	return resp.WorkflowExecutionInfo, nil
+	return resp, nil
 }
 
 // IsUnresolvedWorkflowTarget reports a Temporal error that resolved no
