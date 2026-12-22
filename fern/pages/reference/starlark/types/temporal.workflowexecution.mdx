@@ -1,0 +1,106 @@
+---
+title: "temporal.WorkflowExecution"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+Execution metadata from Temporal visibility.
+
+## Members
+
+- [close_time](#close_time)
+- [execution_time](#execution_time)
+- [first_run_id](#first_run_id)
+- [parent_run_id](#parent_run_id)
+- [parent_workflow_id](#parent_workflow_id)
+- [root_run_id](#root_run_id)
+- [root_workflow_id](#root_workflow_id)
+- [run_id](#run_id)
+- [script_workflow_name](#script_workflow_name)
+- [start_time](#start_time)
+- [status](#status)
+- [workflow_id](#workflow_id)
+- [workflow_type](#workflow_type)
+
+## close_time
+
+<StarlarkMember signature="temporal.WorkflowExecution.close_time" type="time">
+Close time, or None if unavailable.
+</StarlarkMember>
+
+## execution_time
+
+<StarlarkMember signature="temporal.WorkflowExecution.execution_time" type="time">
+Scheduled execution time, or None if unavailable.
+</StarlarkMember>
+
+## first_run_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.first_run_id" type="string">
+First run in the execution chain, if available.
+</StarlarkMember>
+
+## parent_run_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.parent_run_id" type="string">
+Parent run ID, if present.
+</StarlarkMember>
+
+## parent_workflow_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.parent_workflow_id" type="string">
+Parent workflow ID, if present.
+</StarlarkMember>
+
+## root_run_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.root_run_id" type="string">
+Root run ID, if present.
+</StarlarkMember>
+
+## root_workflow_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.root_workflow_id" type="string">
+Root workflow ID, if present.
+</StarlarkMember>
+
+## run_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.run_id" type="string">
+Exact run ID.
+</StarlarkMember>
+
+## script_workflow_name
+
+<StarlarkMember signature="temporal.WorkflowExecution.script_workflow_name" type="string">
+Script name and entrypoint, if indexed.
+</StarlarkMember>
+
+## start_time
+
+<StarlarkMember signature="temporal.WorkflowExecution.start_time" type="time">
+Start time, or None if unavailable.
+</StarlarkMember>
+
+## status
+
+<StarlarkMember signature="temporal.WorkflowExecution.status" type="string">
+Temporal status, such as Running or Canceled.
+</StarlarkMember>
+
+## workflow_id
+
+<StarlarkMember signature="temporal.WorkflowExecution.workflow_id" type="string">
+Temporal workflow ID.
+</StarlarkMember>
+
+## workflow_type
+
+<StarlarkMember signature="temporal.WorkflowExecution.workflow_type" type="string">
+Temporal workflow type.
+</StarlarkMember>

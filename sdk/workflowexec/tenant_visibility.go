@@ -7,14 +7,18 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
+
+// AllowsUntaggedExecutions preserves access to runs created before tenant tagging
+// only in single-tenant deployments.
+func (e *TenantExecutor) AllowsUntaggedExecutions() bool {
+	return e.mode == ModeSingle
+}
 
 // ScopeVisibilityQuery applies the executor's tenant policy to a Temporal
 // visibility query while preserving legacy single-tenant visibility.
 func (e *TenantExecutor) ScopeVisibilityQuery(ctx context.Context, query string) (string, error) {
-	tenantIdentity, err := resolveTenant(e.mode, tenantcontext.ExecutionTenantIdentityFromContext(ctx))
+	tenantIdentity, err := e.ResolveIdentity(ctx)
 	if err != nil {
 		return "", err
 	}

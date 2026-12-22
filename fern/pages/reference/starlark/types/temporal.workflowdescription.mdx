@@ -1,0 +1,148 @@
+---
+title: "temporal.WorkflowDescription"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A snapshot of an exact workflow run.
+
+## Members
+
+- [cancel_requested](#cancel_requested)
+- [close_time](#close_time)
+- [execution_time](#execution_time)
+- [first_run_id](#first_run_id)
+- [history_length](#history_length)
+- [history_size_bytes](#history_size_bytes)
+- [parent_run_id](#parent_run_id)
+- [parent_workflow_id](#parent_workflow_id)
+- [pending_activity_count](#pending_activity_count)
+- [pending_child_count](#pending_child_count)
+- [pending_workflow_task](#pending_workflow_task)
+- [root_run_id](#root_run_id)
+- [root_workflow_id](#root_workflow_id)
+- [run_id](#run_id)
+- [script_workflow_name](#script_workflow_name)
+- [start_time](#start_time)
+- [status](#status)
+- [workflow_id](#workflow_id)
+- [workflow_type](#workflow_type)
+
+## cancel_requested
+
+<StarlarkMember signature="temporal.WorkflowDescription.cancel_requested" type="bool">
+Whether cancellation was requested, or None if Temporal omitted extended information.
+</StarlarkMember>
+
+## close_time
+
+<StarlarkMember signature="temporal.WorkflowDescription.close_time" type="time">
+Close time, or None if unavailable.
+</StarlarkMember>
+
+## execution_time
+
+<StarlarkMember signature="temporal.WorkflowDescription.execution_time" type="time">
+Scheduled execution time, or None if unavailable.
+</StarlarkMember>
+
+## first_run_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.first_run_id" type="string">
+First run in the execution chain, if available.
+</StarlarkMember>
+
+## history_length
+
+<StarlarkMember signature="temporal.WorkflowDescription.history_length" type="int">
+History event count.
+</StarlarkMember>
+
+## history_size_bytes
+
+<StarlarkMember signature="temporal.WorkflowDescription.history_size_bytes" type="int">
+Size of workflow history in bytes.
+</StarlarkMember>
+
+## parent_run_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.parent_run_id" type="string">
+Parent run ID, if present.
+</StarlarkMember>
+
+## parent_workflow_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.parent_workflow_id" type="string">
+Parent workflow ID, if present.
+</StarlarkMember>
+
+## pending_activity_count
+
+<StarlarkMember signature="temporal.WorkflowDescription.pending_activity_count" type="int">
+Pending activity count.
+</StarlarkMember>
+
+## pending_child_count
+
+<StarlarkMember signature="temporal.WorkflowDescription.pending_child_count" type="int">
+Pending child workflow count.
+</StarlarkMember>
+
+## pending_workflow_task
+
+<StarlarkMember signature="temporal.WorkflowDescription.pending_workflow_task" type="bool">
+Whether a workflow task is pending.
+</StarlarkMember>
+
+## root_run_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.root_run_id" type="string">
+Root run ID, if present.
+</StarlarkMember>
+
+## root_workflow_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.root_workflow_id" type="string">
+Root workflow ID, if present.
+</StarlarkMember>
+
+## run_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.run_id" type="string">
+Exact run ID.
+</StarlarkMember>
+
+## script_workflow_name
+
+<StarlarkMember signature="temporal.WorkflowDescription.script_workflow_name" type="string">
+Script name and entrypoint, if indexed.
+</StarlarkMember>
+
+## start_time
+
+<StarlarkMember signature="temporal.WorkflowDescription.start_time" type="time">
+Start time, or None if unavailable.
+</StarlarkMember>
+
+## status
+
+<StarlarkMember signature="temporal.WorkflowDescription.status" type="string">
+Temporal status, such as Running or Canceled.
+</StarlarkMember>
+
+## workflow_id
+
+<StarlarkMember signature="temporal.WorkflowDescription.workflow_id" type="string">
+Temporal workflow ID.
+</StarlarkMember>
+
+## workflow_type
+
+<StarlarkMember signature="temporal.WorkflowDescription.workflow_type" type="string">
+Temporal workflow type.
+</StarlarkMember>
