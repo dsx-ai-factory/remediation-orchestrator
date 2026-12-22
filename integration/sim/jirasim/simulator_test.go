@@ -15,6 +15,53 @@ import (
 	"time"
 )
 
+func TestSearchLimits(t *testing.T) {
+	const body = `{"jql":"issue = TEST-1"}`
+	padded := body + strings.Repeat(" ", maxSearchBodyBytes-len(body))
+	for _, path := range []string{"/rest/api/2/search", "/rest/api/3/search/jql"} {
+		t.Run(path, func(t *testing.T) {
+			sim, err := NewJiraSimulator(ConnectionTest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				req     *http.Request
+				status  int
+				message string
+			}{
+				{httptest.NewRequest(http.MethodGet, path+"?jql="+strings.Repeat("!", 101)+"issue=TEST-1", nil), http.StatusBadRequest, "Invalid JQL"},
+				{httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jql":"`+strings.Repeat("NOT ", 101)+`issue = TEST-1"}`)), http.StatusBadRequest, "Invalid JQL"},
+				{httptest.NewRequest(http.MethodPost, path, io.MultiReader(strings.NewReader(padded), strings.NewReader(" "))), http.StatusRequestEntityTooLarge, "exceeds"},
+			} {
+				rec := httptest.NewRecorder()
+				sim.ServeHTTP(rec, tc.req)
+				var result struct {
+					ErrorMessages []string `json:"errorMessages"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				if rec.Code != tc.status || len(result.ErrorMessages) != 1 || !strings.Contains(result.ErrorMessages[0], tc.message) {
+					t.Errorf("%s: got %d %s, want %d containing %q", tc.req.Method, rec.Code, rec.Body, tc.status, tc.message)
+				}
+			}
+
+			sim.issues["TEST-1"] = &Issue{Key: "TEST-1"}
+			rec := httptest.NewRecorder()
+			sim.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(padded)))
+			var result struct {
+				Issues []Issue `json:"issues"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || len(result.Issues) != 1 || result.Issues[0].Key != "TEST-1" {
+				t.Fatalf("search at body limit after rejection: got %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
 func TestNewSimulator(t *testing.T) {
 	sim, err := NewJiraSimulator(ConnectionTest)
 	if err != nil {

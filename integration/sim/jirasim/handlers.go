@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1660,7 +1661,25 @@ func (s *JiraSimulator) handleProject(w http.ResponseWriter, r *http.Request) {
 	s.respondJSONWithRequest(w, r, http.StatusOK, project)
 }
 
-// handleSearch handles JQL search
+// The simulator buffers the entire search body before parsing JQL.
+// A 1 MiB (1,048,576-byte) limit bounds that read while leaving room
+// for the query, field list, and pagination parameters.
+const maxSearchBodyBytes = 1 << 20
+
+func (s *JiraSimulator) readSearchBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxSearchBodyBytes)
+	if err := s.parseRequestBody(r, dst); err != nil {
+		var sizeErr *http.MaxBytesError
+		if errors.As(err, &sizeErr) {
+			s.respondError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("Search request body exceeds %d bytes", sizeErr.Limit))
+		} else {
+			s.respondError(w, http.StatusBadRequest, err.Error())
+		}
+		return false
+	}
+	return true
+}
+
 // handleSearch handles the deprecated /rest/api/3/search endpoint
 func (s *JiraSimulator) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
@@ -1679,8 +1698,7 @@ func (s *JiraSimulator) handleSearch(w http.ResponseWriter, r *http.Request) {
 			Fields     []string `json:"fields"`
 		}
 
-		if err := s.parseRequestBody(r, &req); err != nil {
-			s.respondError(w, http.StatusBadRequest, err.Error())
+		if !s.readSearchBody(w, r, &req) {
 			return
 		}
 
@@ -1778,8 +1796,7 @@ func (s *JiraSimulator) handleSearchJQL(w http.ResponseWriter, r *http.Request) 
 			Fields        []string `json:"fields"`
 		}
 
-		if err := s.parseRequestBody(r, &req); err != nil {
-			s.respondError(w, http.StatusBadRequest, err.Error())
+		if !s.readSearchBody(w, r, &req) {
 			return
 		}
 
