@@ -21,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (
@@ -63,8 +64,13 @@ func parseScheduleCatchupWindow(value string) (time.Duration, error) {
 func NewModule(
 	temporalUIBaseURL string,
 	maestroHostname string,
+	tenantWorkflowExecutor *workflowexec.TenantExecutor,
 	w worker.Worker,
 ) (*Module, error) {
+	if tenantWorkflowExecutor == nil {
+		return nil, fmt.Errorf("tenant workflow executor is required")
+	}
+
 	// Construct hostname URL from the provided hostname
 	hostname := "http://localhost:6787" // default
 	if maestroHostname != "" {
@@ -75,7 +81,7 @@ func NewModule(
 		}
 	}
 
-	a := &activities{}
+	a := &activities{tenantWorkflowExecutor: tenantWorkflowExecutor}
 
 	m := &Module{
 		temporalUIBaseURL: temporalUIBaseURL,

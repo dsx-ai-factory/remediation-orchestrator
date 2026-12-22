@@ -378,7 +378,7 @@
     {
         "name": "temporal",
         "prerequisites": "- None.",
-        "guidance": "Provides workflow identity, execution visibility, scheduling, event entrypoints and host workflow cancellation.",
+        "guidance": "Provides workflow identity, execution visibility, scheduling, event entrypoints and host workflow cancellation. In multitenant mode, describe_workflow and list_workflows require an exact tenant match. Single-tenant deployments can also read legacy runs without a tenant tag.",
         "setup": "- Loads automatically; no configuration needed."
     },
     {

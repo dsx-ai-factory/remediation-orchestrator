@@ -20,6 +20,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (
@@ -29,6 +30,46 @@ const (
 	SearchAttributeClusterID          = "ClusterID"
 	SearchAttributeTenantUUID         = "TenantUUID"
 )
+
+// WorkflowVisibility checks ownership of Temporal results against a resolved tenant.
+type WorkflowVisibility struct {
+	tenantUUID    string
+	allowUntagged bool
+}
+
+// ResolveWorkflowVisibility uses the same tenant selection as dynamic module loading.
+func ResolveWorkflowVisibility(ctx context.Context, executor *workflowexec.TenantExecutor) (WorkflowVisibility, error) {
+	selected, err := executor.ResolveIdentity(ctx)
+	if err != nil {
+		return WorkflowVisibility{}, err
+	}
+	return WorkflowVisibility{tenantUUID: selected.TenantUUID, allowUntagged: executor.AllowsUntaggedExecutions()}, nil
+}
+
+// Matches checks individual executions even when Temporal applied a visibility filter.
+func (v WorkflowVisibility) Matches(info *workflowpb.WorkflowExecutionInfo) bool {
+	owner, ok := WorkflowKeywordSearchAttribute(info, SearchAttributeTenantUUID)
+	if !ok {
+		return v.allowUntagged
+	}
+	return owner == v.tenantUUID
+}
+
+// Describe retains pending work and cancellation details
+// that Temporal returns outside WorkflowExecutionInfo.
+func (v WorkflowVisibility) Describe(ctx context.Context, temporalClient client.Client, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+	resp, err := temporalClient.DescribeWorkflowExecution(ctx, workflowID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil || resp.WorkflowExecutionInfo == nil {
+		return nil, errors.New("workflow execution info is missing")
+	}
+	if !v.Matches(resp.WorkflowExecutionInfo) {
+		return nil, ErrWorkflowNotInTenant
+	}
+	return resp, nil
+}
 
 func buildScriptWorkflowSearchAttributes(scriptWorkflowName, hostname, clusterID, createdBy string) temporal.SearchAttributes {
 	return temporal.NewSearchAttributes(scriptWorkflowSearchAttributeUpdates(scriptWorkflowName, hostname, clusterID, createdBy)...)
@@ -92,11 +133,7 @@ func WorkflowKeywordSearchAttribute(workflowExecution *workflowpb.WorkflowExecut
 // WorkflowExecutionMatchesTenant treats a missing TenantUUID as default-tenant ownership
 // so legacy running workflows remain discoverable after the search attribute rollout.
 func WorkflowExecutionMatchesTenant(workflowExecution *workflowpb.WorkflowExecutionInfo, tenantUUID uuid.UUID) bool {
-	workflowTenantUUID, ok := WorkflowKeywordSearchAttribute(workflowExecution, SearchAttributeTenantUUID)
-	if !ok {
-		return tenantUUID == tenant.DefaultTenantUUID
-	}
-	return workflowTenantUUID == tenantUUID.String()
+	return legacyWorkflowVisibility(tenantUUID).Matches(workflowExecution)
 }
 
 // ErrWorkflowNotInTenant indicates that a Temporal run does not belong to the selected tenant.
@@ -104,28 +141,12 @@ var ErrWorkflowNotInTenant = errors.New("workflow not found")
 
 // DescribeWorkflowForTenant resolves a run before its status, data, or control is accessed.
 func DescribeWorkflowForTenant(ctx context.Context, temporalClient client.Client, workflowID, runID string) (*workflowpb.WorkflowExecutionInfo, error) {
-	resp, err := DescribeWorkflowExecutionForTenant(ctx, temporalClient, workflowID, runID)
+	selectedTenant := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	resp, err := legacyWorkflowVisibility(selectedTenant).Describe(ctx, temporalClient, workflowID, runID)
 	if err != nil {
 		return nil, err
 	}
 	return resp.WorkflowExecutionInfo, nil
-}
-
-// DescribeWorkflowExecutionForTenant retains pending work and cancellation details
-// that Temporal returns outside WorkflowExecutionInfo.
-func DescribeWorkflowExecutionForTenant(ctx context.Context, temporalClient client.Client, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
-	resp, err := temporalClient.DescribeWorkflowExecution(ctx, workflowID, runID)
-	if err != nil {
-		return nil, err
-	}
-	if resp == nil || resp.WorkflowExecutionInfo == nil {
-		return nil, errors.New("workflow execution info is missing")
-	}
-	selectedTenant := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	if !WorkflowExecutionMatchesTenant(resp.WorkflowExecutionInfo, selectedTenant) {
-		return nil, ErrWorkflowNotInTenant
-	}
-	return resp, nil
 }
 
 // IsUnresolvedWorkflowTarget reports a Temporal error that resolved no
@@ -151,4 +172,8 @@ func WorkflowTenantVisibilityQueryClause(tenantUUID uuid.UUID) string {
 		return ""
 	}
 	return fmt.Sprintf("%s = %s", SearchAttributeTenantUUID, strconv.Quote(tenantUUID.String()))
+}
+
+func legacyWorkflowVisibility(id uuid.UUID) WorkflowVisibility {
+	return WorkflowVisibility{tenantUUID: id.String(), allowUntagged: id == tenant.DefaultTenantUUID}
 }

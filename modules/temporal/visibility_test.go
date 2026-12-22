@@ -25,11 +25,13 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 type visibilityClient struct {
@@ -68,9 +70,14 @@ func testExecution(id uuid.UUID) *workflowpb.WorkflowExecutionInfo {
 	}
 }
 
+func visibilityContext(ctx context.Context, id uuid.UUID) context.Context {
+	return tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(ctx, id.String()), "test")
+}
+
 func TestDescribeRun(t *testing.T) {
+	a := &activities{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti)}
 	id := uuid.New()
-	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), id.String())
+	ctx := visibilityContext(t.Context(), id)
 	args := describeWorkflowArgs{WorkflowID: "workflow", RunID: "run"}
 	info := testExecution(id)
 	resp := &workflowservice.DescribeWorkflowExecutionResponse{
@@ -80,7 +87,7 @@ func TestDescribeRun(t *testing.T) {
 		PendingWorkflowTask:   &workflowpb.PendingWorkflowTaskInfo{},
 	}
 	tc := &visibilityClient{description: resp}
-	d, err := describeRun(ctx, tc, args)
+	d, err := a.describeRun(ctx, tc, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,25 +99,25 @@ func TestDescribeRun(t *testing.T) {
 	}
 	for _, requested := range []bool{false, true} {
 		resp.WorkflowExtendedInfo = &workflowpb.WorkflowExecutionExtendedInfo{CancelRequested: requested}
-		d, err = describeRun(ctx, tc, args)
+		d, err = a.describeRun(ctx, tc, args)
 		if err != nil || d.CancelRequested == nil || *d.CancelRequested != requested || d.Status != "Running" {
 			t.Fatalf("cancel_requested=%t: %+v, %v", requested, d, err)
 		}
 	}
 	info.Status = enums.WORKFLOW_EXECUTION_STATUS_TERMINATED
 	info.CloseTime = timestamppb.New(time.Unix(20, 0))
-	d, err = describeRun(ctx, tc, args)
+	d, err = a.describeRun(ctx, tc, args)
 	if err != nil || d.Status != "Terminated" || d.CloseTime.Unix() != 20 {
 		t.Fatalf("closed run: %+v, %v", d, err)
 	}
 	info.Execution.RunId = "replacement"
-	if _, err = describeRun(ctx, tc, args); err == nil {
+	if _, err = a.describeRun(ctx, tc, args); err == nil {
 		t.Fatal("accepted a different run")
 	}
 	resp.WorkflowExecutionInfo = testExecution(uuid.New())
 	for _, cause := range []error{nil, serviceerror.NewNotFound("missing")} {
 		tc.err = cause
-		d, err = describeRun(ctx, tc, args)
+		d, err = a.describeRun(ctx, tc, args)
 		var appErr *temporal.ApplicationError
 		if d != nil || !errors.As(err, &appErr) || appErr.Type() != "not_found" || !appErr.NonRetryable() {
 			t.Fatalf("foreign or missing run: %+v, %v", d, err)
@@ -119,7 +126,9 @@ func TestDescribeRun(t *testing.T) {
 }
 
 func TestListRuns(t *testing.T) {
+	a := &activities{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti)}
 	id := uuid.New()
+	ctx := visibilityContext(t.Context(), id)
 	args := listWorkflowsArgs{
 		PageSize:           2,
 		ScriptWorkflowName: "example.star/main",
@@ -132,7 +141,7 @@ func TestListRuns(t *testing.T) {
 		Executions:    []*workflowpb.WorkflowExecutionInfo{testExecution(uuid.New()), {}},
 		NextPageToken: []byte("next"),
 	}}
-	page, err := listRuns(t.Context(), tc, id, args)
+	page, err := a.listRuns(ctx, tc, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,29 +155,30 @@ func TestListRuns(t *testing.T) {
 	}
 	args.PageToken = page.NextPageToken
 	tc.page = &workflowservice.ListWorkflowExecutionsResponse{Executions: []*workflowpb.WorkflowExecutionInfo{testExecution(id)}}
-	page, err = listRuns(t.Context(), tc, id, args)
+	page, err = a.listRuns(ctx, tc, args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(tc.request.NextPageToken) != "next" || len(page.Executions) != 1 || page.Executions[0].RunID != "run" || page.NextPageToken != "" {
 		t.Fatalf("last page: %+v", page)
 	}
-	if _, err = visibilityRequest(uuid.New(), args); err == nil {
+	if _, err = a.visibilityRequest(visibilityContext(t.Context(), uuid.New()), args); err == nil {
 		t.Error("accepted token from another tenant")
 	}
 	args.Status = "Completed"
-	if _, err = visibilityRequest(id, args); err == nil {
+	if _, err = a.visibilityRequest(ctx, args); err == nil {
 		t.Error("accepted token from another filter")
 	}
 	args.PageToken = ""
 	tc.err = context.DeadlineExceeded
-	if page, err = listRuns(t.Context(), tc, id, args); page != nil || !errors.Is(err, context.DeadlineExceeded) {
+	if page, err = a.listRuns(ctx, tc, args); page != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("failed read: %+v, %v", page, err)
 	}
 }
 
 func TestVisibilityBounds(t *testing.T) {
 	mod := &Module{}
+	a := &activities{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle)}
 	for _, blank := range []string{"", "  "} {
 		if _, err := mod.describeWorkflow(nil, blank, "run"); err == nil {
 			t.Error("accepted blank workflow ID")
@@ -187,26 +197,114 @@ func TestVisibilityBounds(t *testing.T) {
 		{PageSize: 1, StartedBefore: "yesterday"},
 		{PageSize: 1, ClosedAfter: "2026-02-01T00:00:00Z", ClosedBefore: "2026-01-01T00:00:00Z"},
 	} {
-		if _, err := visibilityRequest(tenant.DefaultTenantUUID, args); err == nil {
+		if _, err := a.visibilityRequest(t.Context(), args); err == nil {
 			t.Errorf("accepted invalid filters: %+v", args)
 		}
 	}
 }
 
-func TestVisibilityRequiresTenant(t *testing.T) {
-	a := &activities{}
-	if _, err := a.describeWorkflow(t.Context(), describeWorkflowArgs{WorkflowID: "workflow", RunID: "run"}); err == nil {
-		t.Fatal("describe accepted a missing tenant")
+func TestVisibilityRequiresCompleteTenantInMultiMode(t *testing.T) {
+	a := &activities{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti)}
+	for _, ctx := range []context.Context{
+		t.Context(),
+		tenantcontext.WithTenantUUIDInContext(t.Context(), testScheduleTenantUUID),
+		tenantcontext.WithTenantIDInContext(t.Context(), testScheduleTenantID),
+	} {
+		var appErr *temporal.ApplicationError
+		if _, err := a.describeRun(ctx, nil, describeWorkflowArgs{WorkflowID: "workflow", RunID: "run"}); !errors.As(err, &appErr) || appErr.Type() != "invalid_tenant" || !appErr.NonRetryable() {
+			t.Fatalf("describe with incomplete tenant: %v", err)
+		}
+		if _, err := a.listRuns(ctx, nil, listWorkflowsArgs{PageSize: 1}); !errors.As(err, &appErr) || appErr.Type() != "invalid_tenant" || !appErr.NonRetryable() {
+			t.Fatalf("list with incomplete tenant: %v", err)
+		}
 	}
-	if _, err := a.listWorkflows(t.Context(), listWorkflowsArgs{PageSize: 1}); err == nil {
-		t.Fatal("list accepted a missing tenant")
+}
+
+func TestVisibilityUsesActorTenant(t *testing.T) {
+	actor, propagated := uuid.New(), uuid.New()
+	ctx := identity.WithIdentity(visibilityContext(t.Context(), propagated), identity.Identity{
+		TenantIdentity: identity.TenantIdentity{TenantID: "actor", TenantUUID: actor.String()},
+	})
+	a := &activities{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeMulti)}
+	owned, other := testExecution(actor), testExecution(propagated)
+	other.Execution.WorkflowId = "other"
+	tc := &visibilityClient{
+		description: &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: owned},
+		page:        &workflowservice.ListWorkflowExecutionsResponse{Executions: []*workflowpb.WorkflowExecutionInfo{other, owned}},
+	}
+	args := describeWorkflowArgs{WorkflowID: "workflow", RunID: "run"}
+	if _, err := a.describeRun(ctx, tc, args); err != nil {
+		t.Fatalf("actor-owned run rejected: %v", err)
+	}
+	tc.description.WorkflowExecutionInfo = testExecution(propagated)
+	requireHiddenRun(t, a, ctx, tc)
+	page, err := a.listRuns(ctx, tc, listWorkflowsArgs{PageSize: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(tc.request.Query, "TenantUUID = '"+actor.String()+"'") || strings.Contains(tc.request.Query, propagated.String()) {
+		t.Fatalf("wrong tenant predicate: %s", tc.request.Query)
+	}
+	if len(page.Executions) != 1 || page.Executions[0].WorkflowID != "workflow" {
+		t.Fatalf("expected only the actor's run: %+v", page.Executions)
+	}
+}
+
+func requireHiddenRun(t *testing.T, a *activities, ctx context.Context, tc *visibilityClient) {
+	t.Helper()
+	d, err := a.describeRun(ctx, tc, describeWorkflowArgs{WorkflowID: "workflow", RunID: "run"})
+	var appErr *temporal.ApplicationError
+	if d != nil || !errors.As(err, &appErr) || appErr.Type() != "not_found" || !appErr.NonRetryable() {
+		t.Fatalf("expected hidden run, got %+v, %v", d, err)
+	}
+}
+
+func TestDefaultTenantVisibility(t *testing.T) {
+	for _, mode := range []workflowexec.Mode{workflowexec.ModeSingle, workflowexec.ModeMulti} {
+		t.Run(string(mode), func(t *testing.T) {
+			a := &activities{tenantWorkflowExecutor: workflowexec.NewTenantExecutor(mode)}
+			ctx := t.Context()
+			if mode == workflowexec.ModeMulti {
+				ctx = tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(ctx, tenant.DefaultTenantUUID.String()), tenant.DefaultTenantID)
+			}
+			tagged, legacy, foreign := testExecution(tenant.DefaultTenantUUID), testExecution(tenant.DefaultTenantUUID), testExecution(uuid.New())
+			tagged.Execution.WorkflowId = "tagged"
+			foreign.Execution.WorkflowId = "foreign"
+			legacy.SearchAttributes = nil
+			tc := &visibilityClient{
+				description: &workflowservice.DescribeWorkflowExecutionResponse{WorkflowExecutionInfo: legacy},
+				page:        &workflowservice.ListWorkflowExecutionsResponse{Executions: []*workflowpb.WorkflowExecutionInfo{tagged, legacy, foreign}},
+			}
+			page, err := a.listRuns(ctx, tc, listWorkflowsArgs{PageSize: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == workflowexec.ModeMulti {
+				if !strings.Contains(tc.request.Query, "TenantUUID = '"+tenant.DefaultTenantUUID.String()+"'") || strings.Contains(tc.request.Query, "IS NULL") {
+					t.Fatalf("expected exact tenant predicate: %s", tc.request.Query)
+				}
+				if len(page.Executions) != 1 || page.Executions[0].WorkflowID != "tagged" {
+					t.Fatalf("expected only tagged run: %+v", page.Executions)
+				}
+				requireHiddenRun(t, a, ctx, tc)
+			} else {
+				if strings.Contains(tc.request.Query, "TenantUUID") || len(page.Executions) != 2 || page.Executions[0].WorkflowID != "tagged" || page.Executions[1].WorkflowID != "workflow" {
+					t.Fatalf("expected tagged and legacy runs: %s, %+v", tc.request.Query, page.Executions)
+				}
+				if _, err := a.describeRun(ctx, tc, describeWorkflowArgs{WorkflowID: "workflow", RunID: "run"}); err != nil {
+					t.Fatalf("legacy run rejected: %v", err)
+				}
+			}
+			tc.description.WorkflowExecutionInfo = testExecution(uuid.New())
+			requireHiddenRun(t, a, ctx, tc)
+		})
 	}
 }
 
 func TestStarlarkWorkflowVisibility(t *testing.T) {
 	tc := temporaltest.GetSharedTemporal(t, temporaltest.WithContextPropagators(tenantcontext.NewPropagator())).GetClient()
 	w := worker.NewTemporalWorker(tc, "visibility-test")
-	mod, err := NewModule("", "", w)
+	mod, err := NewModule("", "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), w)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"go.temporal.io/api/enums/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
@@ -26,8 +25,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // WorkflowExecution omits raw payloads because activity results enter workflow history.
@@ -124,58 +121,27 @@ func (tm *Module) listWorkflows(
 }
 
 func (a *activities) describeWorkflow(ctx context.Context, args describeWorkflowArgs) (*WorkflowDescription, error) {
-	if _, err := visibilityTenant(ctx); err != nil {
-		return nil, err
-	}
-	return describeRun(ctx, activity.GetClient(ctx), args)
+	return a.describeRun(ctx, activity.GetClient(ctx), args)
 }
 
 func (a *activities) listWorkflows(ctx context.Context, args listWorkflowsArgs) (*workflowPage, error) {
-	tenantUUID, err := visibilityTenant(ctx)
+	return a.listRuns(ctx, activity.GetClient(ctx), args)
+}
+
+func (a *activities) visibility(ctx context.Context) (core.WorkflowVisibility, error) {
+	scope, err := core.ResolveWorkflowVisibility(ctx, a.tenantWorkflowExecutor)
+	if err != nil {
+		return scope, temporal.NewNonRetryableApplicationError("invalid workflow tenant", "invalid_tenant", err)
+	}
+	return scope, nil
+}
+
+func (a *activities) describeRun(ctx context.Context, tc client.Client, args describeWorkflowArgs) (*WorkflowDescription, error) {
+	scope, err := a.visibility(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return listRuns(ctx, activity.GetClient(ctx), tenantUUID, args)
-}
-
-func visibilityTenant(ctx context.Context) (uuid.UUID, error) {
-	id := tenantcontext.UUIDFromActivityContext(ctx)
-	if id == nil {
-		return uuid.Nil, temporal.NewNonRetryableApplicationError("workflow visibility requires a tenant", "missing_tenant", nil)
-	}
-	return *id, nil
-}
-
-func currentWorkflowInfo(ctx workflow.Context) (map[string]any, error) {
-	info := workflow.GetInfo(ctx)
-	var parent, root workflow.Execution
-	if info.ParentWorkflowExecution != nil {
-		parent = *info.ParentWorkflowExecution
-	}
-	if info.RootWorkflowExecution != nil {
-		root = *info.RootWorkflowExecution
-	}
-	return map[string]any{
-		"workflow_id":                info.WorkflowExecution.ID,
-		"run_id":                     info.WorkflowExecution.RunID,
-		"workflow_type":              info.WorkflowType.Name,
-		"first_run_id":               info.FirstRunID,
-		"original_run_id":            info.OriginalRunID,
-		"continued_execution_run_id": info.ContinuedExecutionRunID,
-		"parent_workflow_id":         parent.ID,
-		"parent_run_id":              parent.RunID,
-		"root_workflow_id":           root.ID,
-		"root_run_id":                root.RunID,
-		"start_time":                 info.WorkflowStartTime,
-		"attempt":                    info.Attempt,
-		"task_queue":                 info.TaskQueueName,
-		"execution_timeout":          info.WorkflowExecutionTimeout.String(),
-		"run_timeout":                info.WorkflowRunTimeout.String(),
-	}, nil
-}
-
-func describeRun(ctx context.Context, tc client.Client, args describeWorkflowArgs) (*WorkflowDescription, error) {
-	resp, err := core.DescribeWorkflowExecutionForTenant(ctx, tc, args.WorkflowID, args.RunID)
+	resp, err := scope.Describe(ctx, tc, args.WorkflowID, args.RunID)
 	if err != nil {
 		if errors.Is(err, core.ErrWorkflowNotInTenant) || core.IsUnresolvedWorkflowTarget(err) {
 			return nil, temporal.NewNonRetryableApplicationError("workflow not found", "not_found", nil)
@@ -200,35 +166,12 @@ func describeRun(ctx context.Context, tc client.Client, args describeWorkflowArg
 	return d, nil
 }
 
-func executionSummary(info *workflowpb.WorkflowExecutionInfo) WorkflowExecution {
-	name, _ := core.WorkflowKeywordSearchAttribute(info, core.SearchAttributeScriptWorkflowName)
-	return WorkflowExecution{
-		WorkflowID:         info.GetExecution().GetWorkflowId(),
-		RunID:              info.GetExecution().GetRunId(),
-		FirstRunID:         info.FirstRunId,
-		WorkflowType:       info.GetType().GetName(),
-		ScriptWorkflowName: name,
-		Status:             info.Status.String(),
-		ParentWorkflowID:   info.ParentExecution.GetWorkflowId(),
-		ParentRunID:        info.ParentExecution.GetRunId(),
-		RootWorkflowID:     info.RootExecution.GetWorkflowId(),
-		RootRunID:          info.RootExecution.GetRunId(),
-		StartTime:          optionalTime(info.StartTime),
-		ExecutionTime:      optionalTime(info.ExecutionTime),
-		CloseTime:          optionalTime(info.CloseTime),
+func (a *activities) listRuns(ctx context.Context, tc temporalutil.WorkflowLister, args listWorkflowsArgs) (*workflowPage, error) {
+	scope, err := a.visibility(ctx)
+	if err != nil {
+		return nil, err
 	}
-}
-
-func optionalTime(ts *timestamppb.Timestamp) *time.Time {
-	if ts == nil {
-		return nil
-	}
-	t := ts.AsTime()
-	return &t
-}
-
-func listRuns(ctx context.Context, tc temporalutil.WorkflowLister, tenantUUID uuid.UUID, args listWorkflowsArgs) (*workflowPage, error) {
-	req, err := visibilityRequest(tenantUUID, args)
+	req, err := a.visibilityRequest(ctx, args)
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "invalid_filter", nil)
 	}
@@ -238,7 +181,7 @@ func listRuns(ctx context.Context, tc temporalutil.WorkflowLister, tenantUUID uu
 	}
 	page := &workflowPage{}
 	for _, info := range resp.Executions {
-		if !core.WorkflowExecutionMatchesTenant(info, tenantUUID) {
+		if !scope.Matches(info) {
 			continue
 		}
 		if info.GetExecution().GetWorkflowId() == "" || info.GetExecution().GetRunId() == "" {
@@ -254,15 +197,11 @@ func listRuns(ctx context.Context, tc temporalutil.WorkflowLister, tenantUUID uu
 	return page, nil
 }
 
-func visibilityRequest(tenantUUID uuid.UUID, args listWorkflowsArgs) (*workflowservice.ListWorkflowExecutionsRequest, error) {
+func (a *activities) visibilityRequest(ctx context.Context, args listWorkflowsArgs) (*workflowservice.ListWorkflowExecutionsRequest, error) {
 	if args.PageSize < 1 || args.PageSize > 100 {
 		return nil, errors.New("page_size must be between 1 and 100")
 	}
-	tenantClause := core.WorkflowTenantVisibilityQueryClause(tenantUUID)
-	if tenantUUID == tenant.DefaultTenantUUID {
-		tenantClause = fmt.Sprintf("(TenantUUID = '%s' OR TenantUUID IS NULL)", tenantUUID)
-	}
-	clauses := []string{"WorkflowType = '" + core.ScriptWorkflowName + "'", tenantClause}
+	clauses := []string{"WorkflowType = '" + core.ScriptWorkflowName + "'"}
 	for _, field := range []struct{ name, value string }{
 		{core.SearchAttributeScriptWorkflowName, args.ScriptWorkflowName},
 		{core.SearchAttributeClusterID, args.ClusterID},
@@ -302,8 +241,12 @@ func visibilityRequest(tenantUUID uuid.UUID, args listWorkflowsArgs) (*workflows
 			clauses = append(clauses, fmt.Sprintf("%s < '%s'", window.name, t.UTC().Format(time.RFC3339Nano)))
 		}
 	}
+	query, err := a.tenantWorkflowExecutor.ScopeVisibilityQuery(ctx, strings.Join(clauses, " AND "))
+	if err != nil {
+		return nil, err
+	}
 	req := &workflowservice.ListWorkflowExecutionsRequest{
-		Query:    strings.Join(clauses, " AND "),
+		Query:    query,
 		PageSize: int32(args.PageSize),
 	}
 	// Detect accidental reuse across scans. Every page still enforces tenant ownership.
@@ -316,4 +259,59 @@ func visibilityRequest(tenantUUID uuid.UUID, args listWorkflowsArgs) (*workflows
 		req.NextPageToken = data[len(fingerprint):]
 	}
 	return req, nil
+}
+
+func currentWorkflowInfo(ctx workflow.Context) (map[string]any, error) {
+	info := workflow.GetInfo(ctx)
+	var parent, root workflow.Execution
+	if info.ParentWorkflowExecution != nil {
+		parent = *info.ParentWorkflowExecution
+	}
+	if info.RootWorkflowExecution != nil {
+		root = *info.RootWorkflowExecution
+	}
+	return map[string]any{
+		"workflow_id":                info.WorkflowExecution.ID,
+		"run_id":                     info.WorkflowExecution.RunID,
+		"workflow_type":              info.WorkflowType.Name,
+		"first_run_id":               info.FirstRunID,
+		"original_run_id":            info.OriginalRunID,
+		"continued_execution_run_id": info.ContinuedExecutionRunID,
+		"parent_workflow_id":         parent.ID,
+		"parent_run_id":              parent.RunID,
+		"root_workflow_id":           root.ID,
+		"root_run_id":                root.RunID,
+		"start_time":                 info.WorkflowStartTime,
+		"attempt":                    info.Attempt,
+		"task_queue":                 info.TaskQueueName,
+		"execution_timeout":          info.WorkflowExecutionTimeout.String(),
+		"run_timeout":                info.WorkflowRunTimeout.String(),
+	}, nil
+}
+
+func executionSummary(info *workflowpb.WorkflowExecutionInfo) WorkflowExecution {
+	name, _ := core.WorkflowKeywordSearchAttribute(info, core.SearchAttributeScriptWorkflowName)
+	return WorkflowExecution{
+		WorkflowID:         info.GetExecution().GetWorkflowId(),
+		RunID:              info.GetExecution().GetRunId(),
+		FirstRunID:         info.FirstRunId,
+		WorkflowType:       info.GetType().GetName(),
+		ScriptWorkflowName: name,
+		Status:             info.Status.String(),
+		ParentWorkflowID:   info.ParentExecution.GetWorkflowId(),
+		ParentRunID:        info.ParentExecution.GetRunId(),
+		RootWorkflowID:     info.RootExecution.GetWorkflowId(),
+		RootRunID:          info.RootExecution.GetRunId(),
+		StartTime:          optionalTime(info.StartTime),
+		ExecutionTime:      optionalTime(info.ExecutionTime),
+		CloseTime:          optionalTime(info.CloseTime),
+	}
+}
+
+func optionalTime(ts *timestamppb.Timestamp) *time.Time {
+	if ts == nil {
+		return nil
+	}
+	t := ts.AsTime()
+	return &t
 }
