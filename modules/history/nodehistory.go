@@ -7,23 +7,24 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/episode"
 	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 const (
 	// Breakfix events
-	ENTERED_BREAKFIX      = "ENTERED_BREAKFIX"
-	DIAGNOSED             = "DIAGNOSED"
-	ASSIGNED_TO_ENGINEER  = "ASSIGNED_TO_ENGINEER"
-	ASSIGNED_TO_PROVIDER  = "ASSIGNED_TO_PROVIDER"
-	ASSIGNED_TO_OPERATOR  = "ASSIGNED_TO_OPERATOR"
-	AUTOMATED_REMEDIATION = "AUTOMATED_REMEDIATION"
-	VALIDATION            = "VALIDATION"
-	REPAIR                = "REPAIR"
-	QUARANTINE            = "QUARANTINE"
-	EXITED_BREAKFIX       = "EXITED_BREAKFIX"
-	SCREENTEST            = "SCREENTEST"
+	ENTERED_BREAKFIX      = episode.ENTERED_BREAKFIX
+	DIAGNOSED             = episode.DIAGNOSED
+	ASSIGNED_TO_ENGINEER  = episode.ASSIGNED_TO_ENGINEER
+	ASSIGNED_TO_PROVIDER  = episode.ASSIGNED_TO_PROVIDER
+	ASSIGNED_TO_OPERATOR  = episode.ASSIGNED_TO_OPERATOR
+	AUTOMATED_REMEDIATION = episode.AUTOMATED_REMEDIATION
+	VALIDATION            = episode.VALIDATION
+	REPAIR                = episode.REPAIR
+	QUARANTINE            = episode.QUARANTINE
+	EXITED_BREAKFIX       = episode.EXITED_BREAKFIX
+	SCREENTEST            = episode.SCREENTEST
 
 	// Child workflow lifecycle events
 	CHILD_WORKFLOW_SCHEDULED = historysdk.CHILD_WORKFLOW_SCHEDULED
@@ -126,7 +127,5 @@ func (nh *NodeHistory) Attrs() scriptrt.StarDict {
 
 // IsAssignmentEvent returns true if this event represents an assignment to a team
 func (nh *NodeHistory) IsAssignmentEvent() bool {
-	return nh.EventType == ASSIGNED_TO_ENGINEER ||
-		nh.EventType == ASSIGNED_TO_OPERATOR ||
-		nh.EventType == ASSIGNED_TO_PROVIDER
+	return episode.IsAssignmentEvent(nh.EventType)
 }

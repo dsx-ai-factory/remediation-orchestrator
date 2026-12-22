@@ -32,15 +32,10 @@ snapshot consistency depends on the transaction's isolation level.
 The stored record and filters retain the legacy cluster field for existing
 callers. New integrations should use tenant scoping.
 
-## Existing scripts and repair behavior
+## History and repair integration
 
-`modules/history` retains its Starlark functions, event constants, registered
-activity names and payloads, `history.NodeHistory` type, metrics, and repair
-episode inference. Its general reads and basic mutations delegate to this SDK.
-Its non-repair event writes also use the SDK while preserving their existing
-unassociated behavior. Existing repair entry and association rules remain in
-the module during this first extraction.
-
-No tables, enum values, IDs, or public module registrations change. Repair domain
-extraction, presence reconciliation, specialized reporting queries, and ladder
-recovery remain separate follow-up work.
+`modules/history` exposes Starlark functions, event constants, Temporal
+activities, and the `history.NodeHistory` type. It records metrics and delegates
+general reads, basic mutations, and non-repair event writes to this SDK. Repair
+episode association and lifecycle operations use
+[`modules/breakfix/episode`](../../modules/breakfix/episode/README.md).

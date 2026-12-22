@@ -8,6 +8,11 @@ as the workflow argument named `repair`. The shared controller owns fact polling
 workflow identity, launch, and ingestion reconciliation. The workflow owns repair
 eligibility and operations.
 
+The [episode package](episode/README.md) provides repair event definitions and
+episode operations shared with the legacy history module. It can be used without
+enabling this workflow module. Acceptance does not automatically create a repair
+episode; the existing script-facing behavior remains unchanged.
+
 Enable it explicitly in tenant configuration:
 
 ```toml
