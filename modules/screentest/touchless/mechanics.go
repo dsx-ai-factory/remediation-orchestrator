@@ -220,8 +220,8 @@ type ScreenTestCapability interface {
 	// ResetPhaseTest clears a phase's test for a grouping unit; the wrapper owns attribution and the clock
 	ResetPhaseTest(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error
 
-	// ResetFromPhase sends nodes back to a phase, cutting their evidence there
-	// and at every later phase; the wrapper owns attribution and the clock
+	// ResetFromPhase cuts the nodes' evidence from the phase on; the wrapper
+	// owns attribution and the clock
 	ResetFromPhase(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetFromPhaseRequest) error
 }
 
@@ -234,7 +234,7 @@ type ResetPhaseTestRequest struct {
 	RackName   string
 }
 
-// ResetFromPhaseRequest is one unit's reset back to a phase
+// ResetFromPhaseRequest names no test: the reset cuts every test from the phase on
 type ResetFromPhaseRequest struct {
 	Phase pipeline.PhaseType
 	Nodes []NodeRef
@@ -723,36 +723,31 @@ func validatePlan(actions []PlannedAction) error {
 	return nil
 }
 
-// laterPhaseLearning says how a later phase of the same tick learns what an
-// action did: a fresh placement read shows a changed placement, and the
-// executor's memory (actedOn) carries what changed a node's test history,
-// which the tick's memoised evidence reads cannot show
-type laterPhaseLearning struct {
-	freshRead  bool
-	remembered bool
+// actionEffect is what an action changes that a later phase of the same tick
+// must learn: placement it reads fresh, and test history, which the tick's
+// memoised evidence reads cannot show, the executor remembers
+type actionEffect struct {
+	placement bool
+	history   bool
 }
 
-// laterPhaseLearns is total over the kinds, so a new kind must say how the
-// phases after it learn of it
-func laterPhaseLearns(kind ActionKind) (laterPhaseLearning, error) {
+// effectOf refuses an unknown kind, so a new kind must state its effect
+func effectOf(kind ActionKind) (actionEffect, error) {
 	switch kind {
 	case ActionMove, ActionQuiesce, ActionResume:
-		return laterPhaseLearning{freshRead: true}, nil
+		return actionEffect{placement: true}, nil
 	case ActionLaunch:
-		return laterPhaseLearning{freshRead: true, remembered: true}, nil
+		return actionEffect{placement: true, history: true}, nil
 	case ActionResetPhaseTest, ActionResetFromPhase:
-		return laterPhaseLearning{remembered: true}, nil
+		return actionEffect{history: true}, nil
 	case ActionRecord:
-		// judgment never reads stories (engine_walk.go), and the one reader
-		// that does, the write filter, reads them fresh (thinRestatedBatches)
-		return laterPhaseLearning{}, nil
+		// judgment reads no stories, and the write filter reads them fresh
+		return actionEffect{}, nil
 	}
-	return laterPhaseLearning{}, fmt.Errorf("planned action kind %q says nothing of how later phases learn of it; refusing a producer bug", kind)
+	return actionEffect{}, fmt.Errorf("planned action kind %q says nothing of how later phases learn of it; refusing a producer bug", kind)
 }
 
-// actedOn is one action this tick performed on a node that later phases
-// cannot read back from the tick's memoised evidence
-type actedOn struct {
+type performedAction struct {
 	kind  ActionKind
 	phase pipeline.PhaseType
 }
@@ -761,11 +756,11 @@ func (e *executor) remember(kind ActionKind, phase pipeline.PhaseType, hostnames
 	if len(hostnames) == 0 {
 		return
 	}
-	if e.actedOn == nil {
-		e.actedOn = map[string][]actedOn{}
+	if e.performed == nil {
+		e.performed = map[string][]performedAction{}
 	}
 	for _, hostname := range hostnames {
-		e.actedOn[hostname] = append(e.actedOn[hostname], actedOn{kind: kind, phase: phase})
+		e.performed[hostname] = append(e.performed[hostname], performedAction{kind: kind, phase: phase})
 	}
 }
 
@@ -866,9 +861,8 @@ type executor struct {
 	deps Deps
 	// effected is set once an effect was attempted, failed or not, and cleared
 	// by the next population read; records leave the world as the last read saw it
-	effected bool
-	// actedOn is every remembered action performed this tick, by hostname
-	actedOn map[string][]actedOn
+	effected  bool
+	performed map[string][]performedAction
 }
 
 // Change IDs for workflow.GetVersion
@@ -943,12 +937,12 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 		}
 
 		hostnames := hostnamesOf(action.Nodes)
-		learns, learnErr := laterPhaseLearns(action.Kind)
-		if learnErr != nil {
+		effect, kindErr := effectOf(action.Kind)
+		if kindErr != nil {
 			report.Skipped = append(report.Skipped, actions[i:]...)
-			return report, learnErr
+			return report, kindErr
 		}
-		if learns.freshRead {
+		if effect.placement {
 			e.effected = true
 		}
 		var effectErr error
@@ -996,7 +990,7 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 			report.Skipped = append(report.Skipped, actions[i+1:]...)
 			return report, failure
 		}
-		if learns.remembered {
+		if effect.history {
 			e.remember(action.Kind, action.Phase, hostnames)
 		}
 		report.Performed = append(report.Performed, action)

@@ -465,27 +465,26 @@ func TestFailedEffectStillMakesTheNextPhaseReadFresh(t *testing.T) {
 		placementFresh, placementFresh, placementRecent)
 }
 
-// every kind states how later phases learn of it, and an unknown kind is
-// refused rather than read stale
-func TestLaterPhaseLearnsIsTotal(t *testing.T) {
+// an unknown kind is refused rather than read stale
+func TestEffectOfIsTotal(t *testing.T) {
 	t.Parallel()
-	want := map[ActionKind]laterPhaseLearning{
-		ActionMove:           {freshRead: true},
-		ActionQuiesce:        {freshRead: true},
-		ActionResume:         {freshRead: true},
-		ActionLaunch:         {freshRead: true, remembered: true},
-		ActionResetPhaseTest: {remembered: true},
-		ActionResetFromPhase: {remembered: true},
+	want := map[ActionKind]actionEffect{
+		ActionMove:           {placement: true},
+		ActionQuiesce:        {placement: true},
+		ActionResume:         {placement: true},
+		ActionLaunch:         {placement: true, history: true},
+		ActionResetPhaseTest: {history: true},
+		ActionResetFromPhase: {history: true},
 		ActionRecord:         {},
 	}
 	for _, kind := range allActionKinds {
-		got, err := laterPhaseLearns(kind)
+		got, err := effectOf(kind)
 		if expected, listed := want[kind]; err != nil || !listed || got != expected {
-			t.Errorf("laterPhaseLearns(%s) = %+v, %v; want %+v (listed: %v)", kind, got, err, expected, listed)
+			t.Errorf("effectOf(%s) = %+v, %v; want %+v (listed: %v)", kind, got, err, expected, listed)
 		}
 	}
-	if _, err := laterPhaseLearns(ActionKind("FUTURE_KIND")); err == nil {
-		t.Error("laterPhaseLearns of an unknown kind = nil error, want a refusal")
+	if _, err := effectOf(ActionKind("FUTURE_KIND")); err == nil {
+		t.Error("effectOf of an unknown kind = nil error, want a refusal")
 	}
 }
 

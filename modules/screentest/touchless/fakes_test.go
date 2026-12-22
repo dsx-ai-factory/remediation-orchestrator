@@ -436,9 +436,7 @@ type fakeCluster struct {
 	resetCalls  []ResetPhaseTestRequest
 	resetScopes []pipeline.PipelineScope
 	resetErr    error
-	// fromPhaseResets logs every ResetFromPhase request; fromPhaseResetErr
-	// fails each one
-	fromPhaseResets   []ResetFromPhaseRequest
+	// fromPhaseResetErr fails every ResetFromPhase request
 	fromPhaseResetErr error
 	// retestMarks seeds RetestMarks' answer, keyed by
 	// datacenter node id; retestMarkReads logs each read's phase and ids
@@ -1072,7 +1070,6 @@ func (f *fakeCluster) ResetPhaseTest(_ workflow.Context, scope pipeline.Resolved
 
 func (f *fakeCluster) ResetFromPhase(_ workflow.Context, _ pipeline.ResolvedScope, req ResetFromPhaseRequest) error {
 	f.log("reset_from:" + strings.Join(hostnamesOf(req.Nodes), ",") + ":" + string(req.Phase))
-	f.fromPhaseResets = append(f.fromPhaseResets, req)
 	return f.fromPhaseResetErr
 }
 

@@ -354,9 +354,7 @@ func TestActivitiesResetPipelineDomain_CreatedBy(t *testing.T) {
 	}
 }
 
-// the reset from a phase follows the scope's registered spec, attributes the
-// reset like every reset activity, and refuses as non-retryable what no retry
-// can fix: a scope no tick registered and a node with no domain
+// the reset follows the registered spec and refuses as non-retryable what no retry can fix
 func TestActivitiesResetPipelineFromPhase(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.NewMaestroTestDB(t)
@@ -368,7 +366,7 @@ func TestActivitiesResetPipelineFromPhase(t *testing.T) {
 		wantReject string
 	}{
 		{name: "registered scope resets", register: true, domain: "dom1"},
-		{name: "unregistered scope is refused", domain: "dom1", wantReject: "no registered spec"},
+		{name: "unregistered scope is refused", domain: "dom1", wantReject: "unregistered pipeline scope"},
 		{name: "a node with no domain is refused", register: true, wantReject: "missing topology domain"},
 	}
 	for _, tt := range tests {
@@ -377,7 +375,7 @@ func TestActivitiesResetPipelineFromPhase(t *testing.T) {
 			t.Parallel()
 			tenantUUID := uuid.New()
 			ctx := identity.WithIdentity(ctxWithTenant(t, tenantUUID), identity.ForUser("some-user", ""))
-			scope := PipelineScope{ScriptName: "pull_back.star", EntrypointName: "pull_back"}
+			scope := PipelineScope{ScriptName: "lend.star", EntrypointName: "lend"}
 			if tt.register {
 				registerTestPipeline(t, ctx, pool, scope, phases)
 			}

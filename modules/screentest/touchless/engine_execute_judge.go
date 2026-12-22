@@ -126,7 +126,7 @@ func (t *tickRun) settleLateReturn(node NodeRef, verdict memberVerdict) ([]Plann
 // state holds the member, or this tick lends it, since the reset takes back
 // the phase a move would leave
 func (t *tickRun) graduationWaits(hostname string, groupOwesResolution bool) bool {
-	return groupOwesResolution || t.classificationByHostname[hostname].Launchability == Resolving || t.allocation.picked[hostname]
+	return groupOwesResolution || t.classificationByHostname[hostname].Launchability == Resolving || t.allocation.lentMembers[hostname]
 }
 
 // settleOutOfCohort plans the evidence of a member live state keeps out of
@@ -229,7 +229,6 @@ func (t *tickRun) planGroup(ctx workflow.Context, group GroupReadiness) (planned
 	if err != nil {
 		return plannedGroup{}, err
 	}
-	// a park withholds launches only, so the planner's observation records still land
 	observed, launches, err := planPhaseLaunches(t.phase, group.Group, snapshots, read, group.EffectiveQuorum, verdicts)
 	if err != nil {
 		return plannedGroup{}, err
@@ -265,6 +264,7 @@ func (t *tickRun) judgeGroup(group GroupReadiness, planned plannedGroup) (groupJ
 			t.group(group.Group).routedAtCap = append(t.group(group.Group).routedAtCap, hostnameWithDetail(snapshot.Hostname, judged.cappedTest))
 		}
 	}
+	// a park withholds launches only, so the planner's observation records still land
 	judgment.actions = append(judgment.actions, planned.observed...)
 	return judgment, nil
 }
@@ -272,13 +272,13 @@ func (t *tickRun) judgeGroup(group GroupReadiness, planned plannedGroup) (groupJ
 // retestResetFor plans the group's retest reset
 func (t *tickRun) retestResetFor(group GroupReadiness) ([]PlannedAction, error) {
 	hostnames := t.members.inGroup(group.Group)
-	unit := make([]retestCandidate, 0, len(hostnames))
+	unit := make([]judgedMember, 0, len(hostnames))
 	for _, hostname := range hostnames {
 		verdict, err := t.members.verdict(t.tick.spec, hostname)
 		if err != nil {
 			return nil, err
 		}
-		unit = append(unit, retestCandidate{ref: t.members.refs[hostname], verdict: verdict})
+		unit = append(unit, judgedMember{ref: t.members.refs[hostname], verdict: verdict})
 	}
 	return planRetestReset(t.phase, unit, group.Waiting)
 }

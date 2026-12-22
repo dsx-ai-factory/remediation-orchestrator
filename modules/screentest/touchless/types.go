@@ -112,8 +112,7 @@ const (
 
 	// ActionResetPhaseTest is the retest_phase return policy's effect
 	ActionResetPhaseTest ActionKind = "RESET_PHASE_TEST"
-	// ActionResetFromPhase sends a unit back to a phase, cutting its evidence
-	// there and at every phase after it: the launch pull-back's effect
+	// ActionResetFromPhase is a lend's effect
 	ActionResetFromPhase ActionKind = "RESET_FROM_PHASE"
 )
 
@@ -251,8 +250,7 @@ func newResetPhaseTestAction(phase pipeline.PhaseType, unit groupingUnit, nodes 
 	}
 }
 
-// newResetFromPhaseAction plans a unit's reset back to the phase; group names
-// the unit it sends back
+// newResetFromPhaseAction's group names the unit it sends back
 func newResetFromPhaseAction(phase pipeline.PhaseType, group string, nodes []NodeRef) PlannedAction {
 	return PlannedAction{Kind: ActionResetFromPhase, Nodes: nodes, Phase: phase, Group: group}
 }
@@ -705,10 +703,8 @@ const (
 	// partners and no other unit is on its way to become one. Without it the
 	// wait has no exit and nobody hears of it
 	conditionNoLaunchPartner notificationConditionKind = "no_launch_partner"
-	// conditionLaunchPartnerPulledBack: in place of no_launch_partner, the
-	// pipeline reset a unit that had passed the combining phase back to it, so
-	// the waiting unit pairs. Operators hear of it because the unit reruns
-	// phases it already passed
+	// conditionLaunchPartnerPulledBack: operators hear of a lend because
+	// the unit reruns phases it already passed
 	conditionLaunchPartnerPulledBack notificationConditionKind = "launch_partner_pulled_back"
 )
 

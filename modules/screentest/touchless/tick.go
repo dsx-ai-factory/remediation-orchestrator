@@ -52,10 +52,10 @@ type TickContext struct {
 	// before it, which raises no partner notice; deleted with the gate
 	noLaunchPartnerChange bool
 	// launchPartnerPullBackChange is the tick's one answer to the
-	// touchless_launch_partner_pull_back replay gate: false only on a tick
-	// recorded before it, whose later phases still judge a node its test
-	// reset sent back; deleted with the gate
+	// touchless_launch_partner_pull_back replay gate; deleted with the gate
 	launchPartnerPullBackChange bool
+	// partnerWaits is what a borrowing phase leaves for the phases after it to lend to
+	partnerWaits map[pipeline.PhaseType][]string
 	// memo holds the tick's lazily filled reads and derived verdicts
 	memo tickMemo
 	log  tickLog
@@ -109,9 +109,6 @@ type tickMemo struct {
 	// membersByPhase holds each build of member facts; keyed per phase like
 	// the census it reads, since moves land between phases
 	membersByPhase map[membersKey]*phaseMembers
-	// partnerWaits holds a borrowing phase's waiting launch-unit labels once
-	// its wait found no partner on the way; it and the phases after it lend to it
-	partnerWaits map[pipeline.PhaseType][]string
 	// foldByPhase holds each phase's first fold: it reads only the memoized
 	// reads above, the spec and participation, which is fixed once the tick
 	// begins, so a later read of the same nodes folds the same answer
@@ -196,7 +193,7 @@ type retestMarkKey struct {
 // tick — the launch fact itself, so read ordering cannot decide whether a
 // member's work reads as coming
 func (t *TickContext) launchedAnywhere(hostname string) bool {
-	for _, acted := range t.actedOn(hostname) {
+	for _, acted := range t.performedOn(hostname) {
 		if acted.kind == ActionLaunch {
 			return true
 		}
@@ -204,29 +201,28 @@ func (t *TickContext) launchedAnywhere(hostname string) bool {
 	return false
 }
 
-// resetBackTo is the phase a reset this tick sent the node back to, when the
-// judged phase comes after it; a test reset counts only under the
-// touchless_launch_partner_pull_back replay gate, which a tick recorded before
-// it never had
+// resetBackTo skips a test reset on a tick recorded before its replay gate,
+// which judged the node by its old evidence
 func (t *TickContext) resetBackTo(hostname string, judged pipeline.PhaseType) pipeline.PhaseType {
-	for _, acted := range t.actedOn(hostname) {
-		switch {
-		case acted.kind == ActionResetPhaseTest && !t.launchPartnerPullBackChange:
-		case acted.kind != ActionResetFromPhase && acted.kind != ActionResetPhaseTest:
-		case t.spec.phaseAdvancesTo(acted.phase, judged):
+	for _, acted := range t.performedOn(hostname) {
+		if acted.kind != ActionResetFromPhase && acted.kind != ActionResetPhaseTest {
+			continue
+		}
+		if acted.kind == ActionResetPhaseTest && !t.launchPartnerPullBackChange {
+			continue
+		}
+		if t.spec.phaseAdvancesTo(acted.phase, judged) {
 			return acted.phase
 		}
 	}
 	return ""
 }
 
-// actedOn is what the tick's executor performed on the node that later
-// phases are told of by memory
-func (t *TickContext) actedOn(hostname string) []actedOn {
+func (t *TickContext) performedOn(hostname string) []performedAction {
 	if t.exec == nil {
 		return nil
 	}
-	return t.exec.actedOn[hostname]
+	return t.exec.performed[hostname]
 }
 
 // repairNow reads the phase's clock once, so every repair window a phase
@@ -341,7 +337,6 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 			nodeIDs:          readMemo[string, string]{},
 			repairNowByPhase: map[pipeline.PhaseType]time.Time{},
 			membersByPhase:   map[membersKey]*phaseMembers{},
-			partnerWaits:     map[pipeline.PhaseType][]string{},
 		},
 	}
 	if tick.launchTags, err = tick.deps.OperatorInputs.DynamicLaunchTags(ctx); err != nil {
@@ -356,6 +351,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	}
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
+	tick.partnerWaits = map[pipeline.PhaseType][]string{}
 	tick.noLaunchPartnerChange = changeVersion(ctx, noLaunchPartnerChangeID) != workflow.DefaultVersion
 	tick.launchPartnerPullBackChange = changeVersion(ctx, launchPartnerPullBackChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {

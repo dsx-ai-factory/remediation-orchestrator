@@ -11,6 +11,8 @@ import (
 	"slices"
 
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 // flushNotifications is the tick's one send, so raise/clear pairing has a
@@ -110,9 +112,32 @@ func settleTickNotices(tick *TickContext, sets []*ConditionSet) ([]NotificationC
 			return nil, fmt.Errorf("condition %s for group %s raises naming no hostnames; refusing a producer bug", condition.Kind, condition.Group)
 		}
 	}
-	flat = dropFilledPartnerWaits(flat, tick.spec, tick.memo.partnerWaits)
+	flat = dropFilledPartnerWaits(flat, tick.spec, tick.partnerWaits)
 	flat = keepMovesBlocked(flat, tick.memo.standing)
 	return settleNotices(tick.spec, mergeConditionsByKey(flat), tick.memo.standing, tick.memo.membersByPhase), nil
+}
+
+// dropFilledPartnerWaits nets at the flush because a borrowing phase raises
+// its wait before the phases after it lend
+func dropFilledPartnerWaits(flat []NotificationCondition, spec *pipelineSpec, waits map[pipeline.PhaseType][]string) []NotificationCondition {
+	lent := map[pipeline.PhaseType]map[string]bool{}
+	for _, condition := range flat {
+		if condition.Kind == conditionLaunchPartnerPulledBack && !condition.Clearing() {
+			if lent[condition.Phase] == nil {
+				lent[condition.Phase] = map[string]bool{}
+			}
+			lent[condition.Phase][condition.Group] = true
+		}
+	}
+	filled := map[pipeline.PhaseType]bool{}
+	for _, phase := range spec.Phases {
+		if waiting, recorded := waits[phase.Name]; recorded && len(lent[phase.Name]) >= phase.LaunchCombine-len(waiting) {
+			filled[phase.Name] = true
+		}
+	}
+	return slices.DeleteFunc(flat, func(condition NotificationCondition) bool {
+		return condition.Kind == conditionNoLaunchPartner && !condition.Clearing() && filled[condition.Phase]
+	})
 }
 
 // printFooter prints the tick's last batch; a failed print, like the

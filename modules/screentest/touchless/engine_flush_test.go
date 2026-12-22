@@ -6,6 +6,7 @@ package touchless
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 // judged stands in for the tick having read a phase's members
@@ -571,5 +574,56 @@ func TestFlushKeysNoticesOnTheGroupingUnit(t *testing.T) {
 	env.ExecuteWorkflow(wf)
 	if err := env.GetWorkflowError(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestDropFilledPartnerWaits(t *testing.T) {
+	t.Parallel()
+	spec := &pipelineSpec{Phases: []phaseSpec{{Name: "SNST", LaunchCombine: 2}, {Name: "MNST", LaunchCombine: 3}}}
+	partner := func(phase pipeline.PhaseType) NotificationCondition {
+		return raiseCondition(conditionNoLaunchPartner, phase, "dom1", []string{"n1"}, "waiting")
+	}
+	lent := func(phase pipeline.PhaseType, group string) NotificationCondition {
+		return raiseCondition(conditionLaunchPartnerPulledBack, phase, group, []string{"n-" + group}, "lent")
+	}
+	tests := []struct {
+		name  string
+		flat  []NotificationCondition
+		waits map[pipeline.PhaseType][]string
+		want  []NotificationCondition
+	}{
+		{
+			"a wait the lends fill sends the lend's notice alone",
+			[]NotificationCondition{partner("SNST"), lent("SNST", "dom2")},
+			map[pipeline.PhaseType][]string{"SNST": {"dom1"}},
+			[]NotificationCondition{lent("SNST", "dom2")},
+		},
+		{
+			"a wait still short sends both",
+			[]NotificationCondition{partner("MNST"), lent("MNST", "dom2")},
+			map[pipeline.PhaseType][]string{"MNST": {"dom1"}},
+			[]NotificationCondition{partner("MNST"), lent("MNST", "dom2")},
+		},
+		{
+			"another phase's lend fills nothing",
+			[]NotificationCondition{partner("SNST"), lent("MNST", "dom2")},
+			map[pipeline.PhaseType][]string{"SNST": {"dom1"}},
+			[]NotificationCondition{partner("SNST"), lent("MNST", "dom2")},
+		},
+		{
+			"a clearing partner notice stays",
+			[]NotificationCondition{clearCondition(conditionNoLaunchPartner, "SNST", "dom1"), lent("SNST", "dom2")},
+			map[pipeline.PhaseType][]string{"SNST": {"dom1"}},
+			[]NotificationCondition{clearCondition(conditionNoLaunchPartner, "SNST", "dom1"), lent("SNST", "dom2")},
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := dropFilledPartnerWaits(slices.Clone(tt.flat), spec, tt.waits); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("sent = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }

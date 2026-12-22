@@ -470,8 +470,7 @@ func (t *tickRun) deriveTickConditions(selected *SelectResult) error {
 		}
 	}
 	t.raiseFailureCap()
-	t.raisePullBack()
-	return nil
+	return t.raiseLends()
 }
 
 // raiseFailureCap raises failure_cap_exceeded, data-only like graduation_held:

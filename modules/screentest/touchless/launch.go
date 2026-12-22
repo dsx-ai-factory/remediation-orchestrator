@@ -167,8 +167,7 @@ func groupOwesResolution(snapshots []nodePhaseSnapshot, verdicts map[string]memb
 	return false, nil
 }
 
-// retestCandidate is one group member as the retest planner sees it
-type retestCandidate struct {
+type judgedMember struct {
 	ref     NodeRef
 	verdict memberVerdict
 }
@@ -177,7 +176,7 @@ type retestCandidate struct {
 // ignored, moved-on or parked member stays out, since the reset would clear the
 // evidence its state rests on, and the unit acts together, so it waits while the
 // gate says the group is waiting on a member
-func planRetestReset(phase phaseSpec, members []retestCandidate, waiting int) ([]PlannedAction, error) {
+func planRetestReset(phase phaseSpec, members []judgedMember, waiting int) ([]PlannedAction, error) {
 	if waiting > 0 {
 		return nil, nil
 	}
@@ -270,19 +269,13 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 	return sets, waiting, nil
 }
 
-// unitMember is one member of a launch unit as the partner check and a
-// lender see it: label is the unit it would join at this phase, verdict its
-// state at the phase that judged it, and hostname names it in a refusal. ref
-// places it at any other phase's launch unit. own says the judging phase
-// discovered it in its role, and cannotLaunch that live state there keeps it
-// from launching, which a settled verdict never carries
+// unitMember is one member of a launch unit as the partner check sees it:
+// label is the unit it would join at this phase, verdict its state at the
+// phase that judged it, and hostname names it in a refusal
 type unitMember struct {
-	hostname     string
-	label        string
-	verdict      memberVerdict
-	ref          NodeRef
-	own          bool
-	cannotLaunch bool
+	hostname string
+	label    string
+	verdict  memberVerdict
 }
 
 // partnerExpected reports whether a launch unit outside the waiting ones is
@@ -335,26 +328,21 @@ func noLaunchPartnerReason(phase phaseSpec, waiting []string) string {
 		phase.Name, phase.LaunchCombine, phase.LaunchUnit, len(labels), strings.Join(labels, ", "), phase.LaunchCombine-len(labels))
 }
 
-// pulledUnit is one launch unit reset back to a combining phase to pair: its
-// members the reset takes back, and the phase the farthest of them owes
-type pulledUnit struct {
-	label string
+type loan struct {
+	label    string
+	borrower pipeline.PhaseType
+	// from is the phase its farthest member owes, which the notice names
 	from  pipeline.PhaseType
 	nodes []NodeRef
+	// batch lets the notice wait on the reset's outcome
+	batch int
 }
 
-// lendableUnits are the lender's units the borrower may take, each labelled at
-// the borrower's launch unit. A member is taken when it is the lender's
-// own and idle there, it can launch, nothing took it this tick (taken: a
-// launch or an earlier lend), and its latest pass is one the borrower borrows: the
-// lender itself for a member settled there, the lender's prerequisite for one
-// due there. A unit is lendable whole: every member taken or out of the work
-// for a reason the reset does not touch, at least one taken. Units with no
-// settled member come first, their latest pass nearer the borrower, then by
-// label
+// lendableUnits puts units with no settled member first, since their latest
+// pass is nearer the borrower
 //
 //workflowcheck:ignore map ranges only collect units that are sorted before use
-func lendableUnits(lender, borrower phaseSpec, waiting []string, members []unitMember, taken map[string]bool) ([]pulledUnit, error) {
+func lendableUnits(lender, borrower phaseSpec, waiting []string, members []judgedMember, pinned map[string]bool) ([]loan, error) {
 	borrows := func(passed pipeline.PhaseType) bool {
 		return passed != "" && slices.Contains(borrower.BorrowPassed, passed)
 	}
@@ -363,7 +351,7 @@ func lendableUnits(lender, borrower phaseSpec, waiting []string, members []unitM
 		waits[label] = true
 	}
 	type candidate struct {
-		pulledUnit
+		loan
 		settled      bool
 		disqualified bool
 	}
@@ -372,26 +360,24 @@ func lendableUnits(lender, borrower phaseSpec, waiting []string, members []unitM
 		label := groupOf(member.ref, borrower.LaunchUnit)
 		unit := units[label]
 		if unit == nil {
-			unit = &candidate{pulledUnit: pulledUnit{label: label}}
+			unit = &candidate{loan: loan{label: label, borrower: borrower.Name}}
 			units[label] = unit
 		}
 		var passed pipeline.PhaseType
 		switch member.verdict.State {
 		case stateSettled:
-			// passed here and not moved on
 			passed = lender.Name
 		case stateDue:
-			// arrived from the prerequisite and waiting here
 			passed = lender.PrerequisitePhase
 		case stateIgnored:
 			switch member.verdict.Ignored {
 			case ignoredHandedOff:
-				// a unit is never pulled back in part from under a graduated member
+				// a unit is never lent in part from under a graduated member
 				unit.disqualified = true
 			case ignoredWrittenOff, ignoredOverdue, ignoredReturnedLate, ignoredVanished, ignoredExcluded:
 				// out of the work wherever the unit goes, so the reset leaves it be
 			default:
-				return nil, refuseState(member.hostname, member.verdict, "the launch lend")
+				return nil, refuseState(member.ref.Hostname, member.verdict, "the launch lend")
 			}
 			continue
 		case stateMovedOn, stateComing, stateHeldByOthers, stateParked, stateStranded:
@@ -400,12 +386,9 @@ func lendableUnits(lender, borrower phaseSpec, waiting []string, members []unitM
 			unit.disqualified = true
 			continue
 		default:
-			return nil, refuseState(member.hostname, member.verdict, "the launch lend")
+			return nil, refuseState(member.ref.Hostname, member.verdict, "the launch lend")
 		}
-		// a member due here from another role is the role's to move, and one
-		// that cannot launch would lose its pass and still leave the wait
-		// without a partner
-		if !member.own || member.cannotLaunch || taken[member.hostname] || !borrows(passed) {
+		if pinned[member.ref.Hostname] || !borrows(passed) {
 			unit.disqualified = true
 			continue
 		}
@@ -430,17 +413,15 @@ func lendableUnits(lender, borrower phaseSpec, waiting []string, members []unitM
 		}
 		return strings.Compare(a.label, b.label)
 	})
-	out := make([]pulledUnit, 0, len(lendable))
+	out := make([]loan, 0, len(lendable))
 	for _, unit := range lendable {
 		slices.SortFunc(unit.nodes, func(a, b NodeRef) int { return strings.Compare(a.Hostname, b.Hostname) })
-		out = append(out, unit.pulledUnit)
+		out = append(out, unit.loan)
 	}
 	return out, nil
 }
 
-// pulledBackReason names the pull-back from facts that hold still across
-// ticks, since the notice's dedup hashes its reason
-func pulledBackReason(phase phaseSpec, waiting []string, unit pulledUnit) string {
+func lendReason(phase phaseSpec, waiting []string, unit loan) string {
 	labels := slices.Sorted(slices.Values(waiting))
 	return fmt.Sprintf("%s launches %d %ss at a time; %s was reset back from %s to pair with %s",
 		phase.Name, phase.LaunchCombine, phase.LaunchUnit, unit.label, unit.from, strings.Join(labels, ", "))

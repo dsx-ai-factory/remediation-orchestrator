@@ -700,10 +700,7 @@ func TestRetestFactsStayOutOfCreditPipelines(t *testing.T) {
 	}
 }
 
-// a retest reset sweeps the returnee's settled mates back to SNST, so the
-// phase after SNST, judging the same tick from the walk it read before the
-// reset, records and launches nothing for them; a tick recorded before the
-// replay gate keeps its old writes
+// a tick recorded before the replay gate keeps MNST's old writes for the swept mates
 func TestRetestResetLeavesTheNextPhaseSilentForSweptMates(t *testing.T) {
 	t.Parallel()
 	for _, gateOn := range []bool{true, false} {
@@ -726,27 +723,8 @@ func TestRetestResetLeavesTheNextPhaseSilentForSweptMates(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				for _, name := range []pipeline.PhaseType{"SNST", "MNST"} {
-					phase, err := spec.phaseByName(name)
-					if err != nil {
-						return err
-					}
-					discovered, _, err := module.discoverAndClassify(ctx, tick, phase)
-					if err != nil {
-						return err
-					}
-					selected, _, err := module.selectReady(ctx, tick, phase, discovered)
-					if err != nil {
-						return err
-					}
-					if _, _, err := module.reconcilePlacement(ctx, tick, phase, discovered); err != nil {
-						return err
-					}
-					if _, _, err := module.executeTestRounds(ctx, tick, phase, discovered, selected); err != nil {
-						return err
-					}
-				}
-				return nil
+				_, _, err = runPhases(ctx, module, tick, spec.Phases[:2])
+				return err
 			}
 			env.RegisterWorkflow(wf)
 			env.ExecuteWorkflow(wf)
@@ -762,7 +740,7 @@ func TestRetestResetLeavesTheNextPhaseSilentForSweptMates(t *testing.T) {
 					written = append(written, fmt.Sprintf("%s %q", record.TransitionType, record.Reason))
 				}
 			}
-			for _, call := range launchCalls(cluster) {
+			for _, call := range callsWith(cluster, "launch:") {
 				if strings.Contains(call, "mnst") {
 					written = append(written, call)
 				}

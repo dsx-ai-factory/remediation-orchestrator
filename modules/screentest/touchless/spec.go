@@ -1024,15 +1024,13 @@ func stringSlice(raw map[string]any, key string, context string) ([]string, erro
 	return out, nil
 }
 
-// parseBorrowPassed reads launch.borrow_passed as a set of phase names; which
-// phases it may name is a pass-chain question, checked once the chain exists
-// (validateBorrowPassed)
+// parseBorrowPassed reads launch.borrow_passed as a set of phase names; a name
+// is judged against the pass chain, which no single phase's parse has
 func parseBorrowPassed(launch map[string]any, spec phaseSpec) ([]pipeline.PhaseType, error) {
 	entries, err := stringSlice(launch, "borrow_passed", fmt.Sprintf("phase %q: launch", spec.Name))
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
-	// only a phase that waits for partners can borrow one
 	if spec.LaunchCombine < 2 {
 		return nil, fmt.Errorf("phase %q: launch.borrow_passed needs launch.combine of at least 2; a phase launching each unit alone never waits for a partner", spec.Name)
 	}
@@ -1047,26 +1045,15 @@ func parseBorrowPassed(launch map[string]any, spec phaseSpec) ([]pipeline.PhaseT
 	return borrowed, nil
 }
 
-// validateBorrowPassed holds each borrow_passed entry to a declared phase at
-// or after its own on the pass chain: a unit that passed an earlier phase
-// still owes this one and is no partner to reset
+// validateBorrowPassed refuses an earlier phase: a unit that passed one still
+// owes this phase and is no partner to reset
 func validateBorrowPassed(spec *pipelineSpec) error {
 	for _, phase := range spec.Phases {
-		if len(phase.BorrowPassed) == 0 {
-			continue
-		}
-		var chain []pipeline.PhaseType
-		for later, err := range spec.passChainFrom(phase.Name) {
-			if err != nil {
-				return err
-			}
-			chain = append(chain, later.Name)
-		}
 		for _, borrowed := range phase.BorrowPassed {
 			if _, err := spec.phaseByName(borrowed); err != nil {
 				return fmt.Errorf("phase %q: launch.borrow_passed names %s, which the spec does not declare", phase.Name, borrowed)
 			}
-			if !slices.Contains(chain, borrowed) {
+			if borrowed != phase.Name && !spec.phaseAdvancesTo(phase.Name, borrowed) {
 				return fmt.Errorf("phase %q: launch.borrow_passed names %s, which is neither %s nor a phase after it on its pass chain", phase.Name, borrowed, phase.Name)
 			}
 		}

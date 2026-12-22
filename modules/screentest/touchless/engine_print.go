@@ -224,7 +224,7 @@ func phaseLines(tick *TickContext, phase phaseSpec, discovered *DiscoverResult, 
 			// the reset is why the unit's earlier passes stop counting
 			resets = append(resets, resetLine(resetVerb, action))
 		case ActionResetFromPhase:
-			resets = append(resets, fmt.Sprintf("  %s %s back to %s to pair: %d node(s), results from %s on cleared", resetVerb, action.Group, action.Phase, len(action.Nodes), action.Phase))
+			resets = append(resets, lendLine(resetVerb, action))
 		}
 	}
 
@@ -329,6 +329,10 @@ func resetLine(verb string, action PlannedAction) string {
 		label = "an unnamed " + string(action.Unit)
 	}
 	return fmt.Sprintf("  %s %s for %s: %d node(s), earlier results cleared", verb, action.ResetTest.WorkflowName, label, len(action.Nodes))
+}
+
+func lendLine(verb string, action PlannedAction) string {
+	return fmt.Sprintf("  %s %s back to %s: %d node(s), earlier results cleared", verb, action.Group, action.Phase, len(action.Nodes))
 }
 
 // resetUnitLabel names the unit a reset reruns, so an operator reads which

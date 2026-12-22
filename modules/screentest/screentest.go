@@ -5416,9 +5416,8 @@ func (m *Module) ResetPipelineTests(ctx workflow.Context, args pipeline.ResetPip
 	return err
 }
 
-// ResetPipelineFromPhase sends nodes back to a phase of the scope's registered spec in one transaction
+// ResetPipelineFromPhase sends nodes back to a phase in one transaction
 func (m *Module) ResetPipelineFromPhase(ctx workflow.Context, args pipeline.ResetPipelineFromPhaseArgs) error {
-	// the store already prefixes its errors
 	_, err := m.resetPipelineFromPhaseFn(ctx, args).Get(ctx)
 	return err
 }

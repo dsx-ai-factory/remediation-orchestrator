@@ -6,6 +6,7 @@
 package touchless
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -39,6 +40,33 @@ func runPipelineDict(module *Module, ctx workflow.Context, dict map[string]any, 
 		return nil, err
 	}
 	return module.runPipeline(ctx, spec, scope, dryRun)
+}
+
+// runPhases stops short of the flush, so a test reads each outcome and the raised notices
+func runPhases(ctx workflow.Context, module *Module, tick *TickContext, phases []phaseSpec) (map[pipeline.PhaseType]*PhaseOutcome, []NotificationCondition, error) {
+	outcomes := map[pipeline.PhaseType]*PhaseOutcome{}
+	var raised []NotificationCondition
+	for _, phase := range phases {
+		discovered, discovering, err := module.discoverAndClassify(ctx, tick, phase)
+		if err != nil {
+			return nil, nil, err
+		}
+		selected, selecting, err := module.selectReady(ctx, tick, phase, discovered)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, reconciling, err := module.reconcilePlacement(ctx, tick, phase, discovered)
+		if err != nil {
+			return nil, nil, err
+		}
+		outcome, executing, err := module.executeTestRounds(ctx, tick, phase, discovered, selected)
+		if err != nil {
+			return nil, nil, err
+		}
+		outcomes[phase.Name] = outcome
+		raised = slices.Concat(raised, discovering, selecting, reconciling, executing)
+	}
+	return outcomes, raised, nil
 }
 
 // liveScope is the live pipeline's scope, resolved the only way one exists:

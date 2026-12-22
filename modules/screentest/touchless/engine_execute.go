@@ -96,9 +96,7 @@ type tickRun struct {
 	conditions []NotificationCondition
 	batches    []groupBatch
 
-	groups map[string]*groupTick
-	// allocation is the tick's launch allocation, decided before any member
-	// settles
+	groups     map[string]*groupTick
 	allocation launchAllocation
 
 	failureRoute failureRoute
@@ -112,8 +110,6 @@ type tickRun struct {
 	// outcome data, never as the primitive's error
 	failures    []error
 	stageCursor int
-	// pullBack is the compose stage's planned lends, raised once performed
-	pullBack []plannedLend
 }
 
 type tickStage string
@@ -260,7 +256,9 @@ func (m *Module) executeTestRounds(
 		// nothing was attempted, so no refusal can be derived; the plan-time
 		// conditions still surface
 		t.raiseFailureCap()
-		t.raisePullBack()
+		if err := t.raiseLends(); err != nil {
+			return nil, nil, err
+		}
 		t.printPhase(ctx, discovered, selected)
 		return t.outcome, t.conditions, nil
 	}
