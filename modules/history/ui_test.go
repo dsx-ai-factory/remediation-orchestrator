@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +22,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router/routertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
@@ -71,7 +71,8 @@ func TestModule_RegisterAuthorizedRoutes(t *testing.T) {
 		path string
 	}{
 		{name: "api", path: "/api/v1/history/query"},
-		{name: "ui", path: "/history"},
+		{name: "ui", path: "/breakfix/history"},
+		{name: "analytics", path: "/breakfix/analytics"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
@@ -84,319 +85,6 @@ func TestModule_RegisterAuthorizedRoutes(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestHistory_TableProvider_GetData(t *testing.T) {
-	ctx := t.Context()
-	mod, err := NewModuleForTest(t)
-	if err != nil {
-		t.Fatalf("couldn't instantiate module: %v", err)
-	}
-
-	t.Run("queries", func(t *testing.T) {
-		// Insert test data
-		baseTime := time.Date(2023, 1, 1, 12, 0, 0, 0, time.UTC)
-		err = mod.BatchInsert(ctx, []*NodeHistory{
-			{
-				CreatedAt:  baseTime,
-				OccurredAt: baseTime,
-				Hostname:   "node-001",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-001",
-				EventType:  ENTERED_BREAKFIX,
-				Tags:       map[string]string{"reason": "initial_state"},
-			},
-			{
-				CreatedAt:  baseTime.Add(1 * time.Hour),
-				OccurredAt: baseTime.Add(1 * time.Hour),
-				Hostname:   "node-001",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-002",
-				EventType:  DIAGNOSED,
-				Tags:       map[string]string{"reason": "disk_failure"},
-			},
-			{
-				CreatedAt:  baseTime.Add(2 * time.Hour),
-				OccurredAt: baseTime.Add(2 * time.Hour),
-				Hostname:   "node-001",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-003",
-				EventType:  ASSIGNED_TO_PROVIDER,
-				Tags:       map[string]string{"reason": "starting_repair"},
-			},
-			{
-				CreatedAt:  baseTime.Add(3 * time.Hour),
-				OccurredAt: baseTime.Add(3 * time.Hour),
-				Hostname:   "node-002",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-004",
-				EventType:  ENTERED_BREAKFIX,
-				Tags:       map[string]string{"reason": "initial_state"},
-			},
-			{
-				CreatedAt:  baseTime.Add(4 * time.Hour),
-				OccurredAt: baseTime.Add(4 * time.Hour),
-				Hostname:   "node-002",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-005",
-				EventType:  DIAGNOSED,
-				Tags:       map[string]string{"reason": "network_failure"},
-			},
-			{
-				CreatedAt:  baseTime.Add(5 * time.Hour),
-				OccurredAt: baseTime.Add(5 * time.Hour),
-				Hostname:   "node-003",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-006",
-				EventType:  ASSIGNED_TO_OPERATOR,
-				Tags:       map[string]string{"reason": "failed_autoremediation"},
-			},
-			{
-				CreatedAt:  baseTime.Add(5*time.Hour + 15*time.Minute),
-				OccurredAt: baseTime.Add(5*time.Hour + 15*time.Minute),
-				Hostname:   "node-003",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-006",
-				EventType:  QUARANTINE,
-				Tags:       map[string]string{"reason": "We have to hold these until cloud provider is ready for them.", "ticket": "OPS-777"},
-			},
-			{
-				CreatedAt:  baseTime.Add(6 * time.Hour),
-				OccurredAt: baseTime.Add(6 * time.Hour),
-				Hostname:   "node-003",
-				ClusterID:  "cluster-001",
-				WorkflowID: "workflow-007",
-				EventType:  EXITED_BREAKFIX,
-				Tags:       map[string]string{"reason": "irreparable_damage"},
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		// Create the provider
-		provider := &nodeHistoryTableProvider{mod: mod}
-
-		// Test cases
-		tests := []struct {
-			name           string
-			request        htmlutil.TableRequest
-			wantTotalItems int
-			wantRowCount   int
-			validateRows   func(t *testing.T, rows []any) // Function to validate the returned rows
-		}{
-			{
-				name: "default pagination",
-				request: htmlutil.TableRequest{
-					Page:     1,
-					PageSize: 10,
-				},
-				wantTotalItems: 8, // Total count of our test data
-				wantRowCount:   8, // All 8 rows should be returned
-				validateRows: func(t *testing.T, rows []any) {
-					// Rows should be default sorted by created_at DESC, so first row should be the latest
-					firstRow := rows[0].(map[string]any)
-					if hostname, ok := firstRow["hostname"].(string); !ok || hostname != "node-003" {
-						t.Errorf("Expected first row to be node-003, got %v", firstRow["hostname"])
-					}
-				},
-			},
-			{
-				name: "filter by hostname",
-				request: htmlutil.TableRequest{
-					Page:     1,
-					PageSize: 10,
-					Filters:  map[string]string{"hostname": "node-001"},
-				},
-				wantTotalItems: 3, // We have 3 entries for node-001
-				wantRowCount:   3,
-				validateRows: func(t *testing.T, rows []any) {
-					for i, row := range rows {
-						rowMap := row.(map[string]any)
-						if hostname, ok := rowMap["hostname"].(string); !ok || hostname != "node-001" {
-							t.Errorf("Row %d: Expected hostname to be node-001, got %v", i, hostname)
-						}
-					}
-				},
-			},
-			{
-				name: "filter by event_type",
-				request: htmlutil.TableRequest{
-					Page:     1,
-					PageSize: 10,
-					Filters:  map[string]string{"event_type": ENTERED_BREAKFIX},
-				},
-				wantTotalItems: 2, // We have 2 HEALTHY entries
-				wantRowCount:   2,
-				validateRows: func(t *testing.T, rows []any) {
-					for i, row := range rows {
-						rowMap := row.(map[string]any)
-						if eventType, ok := rowMap["event_type"].(string); !ok || eventType != ENTERED_BREAKFIX {
-							t.Errorf("Row %d: Expected event_type to be HEALTHY, got %v", i, eventType)
-						}
-					}
-				},
-			},
-			{
-				name: "pagination - first page",
-				request: htmlutil.TableRequest{
-					Page:     1,
-					PageSize: 3,
-				},
-				wantTotalItems: 8, // Total count is still all rows
-				wantRowCount:   3, // But we only get 3 per page
-				validateRows: func(t *testing.T, rows []any) {
-					// Verify we have the 3 most recent entries (EXITED_BREAKFIX, QUARANTINE, ASSIGNED_TO_OPERATOR - all node-003)
-					expectedHostnames := []string{"node-003", "node-003", "node-003"}
-					for i, expected := range expectedHostnames {
-						rowMap := rows[i].(map[string]any)
-						if hostname, ok := rowMap["hostname"].(string); !ok || hostname != expected {
-							t.Errorf("Row %d: Expected hostname to be %s, got %v", i, expected, hostname)
-						}
-					}
-				},
-			},
-			{
-				name: "pagination - second page",
-				request: htmlutil.TableRequest{
-					Page:     2,
-					PageSize: 3,
-				},
-				wantTotalItems: 8,
-				wantRowCount:   3,
-				validateRows: func(t *testing.T, rows []any) {
-					// Verify we have the next 3 entries (DIAGNOSED node-002, ENTERED_BREAKFIX node-002, ASSIGNED_TO_PROVIDER node-001)
-					expectedHostnames := []string{"node-002", "node-002", "node-001"}
-					for i, expected := range expectedHostnames {
-						rowMap := rows[i].(map[string]any)
-						if hostname, ok := rowMap["hostname"].(string); !ok || hostname != expected {
-							t.Errorf("Row %d: Expected hostname to be %s, got %v", i, expected, hostname)
-						}
-					}
-				},
-			},
-			{
-				name: "pagination - last page",
-				request: htmlutil.TableRequest{
-					Page:     3,
-					PageSize: 3,
-				},
-				wantTotalItems: 8,
-				wantRowCount:   2, // 2 rows on the last page
-				validateRows: func(t *testing.T, rows []any) {
-					for i, row := range rows {
-						rowMap := row.(map[string]any)
-						if hostname, ok := rowMap["hostname"].(string); !ok || hostname != "node-001" {
-							t.Errorf("Row %d: Expected hostname to be node-001, got %v", i, hostname)
-						}
-					}
-				},
-			},
-			{
-				name: "sort by created_at ASC",
-				request: htmlutil.TableRequest{
-					Page:       1,
-					PageSize:   10,
-					SortColumn: "created_at",
-					SortDir:    htmlutil.SortAsc,
-				},
-				wantTotalItems: 8,
-				wantRowCount:   8,
-				validateRows: func(t *testing.T, rows []any) {
-					// First row should be the oldest (node-001 with HEALTHY state)
-					firstRow := rows[0].(map[string]any)
-					if hostname, ok := firstRow["hostname"].(string); !ok || hostname != "node-001" {
-						t.Errorf("Expected first row to be node-001, got %v", firstRow["hostname"])
-					}
-					if eventType, ok := firstRow["event_type"].(string); !ok || eventType != ENTERED_BREAKFIX {
-						t.Errorf("Expected first row state to be ENTERED_BREAKFIX, got %v", eventType)
-					}
-				},
-			},
-			{
-				name: "combined filter and sort",
-				request: htmlutil.TableRequest{
-					Page:       1,
-					PageSize:   10,
-					Filters:    map[string]string{"hostname": "node-001"},
-					SortColumn: "created_at",
-					SortDir:    htmlutil.SortAsc,
-				},
-				wantTotalItems: 3,
-				wantRowCount:   3,
-				validateRows: func(t *testing.T, rows []any) {
-					// Should be sorted from oldest to newest
-					expected := []string{ENTERED_BREAKFIX, DIAGNOSED, ASSIGNED_TO_PROVIDER}
-					for i, expectedState := range expected {
-						rowMap := rows[i].(map[string]any)
-						if state, ok := rowMap["event_type"].(string); !ok || state != expectedState {
-							t.Errorf("Row %d: Expected state to be %s, got %v", i, expectedState, state)
-						}
-					}
-				},
-			},
-		}
-
-		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				result, err := provider.GetData(ctx, tt.request)
-				if err != nil {
-					t.Fatalf("GetData() error = %v", err)
-				}
-
-				if result.TotalItems != tt.wantTotalItems {
-					t.Errorf("GetData() TotalItems = %v, want %v", result.TotalItems, tt.wantTotalItems)
-				}
-
-				if len(result.Rows) != tt.wantRowCount {
-					t.Errorf("GetData() returned %d rows, want %d", len(result.Rows), tt.wantRowCount)
-				}
-
-				if tt.validateRows != nil {
-					tt.validateRows(t, result.Rows)
-				}
-			})
-		}
-	})
-
-	t.Run("empty_results", func(t *testing.T) {
-		emptyMod, err := NewModuleForTest(t)
-		if err != nil {
-			t.Fatalf("couldn't instantiate module: %v", err)
-		}
-		provider := &nodeHistoryTableProvider{mod: emptyMod}
-
-		result, err := provider.GetData(ctx, htmlutil.TableRequest{
-			Page:     1,
-			PageSize: 10,
-		})
-		if err != nil {
-			t.Fatalf("GetData() error = %v", err)
-		}
-
-		if result.TotalItems != 0 {
-			t.Errorf("Expected empty result to have TotalItems = 0, got %d", result.TotalItems)
-		}
-
-		if len(result.Rows) != 0 {
-			t.Errorf("Expected empty result to have 0 rows, got %d", len(result.Rows))
-		}
-	})
-
-	t.Run("error_handling", func(t *testing.T) {
-		provider := &nodeHistoryTableProvider{mod: mod}
-
-		// Test with invalid filter column (causes SQL error)
-		_, err := provider.GetData(ctx, htmlutil.TableRequest{
-			Page:     1,
-			PageSize: 10,
-			Filters:  map[string]string{"non_existent_column": "value"},
-		})
-
-		if err == nil {
-			t.Error("Expected error when using invalid filter column, got nil")
-		}
-	})
 }
 
 func TestHistory_WebRequests(t *testing.T) {
@@ -491,7 +179,7 @@ func TestHistory_WebRequests(t *testing.T) {
 	hostname1, hostname2 := hostnames[0], hostnames[1]
 	workflow1, workflow2 := "wf"+hostname1[strings.LastIndex(hostname1, "-"):], "wf"+hostname2[strings.LastIndex(hostname2, "-"):]
 
-	validateCounts(mod.uiHistory, "/history?page_size=1000", map[string]int{
+	validateCounts(mod.historyUI().History, "/breakfix/history?page_size=1000", map[string]int{
 		hostname1: countByHostName[hostname1] * 6, // In filter onclick, link text, link URL, copy button value, tooltip content, filter tooltip
 		hostname2: countByHostName[hostname2] * 6,
 		workflow1: countByWorkflow[workflow1] * 2, // In 2 RowAction hrefs: Timeline and Debug
@@ -501,8 +189,8 @@ func TestHistory_WebRequests(t *testing.T) {
 	if countByBreakfix[0] == 0 {
 		t.Fatal("expected history events without a breakfix session")
 	}
-	for _, path := range []string{"/history?page_size=1000", "/history?page_size=1000&group_by=event_type"} {
-		validateCounts(mod.uiHistory, path, map[string]int{
+	for _, path := range []string{"/breakfix/history?page_size=1000", "/breakfix/history?page_size=1000&group_by=event_type"} {
+		validateCounts(mod.historyUI().History, path, map[string]int{
 			"inp.value='0'": 0,
 			"inp.value='1'": countByBreakfix[1],
 			"inp.value='2'": countByBreakfix[2],
@@ -756,10 +444,10 @@ func TestHistory_CSVExport(t *testing.T) {
 
 	// Test CSV export endpoint
 	w := httptest.NewRecorder()
-	r, _ := http.NewRequest("GET", "/history?format=csv", nil)
+	r, _ := http.NewRequest("GET", "/breakfix/history?format=csv", nil)
 	r = r.WithContext(tenant.NewContext(ctx, tc))
 
-	mod.uiHistory(w, r)
+	mod.historyUI().History(w, r)
 
 	if w.Code != http.StatusOK {
 		t.Errorf("expected status %d, got %d", http.StatusOK, w.Code)
@@ -793,7 +481,7 @@ func TestHistory_TableRendersSavedColumns(t *testing.T) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, target, nil)
 		r = r.WithContext(tenant.NewContext(r.Context(), &tenant.TenantContext{Datacenter: "test"}))
-		handler, err := userpreference.WithStore(http.HandlerFunc(mod.uiHistory), preferenceStore)
+		handler, err := userpreference.WithStore(http.HandlerFunc(mod.historyUI().History), preferenceStore)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -804,7 +492,7 @@ func TestHistory_TableRendersSavedColumns(t *testing.T) {
 		return w.Body.String()
 	}
 
-	defaultBody := render("/history")
+	defaultBody := render("/breakfix/history")
 	if !strings.Contains(defaultBody, `data-col-toggle="tag_diagnostic_code"`) {
 		t.Error("default History table does not expose the tag column in its column chooser")
 	}
@@ -818,7 +506,7 @@ func TestHistory_TableRendersSavedColumns(t *testing.T) {
 		t.Fatalf("Save table preferences: %v", err)
 	}
 
-	selectedBody := render("/history")
+	selectedBody := render("/breakfix/history")
 	if !strings.Contains(selectedBody, `data-col-id="tag_diagnostic_code"`) || !strings.Contains(selectedBody, "detail-marker") {
 		t.Error("History table did not render the selected tag column")
 	}
@@ -917,7 +605,7 @@ func TestHistory_TableDefersClosedDetails(t *testing.T) {
 	mod.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
 	handler := routertest.WithContext("test", "#76b900", staticurl.NoopProvider(), mux)
 	for _, expanded := range []bool{false, true} {
-		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/history?filter_hostname=deferred-history-node&toggle_all=%t", expanded), nil)
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/breakfix/history?filter_hostname=deferred-history-node&toggle_all=%t", expanded), nil)
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, req)
 		if recorder.Code != http.StatusOK {
@@ -929,6 +617,74 @@ func TestHistory_TableDefersClosedDetails(t *testing.T) {
 		}
 		if got := strings.Contains(body, `<template data-role="subrow-template">`); got == expanded {
 			t.Errorf("expanded=%v: inert template present = %v", expanded, got)
+		}
+	}
+}
+
+func TestHistoryLegacyUIRedirects(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mod.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
+	for _, tt := range []struct{ old, target string }{
+		{"/history", "/breakfix/history"},
+		{"/history/analytics", "/breakfix/analytics"},
+	} {
+		for _, query := range []string{"?tenant=tenant-a&filter_hostname=node%5B001-003%5D&format=csv", "?group_by=event_type&page=2"} {
+			req := httptest.NewRequest(http.MethodGet, tt.old+query, nil)
+			req = req.WithContext(tenant.NewContext(req.Context(), &tenant.TenantContext{TenantID: "tenant-b"}))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusMovedPermanently {
+				t.Fatalf("GET %s returned %d", req.URL, rec.Code)
+			}
+			location, err := url.Parse(rec.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantQuery := req.URL.Query()
+			if wantQuery.Get("tenant") == "" {
+				wantQuery.Set("tenant", "tenant-b")
+			}
+			if location.Path != tt.target || location.Query().Encode() != wantQuery.Encode() {
+				t.Fatalf("redirect=%s, want %s?%s", location, tt.target, wantQuery.Encode())
+			}
+		}
+	}
+	nav := mod.RegisterUI()
+	if nav.ModuleName != "history" {
+		t.Fatalf("navigation owner=%q", nav.ModuleName)
+	}
+	for _, item := range nav.NavItems[0].Children {
+		if !strings.HasPrefix(item.Path, "/breakfix/") {
+			t.Errorf("navigation still targets %s", item.Path)
+		}
+	}
+}
+
+type deniedHistoryUIAuthorizer struct{ scope string }
+
+func (a *deniedHistoryUIAuthorizer) IsEnforced() bool { return true }
+func (a *deniedHistoryUIAuthorizer) Authorize(_ context.Context, scope string) error {
+	a.scope = scope
+	return &authz.ForbiddenError{Scope: scope}
+}
+
+func TestHistoryUIRequiresNodeView(t *testing.T) {
+	// Authorization must apply before either a redirect or a destination handler runs.
+	mod := &Module{}
+	authorizer := &deniedHistoryUIAuthorizer{}
+	mux := http.NewServeMux()
+	mod.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authorizer))
+	for _, path := range []string{"/history", "/history/analytics", "/breakfix/history", "/breakfix/analytics"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || authorizer.scope != rbac.ScopeNodeView || rec.Header().Get("Location") != "" {
+			t.Fatalf("GET %s: status=%d scope=%q redirect=%q", path, rec.Code, authorizer.scope, rec.Header().Get("Location"))
 		}
 	}
 }

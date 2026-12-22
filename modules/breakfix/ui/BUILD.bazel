@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [
+        "presentation.go",
+        "table.go",
+        "ui.go",
+        ":templates",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/node_history_analytics.html",
+        "templates/node_history_list.html",
+    ],
+)
+
+go_library(
+    name = "ui",
+    srcs = [
+        "presentation.go",
+        "table.go",
+        "ticket_url.go",
+        "ui.go",
+    ],
+    embedsrcs = [
+        "templates/node_history_analytics.html",
+        "templates/node_history_list.html",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/ui",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/breakfix/episode",
+        "//modules/slurm/slurmutil",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/history",
+        "//sdk/htmlutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "ui_test",
+    srcs = [
+        "testmain_test.go",
+        "ticket_url_test.go",
+        "ui_test.go",
+    ],
+    embed = [":ui"],
+    tags = ["cpu:2"],
+    deps = [
+        "//modules/breakfix/episode",
+        "//sdk/dbtest",
+        "//sdk/history",
+        "//sdk/htmlutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)
+
+js_library(
+    name = "ui_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

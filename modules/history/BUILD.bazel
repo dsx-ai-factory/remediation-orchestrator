@@ -1,8 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
-load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_test")
 
@@ -25,21 +23,18 @@ go_library(
         "types.go",
         "ui.go",
     ],
-    embedsrcs = [
-        "templates/node_history_list.html",
-        "templates/node_history_analytics.html",
-    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/history",
     visibility = ["//visibility:public"],
     deps = [
         "//modules",
         "//modules/breakfix/episode",
-        "//modules/slurm/slurmutil",
+        "//modules/breakfix/ui",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
         "//sdk/history",
         "//sdk/htmlutil",
         "//sdk/pgxutil",
+        "//sdk/router",
         "//sdk/scriptrt",
         "//sdk/temporalutil",
         "//sdk/tenant",
@@ -70,7 +65,6 @@ go_test(
         "module_test.go",
         "testmain_test.go",
         "ticket_resolution_test.go",
-        "ticket_url_test.go",
         "ui_test.go",
     ],
     embed = [":history"],
@@ -83,7 +77,6 @@ go_test(
         "//sdk/auth/rbac",
         "//sdk/dbtest",
         "//sdk/history",
-        "//sdk/htmlutil",
         "//sdk/router",
         "//sdk/router/routertest",
         "//sdk/scriptrt",
@@ -99,28 +92,4 @@ go_test(
         "@io_temporal_go_sdk//testsuite",
         "@io_temporal_go_sdk//workflow",
     ],
-)
-
-copy_to_bin(
-    name = "templates_copy_to_bin",
-    srcs = [
-        "ui.go",
-        "//modules/history:templates",
-    ],
-    visibility = ["//visibility:public"],
-)
-
-filegroup(
-    name = "templates",
-    srcs = [
-        "templates/node_history_analytics.html",
-        "templates/node_history_list.html",
-    ],
-)
-
-js_library(
-    name = "history_embedsrcs_eslint",
-    srcs = [":templates"],
-    visibility = ["//visibility:public"],
-    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
 )

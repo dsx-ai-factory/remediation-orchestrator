@@ -17,6 +17,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
+	breakfixui "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/ui"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
@@ -72,17 +73,7 @@ func (mod *Module) Doc() string {
 func (mod *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: "history",
-		NavItems: []tenant.NavItem{
-			{
-				ID:    tenant.NavGroupBreakFix,
-				Label: tenant.NavGroupBreakFixLabel,
-				Order: tenant.NavGroupBreakFixOrder,
-				Children: []tenant.NavItem{
-					{ID: "history-events", Label: "History Events", Path: "/history", Order: 30},
-					{ID: "history-analytics", Label: "History Analytics", Path: "/history/analytics", Order: 40},
-				},
-			},
-		},
+		NavItems:   breakfixui.Navigation(),
 	}
 }
 
