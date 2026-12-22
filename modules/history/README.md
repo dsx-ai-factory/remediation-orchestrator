@@ -8,6 +8,16 @@ delegate to [the Break-Fix episode package](../breakfix/episode/README.md).
 Existing scripts need no changes, and the Break-Fix workflow module need not be
 enabled to use history.
 
+## Web UI
+
+History Events and History Analytics are served by
+[`modules/breakfix/ui`](../breakfix/ui/README.md) at `/breakfix/history` and
+`/breakfix/analytics`. Loading the history module registers both pages; enabling
+the Break-Fix workflow module is not required. The existing `/history` and
+`/history/analytics` URLs redirect to these pages while preserving tenant
+selection and query parameters. Analytics API endpoints remain under
+`/api/v1/history/`.
+
 The Node History module allows Starlark scripts to record events happening on each node.
 We'll be using this module to record when a node transitions between owners (DCA, SRE, CSP, user) and/or ticket states.
 
