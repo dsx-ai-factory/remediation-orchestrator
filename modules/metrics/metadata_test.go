@@ -4,6 +4,7 @@
 package metrics
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -41,12 +42,15 @@ func TestValidationMetricDefinitionsLeaveLiveModuleUnchanged(t *testing.T) {
 				t.Fatal(err)
 			}
 			runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
+			helper := func(_ context.Context, name string) (*scriptrt.Script, error) {
+				return &scriptrt.Script{Name: name, Contents: `counter = metrics.define_int_counter("counter", "validation description")`}, nil
+			}
 			_, err := runtime.LoadScript(&scriptrt.Script{Name: "definitions.star", Contents: `
+load("helper.star", "counter")
 metrics.define_int_gauge("existing", "validation description")
 metrics.define_int_gauge("gauge", "validation description")
-metrics.define_int_counter("counter", "validation description")
 metrics.define_float_histogram("histogram", "validation description", [1, 2])
-`}, option)
+`}, option, scriptrt.WithScriptSource(helper))
 			if err != nil {
 				t.Fatalf("validate definitions: %v", err)
 			}

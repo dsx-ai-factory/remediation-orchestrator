@@ -45,6 +45,10 @@ Defines a new float histogram metric.
 <StarlarkParam name="boundaries" type="list[float]">The boundaries of the histogram.</StarlarkParam>
 </StarlarkParams>
 
+<StarlarkParams label="Returns">
+<StarlarkParam name="histogram" type="metrics.FloatHistogram">The histogram to pass to record\_float\_histogram.</StarlarkParam>
+</StarlarkParams>
+
 </StarlarkMember>
 
 ## define_int_counter
@@ -55,6 +59,10 @@ Defines a new integer counter metric.
 <StarlarkParams label="Parameters">
 <StarlarkParam name="name" type="string">The name of the metric.</StarlarkParam>
 <StarlarkParam name="description" type="string">The description of the metric.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="counter" type="metrics.IntCounter">The counter to pass to increment\_int\_counter.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
@@ -69,6 +77,10 @@ Defines a new integer gauge metric.
 <StarlarkParam name="description" type="string">The description of the metric.</StarlarkParam>
 </StarlarkParams>
 
+<StarlarkParams label="Returns">
+<StarlarkParam name="gauge" type="metrics.IntGauge">The gauge to pass to set\_int\_gauge.</StarlarkParam>
+</StarlarkParams>
+
 </StarlarkMember>
 
 ## increment_int_counter
@@ -77,7 +89,7 @@ Defines a new integer gauge metric.
 Increments an integer counter metric.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="name" type="string">The name of the metric.</StarlarkParam>
+<StarlarkParam name="name" type="any">The counter that define\_int\_counter returned, or its name.</StarlarkParam>
 <StarlarkParam name="value" type="int">The value to increment the metric by.</StarlarkParam>
 <StarlarkParam name="attrs" type="dict[string:string]" optional>A dict of attribute key-value pairs.</StarlarkParam>
 </StarlarkParams>
@@ -94,7 +106,7 @@ Increments an integer counter metric.
 Records a value in a float histogram metric.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="name" type="string">The name of the metric.</StarlarkParam>
+<StarlarkParam name="name" type="any">The histogram that define\_float\_histogram returned, or its name.</StarlarkParam>
 <StarlarkParam name="value" type="float">The value to record.</StarlarkParam>
 <StarlarkParam name="attrs" type="dict[string:string]" optional>A dict of attribute key-value pairs.</StarlarkParam>
 </StarlarkParams>
@@ -111,7 +123,7 @@ Records a value in a float histogram metric.
 Sets the value of an integer gauge metric.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="name" type="string">The name of the metric.</StarlarkParam>
+<StarlarkParam name="name" type="any">The gauge that define\_int\_gauge returned, or its name.</StarlarkParam>
 <StarlarkParam name="value" type="int">The value to set.</StarlarkParam>
 <StarlarkParam name="attrs" type="dict[string:string]" optional>A dict of attribute key-value pairs.</StarlarkParam>
 </StarlarkParams>

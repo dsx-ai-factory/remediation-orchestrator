@@ -1045,14 +1045,14 @@ example, a workflow may map a multi-rack test to `MRST` or a workload test to
 twice when it also runs through the Go orchestrator.
 
 ```python
-metrics.define_float_histogram(
+phase_duration = metrics.define_float_histogram(
     "maestro_screen_test_phase_duration_seconds",
     "Duration of screen test phases in seconds",
     [60.0, 300.0, 600.0, 1800.0, 3600.0, 7200.0, 14400.0, 28800.0, 43200.0, 86400.0],
 )
 
 metrics.record_float_histogram(
-    "maestro_screen_test_phase_duration_seconds",
+    phase_duration,
     float(validation_duration),
     attrs = {
         "phase_name": "MRST",

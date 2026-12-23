@@ -51,6 +51,7 @@ var (
 	temporalLocalKey             = "temporal-context"
 	localStorageInWorkflowCtxKey = "workflow-context-local-storage"
 	metadataValidationLocalKey   = "metadata-validation"
+	validationKey                = "scriptrt.validation"
 	loadingSessionKey            = "scriptrt.loadingSession"
 	loggerKey                    = "scriptrt.logger"
 )
@@ -858,6 +859,7 @@ func (s *Session) getThread() *starlark.Thread {
 	} else {
 		t.SetLocal(loggerKey, scriptLogger{Logger: s.logger, script: s.script.Name})
 	}
+	t.SetLocal(validationKey, s.validation)
 	if s.metadataValidation {
 		t.SetMaxExecutionSteps(metadataValidationMaxSteps)
 		t.OnMaxSteps = func(thread *starlark.Thread) {
@@ -881,6 +883,13 @@ func (s *Session) getThread() *starlark.Thread {
 		t.SetLocal(metadataValidationLocalKey, true)
 	}
 	return t
+}
+
+// IsValidation reports whether the script loads only to be checked, so that a
+// module function can leave shared state alone.
+func IsValidation(thread *starlark.Thread) bool {
+	validation, _ := thread.Local(validationKey).(bool)
+	return validation
 }
 
 func isMetadataValidationThread(thread *starlark.Thread) bool {
