@@ -266,8 +266,15 @@ that many launch units into one dispatch; a launch unit without enough
 partners waits. SNST is the shape the split exists for: judged per node,
 launched per domain.
 
+`launch.borrow_passed` (a set of phase names, optional) lets a combining
+phase borrow a partner: a unit whose latest pass is at a listed phase is reset
+back to the borrowing phase to pair with a waiting unit. Each name must be
+this phase or a phase after it on its pass chain, listed once, and the phase
+needs `launch.combine`. Listing the terminal phase lets a passed, unreleased
+unit be reset back instead of released, which delays its delivery.
+
 A launch unit that waits for partners follows three rules
-(`composeLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
+(`allocateLaunches`, engine_execute_pairs.go; `partnerExpected`, launch.go):
 
 1. A set formed this tick: the waiting unit is the rotation's leftover and
    stays silent.
@@ -280,6 +287,27 @@ A launch unit that waits for partners follows three rules
 The check does not see a never-run node outside every testing role, and it
 raises nothing when a phase that passes into this one was not judged earlier
 in the tick.
+
+With `borrow_passed`, the waiting phase and every phase after it lend to a
+wait that raises `no_launch_partner`:
+
+- A unit is lendable when at least one member is idle and every other member
+  is idle or out of the work (written off, overdue, returned late, excluded or
+  vanished). Idle means settled or due at the lending phase, launchable and
+  not launching, with its latest pass at a listed phase. A unit waiting at
+  the borrowing phase is never lent.
+- A phase lends to earlier waits before it records its own, so a waiting
+  unit it lends records no wait. It lends units with no settled member
+  first, then by name, until the wait would seat.
+- Lending resets the unit back to the borrowing phase, clearing its results
+  there and after. A member that passed the lending phase still records the
+  pass but is not moved on by that phase this tick.
+- A lend sends `launch_partner_pulled_back` under the borrowing phase once
+  its reset succeeds; a failed reset sends nothing and leaves the wait open
+  for a later phase. A wait the lends fill does not send its
+  `no_launch_partner`.
+- A dry tick resets nothing, so it shows each planned lend's notice and a
+  later phase may plan another lend for the same wait.
 
 ### Bindings
 
@@ -416,23 +444,24 @@ Every group member has one state per phase. The engine collects one
 
 1. `ignored` (`vanished`): no role holds it and no routing record sent it
    away.
-2. `moved_on`: it passed this phase and has since left the phase's role or
+2. `coming` (`reset_back`): a reset this tick sent it back to an earlier phase.
+3. `moved_on`: it passed this phase and has since left the phase's role or
    begun later work (`passedOn`).
-3. `ignored` by place: `written_off`, `handed_off`, `returned_late`, or
+4. `ignored` by place: `written_off`, `handed_off`, `returned_late`, or
    `overdue`.
-4. `coming`: in repair inside its wait, in an awaited failure destination or
+5. `coming`: in repair inside its wait, in an awaited failure destination or
    under an open remediation entry. The reason is the first that applies of
    `retest`, `routed`, `running`, `in_flight`, `repairing`.
-5. `settled`: passed or credited at this phase.
-6. `coming`: `retest`, `routed`, `running`, or `in_flight`.
-7. `parked`: `canceled`, `unrouted`, or `retest_failed`; only an operator
+6. `settled`: passed or credited at this phase.
+7. `coming`: `retest`, `routed`, `running`, or `in_flight`.
+8. `parked`: `canceled`, `unrouted`, or `retest_failed`; only an operator
    moves it on.
-8. Live state: `ignored` (`excluded`) when the member is `NonLaunchable`,
+9. Live state: `ignored` (`excluded`) when the member is `NonLaunchable`,
    `held_by_others` when it is `Resolving` under someone else's drain or job;
    a `Launchable` member falls through to the next rung.
-9. `stranded`: owes a phase its wider-than-node group already passed on
+10. `stranded`: owes a phase its wider-than-node group already passed on
    past.
-10. `due` when the work it owes is here, else `coming` (`upstream`).
+11. `due` when the work it owes is here, else `coming` (`upstream`).
 
 A member counts toward its group only while the platform reports it
 launchable and it owes this phase, or has `settled` or `moved_on` here
@@ -455,8 +484,9 @@ from current facts, keeps it standing, or says nothing; `settleNotices`
 (gate_conditions.go) clears a standing notice no decider spoke for once its
 phase was judged or left the spec. `moves_blocked` also has a keep rule of
 its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
-is never cleared by the engine. `no_launch_partner`'s decider is the compose
-stage (`composeLaunches`, engine_execute_pairs.go).
+is never cleared by the engine. `no_launch_partner` is decided at allocation
+and raised at compose (engine_execute_pairs.go); the flush drops a raise that
+lends filled.
 
 `conditionDispositions` (types.go) splits the vocabulary: a notified kind
 carries its one-sentence operator action, a data-only kind is tick data that
@@ -499,7 +529,7 @@ is never sent.
 4. Emit it from a planner through its own constructor in types.go, like the
    existing ones (`newRecordAction`,
    `newMoveAction`, `newResumeAction`, `newResetPhaseTestAction`,
-   `newLaunchAction`) so required fields stay explicit.
+   `newLaunchAction`, `newResetFromPhaseAction`) so required fields stay explicit.
 
 ### A new capability
 

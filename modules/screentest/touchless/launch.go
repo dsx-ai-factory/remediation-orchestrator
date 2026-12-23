@@ -167,8 +167,7 @@ func groupOwesResolution(snapshots []nodePhaseSnapshot, verdicts map[string]memb
 	return false, nil
 }
 
-// retestCandidate is one group member as the retest planner sees it
-type retestCandidate struct {
+type judgedMember struct {
 	ref     NodeRef
 	verdict memberVerdict
 }
@@ -177,7 +176,7 @@ type retestCandidate struct {
 // ignored, moved-on or parked member stays out, since the reset would clear the
 // evidence its state rests on, and the unit acts together, so it waits while the
 // gate says the group is waiting on a member
-func planRetestReset(phase phaseSpec, members []retestCandidate, waiting int) ([]PlannedAction, error) {
+func planRetestReset(phase phaseSpec, members []judgedMember, waiting int) ([]PlannedAction, error) {
 	if waiting > 0 {
 		return nil, nil
 	}
@@ -327,6 +326,105 @@ func noLaunchPartnerReason(phase phaseSpec, waiting []string) string {
 	labels := slices.Sorted(slices.Values(waiting))
 	return fmt.Sprintf("%s launches %d %ss at a time; %d ready (%s), %d more needed and none is on its way",
 		phase.Name, phase.LaunchCombine, phase.LaunchUnit, len(labels), strings.Join(labels, ", "), phase.LaunchCombine-len(labels))
+}
+
+type loan struct {
+	label    string
+	borrower pipeline.PhaseType
+	// from is the phase its farthest member owes, which the notice names
+	from  pipeline.PhaseType
+	nodes []NodeRef
+	// batch lets the notice wait on the reset's outcome
+	batch int
+}
+
+// lendableUnits puts units with no settled member first, since their latest
+// pass is nearer the borrower
+//
+//workflowcheck:ignore map ranges only collect units that are sorted before use
+func lendableUnits(lender, borrower phaseSpec, waiting []string, members []judgedMember, pinned map[string]bool) ([]loan, error) {
+	borrows := func(passed pipeline.PhaseType) bool {
+		return passed != "" && slices.Contains(borrower.BorrowPassed, passed)
+	}
+	waits := make(map[string]bool, len(waiting))
+	for _, label := range waiting {
+		waits[label] = true
+	}
+	type candidate struct {
+		loan
+		settled      bool
+		disqualified bool
+	}
+	units := map[string]*candidate{}
+	for _, member := range members {
+		label := groupOf(member.ref, borrower.LaunchUnit)
+		unit := units[label]
+		if unit == nil {
+			unit = &candidate{loan: loan{label: label, borrower: borrower.Name}}
+			units[label] = unit
+		}
+		var passed pipeline.PhaseType
+		switch member.verdict.State {
+		case stateSettled:
+			passed = lender.Name
+		case stateDue:
+			passed = lender.PrerequisitePhase
+		case stateIgnored:
+			switch member.verdict.Ignored {
+			case ignoredHandedOff:
+				// a unit is never lent in part from under a graduated member
+				unit.disqualified = true
+			case ignoredWrittenOff, ignoredOverdue, ignoredReturnedLate, ignoredVanished, ignoredExcluded:
+				// out of the work wherever the unit goes, so the reset leaves it be
+			default:
+				return nil, refuseState(member.ref.Hostname, member.verdict, "the launch lend")
+			}
+			continue
+		case stateMovedOn, stateComing, stateHeldByOthers, stateParked, stateStranded:
+			// released, busy, or waiting on its own story: taking the unit would
+			// cut work the pipeline still has for it
+			unit.disqualified = true
+			continue
+		default:
+			return nil, refuseState(member.ref.Hostname, member.verdict, "the launch lend")
+		}
+		if pinned[member.ref.Hostname] || !borrows(passed) {
+			unit.disqualified = true
+			continue
+		}
+		unit.nodes = append(unit.nodes, member.ref)
+		if !unit.settled {
+			unit.from = member.verdict.Owed
+		}
+		unit.settled = unit.settled || member.verdict.State == stateSettled
+	}
+	lendable := make([]*candidate, 0, len(units))
+	for _, unit := range units {
+		if unit.label != "" && !waits[unit.label] && !unit.disqualified && len(unit.nodes) > 0 {
+			lendable = append(lendable, unit)
+		}
+	}
+	slices.SortFunc(lendable, func(a, b *candidate) int {
+		if a.settled != b.settled {
+			if a.settled {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a.label, b.label)
+	})
+	out := make([]loan, 0, len(lendable))
+	for _, unit := range lendable {
+		slices.SortFunc(unit.nodes, func(a, b NodeRef) int { return strings.Compare(a.Hostname, b.Hostname) })
+		out = append(out, unit.loan)
+	}
+	return out, nil
+}
+
+func lendReason(phase phaseSpec, waiting []string, unit loan) string {
+	labels := slices.Sorted(slices.Values(waiting))
+	return fmt.Sprintf("%s launches %d %ss at a time; %s was reset back from %s to pair with %s",
+		phase.Name, phase.LaunchCombine, phase.LaunchUnit, unit.label, unit.from, strings.Join(labels, ", "))
 }
 
 // testNeedsRun says whether any cohort member still owes this test a run. An

@@ -465,16 +465,26 @@ func TestFailedEffectStillMakesTheNextPhaseReadFresh(t *testing.T) {
 		placementFresh, placementFresh, placementRecent)
 }
 
-func TestUnknownActionKindCountsAsAnEffect(t *testing.T) {
+// an unknown kind is refused rather than read stale
+func TestEffectOfIsTotal(t *testing.T) {
 	t.Parallel()
+	want := map[ActionKind]actionEffect{
+		ActionMove:           {placement: true},
+		ActionQuiesce:        {placement: true},
+		ActionResume:         {placement: true},
+		ActionLaunch:         {placement: true, history: true},
+		ActionResetPhaseTest: {history: true},
+		ActionResetFromPhase: {history: true},
+		ActionRecord:         {},
+	}
 	for _, kind := range allActionKinds {
-		want := kind != ActionRecord && kind != ActionResetPhaseTest
-		if got := isEffect(kind); got != want {
-			t.Errorf("isEffect(%s) = %v, want %v", kind, got, want)
+		got, err := effectOf(kind)
+		if expected, listed := want[kind]; err != nil || !listed || got != expected {
+			t.Errorf("effectOf(%s) = %+v, %v; want %+v (listed: %v)", kind, got, err, expected, listed)
 		}
 	}
-	if !isEffect(ActionKind("FUTURE_KIND")) {
-		t.Error("isEffect of an unknown kind = false, want true so a new kind is never read stale")
+	if _, err := effectOf(ActionKind("FUTURE_KIND")); err == nil {
+		t.Error("effectOf of an unknown kind = nil error, want a refusal")
 	}
 }
 

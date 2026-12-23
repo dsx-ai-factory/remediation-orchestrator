@@ -211,15 +211,19 @@ func TestTickStageOrderIsTotal(t *testing.T) {
 // one
 
 func TestTickStagesRefuseOutOfOrderEntry(t *testing.T) {
-	run := &tickRun{outcome: newPhaseOutcome()}
+	t.Parallel()
+	run := &tickRun{tick: &TickContext{spec: &pipelineSpec{}}, phase: phaseSpec{LaunchCombine: 1}, outcome: newPhaseOutcome()}
 	err := run.deriveTickConditions(&SelectResult{})
 	if err == nil {
 		t.Fatal("tick_conditions entered before any planning stage was accepted")
 	}
-	for _, name := range []tickStage{stageTickConditions, stageWithheldObservations} {
+	for _, name := range []tickStage{stageTickConditions, stageAllocateLaunches} {
 		if !strings.Contains(err.Error(), string(name)) {
 			t.Errorf("out-of-order refusal %q does not name %s", err, name)
 		}
+	}
+	if err := run.allocateLaunches(nil, &SelectResult{}); err != nil {
+		t.Fatalf("allocateLaunches entered in order = %v, want accepted", err)
 	}
 	if err := run.judgeWithheldGroups(nil, &SelectResult{}); err != nil {
 		t.Fatalf("judgeWithheldGroups entered in order = %v, want accepted", err)

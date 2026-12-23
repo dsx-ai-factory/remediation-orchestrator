@@ -80,6 +80,19 @@ func (a *Activities) ResetPipelineTests(ctx context.Context, args ResetPipelineT
 	return &ResetPipelineTestsResult{FlippedDatacenterNodeIDs: flipped}, nil
 }
 
+// ResetPipelineFromPhase refuses invalid input as non-retryable: no retry can fix it
+func (a *Activities) ResetPipelineFromPhase(ctx context.Context, args ResetPipelineFromPhaseArgs) (*ResetPipelineFromPhaseResult, error) {
+	args.Reset.CreatedBy = resolveResetCreatedBy(ctx, args.Reset.CreatedBy)
+	err := resetPipelineFromPhase(ctx, a.pool, args)
+	if errors.Is(err, ErrResetValidation) {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ResetPipelineFromPhaseResult{}, nil
+}
+
 // ApplyNodeTransitionArgs carries the caller-supplied transition fact and the resulting
 // node_state projection. Both come from Starlark — derivation lives there now
 type ApplyNodeTransitionArgs struct {

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -332,16 +333,6 @@ func launchUnitFixture(t *testing.T, cluster *fakeCluster, nodesByDomain map[str
 	return module, retick(t, module, spec), phase, discovered, selected
 }
 
-func launchCalls(cluster *fakeCluster) []string {
-	var calls []string
-	for _, call := range cluster.calls {
-		if strings.HasPrefix(call, "launch:") {
-			calls = append(calls, call)
-		}
-	}
-	return calls
-}
-
 // node groups judged apart still dispatch by domain: three due nodes of one
 // domain launch in one run, the other domain's node in its own
 func TestExecuteTestRoundsBatchesDueNodeGroupsByDomain(t *testing.T) {
@@ -356,7 +347,7 @@ func TestExecuteTestRoundsBatchesDueNodeGroupsByDomain(t *testing.T) {
 		outcome, _, err = module.executeTestRounds(ctx, tick, phase, discovered, selected)
 		return err
 	})
-	if got, want := launchCalls(cluster), []string{"launch:n1,n2,n3:st/snst", "launch:n4:st/snst"}; !slices.Equal(got, want) {
+	if got, want := callsWith(cluster, "launch:"), []string{"n1,n2,n3:st/snst", "n4:st/snst"}; !slices.Equal(got, want) {
 		t.Fatalf("launches = %v, want one dispatch per domain %v", got, want)
 	}
 	if got, want := cluster.launchFloors, []int{3, 1}; !slices.Equal(got, want) {
@@ -380,7 +371,7 @@ func TestExecuteTestRoundsLateNodeDispatchesAlone(t *testing.T) {
 	if _, _, err := module.executeTestRounds(nil, tick, phase, discovered, selected); err != nil {
 		t.Fatalf("executeTestRounds: %v", err)
 	}
-	if got, want := launchCalls(cluster), []string{"launch:n3:st/snst"}; !slices.Equal(got, want) {
+	if got, want := callsWith(cluster, "launch:"), []string{"n3:st/snst"}; !slices.Equal(got, want) {
 		t.Errorf("launches = %v, want the late node alone %v", got, want)
 	}
 }
@@ -585,5 +576,266 @@ func TestPartnerlessNoticeSilentWithoutEarlierPhases(t *testing.T) {
 	}
 	if notices := conditionsByKind(conditions, conditionNoLaunchPartner); len(notices) != 0 {
 		t.Errorf("notices = %+v, want none while SNST and MNST are unjudged", notices)
+	}
+}
+
+func combineDomains(n int, borrow ...string) map[string]any {
+	launch := map[string]any{"unit": "domain", "combine": n}
+	if len(borrow) > 0 {
+		launch["borrow_passed"] = borrow
+	}
+	return launch
+}
+
+// lendScenario's nodes are "host domain role test...", a "!" test failed
+type lendScenario struct {
+	name string
+	// launch replaces SNST's, MNST's and MRST's launch block where set
+	launch       [3]map[string]any
+	nodeGrouped  bool
+	nodes        []string
+	unlaunchable string
+	standing     []NotificationCondition
+	failReset    bool
+	dry          bool
+
+	// resets "host:phase", planned "phase:unit", moves "host>role", launches "hosts:test"
+	resets, planned, moves, launches []string
+	// raised is before the flush nets, cleared after; reasons are substrings of raised reasons
+	raised, reasons, cleared []string
+	// records maps "host@phase" to the transitions written there this tick
+	records map[string]string
+}
+
+func lendScenarioTick(t *testing.T, sc lendScenario) (*fakeCluster, *Module, *pipelineSpec) {
+	t.Helper()
+	dict := multiPhaseRootDict()
+	phases := dict["phases"].([]any)
+	for i, launch := range sc.launch {
+		if launch != nil {
+			phases[i].(map[string]any)["launch"] = launch
+		}
+	}
+	if sc.nodeGrouped {
+		phases[1].(map[string]any)["grouping"] = map[string]any{"unit": "node"}
+	}
+	cluster := newFakeCluster()
+	for _, node := range sc.nodes {
+		fields := strings.Fields(node)
+		host := fields[0]
+		cluster.withRole(fields[2], host).seedParticipant(host, fields[1], time.Now().Add(-time.Hour))
+		cluster.groups[host], cluster.nodeIDs[host] = fields[1], "d-"+host
+		for _, test := range fields[3:] {
+			status := nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}
+			if failed, ok := strings.CutPrefix(test, "!"); ok {
+				test, status.LatestEvent = failed, EventFailed
+			}
+			cluster.withTestStatus("st/"+test, "d-"+host, status)
+		}
+	}
+	if sc.unlaunchable != "" {
+		cluster.launchabilityByHost[sc.unlaunchable] = NonLaunchable
+	}
+	for _, condition := range sc.standing {
+		cluster.seedStanding(condition)
+	}
+	if sc.failReset {
+		cluster.fromPhaseResetErr = errBoom
+	}
+	module := New(cluster.deps())
+	spec, err := module.resolveSpec(dict)
+	if err != nil {
+		t.Fatalf("resolveSpec: %v", err)
+	}
+	return cluster, module, spec
+}
+
+func callsWith(cluster *fakeCluster, prefix string) []string {
+	var got []string
+	for _, call := range cluster.calls {
+		if rest, ok := strings.CutPrefix(call, prefix); ok {
+			got = append(got, rest)
+		}
+	}
+	return got
+}
+
+// noticeKeys keeps the pairing notices alone
+func noticeKeys(conditions []NotificationCondition, clearing bool) []string {
+	var keys []string
+	for _, condition := range conditions {
+		pairing := condition.Kind == conditionNoLaunchPartner || condition.Kind == conditionLaunchPartnerPulledBack
+		if pairing && condition.Clearing() == clearing {
+			keys = append(keys, string(condition.Kind)+" "+string(condition.Phase)+" "+condition.Group)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func TestLendScenarios(t *testing.T) {
+	t.Parallel()
+	lendToSNST := [3]map[string]any{combineDomains(2, "MRST", "SNST", "MNST"), combineDomains(2), combineDomains(2)}
+	terminalSelf := [3]map[string]any{combineDomains(2), combineDomains(2), combineDomains(2, "MRST")}
+	lendAtMNST := [3]map[string]any{nil, combineDomains(2, "MNST"), combineDomains(2)}
+	later := func(n int) [3]map[string]any { return [3]map[string]any{combineDomains(n, "MNST", "MRST")} }
+	tests := []lendScenario{
+		{
+			name:   "a dry tick plans the lend at every phase holding the unit and resets nothing",
+			launch: lendToSNST, dry: true,
+			nodes: []string{"n1 dom1 screening", "n2 dom2 screening snst"},
+			// nothing performed, so MNST holds dom2 still and plans it again
+			planned: []string{"SNST:dom2", "MNST:dom2"},
+			raised:  []string{"launch_partner_pulled_back SNST dom2", "launch_partner_pulled_back SNST dom2", "no_launch_partner SNST dom1"},
+		},
+		{
+			name:   "a lend takes one unit and leaves the next phase alone",
+			launch: lendToSNST,
+			nodes:  []string{"n1 dom1 screening", "n2 dom2 screening snst", "n3 dom3 multirack snst mnst"},
+			resets: []string{"n2:SNST"}, planned: []string{"SNST:dom2"},
+			raised:  []string{"launch_partner_pulled_back SNST dom2", "no_launch_partner SNST dom1"},
+			records: map[string]string{"n2@MNST": "", "n3@MNST": ""},
+		},
+		{
+			name:   "a same-phase lend at the terminal phase records the pass and holds the move, and the eligible unit not lent still graduates",
+			launch: terminalSelf,
+			nodes:  []string{"n1 dom1 multirack snst mnst !mrst", "n2 dom2 multirack snst mnst mrst", "n3 dom3 multirack snst mnst mrst"},
+			resets: []string{"n2:MRST"}, planned: []string{"MRST:dom2"}, moves: []string{"n3>healthy"},
+			raised:  []string{"launch_partner_pulled_back MRST dom2", "no_launch_partner MRST dom1"},
+			records: map[string]string{"n2@MRST": "PHASE_PASSED"},
+		},
+		{
+			name:   "a same-phase lend via move records the pass and holds the move, and the eligible unit not lent still graduates",
+			launch: [3]map[string]any{combineDomains(2), combineDomains(2, "MNST"), combineDomains(2)},
+			nodes:  []string{"n1 dom1 screening snst !mnst", "n2 dom2 screening snst mnst", "n3 dom3 screening snst mnst"},
+			resets: []string{"n2:MNST"}, planned: []string{"MNST:dom2"}, moves: []string{"n3>multirack"},
+			raised:  []string{"launch_partner_pulled_back MNST dom2", "no_launch_partner MNST dom1"},
+			records: map[string]string{"n2@MNST": "PHASE_PASSED"},
+		},
+		{
+			name:   "a unit that cannot launch is not lent and graduates",
+			launch: terminalSelf, unlaunchable: "n3",
+			nodes: []string{"n1 dom1 multirack snst mnst !mrst", "n2 dom2 multirack snst mnst mrst", "n3 dom2 multirack snst mnst mrst"},
+			// the settlement the tick gives dom2 with no borrow_passed at all
+			moves:   []string{"n2>healthy"},
+			raised:  []string{"no_launch_partner MRST dom1"},
+			records: map[string]string{"n2@MRST": "PHASE_PASSED MOVED_TO_HEALTHY"},
+		},
+		{
+			name:   "a later phase lends its waiting unit before its own wait, and its standing partner notice clears",
+			launch: lendAtMNST,
+			nodes:  []string{"n1 dom1 screening snst", "n2 dom2 multirack snst mnst"},
+			standing: []NotificationCondition{
+				raiseCondition(conditionNoLaunchPartner, "MRST", "dom2", []string{"n2"}, "earlier"),
+			},
+			resets: []string{"n2:MNST"}, planned: []string{"MRST:dom2"},
+			raised:  []string{"launch_partner_pulled_back MNST dom2", "no_launch_partner MNST dom1"},
+			reasons: []string{"MNST launches 2 domains at a time; dom2 was reset back from MRST to pair with dom1"},
+			cleared: []string{"no_launch_partner MRST dom2"},
+			records: map[string]string{"n2@MRST": ""},
+		},
+		{
+			name:   "a lender that seats a set lends the leftover",
+			launch: lendAtMNST,
+			nodes:  []string{"n1 dom1 screening snst", "n3 dom3 multirack snst mnst", "n4 dom4 multirack snst mnst", "n5 dom5 multirack snst mnst"},
+			resets: []string{"n4:MNST"}, planned: []string{"MRST:dom4"}, launches: []string{"n5,n3:st/mrst"},
+			raised: []string{"launch_partner_pulled_back MNST dom4", "no_launch_partner MNST dom1"},
+		},
+		{
+			name:   "only the nearest later phase lends a need of one",
+			launch: later(2),
+			nodes:  []string{"n1 dom1 screening", "n2 dom2 screening snst mnst", "n3 dom3 multirack snst mnst mrst"},
+			resets: []string{"n2:SNST"}, planned: []string{"MNST:dom2"}, moves: []string{"n3>healthy"},
+			raised:  []string{"launch_partner_pulled_back SNST dom2", "no_launch_partner SNST dom1"},
+			records: map[string]string{"n2@MNST": "PHASE_PASSED"},
+		},
+		{
+			name:   "a failed reset leaves the wait open and a later phase can still lend",
+			launch: later(2), failReset: true,
+			nodes:  []string{"n1 dom1 screening", "n2 dom2 screening snst mnst", "n3 dom3 multirack snst mnst mrst"},
+			resets: []string{"n2:SNST", "n3:SNST"}, planned: []string{"MNST:dom2", "MRST:dom3"}, moves: []string{"n2>multirack"},
+			raised: []string{"no_launch_partner SNST dom1"},
+		},
+		{
+			// dom1 waits at SNST through n1 and at MNST through n1b, judged per
+			// node there, so neither wait is the other's partner
+			name:   "the earlier wait is served first",
+			launch: [3]map[string]any{combineDomains(2, "MNST"), combineDomains(2, "MNST"), combineDomains(2)}, nodeGrouped: true,
+			nodes:  []string{"n1 dom1 screening", "n1b dom1 screening snst", "n3 dom3 multirack snst mnst"},
+			resets: []string{"n3:SNST"}, planned: []string{"MRST:dom3"},
+			raised: []string{"launch_partner_pulled_back SNST dom3", "no_launch_partner MNST n1b", "no_launch_partner SNST dom1"},
+		},
+		{
+			name:   "a waiting group lent whole records no wait",
+			launch: [3]map[string]any{combineDomains(2, "SNST"), combineDomains(3), nil}, nodeGrouped: true, failReset: true,
+			nodes:  []string{"n1 dom1 screening", "n1b dom1 screening snst", "n3 dom3 screening snst"},
+			resets: []string{"n3:SNST", "n3:SNST"}, planned: []string{"SNST:dom3", "MNST:dom3"},
+			raised:  []string{"no_launch_partner SNST dom1"},
+			records: map[string]string{"n3@MNST": ""},
+		},
+	}
+	for _, sc := range tests {
+		sc := sc
+		t.Run(sc.name, func(t *testing.T) {
+			t.Parallel()
+			cluster, module, spec := lendScenarioTick(t, sc)
+			tick, err := module.beginTick(nil, spec, liveScope(t), sc.dry)
+			if err != nil {
+				t.Fatalf("beginTick: %v", err)
+			}
+			outcomes, raised, err := runPhases(nil, module, tick, spec.Phases)
+			if err != nil {
+				t.Fatalf("runPhases: %v", err)
+			}
+			set, err := newConditionSet(tick, raised)
+			if err != nil {
+				t.Fatalf("newConditionSet: %v", err)
+			}
+			settled, err := settleTickNotices(tick, []*ConditionSet{set})
+			if err != nil {
+				t.Fatalf("settleTickNotices: %v", err)
+			}
+			var planned []string
+			for _, phase := range spec.Phases {
+				for _, action := range outcomes[phase.Name].Actions {
+					if action.Kind == ActionResetFromPhase {
+						planned = append(planned, string(phase.Name)+":"+action.Group)
+					}
+				}
+			}
+			facts := []struct {
+				name      string
+				got, want []string
+			}{
+				{"resets", callsWith(cluster, "reset_from:"), sc.resets},
+				{"planned resets", planned, sc.planned},
+				{"moves", callsWith(cluster, "move:"), sc.moves},
+				{"launches", callsWith(cluster, "launch:"), sc.launches},
+				{"raised", noticeKeys(raised, false), sc.raised},
+				{"cleared", noticeKeys(settled, true), sc.cleared},
+			}
+			for _, fact := range facts {
+				if !slices.Equal(fact.got, fact.want) {
+					t.Errorf("%s = %q, want %q", fact.name, fact.got, fact.want)
+				}
+			}
+			for _, reason := range sc.reasons {
+				if !slices.ContainsFunc(raised, func(c NotificationCondition) bool { return strings.Contains(c.Reason, reason) }) {
+					t.Errorf("no raise names %q; raised %+v", reason, raised)
+				}
+			}
+			for key, want := range sc.records {
+				host, phase, _ := strings.Cut(key, "@")
+				var got []string
+				for _, record := range cluster.recorded {
+					if string(record.Phase) == phase && slices.Contains(hostnamesOf(record.Nodes), host) {
+						got = append(got, string(record.TransitionType))
+					}
+				}
+				if strings.Join(got, " ") != want {
+					t.Errorf("records of %s = %q, want %q", key, got, want)
+				}
+			}
+		})
 	}
 }

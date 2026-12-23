@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"go.temporal.io/sdk/workflow"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
@@ -20,42 +22,235 @@ type launchUnit struct {
 	groups []string
 }
 
-// composeLaunches: only groups with due work dispatch, and a dispatch is one batch so it fails whole
+type launchAllocation struct {
+	// planned keeps each ready group's launch planning, so it runs once a tick
+	planned     map[string]plannedGroup
+	due         map[string]*dueLaunches
+	dispatches  []groupBatch
+	waiting     []launchUnit
+	partnerless string
+	lent        []loan
+	// lentMembers is lent's members by hostname
+	lentMembers map[string]bool
+}
+
+// allocateLaunches lends to earlier waits before this phase records its own,
+// so a waiting unit it lends records no wait
+func (t *tickRun) allocateLaunches(ctx workflow.Context, selected *SelectResult) error {
+	if err := t.enterStage(stageAllocateLaunches); err != nil {
+		return err
+	}
+	allocation := launchAllocation{planned: map[string]plannedGroup{}, due: map[string]*dueLaunches{}, lentMembers: map[string]bool{}}
+	var dueGroups []string
+	labelOf := map[string]string{}
+	for _, group := range selected.Ready {
+		planned, err := t.planGroup(ctx, group)
+		if err != nil {
+			return err
+		}
+		allocation.planned[group.Group] = planned
+		var waiting []NodeRef
+		for _, snapshot := range planned.snapshots {
+			if planned.verdicts[snapshot.Hostname].State == stateDue {
+				waiting = append(waiting, snapshot.NodeRef)
+			}
+		}
+		for _, action := range planned.launches {
+			label, err := launchLabel(t.phase, group.Group, action.Nodes)
+			if err != nil {
+				return err
+			}
+			allocation.due[group.Group] = &dueLaunches{cohort: action.Nodes, waiting: waiting, launchReasons: action.LaunchReasons}
+			labelOf[group.Group] = label
+			dueGroups = append(dueGroups, group.Group)
+		}
+	}
+	var err error
+	if allocation.dispatches, allocation.waiting, err = planDispatches(t.phase, dueGroups, labelOf, allocation.due, t.tick.pipelineRunID); err != nil {
+		return err
+	}
+	if err = t.lend(&allocation, t.tick.spec.Phases); err != nil {
+		return err
+	}
+	allocation.waiting = trimLentFromWaits(allocation.waiting, allocation.due, allocation.lentMembers)
+	if allocation.partnerless, err = t.partnerlessReason(allocation.waiting, allocation.dispatches); err != nil {
+		return err
+	}
+	if allocation.partnerless != "" && len(t.phase.BorrowPassed) > 0 {
+		t.tick.partnerWaits[t.phase.Name] = launchUnitLabels(allocation.waiting)
+		if err = t.lend(&allocation, []phaseSpec{t.phase}); err != nil {
+			return err
+		}
+	}
+	t.allocation = allocation
+	return nil
+}
+
+func (t *tickRun) lend(allocation *launchAllocation, borrowers []phaseSpec) error {
+	var members []judgedMember
+	var pinned map[string]bool
+	for _, borrower := range borrowers {
+		waiting, waits := t.tick.partnerWaits[borrower.Name]
+		if !waits {
+			continue
+		}
+		short := borrower.LaunchCombine - len(waiting) - t.resetBackCount(borrower)
+		for _, lent := range allocation.lent {
+			if lent.borrower == borrower.Name {
+				short--
+			}
+		}
+		if short < 1 {
+			continue
+		}
+		if pinned == nil {
+			var err error
+			if members, pinned, err = t.lenderMembers(); err != nil {
+				return err
+			}
+			maps.Copy(pinned, allocation.lentMembers)
+			for _, dispatch := range allocation.dispatches {
+				for _, action := range dispatch.actions {
+					for _, node := range action.Nodes {
+						pinned[node.Hostname] = true
+					}
+				}
+			}
+		}
+		units, err := lendableUnits(t.phase, borrower, waiting, members, pinned)
+		if err != nil {
+			return err
+		}
+		for _, unit := range units[:min(short, len(units))] {
+			allocation.lent = append(allocation.lent, unit)
+			for _, node := range unit.nodes {
+				allocation.lentMembers[node.Hostname] = true
+				pinned[node.Hostname] = true
+			}
+		}
+	}
+	return nil
+}
+
+// resetBackCount reads this phase's members alone: a lent unit has runs, and
+// every run participant is a member here wherever it sits
+func (t *tickRun) resetBackCount(borrower phaseSpec) int {
+	labels := map[string]bool{}
+	for _, hostname := range t.members.hostnames() {
+		for _, acted := range t.tick.performedOn(hostname) {
+			if acted.kind == ActionResetFromPhase && acted.phase == borrower.Name {
+				labels[groupOf(t.members.refs[hostname], borrower.LaunchUnit)] = true
+			}
+		}
+	}
+	return len(labels)
+}
+
+func (t *tickRun) lenderMembers() ([]judgedMember, map[string]bool, error) {
+	members := make([]judgedMember, 0, len(t.members.facts))
+	pinned := map[string]bool{}
+	for _, hostname := range t.members.hostnames() {
+		verdict, err := t.members.verdict(t.tick.spec, hostname)
+		if err != nil {
+			return nil, nil, err
+		}
+		members = append(members, judgedMember{ref: t.members.refs[hostname], verdict: verdict})
+		// a member outside this phase's role has no launchable classification
+		// here; resetting one that cannot launch cuts its pass and still leaves
+		// the wait without a partner
+		if t.classificationByHostname[hostname].Launchability != Launchable {
+			pinned[hostname] = true
+		}
+	}
+	return members, pinned, nil
+}
+
+// trimLentFromWaits also trims each kept group's plan in due, since a lent
+// member waits no more
+func trimLentFromWaits(waiting []launchUnit, due map[string]*dueLaunches, lent map[string]bool) []launchUnit {
+	kept := make([]launchUnit, 0, len(waiting))
+	for _, unit := range waiting {
+		var groups []string
+		for _, group := range unit.groups {
+			plan := due[group]
+			left := slices.DeleteFunc(slices.Clone(plan.waiting), func(node NodeRef) bool { return lent[node.Hostname] })
+			// a group lent whole waits no more, so it records no wait and raises no notice
+			if len(left) == 0 && len(plan.waiting) > 0 {
+				continue
+			}
+			plan.waiting = left
+			groups = append(groups, group)
+		}
+		if len(groups) > 0 {
+			kept = append(kept, launchUnit{label: unit.label, groups: groups})
+		}
+	}
+	return kept
+}
+
+// composeLaunches turns the allocation into batches; a dispatch is one batch so it fails whole
 func (t *tickRun) composeLaunches() error {
 	if err := t.enterStage(stageComposeLaunches); err != nil {
 		return err
 	}
-	labelOf := make(map[string]string, len(t.dueGroups))
-	due := make(map[string]*dueLaunches, len(t.dueGroups))
-	for _, group := range t.dueGroups {
-		due[group] = t.group(group).due
-		label, err := launchLabel(t.phase, group, due[group].cohort)
-		if err != nil {
-			return err
-		}
-		labelOf[group] = label
-	}
-	batches, waiting, err := planDispatches(t.phase, t.dueGroups, labelOf, due, t.tick.pipelineRunID)
-	if err != nil {
+	allocation := t.allocation
+	if err := t.planLends(); err != nil {
 		return err
 	}
-	partnerless, err := t.partnerlessReason(waiting, batches)
-	if err != nil {
-		return err
-	}
-	for _, waiter := range waiting {
+	var notices []NotificationCondition
+	for _, waiter := range allocation.waiting {
 		// the wait rides each waiting group's own batch, not another group's fate
 		reason := fmt.Sprintf("%s launches groups %d at a time and %s has too few partner groups ready; waiting for them", t.phase.Name, t.phase.LaunchCombine, waiter.label)
 		for _, group := range waiter.groups {
 			index := t.group(group).batchIndex
-			t.batches[index].actions = append(t.batches[index].actions, waitRecords(t.phase, due[group].waiting, pipeline.ReasonCodeNone, reason)...)
-			if partnerless != "" {
-				hostnames := slices.Sorted(slices.Values(hostnamesOf(due[group].waiting)))
-				t.conditions = append(t.conditions, raiseCondition(conditionNoLaunchPartner, t.phase.Name, group, hostnames, partnerless))
+			waiting := allocation.due[group].waiting
+			t.batches[index].actions = append(t.batches[index].actions, waitRecords(t.phase, waiting, pipeline.ReasonCodeNone, reason)...)
+			if allocation.partnerless != "" {
+				hostnames := slices.Sorted(slices.Values(hostnamesOf(waiting)))
+				notices = append(notices, raiseCondition(conditionNoLaunchPartner, t.phase.Name, group, hostnames, allocation.partnerless))
 			}
 		}
 	}
-	t.batches = append(t.batches, batches...)
+	t.conditions = append(t.conditions, notices...)
+	t.batches = append(t.batches, allocation.dispatches...)
+	return nil
+}
+
+func launchUnitLabels(units []launchUnit) []string {
+	labels := make([]string, 0, len(units))
+	for _, unit := range units {
+		labels = append(labels, unit.label)
+	}
+	return labels
+}
+
+// planLends gives each lent unit its own batch, so its failure stays its own
+func (t *tickRun) planLends() error {
+	for i, unit := range t.allocation.lent {
+		batch, err := newGroupBatch(unit.label, []PlannedAction{newResetFromPhaseAction(unit.borrower, unit.label, unit.nodes)}, []string{unit.label})
+		if err != nil {
+			return err
+		}
+		t.allocation.lent[i].batch = len(t.batches)
+		t.batches = append(t.batches, batch)
+	}
+	return nil
+}
+
+// raiseLends raises from the plan on a dry tick, which performs nothing
+func (t *tickRun) raiseLends() error {
+	for _, lent := range t.allocation.lent {
+		if !t.tick.dryRun && (lent.batch >= len(t.outcome.Executions) || t.outcome.Executions[lent.batch].Failed != nil ||
+			!slices.ContainsFunc(t.outcome.Executions[lent.batch].Performed, func(a PlannedAction) bool { return a.Kind == ActionResetFromPhase })) {
+			continue
+		}
+		borrower, err := t.tick.spec.phaseByName(lent.borrower)
+		if err != nil {
+			return err
+		}
+		t.conditions = append(t.conditions, raiseCondition(conditionLaunchPartnerPulledBack, lent.borrower, lent.label,
+			hostnamesOf(lent.nodes), lendReason(borrower, t.tick.partnerWaits[lent.borrower], lent)))
+	}
 	return nil
 }
 
@@ -66,10 +261,7 @@ func (t *tickRun) partnerlessReason(waiting []launchUnit, batches []groupBatch) 
 	if len(waiting) == 0 || len(batches) > 0 || !t.tick.noLaunchPartnerChange {
 		return "", nil
 	}
-	labels := make([]string, 0, len(waiting))
-	for _, waiter := range waiting {
-		labels = append(labels, waiter.label)
-	}
+	labels := launchUnitLabels(waiting)
 	partners, err := t.unitMembers(nil, t.members)
 	if err != nil {
 		return "", err

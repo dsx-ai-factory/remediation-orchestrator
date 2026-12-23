@@ -140,6 +140,8 @@ func TestActionKindVocabularyIsCanonical(t *testing.T) {
 			action = PlannedAction{Kind: ActionQuiesce, Nodes: node, Phase: "SNST", Reason: "quiesced"}
 		case ActionResetPhaseTest:
 			action = newResetPhaseTestAction("SNST", groupingUnitDomain, node, suite{ScriptName: "script", WorkflowName: "workflow"})
+		case ActionResetFromPhase:
+			action = newResetFromPhaseAction("SNST", "dom1", node)
 		default:
 			t.Fatalf("kind %s has no constructor wired into the tripwire", kind)
 		}

@@ -112,12 +112,14 @@ const (
 
 	// ActionResetPhaseTest is the retest_phase return policy's effect
 	ActionResetPhaseTest ActionKind = "RESET_PHASE_TEST"
+	// ActionResetFromPhase is a lend's effect
+	ActionResetFromPhase ActionKind = "RESET_FROM_PHASE"
 )
 
 // allActionKinds is the vocabulary's canonical list. Consumer tripwire tests
 // range over it, so a new kind cannot land without every consumer switch
 // meeting it
-var allActionKinds = []ActionKind{ActionMove, ActionQuiesce, ActionResume, ActionLaunch, ActionRecord, ActionResetPhaseTest}
+var allActionKinds = []ActionKind{ActionMove, ActionQuiesce, ActionResume, ActionLaunch, ActionRecord, ActionResetPhaseTest, ActionResetFromPhase}
 
 // placementEffects marks the kinds whose node sets merge by (kind, phase,
 // role, reason)
@@ -246,6 +248,11 @@ func newResetPhaseTestAction(phase pipeline.PhaseType, unit groupingUnit, nodes 
 		DomainName: onlyLabel(distinctNodeLabels(nodes, func(node NodeRef) string { return node.Domain })),
 		RackName:   onlyLabel(rackLabels(unit, nodes)),
 	}
+}
+
+// newResetFromPhaseAction's group names the unit it sends back
+func newResetFromPhaseAction(phase pipeline.PhaseType, group string, nodes []NodeRef) PlannedAction {
+	return PlannedAction{Kind: ActionResetFromPhase, Nodes: nodes, Phase: phase, Group: group}
 }
 
 // newMoveAction emits a move to the role's placement; what state the node
@@ -696,6 +703,9 @@ const (
 	// partners and no other unit is on its way to become one. Without it the
 	// wait has no exit and nobody hears of it
 	conditionNoLaunchPartner notificationConditionKind = "no_launch_partner"
+	// conditionLaunchPartnerPulledBack: operators hear of a lend because
+	// the unit reruns phases it already passed
+	conditionLaunchPartnerPulledBack notificationConditionKind = "launch_partner_pulled_back"
 )
 
 // allConditionKinds is the vocabulary's canonical list: a new kind must
@@ -706,7 +716,7 @@ var allConditionKinds = []notificationConditionKind{
 	conditionMovesBlocked,
 	conditionParticipantOverdue, conditionGraduationHeld,
 	conditionUnhealthyNodes, conditionInsufficientNodes, conditionCohortThinned,
-	conditionFailureCapExceeded, conditionNoLaunchPartner,
+	conditionFailureCapExceeded, conditionNoLaunchPartner, conditionLaunchPartnerPulledBack,
 }
 
 // conditionDisposition splits the vocabulary into operator notifications and
@@ -724,20 +734,21 @@ type conditionDisposition struct {
 // conditionDispositions is the split's single source, so a kind missing
 // here is refused rather than guessed
 var conditionDispositions = map[notificationConditionKind]conditionDisposition{
-	conditionGroupNeedsReview:    {notified: true, action: "review the blocking evidence and act on it — repair, reset, or route the named nodes; the group holds until the blocker resolves"},
-	conditionInsufficientNodes:   {notified: true, action: "repair the held or excluded nodes, or take them out of the pipeline; a threshold override only helps once the launchable members can run without them"},
-	conditionParticipantOverdue:  {notified: true, action: "the repair outlived its wait and the group proceeded without the node; chase the repair or route the node out of the pipeline"},
-	conditionMoveFailed:          {notified: true, operatorCleared: true, action: "a node move failed at the named step; check these nodes' reservations and drain, and put back by hand any node left in no reservation — the pipeline cannot see it until then"},
-	conditionMovesBlocked:        {notified: true, action: "no node move can start; check the platform's placement host and Maestro's node registry and database — the next tick replans the moves automatically"},
-	conditionNoLaunchPartner:     {notified: true, action: "supply a partner: reset a unit that already passed this phase back to it, naming its hosts, then move it back into the phase's testing role if it has left — the pipeline pairs the units itself and never takes nodes out of a graduation target"},
-	conditionCohortThinned:       {notified: false},
-	conditionNodesIneligible:     {notified: false},
-	conditionUnregisteredNodes:   {notified: false},
-	conditionUnclassifiableNodes: {notified: false},
-	conditionGraduationHeld:      {notified: false},
-	conditionUnhealthyNodes:      {notified: false},
-	conditionActionFailed:        {notified: false},
-	conditionLaunchRefused:       {notified: false},
+	conditionGroupNeedsReview:        {notified: true, action: "review the blocking evidence and act on it — repair, reset, or route the named nodes; the group holds until the blocker resolves"},
+	conditionInsufficientNodes:       {notified: true, action: "repair the held or excluded nodes, or take them out of the pipeline; a threshold override only helps once the launchable members can run without them"},
+	conditionParticipantOverdue:      {notified: true, action: "the repair outlived its wait and the group proceeded without the node; chase the repair or route the node out of the pipeline"},
+	conditionMoveFailed:              {notified: true, operatorCleared: true, action: "a node move failed at the named step; check these nodes' reservations and drain, and put back by hand any node left in no reservation — the pipeline cannot see it until then"},
+	conditionMovesBlocked:            {notified: true, action: "no node move can start; check the platform's placement host and Maestro's node registry and database — the next tick replans the moves automatically"},
+	conditionNoLaunchPartner:         {notified: true, action: "supply a partner: reset a unit that already passed this phase back to it, naming its hosts, then move it back into the phase's testing role if it has left — the pipeline pairs the units itself and never takes nodes out of a graduation target"},
+	conditionLaunchPartnerPulledBack: {notified: true, action: "no action needed: the pipeline reset the named unit back to this phase to pair with the waiting one, and it reruns the phase and the phases after it"},
+	conditionCohortThinned:           {notified: false},
+	conditionNodesIneligible:         {notified: false},
+	conditionUnregisteredNodes:       {notified: false},
+	conditionUnclassifiableNodes:     {notified: false},
+	conditionGraduationHeld:          {notified: false},
+	conditionUnhealthyNodes:          {notified: false},
+	conditionActionFailed:            {notified: false},
+	conditionLaunchRefused:           {notified: false},
 	// routed exhaustion is a routine handoff to remediation with per-node
 	// visibility of its own; the stuck arm — unrouted exhaustion — already
 	// notifies through group_needs_review

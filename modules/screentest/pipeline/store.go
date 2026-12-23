@@ -139,6 +139,13 @@ type ResetPipelineTestsArgs struct {
 	CreatedBy               string
 }
 
+type ResetPipelineFromPhaseArgs struct {
+	Scope PipelineScope
+	Reset ResetNodesFromPhaseArgs
+}
+
+type ResetPipelineFromPhaseResult struct{}
+
 // ResetPipelineTests resets screen tests for a set of nodes in one transaction,
 // skipping a test no node has run and refusing a call where none has. Projection state
 // is otherwise not checked: the cutoff redefines what counts as fresh, and a run in

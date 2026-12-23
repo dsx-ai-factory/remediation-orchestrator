@@ -367,6 +367,7 @@ func (m *Module) locateSeeds(ctx workflow.Context, tick *TickContext, judged pha
 			Hostname: seed.Hostname, Walk: walked[seed.Hostname], Live: seed.live, Unplaced: unplaced[seed.Hostname],
 			Launched: tick.launchedAnywhere(seed.Hostname), Participated: participated, RepairWindowStart: row.RepairWindowStart, ReturnedAt: row.ReturnedAt, OpenRemediationEntry: row.OpenRemediationEntry,
 		}
+		f.ResetBackTo = tick.resetBackTo(seed.Hostname, judged.Name)
 		if seed.role != "" {
 			record, known := records[seed.role]
 			if !known {

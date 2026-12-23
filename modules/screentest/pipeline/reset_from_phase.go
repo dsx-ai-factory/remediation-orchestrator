@@ -154,3 +154,19 @@ func resetPhasesFrom(phases []SpecPhase, target PhaseType) ([]SpecPhase, error) 
 	}
 	return nil, fmt.Errorf("%w: pass chain from %s never reached a terminal phase", ErrResetValidation, target)
 }
+
+func resetPipelineFromPhase(ctx context.Context, db txBeginner, args ResetPipelineFromPhaseArgs) error {
+	tenantUUID, err := resolveTenantFromContext(ctx)
+	if err != nil {
+		return fmt.Errorf("reset pipeline from phase: %w", err)
+	}
+	phases, err := requireRegisteredPipeline(ctx, db, tenantUUID, args.Scope, func(err error) error {
+		return fmt.Errorf("%w: %w", ErrResetValidation, err)
+	})
+	if err != nil {
+		return fmt.Errorf("reset pipeline from phase: %w", err)
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		return ResetNodesFromPhase(ctx, tx, args.Reset, args.Scope, phases)
+	})
+}

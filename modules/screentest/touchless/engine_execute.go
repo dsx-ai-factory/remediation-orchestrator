@@ -72,7 +72,6 @@ type groupTick struct {
 	batchIndex   int
 	allGraduated bool
 	failed       bool
-	due          *dueLaunches
 	// refused and refusalReason are the gate-refused launch: who was blocked
 	// and why, the first reason winning
 	refused       []string
@@ -97,9 +96,8 @@ type tickRun struct {
 	conditions []NotificationCondition
 	batches    []groupBatch
 
-	groups map[string]*groupTick
-	// dueGroups orders the groups with a due launch plan, for composition
-	dueGroups []string
+	groups     map[string]*groupTick
+	allocation launchAllocation
 
 	failureRoute failureRoute
 	// refusedLaunchCount counts one per platform-refused launch, whatever the
@@ -117,6 +115,7 @@ type tickRun struct {
 type tickStage string
 
 const (
+	stageAllocateLaunches          tickStage = "allocate_launches"
 	stageWithheldObservations      tickStage = "withheld_observations"
 	stageUnlaunchablePass          tickStage = "unlaunchable_pass"
 	stageReadyGroups               tickStage = "ready_groups"
@@ -128,9 +127,10 @@ const (
 	stageDecideFitness             tickStage = "decide_fitness"
 )
 
-// each stage enters through the cursor so a reordered or skipped call refuses whole instead of judging over half-built state
+// each stage enters through the cursor so a reordered or skipped call refuses whole instead of judging over half-built state;
+// allocation leads because a passed member's move-or-wait reads whom the tick borrows
 var tickStageOrder = []tickStage{
-	stageWithheldObservations, stageUnlaunchablePass, stageReadyGroups, stageComposeLaunches,
+	stageAllocateLaunches, stageWithheldObservations, stageUnlaunchablePass, stageReadyGroups, stageComposeLaunches,
 	stageFinalizeBatches, stagePerformBatches, stageConsumeThresholdOverrides, stageTickConditions,
 	stageDecideFitness,
 }
@@ -234,13 +234,16 @@ func (m *Module) executeTestRounds(
 		outcome:                  newPhaseOutcome(),
 		groups:                   map[string]*groupTick{},
 	}
+	if err := t.allocateLaunches(ctx, selected); err != nil {
+		return nil, nil, err
+	}
 	if err := t.judgeWithheldGroups(ctx, selected); err != nil {
 		return nil, nil, err
 	}
 	if err := t.judgeUnlaunchablePass(ctx, discovered); err != nil {
 		return nil, nil, err
 	}
-	if err := t.judgeReadyGroups(ctx, selected); err != nil {
+	if err := t.judgeReadyGroups(selected); err != nil {
 		return nil, nil, err
 	}
 	if err := t.composeLaunches(); err != nil {
@@ -253,15 +256,15 @@ func (m *Module) executeTestRounds(
 		// nothing was attempted, so no refusal can be derived; the plan-time
 		// conditions still surface
 		t.raiseFailureCap()
+		if err := t.raiseLends(); err != nil {
+			return nil, nil, err
+		}
 		t.printPhase(ctx, discovered, selected)
 		return t.outcome, t.conditions, nil
 	}
 	if err := t.performBatches(ctx); err != nil {
 		return nil, nil, err
 	}
-	// the same tick's later gates judge over these dispatches whether or not
-	// their evidence reads can see them yet
-	t.tick.noteLaunches(t.outcome.Launched)
 	// a node routed away this tick sits in no reservation before the next
 	// phase's placement read, which only the routing record can account for
 	for _, execution := range t.outcome.Executions {

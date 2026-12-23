@@ -911,7 +911,7 @@ func TestPlanPhaseLaunchesHoldsOnRetestMembers(t *testing.T) {
 
 // retestUnitFixture is a unit of memberStateSpec's SNST: a returnee pending
 // its unit's rerun, wherever it stands, and a peer settled at SNST
-func retestUnitFixture(t *testing.T, returnee memberFacts) (*pipelineSpec, phaseSpec, []retestCandidate) {
+func retestUnitFixture(t *testing.T, returnee memberFacts) (*pipelineSpec, phaseSpec, []judgedMember) {
 	t.Helper()
 	spec := memberStateSpec(t)
 	phase, err := spec.phaseByName("SNST")
@@ -924,13 +924,13 @@ func retestUnitFixture(t *testing.T, returnee memberFacts) (*pipelineSpec, phase
 		Hostname: "n2", Group: "dom1", Discovered: true, Live: &NodeClassification{Launchability: Launchable},
 		Walk: owedWork{Phase: phase, Snapshot: nodePhaseSnapshot{Disposition: dispositionSettledPass}}, Evidence: dispositionSettledPass,
 	}
-	var members []retestCandidate
+	var members []judgedMember
 	for _, facts := range []memberFacts{returnee, peer} {
 		verdict, err := classifyMember(spec, phase, facts, time.Time{})
 		if err != nil {
 			t.Fatalf("classifyMember %s: %v", facts.Hostname, err)
 		}
-		members = append(members, retestCandidate{ref: NodeRef{Hostname: facts.Hostname, DatacenterNodeID: "d-" + facts.Hostname}, verdict: verdict})
+		members = append(members, judgedMember{ref: NodeRef{Hostname: facts.Hostname, DatacenterNodeID: "d-" + facts.Hostname}, verdict: verdict})
 	}
 	return spec, phase, members
 }
@@ -957,7 +957,7 @@ func TestPlanRetestResetLeavesAParkedPeerOut(t *testing.T) {
 	inRole := memberFacts{Discovered: true, Live: &NodeClassification{Launchability: Launchable}, Evidence: dispositionRetestPending}
 	_, phase, members := retestUnitFixture(t, inRole)
 	for _, parked := range []parkedReason{parkedRetestFailed, parkedUnrouted, parkedCanceled} {
-		unit := append([]retestCandidate{}, members...)
+		unit := append([]judgedMember{}, members...)
 		unit[1].verdict = memberVerdict{State: stateParked, Parked: parked, Owed: phase.Name}
 		actions, err := planRetestReset(phase, unit, 0)
 		if err != nil {
@@ -1076,5 +1076,116 @@ func TestNoLaunchPartnerReason(t *testing.T) {
 	want := "MRST launches 3 domains at a time; 2 ready (rack1, rack2), 1 more needed and none is on its way"
 	if got != want {
 		t.Errorf("reason = %q, want %q", got, want)
+	}
+}
+
+func lenderMember(hostname, domain string, verdict memberVerdict) judgedMember {
+	return judgedMember{ref: NodeRef{Hostname: hostname, DatacenterNodeID: "d-" + hostname, Domain: domain}, verdict: verdict}
+}
+
+// dueAtLender is due at WLST, arrived from its prerequisite MRST
+var dueAtLender = memberVerdict{State: stateDue, Owed: "WLST"}
+
+// settledAtLender passed WLST and owes SOAK, not yet moved on
+var settledAtLender = memberVerdict{State: stateSettled, Owed: "SOAK"}
+
+// lendFixture is WLST lending to MRST, which borrows MRST, WLST and SOAK passes
+func lendFixture() (lender, borrower phaseSpec) {
+	borrower = phaseSpec{Name: "MRST", LaunchUnit: groupingUnitDomain, LaunchCombine: 2, OnPassTo: "WLST", BorrowPassed: []pipeline.PhaseType{"SOAK", "MRST", "WLST"}}
+	lender = phaseSpec{Name: "WLST", LaunchUnit: groupingUnitDomain, LaunchCombine: 2, OnPassTo: "SOAK", PrerequisitePhase: "MRST"}
+	return lender, borrower
+}
+
+// lendWaiting is the fixture borrower's waiting unit
+var lendWaiting = []string{"d1"}
+
+func TestLendableUnits(t *testing.T) {
+	t.Parallel()
+	type pick struct {
+		label string
+		from  pipeline.PhaseType
+		nodes string
+	}
+	tests := []struct {
+		name    string
+		borrow  []pipeline.PhaseType
+		pinned  []string
+		members []judgedMember
+		want    []pick
+	}{
+		{name: "a unit due at the lender, its latest pass the prerequisite", members: []judgedMember{lenderMember("a", "d2", dueAtLender)}, want: []pick{{"d2", "WLST", "a"}}},
+		{name: "a unit settled at the lender, its latest pass the lender", members: []judgedMember{lenderMember("a", "d2", settledAtLender)}, want: []pick{{"d2", "SOAK", "a"}}},
+		{name: "ties go to the sorted label", members: []judgedMember{
+			lenderMember("a", "d3", dueAtLender), lenderMember("b", "d2", dueAtLender),
+		}, want: []pick{{"d2", "WLST", "b"}, {"d3", "WLST", "a"}}},
+		{name: "due units come before settled ones", members: []judgedMember{
+			lenderMember("a", "d2", settledAtLender), lenderMember("b", "d3", dueAtLender),
+			lenderMember("c", "d4", dueAtLender), lenderMember("d", "d4", settledAtLender),
+		}, want: []pick{{"d3", "WLST", "b"}, {"d2", "SOAK", "a"}, {"d4", "SOAK", "c,d"}}},
+		// a written-off member stays where its failure route put it
+		{name: "the reset takes the unit's idle members alone", members: []judgedMember{
+			lenderMember("c", "d2", dueAtLender), lenderMember("a", "d2", dueAtLender),
+			lenderMember("b", "d2", memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff, Owed: "WLST"}),
+		}, want: []pick{{"d2", "WLST", "a,c"}}},
+		{name: "a handed-off member keeps the unit", members: []judgedMember{
+			lenderMember("a", "d2", dueAtLender), lenderMember("b", "d2", memberVerdict{State: stateIgnored, Ignored: ignoredHandedOff, Owed: "WLST"}),
+		}},
+		{name: "a member whose latest pass is not listed keeps the unit", borrow: []pipeline.PhaseType{"MRST"}, members: []judgedMember{
+			lenderMember("a", "d2", dueAtLender), lenderMember("b", "d2", settledAtLender),
+		}},
+		{name: "a pinned member keeps the unit", pinned: []string{"b"}, members: []judgedMember{
+			lenderMember("a", "d2", dueAtLender), lenderMember("b", "d2", dueAtLender),
+		}},
+		{name: "a running member keeps the unit", members: []judgedMember{
+			lenderMember("a", "d2", dueAtLender), lenderMember("b", "d2", memberVerdict{State: stateComing, Coming: comingRunning, Owed: "WLST"}),
+		}},
+		{name: "a unit with no idle member stays", members: []judgedMember{
+			lenderMember("a", "d2", memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff, Owed: "WLST"}),
+		}},
+		{name: "the waiting unit is never its own partner", members: []judgedMember{lenderMember("a", "d1", dueAtLender)}},
+		{name: "a unit with no label stays", members: []judgedMember{lenderMember("a", "", dueAtLender)}},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			lender, borrower := lendFixture()
+			if tt.borrow != nil {
+				borrower.BorrowPassed = tt.borrow
+			}
+			pinned := map[string]bool{}
+			for _, hostname := range tt.pinned {
+				pinned[hostname] = true
+			}
+			got, err := lendableUnits(lender, borrower, lendWaiting, tt.members, pinned)
+			if err != nil {
+				t.Fatalf("lendableUnits: %v", err)
+			}
+			picks := make([]pick, 0, len(got))
+			for _, unit := range got {
+				picks = append(picks, pick{unit.label, unit.from, strings.Join(hostnamesOf(unit.nodes), ",")})
+			}
+			if !slices.Equal(picks, tt.want) {
+				t.Errorf("lendable = %+v, want %+v", picks, tt.want)
+			}
+		})
+	}
+}
+
+// every member state has an arm in the lend, and an unknown state or ignored reason is refused
+func TestLendableUnitsIsTotal(t *testing.T) {
+	t.Parallel()
+	lender, borrower := lendFixture()
+	for _, state := range allMemberStates {
+		verdict := memberVerdict{State: state, Owed: "WLST", Ignored: ignoredWrittenOff}
+		if _, err := lendableUnits(lender, borrower, lendWaiting, []judgedMember{lenderMember("a", "d2", verdict)}, nil); err != nil {
+			t.Errorf("state %s: %v, want an arm", state, err)
+		}
+	}
+	for _, verdict := range []memberVerdict{{State: "invented"}, {State: stateIgnored, Ignored: "invented"}} {
+		_, err := lendableUnits(lender, borrower, lendWaiting, []judgedMember{lenderMember("a", "d2", verdict)}, nil)
+		if err == nil || !strings.Contains(err.Error(), "the launch lend") {
+			t.Errorf("verdict %+v error = %v, want the lend's refusal", verdict, err)
+		}
 	}
 }

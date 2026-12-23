@@ -103,7 +103,7 @@ func TestExecutorMoveCarriesReason(t *testing.T) {
 }
 
 func TestExecutorFailsClosedOnEmptyNodes(t *testing.T) {
-	kinds := []ActionKind{ActionQuiesce, ActionResume, ActionMove, ActionLaunch, ActionRecord, ActionResetPhaseTest}
+	kinds := []ActionKind{ActionQuiesce, ActionResume, ActionMove, ActionLaunch, ActionRecord, ActionResetPhaseTest, ActionResetFromPhase}
 	for _, kind := range kinds {
 		t.Run(string(kind), func(t *testing.T) {
 			cluster := newFakeCluster()
@@ -732,9 +732,10 @@ func TestExecutorReportsAFailedReset(t *testing.T) {
 func TestValidatePlanChecksResetFields(t *testing.T) {
 	named := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}}
 	cases := map[string]PlannedAction{
-		"without a test":        {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST},
-		"without test identity": {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST, ResetTest: suite{ScriptName: "st"}},
-		"without a node id":     newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1"}}, suite{ScriptName: "st", WorkflowName: "snst"}),
+		"without a test":                         {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST},
+		"without test identity":                  {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST, ResetTest: suite{ScriptName: "st"}},
+		"without a node id":                      newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1"}}, suite{ScriptName: "st", WorkflowName: "snst"}),
+		"a reset from a phase without a node id": newResetFromPhaseAction(pipeline.PhaseSNST, "dom1", []NodeRef{{Hostname: "n1"}}),
 	}
 	for name, action := range cases {
 		t.Run(name, func(t *testing.T) {

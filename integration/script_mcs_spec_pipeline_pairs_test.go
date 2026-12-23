@@ -92,8 +92,8 @@ def run_tick():
     Run one spec-driven engine tick over every phase.
 
     Returns:
-        dict: launched hostnames, withheld phase:group labels, and the tick's
-        netted raised condition keys for the harness to assert on.
+        dict: launched hostnames, withheld phase:group labels, and the
+        condition keys the tick's flush raised, for the harness to assert on.
     """
     spec = touchless.resolve_spec(SPEC)
     tick = touchless.begin_tick(spec)
@@ -112,22 +112,10 @@ def run_tick():
         for group in selected.withheld_groups:
             withheld.append(phase + ":" + group)
 
-    # raised keys are netted from the primitives' condition sets (last word
-    # per key wins, mirroring the flush) rather than from the flush result:
-    # the harness runs no chat sender, so raise sends fail while the
-    # condition data itself stays exact
-    last_word = {}
-    for conds in condition_sets:
-        for key in conds.raised:
-            last_word[key] = True
-        for key in conds.clearing:
-            last_word[key] = False
-    raised = []
-    for key in last_word:
-        if last_word[key]:
-            raised.append(key)
-    touchless.flush_notifications(tick, condition_sets)
-    return {"launched": launched, "withheld": withheld, "raised": raised, "errors": errors}
+    # what operators are told is what the flush sent, after its netting
+    flushed = touchless.flush_notifications(tick, condition_sets)
+    errors.extend(flushed.errors)
+    return {"launched": launched, "withheld": withheld, "raised": flushed.raised, "errors": errors}
 
 def tick_expect(launch_options, expected_withheld, expected_raised):
     """
@@ -233,14 +221,28 @@ func newSpecPairsSim(t *testing.T) *specSimCluster {
 // group suite never does
 func setupSpecPairsEnv(t *testing.T, sim *specSimCluster) *TestEnvironment {
 	t.Helper()
+	return setupSpecPairsEnvWith(t, sim, specPairsEngineStarlark)
+}
+
+func setupSpecPairsEnvWith(t *testing.T, sim *specSimCluster, engine string) *TestEnvironment {
+	t.Helper()
 	return setupSpecSimEnv(t, sim, specSimHarness{
 		config: specSimPipelineConfig(t, "screening", "multirack", "breakfix", "healthy"),
 		scripts: []specSimScript{
-			{name: specPairsEngineScript, source: specPairsEngineStarlark},
+			{name: specPairsEngineScript, source: engine},
 			{name: specSimNodeSuiteScript, source: specSimNodeSuiteStarlark},
 			{name: specSimGroupSuiteScript, source: specPairsGroupSuiteStarlark},
 		},
 	})
+}
+
+// specPairsEngineWithLaunch swaps one launch block of the pairs engine
+func specPairsEngineWithLaunch(t *testing.T, from, to string) string {
+	t.Helper()
+	if !strings.Contains(specPairsEngineStarlark, from) {
+		t.Fatalf("the pairs engine has no launch block %s", from)
+	}
+	return strings.Replace(specPairsEngineStarlark, from, to, 1)
 }
 
 func specPairsRunTick(t *testing.T, env *TestEnvironment, launched, withheld, raised []string) {
@@ -610,6 +612,87 @@ func TestMCSSpecPipelinePairsPassedDomainNeverBorrowed(t *testing.T) {
 			t.Errorf("passed-domain node %s was borrowed into an MRST launch: %d PHASE_STARTED rows", node, got)
 		}
 	}
+}
+
+// a lone MRST candidate pairs with a domain reset back from WLST
+func TestMCSSpecPipelinePairsLendsPassedDomain(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	passed := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	candidate := addSpecSimDomain(t, sim, "nvl72rack3", specSimResMultirack, specSimMinNodes)
+	all := specPairsUnion(passed, candidate)
+	env := setupSpecPairsEnvWith(t, sim, specPairsEngineWithLaunch(t,
+		`"launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
+            "min_nodes": 4,
+            "max_test_runs": 3,`,
+		`"launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2, "borrow_passed": ["MRST", "WLST"]},
+            "min_nodes": 4,
+            "max_test_runs": 3,`))
+	SeedRegistryNodes(t, env, all...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range all {
+		seedSpecPassedThrough(t, env, []string{node}, specSimDomainOf(node), passedAt, specSimSNST, specSimMNST)
+	}
+	seedSpecPassedThrough(t, env, passed, "nvl72rack1", passedAt, specSimMRST)
+
+	// the flush sends the lend's notice in place of the candidate's partner wait
+	specPairsRunTick(t, env, nil, []string{"WLST:nvl72rack1", "WLST:nvl72rack3"}, []string{"launch_partner_pulled_back/MRST/nvl72rack1"})
+	for _, node := range passed {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionReset, "MRST"); got != 1 {
+			t.Errorf("pulled-back node %s: RESET rows at MRST = %d, want 1", node, got)
+		}
+	}
+
+	specPairsRunTick(t, env, all, []string{"WLST:nvl72rack1", "WLST:nvl72rack3"}, nil)
+	awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
+	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}), [][]string{all})
+	// the reset is each pulled node's newest story, so the pair's receipts land on both domains
+	for _, node := range all {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseStarted, "MRST"); got != 1 {
+			t.Errorf("node %s: MRST PHASE_STARTED rows = %d, want 1", node, got)
+		}
+	}
+}
+
+// a unit waiting at MRST is lent back to MNST's wait, moved into MNST's role, then paired
+func TestMCSSpecPipelinePairsLentUnitMergesThroughReconcile(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	waiting := addSpecSimDomain(t, sim, "nvl72rack1", specSimResScreening, specSimMinNodes)
+	lent := addSpecSimDomain(t, sim, "nvl72rack2", specSimResMultirack, specSimMinNodes)
+	all := specPairsUnion(waiting, lent)
+	env := setupSpecPairsEnvWith(t, sim, specPairsEngineWithLaunch(t,
+		`"launch": {"unit": "domain", "mode": "all_or_nothing"},`,
+		`"launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2, "borrow_passed": ["MNST"]},`))
+	SeedRegistryNodes(t, env, all...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	seedSpecPassedThrough(t, env, waiting, "nvl72rack1", passedAt, specSimSNST)
+	seedSpecPassedThrough(t, env, lent, "nvl72rack2", passedAt, specSimSNST, specSimMNST)
+
+	specPairsRunTick(t, env, nil, []string{"MRST:nvl72rack1", "WLST:nvl72rack2"}, []string{"launch_partner_pulled_back/MNST/nvl72rack2"})
+	for _, node := range lent {
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionReset, "MNST"); got != 1 {
+			t.Errorf("lent node %s: RESET rows at MNST = %d, want 1", node, got)
+		}
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseSkipped, "MRST"); got != 0 {
+			t.Errorf("lent node %s: PHASE_SKIPPED rows at MRST = %d, want no wait recorded", node, got)
+		}
+	}
+
+	specPairsRunTick(t, env, nil, []string{"MNST:nvl72rack2", "MRST:nvl72rack1", "MRST:nvl72rack2"}, nil)
+	for _, node := range lent {
+		sim.requireOnlyReservation(t, node, specSimResScreening)
+		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionReset, "MNST"); got != 1 {
+			t.Errorf("lent node %s: RESET rows at MNST = %d, want still 1", node, got)
+		}
+	}
+
+	specPairsRunTick(t, env, all, []string{"MRST:nvl72rack1", "MRST:nvl72rack2"}, nil)
+	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMNST, map[string]bool{}), [][]string{all})
 }
 
 // TestMCSSpecPipelinePairsExhaustedPeerBlocksPair pins the exhausted-peer

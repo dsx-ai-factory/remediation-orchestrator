@@ -389,6 +389,8 @@ func TestParsePhaseSpecLaunchLoadRules(t *testing.T) {
 		{"combine of one", map[string]any{"unit": "domain"}, map[string]any{"unit": "domain", "combine": 1}, "launch.combine 1 must be at least 2"},
 		{"combine negative", map[string]any{"unit": "domain"}, map[string]any{"unit": "domain", "combine": -2}, "launch.combine -2 must be at least 2"},
 		{"combine not an integer", map[string]any{"unit": "domain"}, map[string]any{"unit": "domain", "combine": true}, "combine must be an integer"},
+		{"borrow without combine", map[string]any{"unit": "domain"}, map[string]any{"unit": "domain", "borrow_passed": []any{"SNST"}}, "launch.borrow_passed needs launch.combine of at least 2"},
+		{"borrow listing a phase twice", map[string]any{"unit": "domain"}, map[string]any{"unit": "domain", "combine": 2, "borrow_passed": []any{"snst", "SNST"}}, "launch.borrow_passed lists SNST twice"},
 	}
 	for _, tt := range refused {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1314,6 +1316,32 @@ func TestParseSuiteFrameworkName(t *testing.T) {
 			}
 			if got.FrameworkName != "sample-framework" {
 				t.Errorf("framework name = %q, want %q", got.FrameworkName, "sample-framework")
+			}
+		})
+	}
+}
+
+// borrow_passed names only declared phases at or after its own on the pass
+// chain
+func TestBorrowPassedLoad(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		borrow []any
+		want   string
+	}{
+		{"an undeclared phase", []any{"WLST"}, "launch.borrow_passed names WLST, which the spec does not declare"},
+		{"an earlier phase", []any{"SNST"}, "launch.borrow_passed names SNST, which is neither MNST nor a phase after it"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dict := multiPhaseRootDict()
+			dict["phases"].([]any)[1].(map[string]any)["launch"] = map[string]any{"unit": "domain", "combine": 2, "borrow_passed": tt.borrow}
+			_, err := New(newFakeCluster().deps()).resolveSpec(dict)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want containing %q", err, tt.want)
 			}
 		})
 	}
