@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 func setupTestGraph(t *testing.T) (Graph, func()) {
@@ -1813,4 +1815,135 @@ func countProperties(props []Property, propType, value string) int {
 		}
 	}
 	return count
+}
+
+func TestQueryPropertyMatching(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	g := New(pool)
+	const tenantID = "11111111-1111-1111-1111-111111111111"
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantID)
+	otherCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), "22222222-2222-2222-2222-222222222222")
+	observedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	kind := Property{Type: "fact_type", Value: "node_state"}
+	down := Property{Type: "state", Value: "DOWN"}
+	drain := Property{Type: "state", Value: "DRAIN"}
+	facts := []*Fact{
+		{System: "slurm", SystemKey: "both", Properties: []Property{kind, down, drain, {Type: "hostname", Value: "node-001"}}},
+		{System: "slurm", SystemKey: "down", Properties: []Property{kind, down}},
+		{System: "slurm", SystemKey: "drain", Properties: []Property{kind, drain}},
+		{System: "slurm", SystemKey: "service", Properties: []Property{kind, drain}},
+		{System: "slurm", SystemKey: "empty"},
+		{System: "inventory", SystemKey: "inventory", Properties: []Property{down, drain}},
+	}
+	if _, err := g.Insert(ctx, facts, WithClock(func() time.Time { return observedAt })); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Insert(otherCtx, []*Fact{{System: "slurm", SystemKey: "both", Properties: []Property{drain}}}, WithClock(func() time.Time { return observedAt })); err != nil {
+		t.Fatal(err)
+	}
+	expected := make(map[string][]Property)
+	for _, fact := range facts {
+		expected[fact.SystemKey] = fact.Properties
+	}
+	for _, tt := range []struct {
+		name       string
+		mode       PropertyMatchMode
+		properties []Property
+		system     string
+		keys       []string
+		want       []string
+	}{
+		{name: "default any", properties: []Property{down, drain}, want: []string{"both", "down", "drain", "service"}},
+		{name: "explicit any", mode: MatchAny, properties: []Property{kind, drain}, want: []string{"both", "down", "drain", "service"}},
+		{name: "all repeated types", mode: MatchAll, properties: []Property{down, drain}, want: []string{"both"}},
+		{name: "all selector and state", mode: MatchAll, properties: []Property{kind, drain}, want: []string{"both", "drain", "service"}},
+		{name: "all missing pair", mode: MatchAll, properties: []Property{kind, {Type: "state", Value: "IDLE"}}},
+		{name: "any duplicate pair", mode: MatchAny, properties: []Property{down, down}, want: []string{"both", "down"}},
+		{name: "all duplicate pair", mode: MatchAll, properties: []Property{down, down}, want: []string{"both", "down"}},
+		{name: "any empty filters", mode: MatchAny, want: []string{"both", "down", "drain", "empty", "service"}},
+		{name: "all empty filters", mode: MatchAll, properties: []Property{}, want: []string{"both", "down", "drain", "empty", "service"}},
+		{name: "all system filter", mode: MatchAll, system: "inventory", properties: []Property{down, drain}, want: []string{"inventory"}},
+		{name: "any key filter", mode: MatchAny, properties: []Property{down, drain}, keys: []string{"down"}, want: []string{"down"}},
+		{name: "all key filter", mode: MatchAll, properties: []Property{down, drain}, keys: []string{"down"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			system := tt.system
+			if system == "" {
+				system = "slurm"
+			}
+			seq, stats, err := g.Query(ctx, &Query{System: system, SystemKeys: tt.keys, Properties: tt.properties, PropertyMatch: tt.mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for fact, err := range seq {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if fact.TenantUUID.String() != tenantID {
+					t.Fatalf("returned another tenant's fact: %+v", fact)
+				}
+				got = append(got, fact.SystemKey)
+				wantProperties := expected[fact.SystemKey]
+				if len(fact.Properties) != len(wantProperties) {
+					t.Fatalf("fact %s properties=%v, want %v", fact.SystemKey, fact.Properties, wantProperties)
+				}
+				for _, prop := range wantProperties {
+					if countProperties(fact.Properties, prop.Type, prop.Value) != 1 {
+						t.Fatalf("fact %s must contain property %v exactly once: %v", fact.SystemKey, prop, fact.Properties)
+					}
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("keys=%v, want %v", got, tt.want)
+			}
+			if stats.NumResults != len(tt.want) {
+				t.Fatalf("result count=%d, want %d", stats.NumResults, len(tt.want))
+			}
+		})
+	}
+	for _, mode := range []PropertyMatchMode{MatchAny, MatchAll} {
+		seq, _, err := g.Query(otherCtx, &Query{System: "slurm", Properties: []Property{down}, PropertyMatch: mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for fact, err := range seq {
+			t.Fatalf("other tenant unexpectedly matched DOWN: fact=%+v error=%v", fact, err)
+		}
+	}
+
+	// Properties from different versions of the same provider key must not combine.
+	if _, err := g.Insert(ctx, []*Fact{{System: "slurm", SystemKey: "both", Properties: []Property{kind, drain}}}, WithClock(func() time.Time { return observedAt.Add(time.Hour) })); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		offset time.Duration
+		want   int
+	}{{30 * time.Minute, 1}, {90 * time.Minute, 0}} {
+		validAt := observedAt.Add(tt.offset)
+		seq, _, err := g.Query(ctx, &Query{System: "slurm", Properties: []Property{down, drain}, PropertyMatch: MatchAll, ValidAt: &validAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, err := range seq {
+			if err != nil {
+				t.Fatal(err)
+			}
+			count++
+		}
+		if count != tt.want {
+			t.Fatalf("at %v matched %d versions, want %d", validAt, count, tt.want)
+		}
+	}
+}
+
+func TestQueryRejectsInvalidPropertyMatch(t *testing.T) {
+	// Validation must fail before any database operation, including EXPLAIN.
+	g := &graph{}
+	for _, mode := range []PropertyMatchMode{-1, 2} {
+		if _, _, err := g.Query(t.Context(), &Query{PropertyMatch: mode}, WithExplainQuery()); err == nil {
+			t.Fatalf("accepted invalid property match mode %d", mode)
+		}
+	}
 }

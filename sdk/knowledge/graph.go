@@ -506,76 +506,73 @@ func (g *graph) buildQuerySQL(q *Query, tenantUUID uuid.UUID) (string, pgx.Named
 	where = append(where, "f.valid_at @> @valid_at::timestamptz")
 	args["valid_at"] = validAt
 
-	whereClause := ""
-	if len(where) > 0 {
-		whereClause = "WHERE " + where[0]
-		for i := 1; i < len(where); i++ {
-			whereClause += " AND " + where[i]
-		}
-	}
-
-	// Single query with properties aggregated - no N+1
-	var query string
+	// Existence checks filter facts without multiplying the rows used to return
+	// their complete properties when several filters match the same fact.
 	if len(q.Properties) > 0 {
-		// Filter by properties with JOIN
-		// Use unnest to properly match (type, value) pairs (not Cartesian product)
-		query = `
-			SELECT
-				f.fact_id,
-				f.tenant_uuid,
-				f.system,
-				f.system_key,
-				f.valid_at,
-				COALESCE(
-					array_agg((ki.prop_type, ki.prop_value) ORDER BY ki.prop_type, ki.prop_value),
-					ARRAY[]::record[]
-				) as properties
-			FROM knowledgegraph_facts f
-			JOIN knowledgegraph_properties ki_filter
-				ON f.fact_id = ki_filter.fact_id
-				AND (ki_filter.prop_type, ki_filter.prop_value) IN (
+		if q.PropertyMatch == MatchAll {
+			seen := make(map[Property]struct{}, len(q.Properties))
+			for i, prop := range q.Properties {
+				if _, duplicate := seen[prop]; duplicate {
+					continue
+				}
+				seen[prop] = struct{}{}
+				typeName := fmt.Sprintf("prop_type_%d", i)
+				valueName := fmt.Sprintf("prop_value_%d", i)
+				args[typeName], args[valueName] = prop.Type, prop.Value
+				where = append(where, fmt.Sprintf(`EXISTS (
+					SELECT 1 FROM knowledgegraph_properties ki_filter
+					WHERE ki_filter.fact_id = f.fact_id
+					  AND ki_filter.prop_type = @%s AND ki_filter.prop_value = @%s
+				)`, typeName, valueName))
+			}
+		} else {
+			propTypes := make([]string, len(q.Properties))
+			propValues := make([]string, len(q.Properties))
+			for i, prop := range q.Properties {
+				propTypes[i], propValues[i] = prop.Type, prop.Value
+			}
+			args["prop_types"], args["prop_values"] = propTypes, propValues
+			where = append(where, `EXISTS (
+				SELECT 1 FROM knowledgegraph_properties ki_filter
+				WHERE ki_filter.fact_id = f.fact_id
+				  AND (ki_filter.prop_type, ki_filter.prop_value) IN (
 					SELECT * FROM unnest(@prop_types::text[], @prop_values::text[])
-				)
-			LEFT JOIN knowledgegraph_properties ki ON f.fact_id = ki.fact_id
-			%s
-			GROUP BY f.fact_id, f.tenant_uuid, f.system, f.system_key, f.valid_at
-			ORDER BY f.system, f.system_key`
-		query = fmt.Sprintf(query, whereClause)
-
-		propTypes := make([]string, len(q.Properties))
-		propValues := make([]string, len(q.Properties))
-		for i, prop := range q.Properties {
-			propTypes[i] = prop.Type
-			propValues[i] = prop.Value
+				  )
+			)`)
 		}
-		args["prop_types"] = propTypes
-		args["prop_values"] = propValues
-	} else {
-		// Query without property filter
-		query = fmt.Sprintf(`
-			SELECT
-				f.fact_id,
-				f.tenant_uuid,
-				f.system,
-				f.system_key,
-				f.valid_at,
-				COALESCE(
-					array_agg((ki.prop_type, ki.prop_value) ORDER BY ki.prop_type, ki.prop_value)
-					FILTER (WHERE ki.prop_type IS NOT NULL),
-					ARRAY[]::record[]
-				) as properties
-			FROM knowledgegraph_facts f
-			LEFT JOIN knowledgegraph_properties ki ON f.fact_id = ki.fact_id
-			%s
-			GROUP BY f.fact_id, f.tenant_uuid, f.system, f.system_key, f.valid_at
-			ORDER BY f.system, f.system_key`, whereClause)
 	}
+
+	whereClause := "WHERE " + where[0]
+	for _, condition := range where[1:] {
+		whereClause += " AND " + condition
+	}
+
+	query := fmt.Sprintf(`
+		SELECT
+			f.fact_id,
+			f.tenant_uuid,
+			f.system,
+			f.system_key,
+			f.valid_at,
+			COALESCE(
+				array_agg((ki.prop_type, ki.prop_value) ORDER BY ki.prop_type, ki.prop_value)
+					FILTER (WHERE ki.prop_type IS NOT NULL),
+				ARRAY[]::record[]
+			) as properties
+		FROM knowledgegraph_facts f
+		LEFT JOIN knowledgegraph_properties ki ON f.fact_id = ki.fact_id
+		%s
+		GROUP BY f.fact_id, f.tenant_uuid, f.system, f.system_key, f.valid_at
+		ORDER BY f.system, f.system_key`, whereClause)
 
 	return query, args
 }
 
 func (g *graph) Query(ctx context.Context, q *Query, opts ...QueryOption) (iter.Seq2[*Fact, error], *QueryStats, error) {
 	start := time.Now()
+	if q.PropertyMatch != MatchAny && q.PropertyMatch != MatchAll {
+		return nil, nil, fmt.Errorf("invalid property match mode %d", q.PropertyMatch)
+	}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 
 	// Apply options
