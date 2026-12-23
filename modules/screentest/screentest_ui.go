@@ -674,7 +674,7 @@ func (m *Module) RegisterAuthorizedRoutes(r *authz.AuthorizedMux) {
 		http.Redirect(w, r, target, http.StatusMovedPermanently)
 	})
 	// Node health history feed (cursor-based pagination)
-	r.HandleFunc("GET /api/v1/screen-test/node-health-history", ScopeScreentestView, m.apiNodeHealthHistory)
+	r.HandleFunc("GET /api/v1/screen-test/node-health-history", ScopeScreentestView, httpresponse.Handler(m.logger, m.apiNodeHealthHistory))
 	// Result reads for programmatic gap analysis. These cover the same rows as
 	// the /screen-test/test-results page, but as a declared JSON contract rather
 	// than whatever that table happens to render.
@@ -3052,66 +3052,6 @@ func (m *Module) streamArtifact(w http.ResponseWriter, resp *http.Response, file
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		m.logger.Warn("error streaming artifact to client", "error", err, "filename", filename)
 	}
-}
-
-// @Summary Get node health history
-// @Description Returns node health history records with cursor-based pagination. Records with id > offsetId are returned, ordered by id ASC.
-// @Tags screen-test
-// @Produce json
-// @Param offsetId query int false "Cursor: return records with id greater than this value" default(0)
-// @Param limit query int false "Maximum number of records to return (1-1000)" default(1000)
-// @Success 200 {object} map[string]any "data: array of NodeHealthHistory, next_offset_id: cursor for next page"
-// @Failure 400 {string} string "Bad Request"
-// @Failure 500 {string} string "Internal Server Error"
-// @Router /api/v1/screen-test/node-health-history [get]
-func (m *Module) apiNodeHealthHistory(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	offsetID := int64(0)
-	if v := r.URL.Query().Get("offsetId"); v != "" {
-		parsed, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("invalid offsetId: %v", err), http.StatusBadRequest)
-			return
-		}
-		if parsed < 0 {
-			http.Error(w, "offsetId must be non-negative", http.StatusBadRequest)
-			return
-		}
-		offsetID = parsed
-	}
-
-	limit := 1000
-	if v := r.URL.Query().Get("limit"); v != "" {
-		parsed, err := strconv.Atoi(v)
-		if err != nil {
-			http.Error(w, fmt.Sprintf("invalid limit: %v", err), http.StatusBadRequest)
-			return
-		}
-		if parsed <= 0 || parsed > 1000 {
-			http.Error(w, "limit must be between 1 and 1000", http.StatusBadRequest)
-			return
-		}
-		limit = parsed
-	}
-
-	records, err := m.resultsStore.GetNodeHealthHistory(ctx, offsetID, limit)
-	if err != nil {
-		m.logger.Error("failed to query node health history", "error", err)
-		http.Error(w, "failed to query node health history", http.StatusInternalServerError)
-		return
-	}
-
-	nextOffsetID := offsetID
-	if len(records) > 0 {
-		nextOffsetID = records[len(records)-1].ID
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(results.NodeHealthHistoryResponse{
-		Data:         records,
-		NextOffsetID: nextOffsetID,
-	})
 }
 
 func (m *Module) handleScreenTestNode(w http.ResponseWriter, r *http.Request) {
