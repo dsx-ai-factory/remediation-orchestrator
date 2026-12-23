@@ -13,8 +13,14 @@ import (
 	"github.com/neilotoole/slogt"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	commonpb "go.temporal.io/api/common/v1"
+	enumspb "go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
+	taskqueuepb "go.temporal.io/api/taskqueue/v1"
 	"go.temporal.io/sdk/activity"
+	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -40,7 +46,8 @@ func newScriptRun() *scriptRun {
 	return &scriptRun{reader: sdkmetric.NewManualReader(), version: 1}
 }
 
-func (r *scriptRun) run(t *testing.T, body string) error {
+// load returns the workflow that runs main(), and the worker with the module's activities.
+func (r *scriptRun) load(t *testing.T, body string) (func(workflow.Context) error, *workertest.RecordingWorker) {
 	t.Helper()
 	logger := slogt.New(t)
 	w := workertest.NewRecordingWorker()
@@ -62,17 +69,22 @@ def main():
 	if r.loaded != nil {
 		r.loaded()
 	}
+	return func(ctx workflow.Context) error {
+		_, err := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
+		return err
+	}, w
+}
 
+func (r *scriptRun) run(t *testing.T, body string) error {
+	t.Helper()
+	main, w := r.load(t, body)
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.OnGetVersion("metrics-bypass-activity", workflow.DefaultVersion, workflow.Version(1)).Return(r.version)
 	for name, fn := range w.Activities {
 		env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: name})
 	}
-	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		_, err := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
-		return err
-	})
+	env.ExecuteWorkflow(main)
 	return env.GetWorkflowError()
 }
 
@@ -136,6 +148,38 @@ func TestRecordingByNameStillWorksAndIsCounted(t *testing.T) {
 	}
 	if want := map[string]int64{"a_gauge": 1, "a_counter": 2, "a_histogram": 1}; !maps.Equal(counts, want) {
 		t.Errorf("recorded by name = %v, want %v", counts, want)
+	}
+}
+
+// The history stops at the activity, so the replay only succeeds if main() got to
+// recording the counter.
+func TestReplayDoesNotCountRecordingByNameAgain(t *testing.T) {
+	r := newScriptRun()
+	main, _ := r.load(t, `    metrics.increment_int_counter("a_counter", 2)`)
+	replayer := worker.NewWorkflowReplayer()
+	replayer.RegisterWorkflowWithOptions(main, workflow.RegisterOptions{Name: "main"})
+	queue := &taskqueuepb.TaskQueue{Name: "queue"}
+	if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)), &historypb.History{Events: []*historypb.HistoryEvent{
+		{EventId: 1, EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED, Attributes: &historypb.HistoryEvent_WorkflowExecutionStartedEventAttributes{
+			WorkflowExecutionStartedEventAttributes: &historypb.WorkflowExecutionStartedEventAttributes{WorkflowType: &commonpb.WorkflowType{Name: "main"}, TaskQueue: queue},
+		}},
+		{EventId: 2, EventType: enumspb.EVENT_TYPE_WORKFLOW_TASK_SCHEDULED},
+		{EventId: 3, EventType: enumspb.EVENT_TYPE_WORKFLOW_TASK_STARTED, Attributes: &historypb.HistoryEvent_WorkflowTaskStartedEventAttributes{
+			WorkflowTaskStartedEventAttributes: &historypb.WorkflowTaskStartedEventAttributes{ScheduledEventId: 2},
+		}},
+		{EventId: 4, EventType: enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED, Attributes: &historypb.HistoryEvent_WorkflowTaskCompletedEventAttributes{
+			WorkflowTaskCompletedEventAttributes: &historypb.WorkflowTaskCompletedEventAttributes{ScheduledEventId: 2, StartedEventId: 3},
+		}},
+		{EventId: 5, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED, Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{
+			ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
+				ActivityId: "5", ActivityType: &commonpb.ActivityType{Name: "metrics/increment_int_counter"}, TaskQueue: queue, WorkflowTaskCompletedEventId: 4,
+			},
+		}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := collected(t, r.reader, recordedByNameMetric); got != nil {
+		t.Errorf("a replay counted %+v", got)
 	}
 }
 

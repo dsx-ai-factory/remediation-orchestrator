@@ -48,7 +48,8 @@ type (
 )
 
 // IntGauge, IntCounter and FloatHistogram are the metrics that define_* returns.
-// The script holds them, so recording needs nothing from the module's maps.
+// A script records through the value it holds. An empty description is still looked
+// up in the module's defined* maps.
 type (
 	IntGauge struct {
 		Name        string
@@ -73,8 +74,8 @@ func nameAttr(name string) scriptrt.StarDict {
 	return scriptrt.StarDict{"name": scriptrt.MakeStarValue("The name of the metric.", name)}
 }
 
-// recordedByNameMetric counts the metrics that scripts still record by name. The
-// name form can go once it stays at zero.
+// recordedByNameMetric counts the metrics that scripts still record by name. A run
+// that has yet to record by name does not show in it.
 const recordedByNameMetric = "maestro_metric_recorded_by_name_total"
 
 // Module represents the metrics module.
@@ -84,8 +85,8 @@ const recordedByNameMetric = "maestro_metric_recorded_by_name_total"
 //   - Definition tracking (defined*): populated by define_* and by Go modules,
 //     and read when a metric is recorded by name, to check that it was declared
 //     and to forward the description in the activity payload. A script that
-//     records through the metric it holds needs none of this. Lives on whatever
-//     instance handles the script's Starlark calls.
+//     records through the metric it holds needs this only when the description
+//     is empty. Lives on whatever instance handles the script's Starlark calls.
 //
 //   - Activity-side OTEL instrument cache (intGauges, intCounters,
 //     floatHistograms): populated lazily by Set/Increment/Record activities on
@@ -239,7 +240,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 		"set_int_gauge": scriptrt.MakeStarFn(
 			"Sets the value of an integer gauge metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The gauge that define_int_gauge returned, or its name."},
+				{Name: "name", Doc: "The gauge that define_int_gauge returned. Passing its name is deprecated."},
 				{Name: "value", Doc: "The value to set."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -291,7 +292,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 		"increment_int_counter": scriptrt.MakeStarFn(
 			"Increments an integer counter metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The counter that define_int_counter returned, or its name."},
+				{Name: "name", Doc: "The counter that define_int_counter returned. Passing its name is deprecated."},
 				{Name: "value", Doc: "The value to increment the metric by."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -347,7 +348,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 		"record_float_histogram": scriptrt.MakeStarFn(
 			"Records a value in a float histogram metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The histogram that define_float_histogram returned, or its name."},
+				{Name: "name", Doc: "The histogram that define_float_histogram returned. Passing its name is deprecated."},
 				{Name: "value", Doc: "The value to record."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -403,9 +404,9 @@ func (m *Module) DefineIntGauge(name, description string) error {
 }
 
 type (
-	// SetIntGaugeArgs is the activity payload. GaugeDescription is populated
-	// by SetIntGaugeFromWorkflow from the module's defined map so the
-	// activity-side worker can lazy-register the OTEL instrument.
+	// SetIntGaugeArgs is the activity payload. GaugeDescription comes
+	// from the gauge the script holds or, for a name, from the module's defined
+	// map, so the activity-side worker can lazy-register the OTEL instrument.
 	SetIntGaugeArgs struct {
 		GaugeName        string
 		GaugeDescription string
@@ -488,7 +489,7 @@ func (m *Module) shouldBypassActivityScheduling(ctx workflow.Context) bool {
 
 // setIntGaugeBypass records a gauge directly through the underlying OTel
 // instrument, skipping activity scheduling. The instrument is registered on
-// demand via ensureIntGauge (lazy registration off the defined map), since on
+// demand via ensureIntGauge (from args, or else the defined map), since on
 // the bypass path no activity ever populates the instrument cache.
 // workflow.DeterministicKeys gives sorted iteration that workflowcheck
 // accepts; an explicit timestamp through TimestampedIntGauge.RecordAt avoids
@@ -627,7 +628,7 @@ func (m *Module) ensureIntCounter(name, description string) (metric.Int64Counter
 
 // incrementIntCounterBypass increments a counter directly through the underlying
 // OTel instrument, skipping activity scheduling. The instrument is registered
-// on demand via ensureIntCounter (lazy registration off the defined map),
+// on demand via ensureIntCounter (from args, or else the defined map),
 // since on the bypass path no activity ever populates the instrument cache.
 // workflow.DeterministicKeys gives sorted iteration that workflowcheck accepts.
 //
@@ -788,7 +789,7 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 
 // recordFloatHistogramBypass records a histogram value directly through the
 // underlying OTel instrument, skipping activity scheduling. The instrument is
-// registered on demand via ensureFloatHistogram (lazy registration off the
+// registered on demand via ensureFloatHistogram (from args, or else the
 // defined map), which preserves the custom bucket boundaries from
 // DefineFloatHistogram, since on the bypass path no activity ever populates
 // the instrument cache. workflow.DeterministicKeys gives sorted iteration that
