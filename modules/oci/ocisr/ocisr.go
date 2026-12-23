@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -133,7 +132,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	}
 }
 
-func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
+func (m *Module) Bindings() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"observe_termination": scriptrt.MakeStarFn(
 			"Persist a verified lifecycle observation and measure the uninterrupted observed termination period.",
@@ -183,7 +182,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					closeIncidentFn:       m.closeIncidentFn,
 					createSrSignalFn:      m.createSrSignalFn,
 					removeSrSignalFn:      m.removeSrSignalFn,
-					rt:                    s.Runtime(),
 					onIncidentEventErrors: make([]error, 0),
 				}, nil
 			},

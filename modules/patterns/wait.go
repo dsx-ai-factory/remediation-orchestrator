@@ -6,7 +6,6 @@ package patterns
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
@@ -34,7 +33,7 @@ func Wait(ctx workflow.Context, scenario string, eventSource EventSourceProvider
 	return Select(ctx, conditionals, &Options{Scenario: scenario})
 }
 
-func (m *Module) waitAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+func (m *Module) waitAttrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"wait": scriptrt.MakeStarFn(
 			"Wait for a single event source to fire, with an optional timeout. Returns the resolved value on success, None on timeout. Sugar over patterns.select().",
@@ -54,7 +53,7 @@ func (m *Module) waitAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDic
 
 				source, ok := eventSource.(EventSourceProvider)
 				if !ok {
-					expr, err := StarExpression(t, s.Runtime(), eventSource)
+					expr, err := StarExpression(t, eventSource)
 					if err != nil {
 						return nil, fmt.Errorf("wait requires an event source: %w", err)
 					}

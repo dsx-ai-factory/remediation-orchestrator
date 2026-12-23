@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"log/slog"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -152,7 +151,7 @@ type starlarkPoolIterator struct {
 	next   func() (any, error, bool)
 	stop   func()
 	cancel func()
-	rt     *scriptrt.Runtime
+	thread *starlark.Thread
 }
 
 func (it *starlarkPoolIterator) Next(p *starlark.Value) bool {
@@ -161,11 +160,11 @@ func (it *starlarkPoolIterator) Next(p *starlark.Value) bool {
 		return false
 	}
 	if err != nil {
-		sv, _ := scriptrt.MakeStarValue("pool error", err.Error()).ToStarValue(it.rt, "pool_error")
+		sv, _ := scriptrt.ToStarValue(it.thread, err.Error(), "pool_error")
 		*p = sv
 		return true
 	}
-	sv, convErr := scriptrt.MakeStarValue("pool result", val).ToStarValue(it.rt, "pool_result")
+	sv, convErr := scriptrt.ToStarValue(it.thread, val, "pool_result")
 	if convErr != nil {
 		return false
 	}
@@ -197,7 +196,7 @@ func (e *emptyPoolIterator) Done()                       {}
 type starlarkPool struct {
 	scenario  string
 	ctx       workflow.Context
-	rt        *scriptrt.Runtime
+	thread    *starlark.Thread
 	items     iter.Seq2[any, error]
 	gate      EventSourceProvider
 	precursor *Precursor
@@ -220,10 +219,10 @@ func (p *starlarkPool) Iterate() starlark.Iterator {
 	cctx, cancel := workflow.WithCancel(p.ctx)
 	seq2 := PoolIter(cctx, p.scenario, p.items, p.gate, p.precursor)
 	next, stop := iter.Pull2(seq2)
-	return &starlarkPoolIterator{next: next, stop: stop, cancel: cancel, rt: p.rt}
+	return &starlarkPoolIterator{next: next, stop: stop, cancel: cancel, thread: p.thread}
 }
 
-func (m *Module) poolAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+func (m *Module) poolAttrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"pool": scriptrt.MakeStarFn(
 			"Map an iterable through a function with bounded concurrency. Returns an iterable that yields results in completion order.",
@@ -250,7 +249,7 @@ func (m *Module) poolAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDic
 				return &starlarkPool{
 					scenario:  scenario,
 					ctx:       ctx,
-					rt:        s.Runtime(),
+					thread:    t,
 					items:     StarItems(t, items, fn),
 					gate:      gate,
 					precursor: PrecursorFromThread(t),

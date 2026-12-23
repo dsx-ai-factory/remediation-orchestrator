@@ -269,6 +269,7 @@ func (s *REPLSession) buildNamedModule(name string, module *loadedModule, builtI
 func (s *REPLSession) getThread() *starlark.Thread {
 	t := &starlark.Thread{}
 	t.SetLocal(loggerKey, scriptLogger{Logger: s.logger, script: replFilename})
+	t.SetLocal(runtimeKey, s.rt)
 	if s.depScriptLoader != nil {
 		loader := s.depScriptLoader
 		stubSession := &Session{

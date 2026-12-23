@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "args.go",
         "bindings.go",
+        "call.go",
         "callback.go",
         "constants.go",
         "core_builtin_docs.go",
@@ -67,6 +68,7 @@ go_test(
     srcs = [
         "args_test.go",
         "bindings_test.go",
+        "call_test.go",
         "callback_test.go",
         "declarer_test.go",
         "dependency_script_loader_test.go",

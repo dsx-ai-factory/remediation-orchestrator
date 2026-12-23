@@ -6,7 +6,6 @@ package patterns
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -14,7 +13,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-func (m *Module) switchAttrs(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
+func (m *Module) switchAttrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"switch": scriptrt.MakeStarFn(
 			`Utilize a switch-like pattern where multiple conditions are evaluated. An operand value is provided and compared against the keys of the provided dict. The first match with trigger the corresponding handler. Because both the operand and the keys may be functions, complex logic can be presented in a compact form.
@@ -39,17 +38,17 @@ func (m *Module) switchAttrs(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 					return nil, errors.New("cannot call switch from outside temporal workflow")
 				}
 
-				conditionals, err := StarConditionals(t, s.Runtime(), starmap)
+				conditionals, err := StarConditionals(t, starmap)
 				if err != nil {
 					return nil, err
 				}
 
-				operand, err := StarExpression(t, s.Runtime(), starOperand)
+				operand, err := StarExpression(t, starOperand)
 				if err != nil {
 					return nil, err
 				}
 
-				otherwise, err := StarExpression(t, s.Runtime(), starOtherwise)
+				otherwise, err := StarExpression(t, starOtherwise)
 				if err != nil {
 					return nil, err
 				}

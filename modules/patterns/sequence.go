@@ -6,7 +6,6 @@ package patterns
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -14,7 +13,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-func (m *Module) sequenceAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+func (m *Module) sequenceAttrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"sequence": scriptrt.MakeStarFn(
 			`Use a state-machine like architecture to drive behavior. Each step provides the next step in the sequence or a value to return. The key values of the provided dict specifies the set of steps in the sequence. Each dict value defines a handler that may do some work, but returns the next step to execute. If the returned value is not in the dict, then the value is returned from the sequence() call.
@@ -41,12 +40,12 @@ func (m *Module) sequenceAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.Sta
 					return nil, errors.New("cannot call sequence from outside temporal workflow")
 				}
 
-				conditionals, err := StarConditionals(t, s.Runtime(), starmap)
+				conditionals, err := StarConditionals(t, starmap)
 				if err != nil {
 					return nil, err
 				}
 
-				start, err := StarExpression(t, s.Runtime(), starStart)
+				start, err := StarExpression(t, starStart)
 				if err != nil {
 					return nil, err
 				}

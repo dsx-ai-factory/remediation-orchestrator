@@ -29,8 +29,6 @@ type supportRequest struct {
 	removeSrSignalFn signalstore.RemovePollerSignalFunc
 
 	onIncidentEventErrors []error
-
-	rt *scriptrt.Runtime
 }
 
 func (r *supportRequest) Attrs() scriptrt.StarDict {
@@ -106,7 +104,7 @@ func (r *supportRequest) Attrs() scriptrt.StarDict {
 
 						// process event
 						l.Info("Received incident event", "IncidentEvent", incidentEvent)
-						if _, err = scriptrt.ExecuteFn(ctx, r.rt, onIncidentEventFn, map[string]any{"previous_state": &incidentEvent.PreviousState, "current_state": &incidentEvent.CurrentState}); err != nil {
+						if _, err = scriptrt.ExecuteFnForScript(ctx, t, onIncidentEventFn, map[string]any{"previous_state": &incidentEvent.PreviousState, "current_state": &incidentEvent.CurrentState}); err != nil {
 							r.onIncidentEventErrors = append(r.onIncidentEventErrors, err)
 							l.Error("on_incident_event_fn returned an error", "Error", err)
 						}

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -15,7 +14,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-func (m *Module) expressionAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+func (m *Module) expressionAttrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"halt": scriptrt.MakeStarValue("A value compelling patterns to halt iterating through cases.", Halt{}),
 	}
@@ -69,14 +68,9 @@ type Conditional struct {
 	Then Expression
 }
 
-func StarExpression(t *starlark.Thread, rt *scriptrt.Runtime, value any) (Expression, error) {
+func StarExpression(t *starlark.Thread, value any) (Expression, error) {
 	if callable, ok := value.(starlark.Callable); ok {
 		return ExpressionFunc(func(ctx workflow.Context, precursor *Precursor) (any, error) {
-			args, err := scriptrt.MakeTuple(rt, []any{precursor})
-			if err != nil {
-				return nil, fmt.Errorf("failed to make args: %w", err)
-			}
-
 			// Shove the precursor into thread local storage so we
 			// can retrieve it later, to get metadata and other info.
 			// This lets us avoid having to manually propagate
@@ -96,7 +90,7 @@ func StarExpression(t *starlark.Thread, rt *scriptrt.Runtime, value any) (Expres
 
 			tls, ok := scriptrt.GetThreadLocalStorage(t)
 			if ok {
-				starPrecursor, err2 := scriptrt.MakeStarValue("the value that got us here", precursor).ToStarValue(rt, "precursor")
+				starPrecursor, err2 := scriptrt.ToStarValue(t, precursor, "precursor")
 				if err2 != nil {
 					return nil, fmt.Errorf("failed to make starlark choice value: %w", err2)
 				}
@@ -107,11 +101,7 @@ func StarExpression(t *starlark.Thread, rt *scriptrt.Runtime, value any) (Expres
 					tls.Set(precursorKey, prev)
 				}()
 			}
-			v, err := starlark.Call(t, callable, args, nil)
-			if err != nil {
-				return nil, err
-			}
-			return scriptrt.FromStarValue(v)
+			return scriptrt.CallFunction(t, callable, precursor)
 		}), nil
 	}
 	if v, ok := value.(starlark.Value); ok {
@@ -128,24 +118,24 @@ func StarExpression(t *starlark.Thread, rt *scriptrt.Runtime, value any) (Expres
 	return NewConstant(value), nil
 }
 
-func StarConditional(t *starlark.Thread, rt *scriptrt.Runtime, when, then any) (*Conditional, error) {
+func StarConditional(t *starlark.Thread, when, then any) (*Conditional, error) {
 	c := new(Conditional)
 	var err error
-	c.When, err = StarExpression(t, rt, when)
+	c.When, err = StarExpression(t, when)
 	if err != nil {
 		return nil, err
 	}
-	c.Then, err = StarExpression(t, rt, then)
+	c.Then, err = StarExpression(t, then)
 	if err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-func StarConditionals(t *starlark.Thread, rt *scriptrt.Runtime, starmap starlark.IterableMapping) ([]*Conditional, error) {
+func StarConditionals(t *starlark.Thread, starmap starlark.IterableMapping) ([]*Conditional, error) {
 	var conditionals []*Conditional
 	for _, p := range starmap.Items() {
-		conditional, err := StarConditional(t, rt, p[0], p[1])
+		conditional, err := StarConditional(t, p[0], p[1])
 		if err != nil {
 			return nil, err
 		}

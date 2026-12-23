@@ -54,6 +54,7 @@ var (
 	validationKey                = "scriptrt.validation"
 	loadingSessionKey            = "scriptrt.loadingSession"
 	loggerKey                    = "scriptrt.logger"
+	runtimeKey                   = "scriptrt.runtime"
 )
 
 const (
@@ -860,6 +861,7 @@ func (s *Session) getThread() *starlark.Thread {
 		t.SetLocal(loggerKey, scriptLogger{Logger: s.logger, script: s.script.Name})
 	}
 	t.SetLocal(validationKey, s.validation)
+	t.SetLocal(runtimeKey, s.rt)
 	if s.metadataValidation {
 		t.SetMaxExecutionSteps(metadataValidationMaxSteps)
 		t.OnMaxSteps = func(thread *starlark.Thread) {
@@ -951,6 +953,7 @@ func callFn(logger log.Logger, mh client.MetricsHandler, rt *Runtime, fn *starla
 		fnMetrics.Counter(MetricStarlarkFunctionCallsTotal).Inc(1)
 
 		t := &starlark.Thread{Print: printToLogger}
+		t.SetLocal(runtimeKey, rt)
 		setScriptLogger(t, logger, fn.Position().Filename())
 		threadModifier(t)
 

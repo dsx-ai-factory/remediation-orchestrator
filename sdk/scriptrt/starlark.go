@@ -377,7 +377,8 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //   - A pure function needs only its script arguments and may take no arguments.
 //   - A function can request *starlark.Thread or workflow.Context as its first parameter.
 //   - A callback whose first parameter is workflow.Context may optionally receive
-//     *starlark.Thread as its second parameter when it must invoke a Starlark callback.
+//     *starlark.Thread as its second parameter when it must invoke a Starlark callback,
+//     which it does with CallFunction.
 //   - A function that declares a workflow or a trigger requests *Declarer before its script
 //     arguments. Scripts can only call it while they load.
 //   - A function that logs requests *slog.Logger as the last parameter before its script
