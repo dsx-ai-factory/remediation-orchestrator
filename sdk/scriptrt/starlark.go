@@ -378,8 +378,8 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //   - A function can request *starlark.Thread or workflow.Context as its first parameter.
 //   - A callback whose first parameter is workflow.Context may optionally receive
 //     *starlark.Thread as its second parameter when it must invoke a Starlark callback.
-//   - A function that declares a workflow or a trigger requests *Declarer before its script
-//     arguments. Scripts can only call it while they load.
+//   - A function that declares a workflow or a trigger, or changes what scripts share,
+//     requests *Declarer before its script arguments. Scripts can only call it while they load.
 //   - A function that logs requests *slog.Logger as the last parameter before its script
 //     arguments. The logger belongs to the script that is loading, or to the workflow or
 //     activity that is running, and writes nothing while a script is only validated.

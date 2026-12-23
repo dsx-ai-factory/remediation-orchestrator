@@ -20,7 +20,6 @@ go_library(
         "//sdk/temporalutil",
         "//sdk/tenantcontext",
         "//sdk/worker",
-        "//third_party/starlark-go/starlark",
         "@io_opentelemetry_go_otel//:otel",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_metric//:metric",

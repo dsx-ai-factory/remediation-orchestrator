@@ -20,8 +20,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -222,16 +220,9 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			[]scriptrt.Return{
 				{Name: "gauge", Doc: "The gauge to pass to set_int_gauge."},
 			},
-			func(t *starlark.Thread, name, description string) (*IntGauge, error) {
-				_, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-				if ok {
-					return nil, errors.New("cannot call define_int_gauge from temporal workflow")
-				}
-
-				if !scriptrt.IsValidation(t) {
-					if err := m.DefineIntGauge(name, description); err != nil {
-						return nil, err
-					}
+			func(d *scriptrt.Declarer, name, description string) (*IntGauge, error) {
+				if err := d.Share(func() error { return m.DefineIntGauge(name, description) }); err != nil {
+					return nil, err
 				}
 				return &IntGauge{Name: name, Description: description}, nil
 			},
@@ -274,16 +265,9 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			[]scriptrt.Return{
 				{Name: "counter", Doc: "The counter to pass to increment_int_counter."},
 			},
-			func(t *starlark.Thread, name, description string) (*IntCounter, error) {
-				_, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-				if ok {
-					return nil, errors.New("cannot call define_int_counter from temporal workflow")
-				}
-
-				if !scriptrt.IsValidation(t) {
-					if err := m.DefineIntCounter(name, description); err != nil {
-						return nil, err
-					}
+			func(d *scriptrt.Declarer, name, description string) (*IntCounter, error) {
+				if err := d.Share(func() error { return m.DefineIntCounter(name, description) }); err != nil {
+					return nil, err
 				}
 				return &IntCounter{Name: name, Description: description}, nil
 			},
@@ -327,19 +311,12 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			[]scriptrt.Return{
 				{Name: "histogram", Doc: "The histogram to pass to record_float_histogram."},
 			},
-			func(t *starlark.Thread, name, description string, boundaries []float64) (*FloatHistogram, error) {
-				_, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-				if ok {
-					return nil, errors.New("cannot call define_histogram from temporal workflow")
-				}
-
+			func(d *scriptrt.Declarer, name, description string, boundaries []float64) (*FloatHistogram, error) {
 				if err := checkBoundaries(boundaries); err != nil {
 					return nil, err
 				}
-				if !scriptrt.IsValidation(t) {
-					if err := m.DefineFloatHistogram(name, description, boundaries); err != nil {
-						return nil, err
-					}
+				if err := d.Share(func() error { return m.DefineFloatHistogram(name, description, boundaries) }); err != nil {
+					return nil, err
 				}
 				return &FloatHistogram{Name: name, Description: description, Boundaries: boundaries}, nil
 			},

@@ -196,6 +196,31 @@ func TestRecordingRefusesAnotherKindOfMetric(t *testing.T) {
 	}
 }
 
+func TestScriptsDefineMetricsOnlyWhileTheyLoad(t *testing.T) {
+	r := newScriptRun()
+	if err := r.run(t, `    metrics.define_int_gauge("late", "A gauge.")`+"\n"); err == nil || !strings.Contains(err.Error(), "metrics.define_int_gauge can only be called while a script loads") {
+		t.Errorf("a definition in a workflow returned %v", err)
+	}
+	if _, ok := r.module.definedIntGauges["late"]; ok {
+		t.Error("a refused definition is still recorded by name")
+	}
+}
+
+func TestREPLLoadsFileThatDefinesMetrics(t *testing.T) {
+	logger := slogt.New(t)
+	m := NewModule(workertest.NewRecordingWorker(), sdkmetric.NewMeterProvider(), "dc", logger)
+	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
+	repl := scriptrt.NewREPLSession(rt, func(_ context.Context, name string) (*scriptrt.Script, error) {
+		return &scriptrt.Script{Name: name, Contents: definitionsStar}, nil
+	})
+	if _, _, err := repl.Execute(`load("definitions.star", "gauge")`); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := repl.Execute("gauge.name"); err != nil || got.String() != `"a_gauge"` {
+		t.Errorf("gauge.name = %v, %v", got, err)
+	}
+}
+
 func collected(t *testing.T, reader *sdkmetric.ManualReader, name string) metricdata.Aggregation {
 	t.Helper()
 	var rm metricdata.ResourceMetrics

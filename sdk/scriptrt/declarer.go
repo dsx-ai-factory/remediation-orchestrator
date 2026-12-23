@@ -11,8 +11,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-// Declarer adds workflows and triggers to the script that is loading. A
-// MakeStarFn function that lists a *Declarer gets a new one for each call, and
+// Declarer adds workflows and triggers to the script that is loading, and changes what
+// scripts share. A MakeStarFn function that lists a *Declarer gets a new one for each call, and
 // scripts can only call that function while they load. If an imported helper makes
 // the call, the script that is loading owns what it declares. A Declarer stops
 // working when the call returns, and a call that fails declares nothing.
@@ -65,6 +65,20 @@ func (d *Declarer) Trigger(wf *Workflow, name string, et EntrypointType, args, o
 	}
 	d.call.entrypoints = append(d.call.entrypoints, e)
 	return nil
+}
+
+// Share runs apply, which changes what the script shares with other scripts, such as
+// the metrics they record by name. A script that loads only to be checked shares
+// nothing, so ScriptRT does not run apply for it. What apply did stays when the call
+// fails afterwards, so call Share last.
+func (d *Declarer) Share(apply func() error) error {
+	if d.closed() {
+		return errDeclarerClosed
+	}
+	if d.call.session.validation {
+		return nil
+	}
+	return apply()
 }
 
 // finish ends the call the Declarer was supplied to. A script can receive a

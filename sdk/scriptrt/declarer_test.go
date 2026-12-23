@@ -6,6 +6,7 @@ package scriptrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -16,10 +17,12 @@ import (
 )
 
 // declaringModule declares workflows and triggers for scripts. kept is the
-// Declarer of the last trigger call, and copied is a copy of it.
+// Declarer of the last trigger call, and copied is a copy of it. shared holds the
+// names that scripts share.
 type declaringModule struct {
 	kept   *Declarer
 	copied Declarer
+	shared []string
 }
 
 func (*declaringModule) Doc() string { return "A module that declares workflows and triggers." }
@@ -40,6 +43,16 @@ func (m *declaringModule) Bindings() StarDict {
 				}
 				return nil
 			}),
+		"share": MakeStarFn("Share a name with other scripts.", []Param{{Name: "name", Doc: "Name."}}, nil,
+			func(d *Declarer, name string) error {
+				return d.Share(func() error {
+					if slices.Contains(m.shared, name) {
+						return fmt.Errorf("%s is already shared", name)
+					}
+					m.shared = append(m.shared, name)
+					return nil
+				})
+			}, AllowDuringValidation()),
 	}
 }
 
@@ -209,5 +222,41 @@ declare.workflow(drain)
 		if _, err := d.Workflow(wf.MainFn, nil, nil, nil, nil, 0); !errors.Is(err, errDeclarerClosed) {
 			t.Errorf("a %s Declarer declared a workflow after the call returned: %v", name, err)
 		}
+		if err := d.Share(func() error { t.Errorf("a %s Declarer shared after the call returned", name); return nil }); !errors.Is(err, errDeclarerClosed) {
+			t.Errorf("a %s Declarer accepted Share after the call returned: %v", name, err)
+		}
+	}
+}
+
+func TestOnlyAcceptedScriptsShare(t *testing.T) {
+	files := map[string]string{
+		"helper.star": "declare.share('helper file')\ndef setup():\n    declare.share('helper function')\n",
+		"main.star":   "load('helper.star', 'setup')\nsetup()\ndeclare.share('script')\n",
+	}
+	for _, test := range []struct {
+		name    string
+		options []SessionOption
+		want    []string
+	}{
+		{name: "loaded", want: []string{"helper file", "helper function", "script"}},
+		{name: "checked", options: []SessionOption{WithValidationSession()}},
+		{name: "checked for metadata", options: []SessionOption{WithMetadataValidationSession()}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := &declaringModule{}
+			if _, err := loadDeclaringScript(t, m, "main.star", files, test.options...); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.shared, test.want) {
+				t.Errorf("shared %v, want %v", m.shared, test.want)
+			}
+		})
+	}
+}
+
+func TestFailedShareStopsTheLoad(t *testing.T) {
+	_, err := loadDeclaringScript(t, &declaringModule{}, "main.star", map[string]string{"main.star": "declare.share('x')\ndeclare.share('x')\n"})
+	if err == nil || !strings.Contains(err.Error(), "x is already shared") {
+		t.Errorf("sharing a taken name returned %v", err)
 	}
 }
