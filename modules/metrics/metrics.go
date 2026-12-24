@@ -48,19 +48,21 @@ type (
 // IntGauge, IntCounter and FloatHistogram are the metrics that define_* returns.
 // A script records through the value it holds. The definition in the module's defined*
 // maps still counts first, so a metric that a Go module defines too keeps Go's.
+// As JSON, in the analysis of a run, a metric is only its name, which is also all
+// that a script can read from it.
 type (
 	IntGauge struct {
 		Name        string
-		Description string
+		Description string `json:"-"`
 	}
 	IntCounter struct {
 		Name        string
-		Description string
+		Description string `json:"-"`
 	}
 	FloatHistogram struct {
 		Name        string
-		Description string
-		Boundaries  []float64
+		Description string    `json:"-"`
+		Boundaries  []float64 `json:"-"`
 	}
 )
 
