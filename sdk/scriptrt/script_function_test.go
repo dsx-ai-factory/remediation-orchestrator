@@ -4,16 +4,25 @@
 package scriptrt
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
+
+var errModuleBug = errors.New("module bug")
 
 type functionModule struct{}
 
@@ -63,7 +72,20 @@ func (functionModule) Bindings() StarDict {
 				seen, err := fn(ctx, "before", "after")
 				return fmt.Sprint(seen), err
 			}),
-		"boom": MakeStarFn("Panic.", nil, nil, func() error { panic("module bug") }),
+		"later": MakeStarFn("Call a function after this call returned.",
+			[]Param{{Name: "fn", Doc: "The function."}}, nil,
+			func(ctx workflow.Context, fn func(workflow.Context) error) error {
+				workflow.Go(ctx, func(ctx workflow.Context) {
+					if err := errors.Join(workflow.Sleep(ctx, 1), fn(ctx)); err != nil {
+						panic(err)
+					}
+				})
+				return nil
+			}),
+		"captured": MakeStarFn("Report whether a command collects the output.", nil,
+			[]Return{{Name: "captured", Doc: "Whether it does."}},
+			func(thread *starlark.Thread) (bool, error) { return IsREPLPrintCaptureEnabled(thread), nil }),
+		"boom": MakeStarFn("Panic.", nil, nil, func() error { panic(errModuleBug) }),
 		"pause": MakeStarFn("Let the other coroutines run.", nil, nil,
 			func(ctx workflow.Context) error { return workflow.Sleep(ctx, 1) }),
 	}
@@ -87,7 +109,6 @@ func TestModuleCallsScriptFunction(t *testing.T) {
 			body: "def slow():\n        m.pause()\n        return 1\n    return m.both({'z': slow, 'b': 2, 'a': lambda: slow() + 2})",
 			want: "z=1 b=2 a=3",
 		},
-		"panics in a coroutine": {body: `return m.both({"a": lambda: m.boom()})`, wantErr: "panic in function lambda: panic: module bug"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -126,6 +147,94 @@ func TestModuleCallsScriptFunction(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// runFunctionScript runs body as the main function of a script, in a workflow that logs to the
+// returned buffer.
+func runFunctionScript(t *testing.T, body string, modifiers ...ThreadModifier) (*bytes.Buffer, error) {
+	t.Helper()
+	rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithModule("m", functionModule{})))
+	session, err := rt.LoadScript(&Script{Name: "main.star", Contents: "def main():\n    " + body + "\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := session.GetGlobal("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	var suite testsuite.WorkflowTestSuite
+	suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	env := suite.NewTestWorkflowEnvironment()
+	var runErr error
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, runErr = session.Execute(main, &Args{}, append(modifiers, WithTemporalThreadModifier(ctx))...)
+		return nil
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	return &logs, runErr
+}
+
+// The Go stack differs from one replay to the next, so a script must not see it.
+func TestPanicInCoroutineLogsItsStack(t *testing.T) {
+	logs, err := runFunctionScript(t, `m.both({"a": lambda: m.boom()})`)
+	if !errors.Is(err, errModuleBug) || !strings.Contains(err.Error(), "panic in function lambda: module bug") {
+		t.Errorf("got error %v, want the panic", err)
+	}
+	const frame = "script_function_test.go"
+	if err != nil && strings.Contains(err.Error(), frame) {
+		t.Errorf("the error shows the Go stack: %v", err)
+	}
+	if got := logs.String(); !strings.Contains(got, "function=lambda") || !strings.Contains(got, frame) {
+		t.Errorf("logs = %q, want the function and the Go stack", got)
+	}
+}
+
+func TestFunctionInCoroutineRunsUnderTheHooks(t *testing.T) {
+	var called, returned []string
+	_, err := runFunctionScript(t, `m.both({"a": lambda: m.pause()})`,
+		WithFunctionHooks(func(name string, _ *starlark.Thread, _ starlark.Tuple, _ []starlark.Tuple, _ string) error {
+			called = append(called, name)
+			return nil
+		}),
+		WithFunctionReturnHooks(func(name string, _ *starlark.Thread, _ starlark.Value, _ error) {
+			returned = append(returned, name)
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"main", "m.both", "lambda", "m.pause"}; !slices.Equal(called, want) {
+		t.Errorf("called = %q, want %q", called, want)
+	}
+	if want := []string{"m.pause", "lambda", "m.both", "main"}; !slices.Equal(returned, want) {
+		t.Errorf("returned = %q, want %q", returned, want)
+	}
+}
+
+// A module can call a function after the command that passed it. Nobody reads that command's
+// output any more.
+func TestREPLFunctionPrintsAfterItsCommand(t *testing.T) {
+	rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithModule("m", functionModule{})))
+	var logs bytes.Buffer
+	var suite testsuite.WorkflowTestSuite
+	suite.SetLogger(log.NewStructuredLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	env := suite.NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, output, err := NewREPLSession(rt, nil, WithTemporalThreadModifier(ctx)).Execute(
+			"def report():\n    print('captured=%s' % m.captured())\nreport()\nm.later(report)\n")
+		if want := "captured=True\n"; output != want {
+			t.Errorf("command output = %q, want %q", output, want)
+		}
+		return errors.Join(err, workflow.Sleep(ctx, time.Second))
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if want := `msg="captured=False" session=repl`; !strings.Contains(logs.String(), want) {
+		t.Errorf("logs = %q, want %q", logs.String(), want)
 	}
 }
 
@@ -186,12 +295,15 @@ func TestScriptFunctionDefault(t *testing.T) {
 		t.Errorf("LoadModules() = %v, want %q", err, want)
 	}
 
-	rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithModule("m", takesFunction{
-		fn:       func(FuncOrValue[function]) error { return nil },
-		defaults: FuncOrValue[function]{},
-	})))
-	if help, want := generateHelp(t, rt, "m.take"), "m.take(fn=None)"; !strings.Contains(help, want) {
-		t.Errorf("help = %q, want %q", help, want)
+	for name, module := range map[string]takesFunction{
+		"function":          {fn: func(function) error { return nil }, defaults: function(nil)},
+		"starlark function": {fn: func(*starlark.Function) error { return nil }, defaults: (*starlark.Function)(nil)},
+		"function or value": {fn: func(FuncOrValue[function]) error { return nil }, defaults: FuncOrValue[function]{}},
+	} {
+		rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithModule("m", module)))
+		if help, want := generateHelp(t, rt, "m.take"), "m.take(fn=None)"; !strings.Contains(help, want) {
+			t.Errorf("%s: help = %q, want %q", name, help, want)
+		}
 	}
 }
 

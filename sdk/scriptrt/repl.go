@@ -38,8 +38,8 @@ const (
 
 // IsREPLPrintCaptureEnabled reports whether the thread routes print output to a REPL response.
 func IsREPLPrintCaptureEnabled(t *starlark.Thread) bool {
-	enabled, _ := t.Local(replPrintCaptureLocalKey).(bool)
-	return enabled && t.Print != nil
+	running, _ := t.Local(replPrintCaptureLocalKey).(*bool)
+	return running != nil && *running && t.Print != nil
 }
 
 // REPLSession is a scriptrt session that is used for REPL environments
@@ -126,12 +126,19 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 	var output strings.Builder
 
 	thread := s.getThread()
-	// Local and imported functions print to the command that calls them.
-	thread.Print = func(_ *starlark.Thread, msg string) {
+	// Local and imported functions print to the command that calls them. A module can keep a
+	// function and call it after the command, and then it prints to the log.
+	running := true
+	defer func() { running = false }()
+	thread.Print = func(t *starlark.Thread, msg string) {
+		if !running {
+			printToLogger(t, msg)
+			return
+		}
 		output.WriteString(msg)
 		output.WriteString("\n")
 	}
-	thread.SetLocal(replPrintCaptureLocalKey, true)
+	thread.SetLocal(replPrintCaptureLocalKey, &running)
 
 	for _, tm := range s.tms {
 		tm(thread)

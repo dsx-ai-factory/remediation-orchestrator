@@ -269,13 +269,9 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 			return nil, fmt.Errorf("param %s: ClusterIDFilter is only supported for an optional string or []string", param.Name)
 		}
 
-		if err := checkParamType(rt, t); err != nil {
-			return nil, fmt.Errorf("param %s: %w", param.Name, err)
-		}
-		scriptType := scriptParamType(t)
-		starType, err := toStarType(rt, scriptType.String())
+		starType, err := scriptParamType(rt, t)
 		if err != nil {
-			return nil, fmt.Errorf("couldn't convert param %s with type %s to starlark type: %w", param.Name, t.String(), err)
+			return nil, fmt.Errorf("param %s: %w", param.Name, err)
 		}
 
 		paramTypes = append(paramTypes, ArgType{
@@ -296,17 +292,6 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 // isFunctionParam reports whether a script passes a function for a parameter of type t.
 func isFunctionParam(t reflect.Type) bool {
 	return t == reflect.TypeFor[*Callback]() || t.Kind() == reflect.Func
-}
-
-// scriptParamType returns the type that the docs of a script show for a parameter of type t.
-func scriptParamType(t reflect.Type) reflect.Type {
-	if isFunctionParam(t) {
-		return reflect.TypeFor[*starlark.Function]()
-	}
-	if arg, ok := reflect.New(t).Interface().(scriptArgument); ok {
-		return arg.scriptType()
-	}
-	return t
 }
 
 func (s *starFn) validateReturnSignature() error {
@@ -391,8 +376,8 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //
 //   - A pure function needs only its script arguments and may take no arguments.
 //   - A function can request *starlark.Thread or workflow.Context as its first parameter.
-//   - A callback whose first parameter is workflow.Context may optionally receive
-//     *starlark.Thread as its second parameter when it must invoke a Starlark callback.
+//   - A function whose first parameter is workflow.Context can request *starlark.Thread as its
+//     second parameter.
 //   - A function that declares a workflow or a trigger requests *Declarer before its script
 //     arguments. Scripts can only call it while they load.
 //   - A function that logs requests *slog.Logger as the last parameter before its script

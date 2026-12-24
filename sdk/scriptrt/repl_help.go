@@ -5,6 +5,7 @@ package scriptrt
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
@@ -343,8 +344,13 @@ func generateFunctionHelp(rt *Runtime, modules map[string]*StarModule, fnName st
 
 // formatDefault formats a default value for display
 func formatDefault(val any) string {
-	if val == nil {
+	switch v := reflect.ValueOf(val); v.Kind() {
+	case reflect.Invalid:
 		return "None"
+	case reflect.Func, reflect.Pointer:
+		if v.IsNil() {
+			return "None"
+		}
 	}
 	switch v := val.(type) {
 	case string:

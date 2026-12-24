@@ -49,7 +49,9 @@ func (*Dict[K, V]) scriptType() reflect.Type     { return reflect.TypeFor[starla
 func (*FuncOrValue[F]) scriptType() reflect.Type { return reflect.TypeFor[any]() }
 
 func (*Dict[K, V]) checkParts(rt *Runtime) error {
-	return errors.Join(checkParamType(rt, reflect.TypeFor[K]()), checkParamType(rt, reflect.TypeFor[V]()))
+	_, keyErr := scriptParamType(rt, reflect.TypeFor[K]())
+	_, valueErr := scriptParamType(rt, reflect.TypeFor[V]())
+	return errors.Join(keyErr, valueErr)
 }
 
 func (*FuncOrValue[F]) checkParts(rt *Runtime) error {
@@ -57,7 +59,7 @@ func (*FuncOrValue[F]) checkParts(rt *Runtime) error {
 	if t.Kind() != reflect.Func {
 		return fmt.Errorf("FuncOrValue needs a function type, not %s", t)
 	}
-	return checkParamType(rt, t)
+	return checkFunctionType(rt, t)
 }
 
 func (d *Dict[K, V]) fromScript(convert argumentConverter, value starlark.Value) error {
@@ -96,15 +98,27 @@ func (f *FuncOrValue[F]) fromScript(convert argumentConverter, value starlark.Va
 	return err
 }
 
-// checkParamType reports whether a script can pass an argument of Go type t.
-func checkParamType(rt *Runtime, t reflect.Type) error {
+// scriptParamType returns the type that the docs show for a parameter of Go type t, or an
+// error when a script can't pass one.
+func scriptParamType(rt *Runtime, t reflect.Type) (string, error) {
 	if arg, ok := reflect.New(t).Interface().(scriptArgument); ok {
-		return arg.checkParts(rt)
+		if err := arg.checkParts(rt); err != nil {
+			return "", err
+		}
+		t = arg.scriptType()
+	} else if t.Kind() == reflect.Func {
+		if err := checkFunctionType(rt, t); err != nil {
+			return "", err
+		}
 	}
-	if t.Kind() != reflect.Func {
-		_, err := toStarType(rt, scriptParamType(t).String())
-		return err
+	if isFunctionParam(t) {
+		t = reflect.TypeFor[*starlark.Function]()
 	}
+	return toStarType(rt, t.String())
+}
+
+// checkFunctionType reports whether bindFunction can make a function of type t.
+func checkFunctionType(rt *Runtime, t reflect.Type) error {
 	if t.NumIn() == 0 || t.In(0) != reflect.TypeFor[workflow.Context]() || t.IsVariadic() {
 		return fmt.Errorf("%s must take workflow.Context first, and a fixed number of arguments", t)
 	}
@@ -145,7 +159,13 @@ func bindFunction(rt *Runtime, thread *starlark.Thread, fn starlark.Callable, ta
 		var result starlark.Value
 		var err error
 		if recovered := panics.Try(func() { result, err = callScriptFunction(rt, running, fn, in[1:]) }); recovered != nil {
-			return nil, fmt.Errorf("panic in function %s: %w", fn.Name(), recovered.AsError())
+			// A replay has another Go stack, so only the log shows it, not the script.
+			workflow.GetLogger(ctx).Error("panic in a script's function", "function", fn.Name(), "panic", recovered.Value, "stack_trace", string(recovered.Stack))
+			cause, ok := recovered.Value.(error)
+			if !ok {
+				cause = fmt.Errorf("%v", recovered.Value)
+			}
+			return nil, fmt.Errorf("panic in function %s: %w", fn.Name(), cause)
 		}
 		return result, err
 	}
