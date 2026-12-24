@@ -259,8 +259,8 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 				}
 			} else if defaultType := reflect.TypeOf(param.Default); !defaultType.AssignableTo(t) {
 				return nil, fmt.Errorf("default value for param %s with type %s is not assignable to function param type %s", param.Name, defaultType, t)
-			} else if t == reflect.TypeFor[*Callback]() && param.Default != (*Callback)(nil) {
-				return nil, fmt.Errorf("callback param %s can only default to nil", param.Name)
+			} else if isFunctionParam(t) && !reflect.ValueOf(param.Default).IsNil() {
+				return nil, fmt.Errorf("function param %s can only default to nil", param.Name)
 			}
 		} else if seenOptional {
 			return nil, fmt.Errorf("optional params must come after required params")
@@ -269,7 +269,7 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 			return nil, fmt.Errorf("param %s: ClusterIDFilter is only supported for an optional string or []string", param.Name)
 		}
 
-		if err := checkParamType(t); err != nil {
+		if err := checkParamType(rt, t); err != nil {
 			return nil, fmt.Errorf("param %s: %w", param.Name, err)
 		}
 		scriptType := scriptParamType(t)
@@ -404,7 +404,7 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //   - A function that calls a script's function right away takes it as a Go function, such as
 //     func(workflow.Context, string) (bool, error). It takes workflow.Context first, and
 //     returns an error, or a bool or any and an error. It works only in the workflow run that
-//     passed it. The script's function may leave out the last arguments.
+//     passed it. The script's function takes all the arguments, or none.
 //   - Use *Callback for functions registered during file evaluation and invoked later.
 //   - An optional Go function or *Callback defaults to nil and accepts None.
 //   - Optional parameters must provide default values except for functions and starlark.Callable.

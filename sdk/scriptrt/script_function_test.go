@@ -56,6 +56,14 @@ func (functionModule) Bindings() StarDict {
 				wg.Wait(ctx)
 				return strings.Join(got, " "), failed
 			}),
+		"change": MakeStarFn("Call a function with two arguments.",
+			[]Param{{Name: "fn", Doc: "The function."}},
+			[]Return{{Name: "seen", Doc: "Its result."}},
+			func(ctx workflow.Context, fn func(workflow.Context, string, string) (any, error)) (string, error) {
+				seen, err := fn(ctx, "before", "after")
+				return fmt.Sprint(seen), err
+			}),
+		"boom": MakeStarFn("Panic.", nil, nil, func() error { panic("module bug") }),
 		"pause": MakeStarFn("Let the other coroutines run.", nil, nil,
 			func(ctx workflow.Context) error { return workflow.Sleep(ctx, 1) }),
 	}
@@ -66,7 +74,8 @@ func TestModuleCallsScriptFunction(t *testing.T) {
 		body, want, wantErr string
 	}{
 		"gets the arguments": {body: `return m.retry(fn = lambda node: node == "node-1")`, want: "true"},
-		"may leave them out": {body: `return m.retry(fn = lambda: True)`, want: "true"},
+		"may take none":      {body: `return m.change(lambda: "none")`, want: "none"},
+		"must not take some": {body: `return m.change(lambda after: after)`, wantErr: "accepts 1 positional argument (2 given)"},
 		"is optional":        {body: `return m.retry()`, want: "no function"},
 		"accepts None":       {body: `return m.retry(fn = None)`, want: "no function"},
 		"wrong result":       {body: `return m.retry(fn = lambda node: "yes")`, wantErr: "function lambda: must return bool, got string"},
@@ -78,6 +87,7 @@ func TestModuleCallsScriptFunction(t *testing.T) {
 			body: "def slow():\n        m.pause()\n        return 1\n    return m.both({'z': slow, 'b': 2, 'a': lambda: slow() + 2})",
 			want: "z=1 b=2 a=3",
 		},
+		"panics in a coroutine": {body: `return m.both({"a": lambda: m.boom()})`, wantErr: "panic in function lambda: panic: module bug"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -119,12 +129,15 @@ func TestModuleCallsScriptFunction(t *testing.T) {
 	}
 }
 
-type takesFunction struct{ fn any }
+type takesFunction struct {
+	fn       any
+	defaults any
+}
 
 func (takesFunction) Doc() string           { return "Takes a function." }
 func (takesFunction) StarTypes() []StarType { return nil }
 func (m takesFunction) Bindings() StarDict {
-	return StarDict{"take": MakeStarFn("Take a function.", []Param{{Name: "fn", Doc: "The function."}}, nil, m.fn)}
+	return StarDict{"take": MakeStarFn("Take a function.", []Param{{Name: "fn", Doc: "The function.", Optional: m.defaults != nil, Default: m.defaults}}, nil, m.fn)}
 }
 
 func TestScriptFunctionParamTypes(t *testing.T) {
@@ -147,17 +160,52 @@ func TestScriptFunctionParamTypes(t *testing.T) {
 		"in a Dict":          {func(Dict[string, func(workflow.Context) bool]) error { return nil }, wantError},
 		"in both":            {func(Dict[FuncOrValue[func() error], string]) error { return nil }, wantContext},
 		"without a function": {func(FuncOrValue[string]) error { return nil }, "FuncOrValue needs a function type, not string"},
+		"unknown argument":   {func(func(workflow.Context, string, chan int) error) error { return nil }, "argument 2: unknown type: chan int"},
+		"unknown value":      {func(Dict[string, chan int]) error { return nil }, "unknown type: chan int"},
+		"list of functions":  {func(Dict[string, []func(workflow.Context) error]) error { return nil }, "unknown or unregistered type: func(workflowcontext.Context) error"},
 		"only an error":      {func(func(workflow.Context) error) error { return nil }, ""},
 		"any result":         {func(Dict[string, FuncOrValue[func(workflow.Context, int) (any, error)]]) error { return nil }, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			err := NewRuntime(slogt.New(t)).LoadModules(NewModules(WithModule("m", takesFunction{tt.fn})))
+			err := NewRuntime(slogt.New(t)).LoadModules(NewModules(WithModule("m", takesFunction{fn: tt.fn})))
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 				t.Errorf("LoadModules() = %v, want %q", err, tt.want)
 			}
 		})
 	}
+}
+
+func TestScriptFunctionDefault(t *testing.T) {
+	type function = func(workflow.Context) error
+	err := NewRuntime(slogt.New(t)).LoadModules(NewModules(WithModule("m", takesFunction{
+		fn:       func(function) error { return nil },
+		defaults: function(func(workflow.Context) error { return nil }),
+	})))
+	if want := "function param fn can only default to nil"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("LoadModules() = %v, want %q", err, want)
+	}
+
+	rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithModule("m", takesFunction{
+		fn:       func(FuncOrValue[function]) error { return nil },
+		defaults: FuncOrValue[function]{},
+	})))
+	if help, want := generateHelp(t, rt, "m.take"), "m.take(fn=None)"; !strings.Contains(help, want) {
+		t.Errorf("help = %q, want %q", help, want)
+	}
+}
+
+func generateHelp(t *testing.T, rt *Runtime, name string) string {
+	t.Helper()
+	repl := NewREPLSession(rt, nil)
+	if err := repl.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	_, help, err := repl.Execute("help(" + name + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return help
 }
 
 func TestScriptFunctionBelongsToOneWorkflowRun(t *testing.T) {

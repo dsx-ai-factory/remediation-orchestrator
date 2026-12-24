@@ -112,7 +112,7 @@ def main():
 }
 
 // The callback comes from a helper file. Its log lines name the script that
-// subscribed, and the helper as the file they are written in.
+// subscribed, and the helper as the file they are written in. An error shows where it failed.
 func TestIncidentCallbackLogsForTheRunningScript(t *testing.T) {
 	var logs bytes.Buffer
 	suite := &testsuite.WorkflowTestSuite{}
@@ -135,6 +135,7 @@ def changed(previous_state, current_state):
         current_state: incident.IncidentState, current state.
     """
     print("incident changed")
+    fail("broken")
 `}
 	script := &scriptrt.Script{Name: "main.star", Contents: `
 load("helper.star", "changed")
@@ -161,17 +162,18 @@ def main():
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
+	entries := map[any]map[string]any{}
 	for line := range strings.Lines(logs.String()) {
 		var entry map[string]any
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			t.Fatal(err)
 		}
-		if entry["msg"] == "incident changed" {
-			if entry["script_name"] != "main.star" || entry["loaded_script"] != "helper.star" {
-				t.Errorf("script_name = %v, loaded_script = %v, want main.star and helper.star", entry["script_name"], entry["loaded_script"])
-			}
-			return
-		}
+		entries[entry["msg"]] = entry
 	}
-	t.Errorf("the callback logged nothing: %s", logs.String())
+	if printed := entries["incident changed"]; printed["script_name"] != "main.star" || printed["loaded_script"] != "helper.star" {
+		t.Errorf("script_name = %v, loaded_script = %v, want main.star and helper.star", printed["script_name"], printed["loaded_script"])
+	}
+	if trace := fmt.Sprint(entries["on_incident_event_fn returned an error"]["stack_trace"]); !strings.Contains(trace, "helper.star:10:9: in changed") {
+		t.Errorf("stack_trace = %q, want the line that failed", trace)
+	}
 }

@@ -143,6 +143,7 @@ type HashableStarValue interface {
 
 type wrappedListIterator struct {
 	starType string
+	seq      iter.Seq[starlark.Value]
 	stop     func()
 	next     func() (starlark.Value, bool)
 	done     bool
@@ -166,7 +167,12 @@ func (w *wrappedListIterator) Hash() (uint32, error) {
 	return 0, fmt.Errorf("wrappedListIterator does not support hashing")
 }
 
+// Iterate starts the sequence. It runs once, for the first loop that asks.
 func (w *wrappedListIterator) Iterate() starlark.Iterator {
+	if w.next != nil {
+		return starlark.Tuple(nil).Iterate()
+	}
+	w.next, w.stop = iter.Pull(w.seq)
 	return w
 }
 
@@ -186,23 +192,14 @@ func (w *wrappedListIterator) Done() {
 }
 
 func makeListIterator(rt *Runtime, seq iter.Seq[reflect.Value], starType string) (*wrappedListIterator, error) {
-	next, stop := iter.Pull(seq)
-
-	nextStar := func() (starlark.Value, bool) {
-		val, ok := next()
-		if !ok {
-			return starlark.None, false
+	return &wrappedListIterator{starType: starType, seq: func(yield func(starlark.Value) bool) {
+		for val := range seq {
+			starVal, err := toStarValue(rt, val)
+			if err != nil || !yield(starVal) {
+				return
+			}
 		}
-
-		starVal, err := toStarValue(rt, val)
-		if err != nil {
-			return starlark.None, false
-		}
-
-		return starVal, true
-	}
-
-	return &wrappedListIterator{next: nextStar, stop: func() { stop() }, starType: starType}, nil
+	}}, nil
 }
 
 // clusterIDLogFunctions allowlists bindings for run-scoped cluster_id tracing,

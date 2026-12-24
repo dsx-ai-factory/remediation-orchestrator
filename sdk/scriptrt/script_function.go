@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/sourcegraph/conc/panics"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -29,6 +30,9 @@ type FuncOrValue[F any] struct {
 	Value any
 }
 
+// String is the default that a function's help shows.
+func (f FuncOrValue[F]) String() string { return formatDefault(f.Value) }
+
 // argumentConverter converts an argument for the binding that is being called.
 type argumentConverter func(value starlark.Value, target reflect.Type) (reflect.Value, error)
 
@@ -38,22 +42,22 @@ type scriptArgument interface {
 	// scriptType is the type that the docs show.
 	scriptType() reflect.Type
 	// checkParts reports whether a script can pass the parts.
-	checkParts() error
+	checkParts(rt *Runtime) error
 }
 
 func (*Dict[K, V]) scriptType() reflect.Type     { return reflect.TypeFor[starlark.IterableMapping]() }
 func (*FuncOrValue[F]) scriptType() reflect.Type { return reflect.TypeFor[any]() }
 
-func (*Dict[K, V]) checkParts() error {
-	return errors.Join(checkParamType(reflect.TypeFor[K]()), checkParamType(reflect.TypeFor[V]()))
+func (*Dict[K, V]) checkParts(rt *Runtime) error {
+	return errors.Join(checkParamType(rt, reflect.TypeFor[K]()), checkParamType(rt, reflect.TypeFor[V]()))
 }
 
-func (*FuncOrValue[F]) checkParts() error {
+func (*FuncOrValue[F]) checkParts(rt *Runtime) error {
 	t := reflect.TypeFor[F]()
 	if t.Kind() != reflect.Func {
 		return fmt.Errorf("FuncOrValue needs a function type, not %s", t)
 	}
-	return checkParamType(t)
+	return checkParamType(rt, t)
 }
 
 func (d *Dict[K, V]) fromScript(convert argumentConverter, value starlark.Value) error {
@@ -92,14 +96,14 @@ func (f *FuncOrValue[F]) fromScript(convert argumentConverter, value starlark.Va
 	return err
 }
 
-// checkParamType reports whether a script can pass an argument of Go type t. Only types
-// with a function in them have rules.
-func checkParamType(t reflect.Type) error {
+// checkParamType reports whether a script can pass an argument of Go type t.
+func checkParamType(rt *Runtime, t reflect.Type) error {
 	if arg, ok := reflect.New(t).Interface().(scriptArgument); ok {
-		return arg.checkParts()
+		return arg.checkParts(rt)
 	}
 	if t.Kind() != reflect.Func {
-		return nil
+		_, err := toStarType(rt, scriptParamType(t).String())
+		return err
 	}
 	if t.NumIn() == 0 || t.In(0) != reflect.TypeFor[workflow.Context]() || t.IsVariadic() {
 		return fmt.Errorf("%s must take workflow.Context first, and a fixed number of arguments", t)
@@ -110,11 +114,16 @@ func checkParamType(t reflect.Type) error {
 	if t.NumOut() == 2 && t.Out(0) != reflect.TypeFor[bool]() && t.Out(0) != reflect.TypeFor[any]() {
 		return fmt.Errorf("%s must return bool or any, not %s", t, t.Out(0))
 	}
+	for i := 1; i < t.NumIn(); i++ {
+		if _, err := toStarType(rt, t.In(i).String()); err != nil {
+			return fmt.Errorf("%s: argument %d: %w", t, i, err)
+		}
+	}
 	return nil
 }
 
 // bindFunction returns a Go function of type target that calls fn, which a script passed
-// to the binding running on thread. The script function may leave out the last arguments.
+// to the binding running on thread. The script function takes all the arguments, or none.
 //
 // The first argument is the context of the workflow coroutine that makes the call.
 // Temporal does not allow two coroutines to share one, so fn runs on a thread of its own
@@ -126,12 +135,19 @@ func bindFunction(rt *Runtime, thread *starlark.Thread, fn starlark.Callable, ta
 		if !ok || ctx == nil || workflow.GetInfo(own).WorkflowExecution != workflow.GetInfo(ctx).WorkflowExecution {
 			return nil, fmt.Errorf("function %s can only be called in the workflow run that passed it", fn.Name())
 		}
-		running := thread
-		if own != ctx {
-			running = thread.Clone()
-			WithTemporalThreadModifier(ctx)(running)
+		if own == ctx {
+			return callScriptFunction(rt, thread, fn, in[1:])
 		}
-		return callScriptFunction(rt, running, fn, in[1:])
+		running := thread.Clone()
+		WithTemporalThreadModifier(ctx)(running)
+		// Nothing catches a panic in a coroutine that the module started, and the workflow
+		// would stop there.
+		var result starlark.Value
+		var err error
+		if recovered := panics.Try(func() { result, err = callScriptFunction(rt, running, fn, in[1:]) }); recovered != nil {
+			return nil, fmt.Errorf("panic in function %s: %w", fn.Name(), recovered.AsError())
+		}
+		return result, err
 	}
 	return reflect.MakeFunc(target, func(in []reflect.Value) []reflect.Value {
 		out := make([]reflect.Value, target.NumOut())
@@ -155,8 +171,8 @@ func bindFunction(rt *Runtime, thread *starlark.Thread, fn starlark.Callable, ta
 }
 
 func callScriptFunction(rt *Runtime, thread *starlark.Thread, fn starlark.Callable, in []reflect.Value) (starlark.Value, error) {
-	if f, ok := fn.(*starlark.Function); ok && !f.HasVarargs() && f.NumParams() < len(in) {
-		in = in[:f.NumParams()]
+	if f, ok := fn.(*starlark.Function); ok && f.NumParams() == 0 {
+		in = nil
 	}
 	args := make([]any, len(in))
 	for i, arg := range in {

@@ -97,7 +97,11 @@ func (r *supportRequest) Attrs() scriptrt.StarDict {
 						l.Info("Received incident event", "IncidentEvent", incidentEvent)
 						if err = onIncidentEventFn(ctx, &incidentEvent.PreviousState, &incidentEvent.CurrentState); err != nil {
 							r.onIncidentEventErrors = append(r.onIncidentEventErrors, err)
-							l.Error("on_incident_event_fn returned an error", "Error", err)
+							var stackTrace string
+							if evalErr, ok := errors.AsType[*starlark.EvalError](err); ok {
+								stackTrace = evalErr.Backtrace()
+							}
+							l.Error("on_incident_event_fn returned an error", "Error", err, "stack_trace", stackTrace)
 						}
 
 						// if the incident is closed, unsubscribe from future incident event notifications

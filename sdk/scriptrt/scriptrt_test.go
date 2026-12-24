@@ -11,6 +11,8 @@ import (
 	"iter"
 	"log/slog"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -668,6 +670,32 @@ register(greet)`
 
 	if printVal != "Hello" {
 		t.Fatalf("did not actually call function, got %q", printVal)
+	}
+}
+
+func TestListIteratorStartsWithTheFirstLoop(t *testing.T) {
+	rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithBuiltin(ModuleFunc("Numbers.", func(*Session, *slog.Logger) StarDict {
+		return StarDict{"numbers": MakeStarFn("Return numbers.", nil, []Return{{Name: "numbers", Doc: "The numbers."}}, func() (*ListIterator[int], error) {
+			return NewListIterator(slices.Values([]int{1, 2, 3})), nil
+		})}
+	}))))
+	before := runtime.NumGoroutine()
+	session, err := rt.LoadScript(&Script{Name: "main.star", Contents: `
+unread = [numbers() for _ in range(1000)]
+once = numbers()
+seen = [(a, [b for b in once]) for a in once]
+again = list(once)
+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := runtime.NumGoroutine(); after > before+100 {
+		t.Errorf("1000 iterators that nobody read left %d goroutines, had %d", after, before)
+	}
+	for name, want := range map[string]string{"seen": "[(1, []), (2, []), (3, [])]", "again": "[]"} {
+		if got, err := session.GetGlobal(name); err != nil || got.String() != want {
+			t.Errorf("%s = %v, %v, want %s", name, got, err, want)
+		}
 	}
 }
 

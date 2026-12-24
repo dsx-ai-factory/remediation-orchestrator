@@ -209,12 +209,3 @@ for val, err := range patterns.PoolIter(ctx, "update", items, sem, nil) {
 ```
 
 `PoolIter` accepts any `EventSourceProvider` as a gate (not just semaphore). Pass `nil` for unbounded concurrency. Errors from the input iterator are forwarded to the output. The final `precursor` argument is forwarded to inner `Wait` calls so metadata propagates through handler scenarios; pass `nil` when no outer scenario context exists.
-
-For Starlark interop, `StarItems` converts a `starlark.Iterable` + callable into `iter.Seq2[any, error]`:
-
-```go
-items := patterns.StarItems(thread, starlarkIterable, starlarkFn)
-for val, err := range patterns.PoolIter(ctx, "my pool", items, gate, nil) {
-    // ...
-}
-```
