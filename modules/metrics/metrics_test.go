@@ -82,8 +82,8 @@ func TestScriptMetricsEmitTenantFromWorkflowBypassPaths(t *testing.T) {
 
 	m := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
 
-	// The recordings below carry no description, so each metric has to be defined
-	// before it can be recorded.
+	// The bypass helpers resolve instruments from the defined map rather than
+	// registering them, so each has to be defined before it can be recorded.
 	if err := m.DefineIntCounter("maestro_bypass_counter", "counter used to assert label injection"); err != nil {
 		t.Fatalf("DefineIntCounter() error = %v", err)
 	}

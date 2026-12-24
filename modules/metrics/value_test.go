@@ -6,32 +6,25 @@ package metrics
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/neilotoole/slogt"
+	"github.com/prometheus/client_golang/prometheus"
+	otelprometheus "go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-	commonpb "go.temporal.io/api/common/v1"
-	enumspb "go.temporal.io/api/enums/v1"
-	historypb "go.temporal.io/api/history/v1"
-	taskqueuepb "go.temporal.io/api/taskqueue/v1"
 	"go.temporal.io/sdk/activity"
-	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
-	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 const definitionsStar = `
-gauge = metrics.define_int_gauge("a_gauge", "A gauge.")
-counter = metrics.define_int_counter("a_counter", "A counter.")
 histogram = metrics.define_float_histogram("a_histogram", "A histogram.", [1.0, 5.0])
 `
 
@@ -42,16 +35,13 @@ type scriptRun struct {
 	version workflow.Version
 	// defined, when set, runs before the script loads, as Go modules do.
 	defined func()
-	// loaded, when set, runs between the script's load and main().
-	loaded func()
 }
 
 func newScriptRun() *scriptRun {
 	return &scriptRun{reader: sdkmetric.NewManualReader(), version: 1}
 }
 
-// load returns the workflow that runs main(), and the worker with the module's activities.
-func (r *scriptRun) load(t *testing.T, body string) (func(workflow.Context) error, *workertest.RecordingWorker) {
+func (r *scriptRun) run(t *testing.T, body string) error {
 	t.Helper()
 	logger := slogt.New(t)
 	w := workertest.NewRecordingWorker()
@@ -63,54 +53,43 @@ func (r *scriptRun) load(t *testing.T, body string) (func(workflow.Context) erro
 	source := func(_ context.Context, name string) (*scriptrt.Script, error) {
 		return &scriptrt.Script{Name: name, Contents: definitionsStar}, nil
 	}
-	session, err := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `load("definitions.star", "gauge", "counter", "histogram")
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `load("definitions.star", "histogram")
 def main():
 ` + body}, scriptrt.WithScriptSource(source))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return runMain(t, session, r.version, w.Activities)
+}
+
+func runMain(t *testing.T, session *scriptrt.Session, version workflow.Version, activities map[string]any) error {
+	t.Helper()
 	main, err := session.GetGlobal("main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.loaded != nil {
-		r.loaded()
-	}
-	return func(ctx workflow.Context) error {
-		ctx = tenantcontext.WithTenantID(ctx, "a-tenant")
-		_, err := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
-		return err
-	}, w
-}
-
-func (r *scriptRun) run(t *testing.T, body string) error {
-	t.Helper()
-	main, w := r.load(t, body)
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
-	env.OnGetVersion("metrics-bypass-activity", workflow.DefaultVersion, workflow.Version(1)).Return(r.version)
-	for name, fn := range w.Activities {
+	env.OnGetVersion("metrics-bypass-activity", workflow.DefaultVersion, workflow.Version(1)).Return(version)
+	for name, fn := range activities {
 		env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: name})
 	}
-	env.ExecuteWorkflow(main)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, runErr := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
+		return runErr
+	})
 	return env.GetWorkflowError()
 }
 
-// The module's definitions are emptied after the load, so only what the script
-// holds can record. Older runs record through an activity.
-func TestScriptRecordsThroughTheMetricItHolds(t *testing.T) {
+// Older runs record through an activity.
+func TestScriptRecordsWithoutStoringADefinition(t *testing.T) {
 	for name, version := range map[string]workflow.Version{"direct": 1, "through an activity": workflow.DefaultVersion} {
 		t.Run(name, func(t *testing.T) {
 			r := newScriptRun()
 			r.version = version
-			r.loaded = func() {
-				clear(r.module.definedIntGauges)
-				clear(r.module.definedIntCounters)
-				clear(r.module.definedFloatHistograms)
-			}
 			if err := r.run(t, `
-    metrics.set_int_gauge(gauge, 7)
-    metrics.increment_int_counter(counter, 2, attrs = {"kind": "test"})
+    metrics.set_int_gauge("a_gauge", 7)
+    metrics.increment_int_counter("a_counter", 2, attrs = {"kind": "test"})
     metrics.record_float_histogram(histogram, 3.0)
 `); err != nil {
 				t.Fatal(err)
@@ -124,8 +103,8 @@ func TestScriptRecordsThroughTheMetricItHolds(t *testing.T) {
 			if kind := got["a_counter"]["kind"]; kind != "test" {
 				t.Errorf("a_counter has kind %q, want test", kind)
 			}
-			if _, ok := got[recordedByNameMetric]; ok {
-				t.Error("recording through a value counted as recording by name")
+			if len(r.module.definedIntGauges)+len(r.module.definedIntCounters)+len(r.module.definedFloatHistograms) != 0 {
+				t.Error("the script stored a definition in the module")
 			}
 			h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
 			if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{1, 5}) {
@@ -150,8 +129,8 @@ func TestGoDefinitionCountsOverTheScripts(t *testing.T) {
 				}
 			}
 			if err := r.run(t, `
-    metrics.set_int_gauge(gauge, 7)
-    metrics.increment_int_counter(counter, 2)
+    metrics.set_int_gauge("a_gauge", 7)
+    metrics.increment_int_counter("a_counter", 2)
     metrics.record_float_histogram(histogram, 3.0)
 `); err != nil {
 				t.Fatal(err)
@@ -169,74 +148,33 @@ func TestGoDefinitionCountsOverTheScripts(t *testing.T) {
 	}
 }
 
-func TestRecordingByNameStillWorksAndIsCounted(t *testing.T) {
-	r := newScriptRun()
-	if err := r.run(t, `
-    metrics.set_int_gauge("a_gauge", 7)
-    metrics.increment_int_counter("a_counter", 2)
-    metrics.increment_int_counter("a_counter", 2)
-    metrics.record_float_histogram("a_histogram", 3.0)
-`); err != nil {
-		t.Fatal(err)
-	}
-	got := collectMetricAttrs(t, r.reader)
-	for _, metric := range []string{"a_gauge", "a_counter", "a_histogram"} {
-		if _, ok := got[metric]; !ok {
-			t.Errorf("%s was not recorded", metric)
-		}
-	}
-	if tenant := got[recordedByNameMetric]["tenant"]; tenant != "a-tenant" {
-		t.Errorf("recorded by name was counted for tenant %q, want a-tenant", tenant)
-	}
-	counts := map[string]int64{}
-	sum, _ := collected(t, r.reader, recordedByNameMetric).Data.(metricdata.Sum[int64])
-	for _, point := range sum.DataPoints {
-		metric, _ := point.Attributes.Value("metric")
-		counts[metric.AsString()] = point.Value
-	}
-	if want := map[string]int64{"a_gauge": 1, "a_counter": 2, "a_histogram": 1}; !maps.Equal(counts, want) {
-		t.Errorf("recorded by name = %v, want %v", counts, want)
-	}
-}
-
-// The history stops at the activity, so the replay only succeeds if main() got to
-// recording the counter.
-func TestReplayDoesNotCountRecordingByNameAgain(t *testing.T) {
-	r := newScriptRun()
-	main, _ := r.load(t, `    metrics.increment_int_counter("a_counter", 2)`)
-	replayer := worker.NewWorkflowReplayer()
-	replayer.RegisterWorkflowWithOptions(main, workflow.RegisterOptions{Name: "main"})
-	queue := &taskqueuepb.TaskQueue{Name: "queue"}
-	if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)), &historypb.History{Events: []*historypb.HistoryEvent{
-		{EventId: 1, EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED, Attributes: &historypb.HistoryEvent_WorkflowExecutionStartedEventAttributes{
-			WorkflowExecutionStartedEventAttributes: &historypb.WorkflowExecutionStartedEventAttributes{WorkflowType: &commonpb.WorkflowType{Name: "main"}, TaskQueue: queue},
-		}},
-		{EventId: 2, EventType: enumspb.EVENT_TYPE_WORKFLOW_TASK_SCHEDULED},
-		{EventId: 3, EventType: enumspb.EVENT_TYPE_WORKFLOW_TASK_STARTED, Attributes: &historypb.HistoryEvent_WorkflowTaskStartedEventAttributes{
-			WorkflowTaskStartedEventAttributes: &historypb.WorkflowTaskStartedEventAttributes{ScheduledEventId: 2},
-		}},
-		{EventId: 4, EventType: enumspb.EVENT_TYPE_WORKFLOW_TASK_COMPLETED, Attributes: &historypb.HistoryEvent_WorkflowTaskCompletedEventAttributes{
-			WorkflowTaskCompletedEventAttributes: &historypb.WorkflowTaskCompletedEventAttributes{ScheduledEventId: 2, StartedEventId: 3},
-		}},
-		{EventId: 5, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED, Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{
-			ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
-				ActivityId: "5", ActivityType: &commonpb.ActivityType{Name: "metrics/increment_int_counter"}, TaskQueue: queue, WorkflowTaskCompletedEventId: 4,
-			},
-		}},
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := collected(t, r.reader, recordedByNameMetric).Data; got != nil {
-		t.Errorf("a replay counted %+v", got)
+// A name has no boundaries, so only a run that still records through an activity fails.
+func TestHistogramNameWithoutGoDefinitionIsNotRecorded(t *testing.T) {
+	for name, test := range map[string]struct {
+		version workflow.Version
+		wantErr bool
+	}{
+		"direct":              {version: 1},
+		"through an activity": {version: workflow.DefaultVersion, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newScriptRun()
+			r.version = test.version
+			if err := r.run(t, `    metrics.record_float_histogram("a_histogram", 3.0)`); (err != nil) != test.wantErr {
+				t.Errorf("error = %v, want an error: %v", err, test.wantErr)
+			}
+			if got := collected(t, r.reader, "a_histogram").Data; got != nil {
+				t.Errorf("recorded %+v without boundaries", got)
+			}
+		})
 	}
 }
 
 func TestRecordingRefusesAnotherKindOfMetric(t *testing.T) {
 	for call, want := range map[string]string{
-		`metrics.set_int_gauge(counter, 1)`:            "expected a gauge",
-		`metrics.increment_int_counter(histogram, 1)`:  "expected a counter",
-		`metrics.record_float_histogram(gauge, 1.0)`:   "expected a histogram",
-		`metrics.increment_int_counter(["a_name"], 1)`: "expected a counter",
+		`metrics.set_int_gauge(histogram, 1)`:             "set_int_gauge",
+		`metrics.increment_int_counter(histogram, 1)`:     "increment_int_counter",
+		`metrics.record_float_histogram(["a_name"], 1.0)`: "expected a histogram",
 	} {
 		if err := newScriptRun().run(t, "    "+call); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", call, err, want)
@@ -244,28 +182,38 @@ func TestRecordingRefusesAnotherKindOfMetric(t *testing.T) {
 	}
 }
 
-func TestScriptsDefineMetricsOnlyWhileTheyLoad(t *testing.T) {
-	r := newScriptRun()
-	if err := r.run(t, `    metrics.define_int_gauge("late", "A gauge.")`+"\n"); err == nil || !strings.Contains(err.Error(), "metrics.define_int_gauge can only be called while a script loads") {
-		t.Errorf("a definition in a workflow returned %v", err)
-	}
-	if _, ok := r.module.definedIntGauges["late"]; ok {
-		t.Error("a refused definition is still recorded by name")
-	}
-}
-
-func TestREPLLoadsFileThatDefinesMetrics(t *testing.T) {
-	logger := slogt.New(t)
-	m := NewModule(workertest.NewRecordingWorker(), sdkmetric.NewMeterProvider(), "dc", logger)
-	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
-	repl := scriptrt.NewREPLSession(rt, func(_ context.Context, name string) (*scriptrt.Script, error) {
-		return &scriptrt.Script{Name: name, Contents: definitionsStar}, nil
-	})
-	if _, _, err := repl.Execute(`load("definitions.star", "gauge")`); err != nil {
+// Tenants and Go code share a process and a metrics page, and can describe a
+// metric differently.
+func TestScriptDescriptionsDoNotBreakTheMetricsPage(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	exporter, err := otelprometheus.New(otelprometheus.WithRegisterer(registry))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _, err := repl.Execute("gauge.name"); err != nil || got.String() != `"a_gauge"` {
-		t.Errorf("gauge.name = %v, %v", got, err)
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter))
+	for _, description := range []string{"One text.", "Another text."} {
+		logger := slogt.New(t)
+		m := NewModule(workertest.NewRecordingWorker(), provider, "dc", logger)
+		rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
+		session, loadErr := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `
+metrics.define_int_counter("a_counter", "` + description + `")
+def main():
+    metrics.increment_int_counter("a_counter", 1)
+`})
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		if runErr := runMain(t, session, 1, nil); runErr != nil {
+			t.Fatal(runErr)
+		}
+	}
+	counter, err := provider.Meter("go").Int64Counter("a_counter", metric.WithDescription("From Go."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter.Add(t.Context(), 1)
+	if _, err := registry.Gather(); err != nil {
+		t.Error(err)
 	}
 }
 

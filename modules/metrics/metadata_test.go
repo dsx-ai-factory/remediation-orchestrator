@@ -4,7 +4,6 @@
 package metrics
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -27,55 +26,6 @@ func TestMetricDocumentationWithoutSession(t *testing.T) {
 		if _, ok := module.Functions[name]; !ok {
 			t.Errorf("metric declaration %q missing from documentation", name)
 		}
-	}
-}
-
-func TestValidationMetricDefinitionsLeaveLiveModuleUnchanged(t *testing.T) {
-	for name, option := range map[string]scriptrt.SessionOption{
-		"metadata": scriptrt.WithMetadataValidationSession(),
-		"legacy":   scriptrt.WithValidationSession(),
-	} {
-		t.Run(name, func(t *testing.T) {
-			logger := slogt.New(t)
-			m := NewModule(worker.NewMockWorker(), noop.NewMeterProvider(), "test", logger)
-			if err := m.DefineIntGauge("existing", "live description"); err != nil {
-				t.Fatal(err)
-			}
-			runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
-			helper := func(_ context.Context, name string) (*scriptrt.Script, error) {
-				return &scriptrt.Script{Name: name, Contents: `counter = metrics.define_int_counter("counter", "validation description")`}, nil
-			}
-			_, err := runtime.LoadScript(&scriptrt.Script{Name: "definitions.star", Contents: `
-load("helper.star", "counter")
-metrics.define_int_gauge("existing", "validation description")
-metrics.define_int_gauge("gauge", "validation description")
-metrics.define_float_histogram("histogram", "validation description", [1, 2])
-`}, option, scriptrt.WithScriptSource(helper))
-			if err != nil {
-				t.Fatalf("validate definitions: %v", err)
-			}
-			if len(m.definedIntGauges) != 1 || m.definedIntGauges["existing"].description != "live description" ||
-				len(m.definedIntCounters) != 0 || len(m.definedFloatHistograms) != 0 {
-				t.Fatal("validation changed the live metric definitions")
-			}
-			if len(m.intGauges) != 0 || len(m.intCounters) != 0 || len(m.floatHistograms) != 0 {
-				t.Fatal("validation registered telemetry instruments")
-			}
-
-			_, err = runtime.LoadScript(&scriptrt.Script{Name: "active.star", Contents: `
-metrics.define_int_gauge("gauge", "active description")
-metrics.define_int_counter("counter", "active description")
-metrics.define_float_histogram("histogram", "active description", [3, 4])
-`})
-			if err != nil {
-				t.Fatalf("load active definitions: %v", err)
-			}
-			if m.definedIntGauges["gauge"].description != "active description" ||
-				m.definedIntCounters["counter"].description != "active description" ||
-				m.definedFloatHistograms["histogram"].description != "active description" {
-				t.Fatal("active definitions were replaced by validation state")
-			}
-		})
 	}
 }
 

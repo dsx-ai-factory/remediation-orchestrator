@@ -1065,8 +1065,8 @@ metrics.record_float_histogram(
 
 ### Legacy Duration Gauge
 
-Some workflow scripts retain `maestro_screentest_duration_seconds`, defined
-with `metrics.define_int_gauge` and emitted with `metrics.set_int_gauge`.
+Some workflow scripts retain `maestro_screentest_duration_seconds`, emitted
+with `metrics.set_int_gauge`.
 Its availability depends on those scripts; the current Go orchestrator does
 not emit it. Keep it for dashboards that still depend on it, and use the
 histograms above for duration distributions and quantiles.

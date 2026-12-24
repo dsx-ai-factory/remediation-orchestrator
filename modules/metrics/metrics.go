@@ -45,48 +45,29 @@ type (
 	}
 )
 
-// IntGauge, IntCounter and FloatHistogram are the metrics that define_* returns.
-// A script records through the value it holds. The definition in the module's defined*
-// maps still counts first, so a metric that a Go module defines too keeps Go's.
-// As JSON, in the analysis of a run, a metric is only its name, which is also all
-// that a script can read from it.
-type (
-	IntGauge struct {
-		Name        string
-		Description string `json:"-"`
-	}
-	IntCounter struct {
-		Name        string
-		Description string `json:"-"`
-	}
-	FloatHistogram struct {
-		Name        string
-		Description string    `json:"-"`
-		Boundaries  []float64 `json:"-"`
-	}
-)
-
-func (g *IntGauge) Attrs() scriptrt.StarDict       { return nameAttr(g.Name) }
-func (c *IntCounter) Attrs() scriptrt.StarDict     { return nameAttr(c.Name) }
-func (h *FloatHistogram) Attrs() scriptrt.StarDict { return nameAttr(h.Name) }
-
-func nameAttr(name string) scriptrt.StarDict {
-	return scriptrt.StarDict{"name": scriptrt.MakeStarValue("The name of the metric.", name)}
+// FloatHistogram is the histogram that define_float_histogram returns. A script records
+// through it, because the module doesn't store the boundaries. If a Go module defines a
+// histogram with the same name, Go's definition counts.
+type FloatHistogram struct {
+	Name       string
+	Boundaries []float64 `json:"-"`
 }
 
-// recordedByNameMetric counts the metrics that scripts still record by name. A run
-// that has yet to record by name does not show in it.
-const recordedByNameMetric = "maestro_metric_recorded_by_name_total"
+func (h *FloatHistogram) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{"name": scriptrt.MakeStarValue("The name of the metric.", h.Name)}
+}
+
+// scriptMetricDescription describes the metrics that no Go module defines. It can't be
+// empty: the metrics page fails if another metric with the same name has a description.
+const scriptMetricDescription = "Recorded by a script."
 
 // Module represents the metrics module.
 //
 // State is split across two roles, both per-instance:
 //
-//   - Definition tracking (defined*): populated by define_* and by Go modules.
-//     The first definition of a name counts when the OTEL instrument is
-//     created. Also read when a metric is recorded by name, to check that it
-//     was declared and to forward the description in the activity payload.
-//     Lives on whatever instance handles the script's Starlark calls.
+//   - Definitions from Go modules (defined*): read by set_*/increment_*/record_*
+//     to create the OTEL instrument and to forward the description in the
+//     activity payload. Scripts store nothing here.
 //
 //   - Activity-side OTEL instrument cache (intGauges, intCounters,
 //     floatHistograms): populated lazily by Set/Increment/Record activities on
@@ -94,8 +75,7 @@ const recordedByNameMetric = "maestro_metric_recorded_by_name_total"
 //
 // The activity payload carries the description so a worker that hasn't yet
 // seen the metric can register the OTEL instrument on the fly. This avoids
-// any need for shared state across module instances and makes set-without-
-// define a fast script-side error rather than a retry-storm activity error.
+// any need for shared state across module instances.
 type Module struct {
 	setIntGaugeFn          temporalutil.ExecuteActivityFunc[SetIntGaugeArgs, SetIntGaugeResult]
 	incrementIntCounterFn  temporalutil.ExecuteActivityFunc[IncrementIntCounterArgs, IncrementIntCounterResult]
@@ -104,7 +84,7 @@ type Module struct {
 	definedIntCounters     map[string]intCounterDef
 	definedFloatHistograms map[string]floatHistogramDef
 	// definitionsLock guards the defined* maps. Note: using sync.Mutex here is
-	// technically incorrect for the script-side path because define_* runs
+	// technically incorrect for the *FromWorkflow helpers because they run
 	// inside a workflow goroutine and workflow code is supposed to be
 	// deterministic — workflow.Mutex is the correct primitive. We use
 	// sync.Mutex because workflow.Mutex requires a workflow.Context to
@@ -205,8 +185,6 @@ func (m *Module) Doc() string {
 
 func (m *Module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
-		scriptrt.MakeStarType("A gauge from define_int_gauge.", &IntGauge{}),
-		scriptrt.MakeStarType("A counter from define_int_counter.", &IntCounter{}),
 		scriptrt.MakeStarType("A histogram from define_float_histogram.", &FloatHistogram{}),
 	}
 }
@@ -214,44 +192,31 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 func (m *Module) Bindings() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"define_int_gauge": scriptrt.MakeStarFn(
-			"Defines a new integer gauge metric.",
+			"Deprecated: does nothing, because set_int_gauge needs only the name of the gauge. No removal release is scheduled.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "The name of the metric."},
 				{Name: "description", Doc: "The description of the metric."},
 			},
-			[]scriptrt.Return{
-				{Name: "gauge", Doc: "The gauge to pass to set_int_gauge."},
-			},
-			func(d *scriptrt.Declarer, name, description string) (*IntGauge, error) {
-				if err := d.Share(func() error { return m.DefineIntGauge(name, description) }); err != nil {
-					return nil, err
-				}
-				return &IntGauge{Name: name, Description: description}, nil
-			},
+			[]scriptrt.Return{},
+			func(_, _ string) error { return nil },
 			scriptrt.AllowDuringValidation(),
 		),
 		"set_int_gauge": scriptrt.MakeStarFn(
 			"Sets the value of an integer gauge metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The gauge that define_int_gauge returned. Passing its name is deprecated. No removal release is scheduled."},
+				{Name: "name", Doc: "The name of the metric."},
 				{Name: "value", Doc: "The value to set."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
 			[]scriptrt.Return{
 				{Name: "count", Doc: "The value of the metric."},
 			},
-			func(ctx workflow.Context, gauge any, value int64, attrMap map[string]string) (int64, error) {
-				args := SetIntGaugeArgs{GaugeValue: value, AttributeValues: attrMap}
-				switch g := gauge.(type) {
-				case *IntGauge:
-					args.GaugeName, args.GaugeDescription = g.Name, g.Description
-				case string:
-					args.GaugeName = g
-					m.countRecordedByName(ctx, g)
-				default:
-					return 0, fmt.Errorf("expected a gauge or its name, got %T", gauge)
-				}
-				resp, err := m.SetIntGaugeFromWorkflow(ctx, args)
+			func(ctx workflow.Context, name string, value int64, attrMap map[string]string) (int64, error) {
+				resp, err := m.SetIntGaugeFromWorkflow(ctx, SetIntGaugeArgs{
+					GaugeName:       name,
+					GaugeValue:      value,
+					AttributeValues: attrMap,
+				})
 				if err != nil {
 					return 0, fmt.Errorf("failed to set int gauge: %w", err)
 				}
@@ -259,44 +224,31 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			},
 		),
 		"define_int_counter": scriptrt.MakeStarFn(
-			"Defines a new integer counter metric.",
+			"Deprecated: does nothing, because increment_int_counter needs only the name of the counter. No removal release is scheduled.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "The name of the metric."},
 				{Name: "description", Doc: "The description of the metric."},
 			},
-			[]scriptrt.Return{
-				{Name: "counter", Doc: "The counter to pass to increment_int_counter."},
-			},
-			func(d *scriptrt.Declarer, name, description string) (*IntCounter, error) {
-				if err := d.Share(func() error { return m.DefineIntCounter(name, description) }); err != nil {
-					return nil, err
-				}
-				return &IntCounter{Name: name, Description: description}, nil
-			},
+			[]scriptrt.Return{},
+			func(_, _ string) error { return nil },
 			scriptrt.AllowDuringValidation(),
 		),
 		"increment_int_counter": scriptrt.MakeStarFn(
 			"Increments an integer counter metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The counter that define_int_counter returned. Passing its name is deprecated. No removal release is scheduled."},
+				{Name: "name", Doc: "The name of the metric."},
 				{Name: "value", Doc: "The value to increment the metric by."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
 			[]scriptrt.Return{
 				{Name: "count", Doc: "The count value of the metric."},
 			},
-			func(ctx workflow.Context, counter any, value int64, attrMap map[string]string) (int64, error) {
-				args := IncrementIntCounterArgs{IncrementValue: value, AttributeValues: attrMap}
-				switch c := counter.(type) {
-				case *IntCounter:
-					args.CounterName, args.CounterDescription = c.Name, c.Description
-				case string:
-					args.CounterName = c
-					m.countRecordedByName(ctx, c)
-				default:
-					return 0, fmt.Errorf("expected a counter or its name, got %T", counter)
-				}
-				resp, err := m.IncrementIntCounterFromWorkflow(ctx, args)
+			func(ctx workflow.Context, name string, value int64, attrMap map[string]string) (int64, error) {
+				resp, err := m.IncrementIntCounterFromWorkflow(ctx, IncrementIntCounterArgs{
+					CounterName:     name,
+					IncrementValue:  value,
+					AttributeValues: attrMap,
+				})
 				if err != nil {
 					return 0, fmt.Errorf("failed to increment int counter: %w", err)
 				}
@@ -313,21 +265,18 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			[]scriptrt.Return{
 				{Name: "histogram", Doc: "The histogram to pass to record_float_histogram."},
 			},
-			func(d *scriptrt.Declarer, name, description string, boundaries []float64) (*FloatHistogram, error) {
-				if err := checkBoundaries(boundaries); err != nil {
-					return nil, err
+			func(name, _ string, boundaries []float64) (*FloatHistogram, error) {
+				if len(boundaries) == 0 {
+					return nil, errors.New("boundaries must be set")
 				}
-				if err := d.Share(func() error { return m.DefineFloatHistogram(name, description, boundaries) }); err != nil {
-					return nil, err
-				}
-				return &FloatHistogram{Name: name, Description: description, Boundaries: boundaries}, nil
+				return &FloatHistogram{Name: name, Boundaries: boundaries}, nil
 			},
 			scriptrt.AllowDuringValidation(),
 		),
 		"record_float_histogram": scriptrt.MakeStarFn(
 			"Records a value in a float histogram metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The histogram that define_float_histogram returned. Passing its name is deprecated. No removal release is scheduled."},
+				{Name: "name", Doc: "The histogram that define_float_histogram returned. A name records only if a Go module defines the histogram."},
 				{Name: "value", Doc: "The value to record."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -338,12 +287,11 @@ func (m *Module) Bindings() scriptrt.StarDict {
 				args := RecordFloatHistogramArgs{Value: value, AttributeValues: attrMap}
 				switch h := histogram.(type) {
 				case *FloatHistogram:
-					args.HistogramName, args.HistogramDescription, args.HistogramBoundaries = h.Name, h.Description, h.Boundaries
+					args.HistogramName, args.HistogramBoundaries = h.Name, h.Boundaries
 				case string:
 					args.HistogramName = h
-					m.countRecordedByName(ctx, h)
 				default:
-					return 0, fmt.Errorf("expected a histogram or its name, got %T", histogram)
+					return 0, fmt.Errorf("expected a histogram, got %T", histogram)
 				}
 				resp, err := m.RecordFloatHistogramFromWorkflow(ctx, args)
 				if err != nil {
@@ -353,18 +301,6 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			},
 		),
 	}
-}
-
-func (m *Module) countRecordedByName(ctx workflow.Context, name string) {
-	if workflow.IsReplaying(ctx) {
-		return
-	}
-	counter, err := m.ensureIntCounter(recordedByNameMetric, "Metrics that scripts still record by name")
-	if err != nil {
-		workflow.GetLogger(ctx).Error("couldn't count a metric recorded by name", "name", name, "error", err)
-		return
-	}
-	counter.Add(m.bgCtx, 1, metric.WithAttributes(attribute.String("metric", name), tenantAttrFromWorkflow(ctx)))
 }
 
 // DefineIntGauge defines a new integer metric of type gauge.
@@ -383,9 +319,9 @@ func (m *Module) DefineIntGauge(name, description string) error {
 }
 
 type (
-	// SetIntGaugeArgs is the activity payload. GaugeDescription comes
-	// from the gauge the script holds or, for a name, from the module's defined
-	// map, so the activity-side worker can lazy-register the OTEL instrument.
+	// SetIntGaugeArgs is the activity payload. GaugeDescription is populated
+	// by SetIntGaugeFromWorkflow from the module's defined map so the
+	// activity-side worker can lazy-register the OTEL instrument.
 	SetIntGaugeArgs struct {
 		GaugeName        string
 		GaugeDescription string
@@ -398,8 +334,9 @@ type (
 )
 
 // SetIntGauge is the activity entry point. Lazily creates the OTEL gauge on
-// first use from the module's defined map, or else from
-// args.GaugeDescription.
+// first use using args.GaugeDescription (populated either by
+// SetIntGaugeFromWorkflow or by direct callers via lookup of the module's
+// defined map).
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -423,23 +360,22 @@ func (m *Module) SetIntGauge(ctx context.Context, args SetIntGaugeArgs) (*SetInt
 }
 
 // ensureIntGauge returns a registered OTEL gauge for this module instance,
-// creating it on demand. The first registration uses the definition in the
-// module's defined map, and description only when there is none, such as on a
-// worker that hasn't loaded the script. Errors are not fatal to the caller —
-// see SetIntGauge.
+// creating it on demand. description is used only on first registration.
+// If description is empty, falls back to the module's defined map, and then to
+// scriptMetricDescription. Errors are not fatal to the caller — see SetIntGauge.
 func (m *Module) ensureIntGauge(name, description string) (*telemetry.TimestampedIntGauge, error) {
 	m.instrumentsLock.Lock()
 	defer m.instrumentsLock.Unlock()
 	if g, ok := m.intGauges[name]; ok {
 		return g, nil
 	}
-	m.definitionsLock.Lock()
-	def, ok := m.definedIntGauges[name]
-	m.definitionsLock.Unlock()
-	if ok {
-		description = def.description
-	} else if description == "" {
-		return nil, fmt.Errorf("metric %q not defined", name)
+	if description == "" {
+		m.definitionsLock.Lock()
+		description = m.definedIntGauges[name].description
+		m.definitionsLock.Unlock()
+	}
+	if description == "" {
+		description = scriptMetricDescription
 	}
 	g, err := telemetry.NewTimestampedIntGauge(m.meter, telemetry.TimestampedIntGaugeConfig{
 		GaugeName:        name,
@@ -466,7 +402,7 @@ func (m *Module) shouldBypassActivityScheduling(ctx workflow.Context) bool {
 
 // setIntGaugeBypass records a gauge directly through the underlying OTel
 // instrument, skipping activity scheduling. The instrument is registered on
-// demand via ensureIntGauge (from the defined map, or else args), since on
+// demand via ensureIntGauge (lazy registration off the defined map), since on
 // the bypass path no activity ever populates the instrument cache.
 // workflow.DeterministicKeys gives sorted iteration that workflowcheck
 // accepts; an explicit timestamp through TimestampedIntGauge.RecordAt avoids
@@ -480,7 +416,7 @@ func (m *Module) shouldBypassActivityScheduling(ctx workflow.Context) bool {
 // the same Result and error in both runs regardless of when emission is
 // suppressed.
 func (m *Module) setIntGaugeBypass(ctx workflow.Context, args SetIntGaugeArgs) (*SetIntGaugeResult, error) {
-	gauge, err := m.ensureIntGauge(args.GaugeName, args.GaugeDescription)
+	gauge, err := m.ensureIntGauge(args.GaugeName, "")
 	if err != nil {
 		workflow.GetLogger(ctx).Error("metric not defined, skipping bypass emission", "name", args.GaugeName, "error", err)
 		return &SetIntGaugeResult{Count: args.GaugeValue}, nil
@@ -514,15 +450,9 @@ func (m *Module) SetIntGaugeFromWorkflow(ctx workflow.Context, args SetIntGaugeA
 		return &SetIntGaugeResult{Count: args.GaugeValue}, nil
 	}
 	if !m.shouldBypassActivityScheduling(ctx) {
-		if args.GaugeDescription == "" {
-			m.definitionsLock.Lock()
-			def, ok := m.definedIntGauges[args.GaugeName]
-			m.definitionsLock.Unlock()
-			if !ok {
-				return nil, fmt.Errorf("metric %q not defined", args.GaugeName)
-			}
-			args.GaugeDescription = def.description
-		}
+		m.definitionsLock.Lock()
+		args.GaugeDescription = m.definedIntGauges[args.GaugeName].description
+		m.definitionsLock.Unlock()
 		return m.setIntGaugeFn(ctx, args).Get(ctx)
 	}
 	return m.setIntGaugeBypass(ctx, args)
@@ -551,8 +481,9 @@ type (
 )
 
 // IncrementIntCounter is the activity entry point. Lazily creates the OTEL
-// counter on first use from the module's defined map, or else from
-// args.CounterDescription.
+// counter on first use using args.CounterDescription (populated either by
+// IncrementIntCounterFromWorkflow or by direct callers via lookup of the
+// module's defined map).
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -585,13 +516,13 @@ func (m *Module) ensureIntCounter(name, description string) (metric.Int64Counter
 	if c, ok := m.intCounters[name]; ok {
 		return c, nil
 	}
-	m.definitionsLock.Lock()
-	def, ok := m.definedIntCounters[name]
-	m.definitionsLock.Unlock()
-	if ok {
-		description = def.description
-	} else if description == "" {
-		return nil, fmt.Errorf("metric %q not defined", name)
+	if description == "" {
+		m.definitionsLock.Lock()
+		description = m.definedIntCounters[name].description
+		m.definitionsLock.Unlock()
+	}
+	if description == "" {
+		description = scriptMetricDescription
 	}
 	c, err := m.meter.Int64Counter(name, metric.WithDescription(description))
 	if err != nil {
@@ -603,7 +534,7 @@ func (m *Module) ensureIntCounter(name, description string) (metric.Int64Counter
 
 // incrementIntCounterBypass increments a counter directly through the underlying
 // OTel instrument, skipping activity scheduling. The instrument is registered
-// on demand via ensureIntCounter (from the defined map, or else args),
+// on demand via ensureIntCounter (lazy registration off the defined map),
 // since on the bypass path no activity ever populates the instrument cache.
 // workflow.DeterministicKeys gives sorted iteration that workflowcheck accepts.
 //
@@ -618,7 +549,7 @@ func (m *Module) incrementIntCounterBypass(ctx workflow.Context, args IncrementI
 	if args.IncrementValue < 0 {
 		return nil, fmt.Errorf("Metric %s is a counter and cannot be decremented, negative value %v is not allowed", args.CounterName, args.IncrementValue)
 	}
-	counter, err := m.ensureIntCounter(args.CounterName, args.CounterDescription)
+	counter, err := m.ensureIntCounter(args.CounterName, "")
 	if err != nil {
 		workflow.GetLogger(ctx).Error("counter not defined, skipping bypass emission", "name", args.CounterName, "error", err)
 		return &IncrementIntCounterResult{Count: args.IncrementValue}, nil
@@ -651,15 +582,9 @@ func (m *Module) IncrementIntCounterFromWorkflow(ctx workflow.Context, args Incr
 		return &IncrementIntCounterResult{Count: args.IncrementValue}, nil
 	}
 	if !m.shouldBypassActivityScheduling(ctx) {
-		if args.CounterDescription == "" {
-			m.definitionsLock.Lock()
-			def, ok := m.definedIntCounters[args.CounterName]
-			m.definitionsLock.Unlock()
-			if !ok {
-				return nil, fmt.Errorf("metric %q not defined", args.CounterName)
-			}
-			args.CounterDescription = def.description
-		}
+		m.definitionsLock.Lock()
+		args.CounterDescription = m.definedIntCounters[args.CounterName].description
+		m.definitionsLock.Unlock()
 		return m.incrementIntCounterFn(ctx, args).Get(ctx)
 	}
 	return m.incrementIntCounterBypass(ctx, args)
@@ -671,8 +596,8 @@ func (m *Module) IncrementIntCounterFromWorkflow(ctx workflow.Context, args Incr
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
 func (m *Module) DefineFloatHistogram(name, description string, boundaries []float64) error {
-	if err := checkBoundaries(boundaries); err != nil {
-		return err
+	if len(boundaries) == 0 {
+		return fmt.Errorf("boundaries must be set")
 	}
 	m.definitionsLock.Lock()
 	defer m.definitionsLock.Unlock()
@@ -680,13 +605,6 @@ func (m *Module) DefineFloatHistogram(name, description string, boundaries []flo
 		return nil
 	}
 	m.definedFloatHistograms[name] = floatHistogramDef{description: description, boundaries: boundaries}
-	return nil
-}
-
-func checkBoundaries(boundaries []float64) error {
-	if len(boundaries) == 0 {
-		return errors.New("boundaries must be set")
-	}
 	return nil
 }
 
@@ -704,8 +622,9 @@ type (
 )
 
 // RecordFloatHistogram is the activity entry point. Lazily creates the OTEL
-// histogram on first use from the module's defined map, or else from
-// args.HistogramDescription and args.HistogramBoundaries.
+// histogram on first use using args.HistogramDescription and
+// args.HistogramBoundaries (populated either by RecordFloatHistogramFromWorkflow
+// or by direct callers via lookup of the module's defined map).
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -738,10 +657,13 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 	m.definitionsLock.Lock()
 	def, ok := m.definedFloatHistograms[name]
 	m.definitionsLock.Unlock()
-	if ok {
+	switch {
+	case ok:
 		description, boundaries = def.description, def.boundaries
-	} else if description == "" || len(boundaries) == 0 {
+	case len(boundaries) == 0:
 		return nil, fmt.Errorf("metric %q not defined", name)
+	case description == "":
+		description = scriptMetricDescription
 	}
 	h, err := m.meter.Float64Histogram(
 		name,
@@ -757,8 +679,8 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 
 // recordFloatHistogramBypass records a histogram value directly through the
 // underlying OTel instrument, skipping activity scheduling. The instrument is
-// registered on demand via ensureFloatHistogram (from the defined map,
-// or else args), which preserves the custom bucket boundaries from
+// registered on demand via ensureFloatHistogram (lazy registration off the
+// defined map), which preserves the custom bucket boundaries from
 // DefineFloatHistogram, since on the bypass path no activity ever populates
 // the instrument cache. workflow.DeterministicKeys gives sorted iteration that
 // workflowcheck accepts.
@@ -769,7 +691,7 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 // check is inside this helper so the workflow function returns the same Result
 // and error in both runs regardless of when emission is suppressed.
 func (m *Module) recordFloatHistogramBypass(ctx workflow.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
-	histogram, err := m.ensureFloatHistogram(args.HistogramName, args.HistogramDescription, args.HistogramBoundaries)
+	histogram, err := m.ensureFloatHistogram(args.HistogramName, "", args.HistogramBoundaries)
 	if err != nil {
 		workflow.GetLogger(ctx).Error("histogram not defined, skipping bypass emission", "name", args.HistogramName, "error", err)
 		return &RecordFloatHistogramResult{Value: args.Value}, nil
@@ -802,15 +724,13 @@ func (m *Module) RecordFloatHistogramFromWorkflow(ctx workflow.Context, args Rec
 		return &RecordFloatHistogramResult{Value: args.Value}, nil
 	}
 	if !m.shouldBypassActivityScheduling(ctx) {
-		if len(args.HistogramBoundaries) == 0 {
-			m.definitionsLock.Lock()
-			def, ok := m.definedFloatHistograms[args.HistogramName]
-			m.definitionsLock.Unlock()
-			if !ok {
-				return nil, fmt.Errorf("metric %q not defined", args.HistogramName)
-			}
-			args.HistogramDescription = def.description
-			args.HistogramBoundaries = def.boundaries
+		m.definitionsLock.Lock()
+		def, ok := m.definedFloatHistograms[args.HistogramName]
+		m.definitionsLock.Unlock()
+		if ok {
+			args.HistogramDescription, args.HistogramBoundaries = def.description, def.boundaries
+		} else if len(args.HistogramBoundaries) == 0 {
+			return nil, fmt.Errorf("metric %q not defined", args.HistogramName)
 		}
 		return m.recordFloatHistogramFn(ctx, args).Get(ctx)
 	}

@@ -68,13 +68,11 @@ func TestMetricRecordingIsAnalyzed(t *testing.T) {
 		WithMockDB(),
 		WithModuleConfig("metrics", ``),
 		WithScript(script, `
-GAUGE = metrics.define_int_gauge("a_gauge", "A gauge.")
-COUNTER = metrics.define_int_counter("a_counter", "A counter.")
 HISTOGRAM = metrics.define_float_histogram("a_histogram", "A histogram.", [1.0, float("inf")])
 
 def record():
-	metrics.set_int_gauge(GAUGE, 7)
-	metrics.increment_int_counter(COUNTER, 2)
+	metrics.set_int_gauge("a_gauge", 7)
+	metrics.increment_int_counter("a_counter", 2)
 	metrics.record_float_histogram(HISTOGRAM, 0.5)
 
 register_workflow(record)
@@ -101,8 +99,8 @@ register_workflow(record)
 		}
 	}
 	want := map[string]any{
-		"metrics.set_int_gauge":          map[string]any{"Name": "a_gauge"},
-		"metrics.increment_int_counter":  map[string]any{"Name": "a_counter"},
+		"metrics.set_int_gauge":          "a_gauge",
+		"metrics.increment_int_counter":  "a_counter",
 		"metrics.record_float_histogram": map[string]any{"Name": "a_histogram"},
 	}
 	if !reflect.DeepEqual(got, want) {

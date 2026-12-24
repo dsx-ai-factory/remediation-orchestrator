@@ -471,12 +471,6 @@ navigation:
               - page: "metrics.FloatHistogram"
                 slug: "metrics.floathistogram"
                 path: ./pages/reference/starlark/types/metrics.floathistogram.mdx
-              - page: "metrics.IntCounter"
-                slug: "metrics.intcounter"
-                path: ./pages/reference/starlark/types/metrics.intcounter.mdx
-              - page: "metrics.IntGauge"
-                slug: "metrics.intgauge"
-                path: ./pages/reference/starlark/types/metrics.intgauge.mdx
               - page: "noderegistry.DatacenterNode"
                 slug: "noderegistry.datacenternode"
                 path: ./pages/reference/starlark/types/noderegistry.datacenternode.mdx
