@@ -41,7 +41,7 @@ metrics.define_int_gauge('no_activity_gauge', 'no_activity_gauge_desc')
 
 // TestMetricsCounterNoActivityScheduling verifies that calling
 // metrics.increment_int_counter from a Starlark workflow does NOT schedule
-// the metrics/increment_int_counter activity on post-gate workflow runs.
+// the metrics/increment_int_counter activity.
 func TestMetricsCounterNoActivityScheduling(t *testing.T) {
 	t.Parallel()
 	env := NewTestEnvironment(t,
@@ -67,7 +67,7 @@ metrics.define_int_counter('no_activity_counter', 'no_activity_counter_desc')
 
 // TestMetricsHistogramNoActivityScheduling verifies that calling
 // metrics.record_float_histogram from a Starlark workflow does NOT schedule
-// the metrics/record_float_histogram activity on post-gate workflow runs.
+// the metrics/record_float_histogram activity.
 func TestMetricsHistogramNoActivityScheduling(t *testing.T) {
 	t.Parallel()
 	env := NewTestEnvironment(t,

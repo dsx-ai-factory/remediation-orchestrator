@@ -43,6 +43,9 @@ func TestMetricsPageLeavesOutAClashingMetric(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "\nhealthy_total{") {
 		t.Errorf("status %d, page:\n%s", page.Code, page.Body)
 	}
+	if !strings.Contains(page.Body.String(), "\npromhttp_metric_handler_errors_total{") {
+		t.Errorf("the page doesn't count its errors:\n%s", page.Body)
+	}
 	if !strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("the clash was not logged: %q", logs.String())
 	}

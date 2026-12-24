@@ -17,12 +17,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 const definitionsStar = `
@@ -31,22 +29,20 @@ histogram = metrics.define_float_histogram("a_histogram", "A histogram.", [1.0, 
 
 // scriptRun runs main() of a script that load()s definitionsStar.
 type scriptRun struct {
-	module  *Module
-	reader  *sdkmetric.ManualReader
-	version workflow.Version
+	module *Module
+	reader *sdkmetric.ManualReader
 	// defined, when set, runs before the script loads, as Go modules do.
 	defined func()
 }
 
 func newScriptRun() *scriptRun {
-	return &scriptRun{reader: sdkmetric.NewManualReader(), version: 1}
+	return &scriptRun{reader: sdkmetric.NewManualReader()}
 }
 
 func (r *scriptRun) run(t *testing.T, body string) error {
 	t.Helper()
 	logger := slogt.New(t)
-	w := workertest.NewRecordingWorker()
-	r.module = NewModule(w, sdkmetric.NewMeterProvider(sdkmetric.WithReader(r.reader)), "dc", logger)
+	r.module = NewModule(sdkmetric.NewMeterProvider(sdkmetric.WithReader(r.reader)), "dc", logger)
 	if r.defined != nil {
 		r.defined()
 	}
@@ -60,10 +56,10 @@ def main():
 	if err != nil {
 		t.Fatal(err)
 	}
-	return runMain(t, session, r.version, w.Activities)
+	return runMain(t, session)
 }
 
-func runMain(t *testing.T, session *scriptrt.Session, version workflow.Version, activities map[string]any) error {
+func runMain(t *testing.T, session *scriptrt.Session) error {
 	t.Helper()
 	main, err := session.GetGlobal("main")
 	if err != nil {
@@ -71,10 +67,6 @@ func runMain(t *testing.T, session *scriptrt.Session, version workflow.Version, 
 	}
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
-	env.OnGetVersion("metrics-bypass-activity", workflow.DefaultVersion, workflow.Version(1)).Return(version)
-	for name, fn := range activities {
-		env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: name})
-	}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		_, runErr := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
 		return runErr
@@ -82,119 +74,75 @@ func runMain(t *testing.T, session *scriptrt.Session, version workflow.Version, 
 	return env.GetWorkflowError()
 }
 
-// Older runs record through an activity.
 func TestScriptRecordsWithoutStoringADefinition(t *testing.T) {
-	for name, version := range map[string]workflow.Version{"direct": 1, "through an activity": workflow.DefaultVersion} {
-		t.Run(name, func(t *testing.T) {
-			r := newScriptRun()
-			r.version = version
-			if err := r.run(t, `
+	r := newScriptRun()
+	if err := r.run(t, `
     metrics.set_int_gauge("a_gauge", 7)
     metrics.increment_int_counter("a_counter", 2, attrs = {"kind": "test"})
     metrics.record_float_histogram(histogram, 3.0)
 `); err != nil {
-				t.Fatal(err)
-			}
-			got := collectMetricAttrs(t, r.reader)
-			for _, metric := range []string{"a_gauge", "a_counter", "a_histogram"} {
-				if _, ok := got[metric]; !ok {
-					t.Errorf("%s was not recorded", metric)
-				}
-			}
-			if kind := got["a_counter"]["kind"]; kind != "test" {
-				t.Errorf("a_counter has kind %q, want test", kind)
-			}
-			if len(r.module.definedIntGauges)+len(r.module.definedIntCounters)+len(r.module.definedFloatHistograms) != 0 {
-				t.Error("the script stored a definition in the module")
-			}
-			h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
-			if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{1, 5}) {
-				t.Errorf("histogram = %+v, want one point with boundaries 1 and 5", h.DataPoints)
-			}
-		})
+		t.Fatal(err)
+	}
+	got := collectMetricAttrs(t, r.reader)
+	for _, metric := range []string{"a_gauge", "a_counter", "a_histogram"} {
+		if _, ok := got[metric]; !ok {
+			t.Errorf("%s was not recorded", metric)
+		}
+	}
+	if kind := got["a_counter"]["kind"]; kind != "test" {
+		t.Errorf("a_counter has kind %q, want test", kind)
+	}
+	if len(r.module.definedIntGauges)+len(r.module.definedIntCounters)+len(r.module.definedFloatHistograms) != 0 {
+		t.Error("the script stored a definition in the module")
+	}
+	h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
+	if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{1, 5}) {
+		t.Errorf("histogram = %+v, want one point with boundaries 1 and 5", h.DataPoints)
 	}
 }
 
 func TestGoDefinitionCountsOverTheScripts(t *testing.T) {
-	for name, version := range map[string]workflow.Version{"direct": 1, "through an activity": workflow.DefaultVersion} {
-		t.Run(name, func(t *testing.T) {
-			r := newScriptRun()
-			r.version = version
-			r.defined = func() {
-				if err := errors.Join(
-					r.module.DefineIntGauge("a_gauge", "From Go."),
-					r.module.DefineIntCounter("a_counter", "From Go."),
-					r.module.DefineFloatHistogram("a_histogram", "From Go.", []float64{100, 200}),
-				); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := r.run(t, `
+	r := newScriptRun()
+	r.defined = func() {
+		if err := errors.Join(
+			r.module.DefineIntGauge("a_gauge", "From Go."),
+			r.module.DefineIntCounter("a_counter", "From Go."),
+			r.module.DefineFloatHistogram("a_histogram", "From Go.", []float64{100, 200}),
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.run(t, `
     metrics.set_int_gauge("a_gauge", 7)
     metrics.increment_int_counter("a_counter", 2)
     metrics.record_float_histogram(histogram, 3.0)
 `); err != nil {
-				t.Fatal(err)
-			}
-			for _, metric := range []string{"a_gauge", "a_counter", "a_histogram"} {
-				if got := collected(t, r.reader, metric).Description; got != "From Go." {
-					t.Errorf("%s has description %q, want Go's", metric, got)
-				}
-			}
-			h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
-			if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{100, 200}) {
-				t.Errorf("histogram = %+v, want one point with Go's boundaries 100 and 200", h.DataPoints)
-			}
-		})
+		t.Fatal(err)
+	}
+	for _, metric := range []string{"a_gauge", "a_counter", "a_histogram"} {
+		if got := collected(t, r.reader, metric).Description; got != "From Go." {
+			t.Errorf("%s has description %q, want Go's", metric, got)
+		}
+	}
+	h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
+	if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{100, 200}) {
+		t.Errorf("histogram = %+v, want one point with Go's boundaries 100 and 200", h.DataPoints)
 	}
 }
 
-// A name has no boundaries, so only a run that still records through an activity fails.
+// A name has no boundaries, also after the script's histogram recorded under that name.
 func TestHistogramNameWithoutGoDefinitionIsNotRecorded(t *testing.T) {
-	for name, test := range map[string]struct {
-		version workflow.Version
-		wantErr bool
-	}{
-		"direct":              {version: 1},
-		"through an activity": {version: workflow.DefaultVersion, wantErr: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newScriptRun()
-			r.version = test.version
-			if err := r.run(t, `    metrics.record_float_histogram("a_histogram", 3.0)`); (err != nil) != test.wantErr {
-				t.Errorf("error = %v, want an error: %v", err, test.wantErr)
-			}
-			if got := collected(t, r.reader, "a_histogram").Data; got != nil {
-				t.Errorf("recorded %+v without boundaries", got)
-			}
-		})
-	}
-}
-
-// The activity is in the history of an older run, so a replay has to schedule it again.
-func TestOlderRunStillRecordsAHistogramNameThroughTheActivity(t *testing.T) {
-	logger := slogt.New(t)
-	m := NewModule(workertest.NewRecordingWorker(), sdkmetric.NewMeterProvider(), "dc", logger)
-	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
-	session, err := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `
-metrics.define_float_histogram("a_histogram", "A histogram.", [1.0, 5.0])
-def main():
+	r := newScriptRun()
+	if err := r.run(t, `
     metrics.record_float_histogram("a_histogram", 3.0)
-`})
-	if err != nil {
+    metrics.record_float_histogram(histogram, 3.0)
+    metrics.record_float_histogram("a_histogram", 3.0)
+`); err != nil {
 		t.Fatal(err)
 	}
-	recorded := 0
-	if err := runMain(t, session, workflow.DefaultVersion, map[string]any{
-		"metrics/record_float_histogram": func(_ context.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
-			recorded++
-			return &RecordFloatHistogramResult{Value: args.Value}, nil
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if recorded != 1 {
-		t.Errorf("the activity ran %d times, want 1", recorded)
+	h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
+	if len(h.DataPoints) != 1 || h.DataPoints[0].Count != 1 {
+		t.Errorf("histogram = %+v, want only the value recorded with the script's histogram", h.DataPoints)
 	}
 }
 
@@ -205,7 +153,7 @@ func TestTenantsKeepTheirOwnHistogram(t *testing.T) {
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	for _, definition := range []string{`"One text.", [1.0, 5.0]`, `"Another text.", [100.0, 200.0]`} {
 		logger := slogt.New(t)
-		m := NewModule(workertest.NewRecordingWorker(), provider, "dc", logger)
+		m := NewModule(provider, "dc", logger)
 		rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
 		session, err := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `
 histogram = metrics.define_float_histogram("a_histogram", ` + definition + `)
@@ -215,7 +163,7 @@ def main():
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := runMain(t, session, 1, nil); err != nil {
+		if err := runMain(t, session); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,7 +207,7 @@ func TestScriptDescriptionsDoNotBreakTheMetricsPage(t *testing.T) {
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter))
 	for _, description := range []string{"One text.", "Another text."} {
 		logger := slogt.New(t)
-		m := NewModule(workertest.NewRecordingWorker(), provider, "dc", logger)
+		m := NewModule(provider, "dc", logger)
 		rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
 		session, loadErr := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `
 metrics.define_int_counter("a_counter", "` + description + `")
@@ -269,7 +217,7 @@ def main():
 		if loadErr != nil {
 			t.Fatal(loadErr)
 		}
-		if runErr := runMain(t, session, 1, nil); runErr != nil {
+		if runErr := runMain(t, session); runErr != nil {
 			t.Fatal(runErr)
 		}
 	}

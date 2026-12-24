@@ -18,7 +18,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // datacenter_name carries the tenant's configured datacenter, which is neither
@@ -31,7 +30,7 @@ func TestScriptMetricsEmitTenantAlongsideDatacenterName(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-	m := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
+	m := NewModule(meterProvider, "test-datacenter", logger)
 	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenant.DefaultTenantUUID.String())
 	ctx = tenantcontext.WithTenantIDInContext(ctx, tenant.DefaultTenantID)
 
@@ -69,28 +68,26 @@ func TestScriptMetricsEmitTenantAlongsideDatacenterName(t *testing.T) {
 	})
 }
 
-// Post-gate script runs bypass activity scheduling and record straight from the
-// workflow goroutine via tenantAttrFromWorkflow, which reads propagated
-// workflow context values rather than an activity context. That is a separate
-// code path from the activity entry points, so it is asserted separately.
-func TestScriptMetricsEmitTenantFromWorkflowBypassPaths(t *testing.T) {
+// A workflow reads the tenant from propagated workflow context values, with
+// tenantAttrFromWorkflow. That is a separate code path, so it is asserted separately.
+func TestScriptMetricsEmitTenantFromWorkflow(t *testing.T) {
 	tenantcontext.ConfigureMetricTenant("configured-default", "", "")
 	t.Cleanup(func() { tenantcontext.ConfigureMetricTenant("", "", "") })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	reader := sdkmetric.NewManualReader()
 	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-	m := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
+	m := NewModule(meterProvider, "test-datacenter", logger)
 
 	// A histogram recorded by name needs a definition from Go. The counter and the gauge
 	// have one only to keep their own description.
-	if err := m.DefineIntCounter("maestro_bypass_counter", "counter used to assert label injection"); err != nil {
+	if err := m.DefineIntCounter("maestro_workflow_counter", "counter used to assert label injection"); err != nil {
 		t.Fatalf("DefineIntCounter() error = %v", err)
 	}
-	if err := m.DefineFloatHistogram("maestro_bypass_histogram", "histogram used to assert label injection", []float64{1}); err != nil {
+	if err := m.DefineFloatHistogram("maestro_workflow_histogram", "histogram used to assert label injection", []float64{1}); err != nil {
 		t.Fatalf("DefineFloatHistogram() error = %v", err)
 	}
-	if err := m.DefineIntGauge("maestro_bypass_gauge", "gauge used to assert label injection"); err != nil {
+	if err := m.DefineIntGauge("maestro_workflow_gauge", "gauge used to assert label injection"); err != nil {
 		t.Fatalf("DefineIntGauge() error = %v", err)
 	}
 
@@ -100,20 +97,20 @@ func TestScriptMetricsEmitTenantFromWorkflowBypassPaths(t *testing.T) {
 		ctx = tenantcontext.WithTenantUUID(ctx, tenant.DefaultTenantUUID.String())
 		ctx = tenantcontext.WithTenantID(ctx, tenant.DefaultTenantID)
 
-		if _, err := m.incrementIntCounterBypass(ctx, IncrementIntCounterArgs{
-			CounterName:    "maestro_bypass_counter",
+		if _, err := m.IncrementIntCounterFromWorkflow(ctx, IncrementIntCounterArgs{
+			CounterName:    "maestro_workflow_counter",
 			IncrementValue: 1,
 		}); err != nil {
 			return err
 		}
-		if _, err := m.recordFloatHistogramBypass(ctx, RecordFloatHistogramArgs{
-			HistogramName: "maestro_bypass_histogram",
+		if _, err := m.RecordFloatHistogramFromWorkflow(ctx, RecordFloatHistogramArgs{
+			HistogramName: "maestro_workflow_histogram",
 			Value:         1,
 		}); err != nil {
 			return err
 		}
-		_, err := m.setIntGaugeBypass(ctx, SetIntGaugeArgs{
-			GaugeName:  "maestro_bypass_gauge",
+		_, err := m.SetIntGaugeFromWorkflow(ctx, SetIntGaugeArgs{
+			GaugeName:  "maestro_workflow_gauge",
 			GaugeValue: 1,
 		})
 		return err
@@ -125,10 +122,10 @@ func TestScriptMetricsEmitTenantFromWorkflowBypassPaths(t *testing.T) {
 	}
 
 	assertTenantAndDatacenter(t, collectMetricAttrs(t, reader), "configured-default", []string{
-		"maestro_bypass_counter",
-		"maestro_bypass_histogram",
-		"maestro_bypass_gauge",
-		"maestro_bypass_gauge" + telemetry.TimestampMetricSuffix,
+		"maestro_workflow_counter",
+		"maestro_workflow_histogram",
+		"maestro_workflow_gauge",
+		"maestro_workflow_gauge" + telemetry.TimestampMetricSuffix,
 	})
 }
 

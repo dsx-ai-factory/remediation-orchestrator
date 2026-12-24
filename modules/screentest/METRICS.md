@@ -131,7 +131,7 @@ is the pattern documented in
 `k8s_pod_name` rides on the OpenTelemetry resource rather than on the gauge:
 `buildResourceAttributes` in `remediation-orchestrator/sdk/telemetry/telemetry.go` sets
 `k8s.pod.name` from `HOSTNAME`, and the collector's k8sattributes processor
-matches on it. `setIntGaugeBypass` adds only `datacenter_name` and `tenant` to
+matches on it. `SetIntGaugeFromWorkflow` adds only `datacenter_name` and `tenant` to
 gauge attributes and — unlike the counter path — does not add `worker_id`. If
 your pipeline labels pod identity differently, substitute that label on both
 sides of the `on (...)`.

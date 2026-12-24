@@ -22,5 +22,6 @@ func metricsHandler(registerer prometheus.Registerer, gatherer prometheus.Gather
 	return promhttp.InstrumentMetricHandler(registerer, promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{
 		ErrorHandling: promhttp.ContinueOnError,
 		ErrorLog:      slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		Registry:      registerer,
 	}))
 }

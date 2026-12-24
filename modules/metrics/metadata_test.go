@@ -11,12 +11,11 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestMetricDocumentationWithoutSession(t *testing.T) {
 	logger := slogt.New(t)
-	m := NewModule(worker.NewMockWorker(), noop.NewMeterProvider(), "test", logger)
+	m := NewModule(noop.NewMeterProvider(), "test", logger)
 	runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
 	module := runtime.StarModules()["metrics"]
 	if module == nil {
@@ -37,7 +36,7 @@ func TestMetadataValidationChecksMetricArguments(t *testing.T) {
 	} {
 		t.Run(script, func(t *testing.T) {
 			logger := slogt.New(t)
-			m := NewModule(worker.NewMockWorker(), noop.NewMeterProvider(), "test", logger)
+			m := NewModule(noop.NewMeterProvider(), "test", logger)
 			runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
 			_, err := runtime.LoadScript(&scriptrt.Script{Name: "invalid.star", Contents: script}, scriptrt.WithMetadataValidationSession())
 			if err == nil || strings.Contains(err.Error(), "not allowed while collecting script metadata") {
@@ -55,7 +54,7 @@ func TestMetadataValidationStillRejectsMetricWrites(t *testing.T) {
 	} {
 		t.Run(script, func(t *testing.T) {
 			logger := slogt.New(t)
-			m := NewModule(worker.NewMockWorker(), noop.NewMeterProvider(), "test", logger)
+			m := NewModule(noop.NewMeterProvider(), "test", logger)
 			runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
 			_, err := runtime.LoadScript(&scriptrt.Script{Name: "write.star", Contents: script}, scriptrt.WithMetadataValidationSession())
 			if err == nil || !strings.Contains(err.Error(), "not allowed while collecting script metadata") {

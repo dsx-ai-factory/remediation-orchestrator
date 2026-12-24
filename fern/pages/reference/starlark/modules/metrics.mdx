@@ -42,7 +42,7 @@ Defines a new float histogram metric.
 <StarlarkParams label="Parameters">
 <StarlarkParam name="name" type="string">The name of the metric.</StarlarkParam>
 <StarlarkParam name="description" type="string">The description of the metric.</StarlarkParam>
-<StarlarkParam name="boundaries" type="list[float]">The boundaries of the histogram.</StarlarkParam>
+<StarlarkParam name="boundaries" type="list[float]">The boundaries of the histogram. If two scripts define one name differently, the first one to record decides the description and the boundaries.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

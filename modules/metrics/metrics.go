@@ -15,16 +15,13 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 
 	"go.opentelemetry.io/otel/metric"
 )
@@ -65,23 +62,9 @@ const scriptMetricDescription = "Recorded by a script."
 
 // Module represents the metrics module.
 //
-// State is split across two roles, both per-instance:
-//
-//   - Definitions from Go modules (defined*): read by set_*/increment_*/record_*
-//     to create the OTEL instrument and to forward the description in the
-//     activity payload. Scripts store nothing here.
-//
-//   - Activity-side OTEL instrument cache (intGauges, intCounters,
-//     floatHistograms): populated lazily by Set/Increment/Record activities on
-//     first use. Lives on the worker-side instance handling the activity.
-//
-// The activity payload carries the description so a worker that hasn't yet
-// seen the metric can register the OTEL instrument on the fly. This avoids
-// any need for shared state across module instances.
+// It holds what Go modules define (defined*) and a cache of the OTEL instruments, which are
+// created on first use. Scripts define nothing here.
 type Module struct {
-	setIntGaugeFn          temporalutil.ExecuteActivityFunc[SetIntGaugeArgs, SetIntGaugeResult]
-	incrementIntCounterFn  temporalutil.ExecuteActivityFunc[IncrementIntCounterArgs, IncrementIntCounterResult]
-	recordFloatHistogramFn temporalutil.ExecuteActivityFunc[RecordFloatHistogramArgs, RecordFloatHistogramResult]
 	definedIntGauges       map[string]intGaugeDef
 	definedIntCounters     map[string]intCounterDef
 	definedFloatHistograms map[string]floatHistogramDef
@@ -99,22 +82,15 @@ type Module struct {
 	intGauges       map[string]*telemetry.TimestampedIntGauge
 	intCounters     map[string]metric.Int64Counter
 	floatHistograms map[string]metric.Float64Histogram
-	// instrumentsLock guards the OTEL instrument caches. It is acquired from
-	// both the activity path (Set/Increment/Record via ensure*) and, since the
-	// *FromWorkflow bypass path also registers instruments through ensure*, from
-	// workflow code. Using sync.Mutex from workflow code carries the same caveat
-	// documented on definitionsLock: workflow.Mutex would be the strictly
-	// correct primitive, but it needs a workflow.Context unavailable at
-	// construction time. It is safe in practice because the lock is only held
-	// briefly across pure-Go map operations plus a one-time instrument
-	// registration, with no scheduling decisions; revisit if that changes.
+	// instrumentsLock guards the OTEL instrument caches. Workflow code takes it too, with the
+	// same caveat as definitionsLock.
 	instrumentsLock sync.Mutex
 
 	meter      metric.Meter
 	datacenter string
 	logger     *slog.Logger
 	// bgCtx is a long-lived background context used by the *FromWorkflow
-	// bypass helpers when calling OTel record methods. The context.* call to
+	// methods when calling OTel record methods. The context.* call to
 	// build it lives in NewModule (not workflow code) so the workflowcheck
 	// linter's reportStdContextCalls pass leaves it alone.
 	bgCtx context.Context
@@ -128,7 +104,7 @@ func tenantAttr(ctx context.Context) attribute.KeyValue {
 	return attribute.String("tenant", tenantcontext.ResolveMetricTenant(tenantcontext.ExecutionTenantIdentityFromContext(ctx)))
 }
 
-// tenantAttrFromWorkflow is the bypass-path counterpart to tenantAttr. It reads
+// tenantAttrFromWorkflow is the workflow counterpart to tenantAttr. It reads
 // only propagated workflow context values, so it stays deterministic across
 // replays.
 func tenantAttrFromWorkflow(ctx workflow.Context) attribute.KeyValue {
@@ -136,7 +112,7 @@ func tenantAttrFromWorkflow(ctx workflow.Context) attribute.KeyValue {
 }
 
 // NewModule creates a new metrics module
-func NewModule(w worker.Worker, mp metric.MeterProvider, datacenter string, logger *slog.Logger) *Module {
+func NewModule(mp metric.MeterProvider, datacenter string, logger *slog.Logger) *Module {
 	meter := mp.Meter(
 		"maestro-metrics",
 		metric.WithInstrumentationVersion("1.0.0"),
@@ -154,29 +130,13 @@ func NewModule(w worker.Worker, mp metric.MeterProvider, datacenter string, logg
 		logger:                 logger.With("module", "metrics"),
 	}
 
-	// bgCtx backs the *FromWorkflow bypass helpers' OTel record calls, which
+	// bgCtx backs the *FromWorkflow methods' OTel record calls, which
 	// require a context.Context but must not use the workflow.Context (OTel is
 	// not deterministic workflow state). context.Background() is pure and has no
 	// side effect; the directive suppresses constructorcheck, which conservatively
 	// forbids context.Background() in constructors.
 	//constructorcheck:ignore
 	m.bgCtx = context.Background()
-
-	// Register the gauge setting activity
-	m.setIntGaugeFn = temporalutil.RegisterActivity(w, "metrics", "set_int_gauge", m.SetIntGauge, temporalutil.Timeout{
-		StartToClose:    1 * time.Minute,
-		ScheduleToClose: 5 * time.Minute,
-	})
-
-	m.incrementIntCounterFn = temporalutil.RegisterActivity(w, "metrics", "increment_int_counter", m.IncrementIntCounter, temporalutil.Timeout{
-		StartToClose:    1 * time.Minute,
-		ScheduleToClose: 5 * time.Minute,
-	})
-
-	m.recordFloatHistogramFn = temporalutil.RegisterActivity(w, "metrics", "record_float_histogram", m.RecordFloatHistogram, temporalutil.Timeout{
-		StartToClose:    1 * time.Minute,
-		ScheduleToClose: 5 * time.Minute,
-	})
 
 	return m
 }
@@ -262,7 +222,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			[]scriptrt.Param{
 				{Name: "name", Doc: "The name of the metric."},
 				{Name: "description", Doc: "The description of the metric."},
-				{Name: "boundaries", Doc: "The boundaries of the histogram."},
+				{Name: "boundaries", Doc: "The boundaries of the histogram. If two scripts define one name differently, the first one to record decides the description and the boundaries."},
 			},
 			[]scriptrt.Return{
 				{Name: "histogram", Doc: "The histogram to pass to record_float_histogram."},
@@ -321,9 +281,6 @@ func (m *Module) DefineIntGauge(name, description string) error {
 }
 
 type (
-	// SetIntGaugeArgs is the activity payload. GaugeDescription is populated
-	// by SetIntGaugeFromWorkflow from the module's defined map so the
-	// activity-side worker can lazy-register the OTEL instrument.
 	SetIntGaugeArgs struct {
 		GaugeName        string
 		GaugeDescription string
@@ -335,10 +292,7 @@ type (
 	}
 )
 
-// SetIntGauge is the activity entry point. Lazily creates the OTEL gauge on
-// first use using args.GaugeDescription (populated either by
-// SetIntGaugeFromWorkflow or by direct callers via lookup of the module's
-// defined map).
+// SetIntGauge records a gauge from Go code outside a workflow.
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -390,37 +344,17 @@ func (m *Module) ensureIntGauge(name, description string) (*telemetry.Timestampe
 	return g, nil
 }
 
-// shouldBypassActivityScheduling returns true on workflow runs that may record
-// metrics directly through OTel instead of scheduling the metrics/* activity.
-//
-// The shared change-ID makes the rollout atomic per workflow run: pre-gate
-// in-flight runs return DefaultVersion at every prior call site and re-issue
-// the historic ExecuteActivity command, while post-gate runs record a single
-// MarkerRecorded event on the first metric call and bypass activity scheduling
-// for that and every subsequent call.
-func (m *Module) shouldBypassActivityScheduling(ctx workflow.Context) bool {
-	return workflow.GetVersion(ctx, "metrics-bypass-activity", workflow.DefaultVersion, 1) == 1
-}
-
-// setIntGaugeBypass records a gauge directly through the underlying OTel
-// instrument, skipping activity scheduling. The instrument is registered on
-// demand via ensureIntGauge (lazy registration off the defined map), since on
-// the bypass path no activity ever populates the instrument cache.
-// workflow.DeterministicKeys gives sorted iteration that workflowcheck
-// accepts; an explicit timestamp through TimestampedIntGauge.RecordAt avoids
-// the time.Now call inside the default Record path that workflowcheck would
-// otherwise flag.
-//
-// Lookup failure is logged-and-skipped rather than errored, because
-// m.intGauges state depends on worker process state (not workflow history)
-// and could legitimately differ between original execution and replay. The
-// IsReplaying check is inside this helper so the workflow function returns
-// the same Result and error in both runs regardless of when emission is
-// suppressed.
-func (m *Module) setIntGaugeBypass(ctx workflow.Context, args SetIntGaugeArgs) (*SetIntGaugeResult, error) {
+// SetIntGaugeFromWorkflow records a gauge from a Temporal workflow, without an activity. A
+// replay records nothing. An instrument that can't be created is logged, not returned: that
+// depends on the process and not on the history, so an error could break a replay.
+func (m *Module) SetIntGaugeFromWorkflow(ctx workflow.Context, args SetIntGaugeArgs) (*SetIntGaugeResult, error) {
+	if m == nil {
+		workflow.GetLogger(ctx).Error("metrics module is nil, skipping set_int_gauge from workflow", "args", args)
+		return &SetIntGaugeResult{Count: args.GaugeValue}, nil
+	}
 	gauge, err := m.ensureIntGauge(args.GaugeName, "")
 	if err != nil {
-		workflow.GetLogger(ctx).Error("metric not defined, skipping bypass emission", "name", args.GaugeName, "error", err)
+		workflow.GetLogger(ctx).Error("failed to set int gauge", "name", args.GaugeName, "error", err)
 		return &SetIntGaugeResult{Count: args.GaugeValue}, nil
 	}
 	if workflow.IsReplaying(ctx) {
@@ -433,31 +367,6 @@ func (m *Module) setIntGaugeBypass(ctx workflow.Context, args SetIntGaugeArgs) (
 	attrs = append(attrs, attribute.String("datacenter_name", m.datacenter), tenantAttrFromWorkflow(ctx))
 	gauge.RecordAt(m.bgCtx, args.GaugeValue, workflow.Now(ctx), metric.WithAttributes(attrs...))
 	return &SetIntGaugeResult{Count: args.GaugeValue}, nil
-}
-
-// SetIntGaugeFromWorkflow records a gauge from a Temporal workflow.
-//
-// Post-gate runs bypass activity scheduling and record through the same OTel
-// instrument used by SetIntGauge, including the TimestampedIntGauge companion
-// "_last_updated_timestamp" series. The bypass path uses workflow.Now(ctx) for
-// the timestamp so emission is deterministic across replays. The bypass
-// helper itself owns the IsReplaying suppression so the workflow function's
-// observable behaviour stays consistent across runs.
-//
-// Pre-gate in-flight runs continue to schedule the metrics/set_int_gauge
-// activity so their history matches on replay.
-func (m *Module) SetIntGaugeFromWorkflow(ctx workflow.Context, args SetIntGaugeArgs) (*SetIntGaugeResult, error) {
-	if m == nil {
-		workflow.GetLogger(ctx).Error("metrics module is nil, skipping set_int_gauge from workflow", "args", args)
-		return &SetIntGaugeResult{Count: args.GaugeValue}, nil
-	}
-	if !m.shouldBypassActivityScheduling(ctx) {
-		m.definitionsLock.Lock()
-		args.GaugeDescription = m.definedIntGauges[args.GaugeName].description
-		m.definitionsLock.Unlock()
-		return m.setIntGaugeFn(ctx, args).Get(ctx)
-	}
-	return m.setIntGaugeBypass(ctx, args)
 }
 
 func (m *Module) DefineIntCounter(name, description string) error {
@@ -482,10 +391,7 @@ type (
 	}
 )
 
-// IncrementIntCounter is the activity entry point. Lazily creates the OTEL
-// counter on first use using args.CounterDescription (populated either by
-// IncrementIntCounterFromWorkflow or by direct callers via lookup of the
-// module's defined map).
+// IncrementIntCounter increments a counter from Go code outside a workflow.
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -534,26 +440,19 @@ func (m *Module) ensureIntCounter(name, description string) (metric.Int64Counter
 	return c, nil
 }
 
-// incrementIntCounterBypass increments a counter directly through the underlying
-// OTel instrument, skipping activity scheduling. The instrument is registered
-// on demand via ensureIntCounter (lazy registration off the defined map),
-// since on the bypass path no activity ever populates the instrument cache.
-// workflow.DeterministicKeys gives sorted iteration that workflowcheck accepts.
-//
-// The negative-value check runs first so the error outcome depends only on
-// args (deterministic across replays). Lookup failure is logged-and-skipped
-// rather than errored, because instrument state depends on worker process
-// state (not workflow history) and could legitimately differ between original
-// execution and replay. The IsReplaying check is inside this helper so the
-// workflow function returns the same Result and error in both runs regardless
-// of when emission is suppressed.
-func (m *Module) incrementIntCounterBypass(ctx workflow.Context, args IncrementIntCounterArgs) (*IncrementIntCounterResult, error) {
+// IncrementIntCounterFromWorkflow increments a counter from a Temporal workflow. See
+// SetIntGaugeFromWorkflow.
+func (m *Module) IncrementIntCounterFromWorkflow(ctx workflow.Context, args IncrementIntCounterArgs) (*IncrementIntCounterResult, error) {
+	if m == nil {
+		workflow.GetLogger(ctx).Error("metrics module is nil, skipping increment_int_counter from workflow", "args", args)
+		return &IncrementIntCounterResult{Count: args.IncrementValue}, nil
+	}
 	if args.IncrementValue < 0 {
 		return nil, fmt.Errorf("Metric %s is a counter and cannot be decremented, negative value %v is not allowed", args.CounterName, args.IncrementValue)
 	}
 	counter, err := m.ensureIntCounter(args.CounterName, "")
 	if err != nil {
-		workflow.GetLogger(ctx).Error("counter not defined, skipping bypass emission", "name", args.CounterName, "error", err)
+		workflow.GetLogger(ctx).Error("failed to increment int counter", "name", args.CounterName, "error", err)
 		return &IncrementIntCounterResult{Count: args.IncrementValue}, nil
 	}
 	if workflow.IsReplaying(ctx) {
@@ -566,30 +465,6 @@ func (m *Module) incrementIntCounterBypass(ctx workflow.Context, args IncrementI
 	attrs = append(attrs, attribute.String("datacenter_name", m.datacenter), tenantAttrFromWorkflow(ctx))
 	counter.Add(m.bgCtx, args.IncrementValue, metric.WithAttributes(attrs...))
 	return &IncrementIntCounterResult{Count: args.IncrementValue}, nil
-}
-
-// IncrementIntCounterFromWorkflow increments a counter from a Temporal
-// workflow.
-//
-// Post-gate runs bypass activity scheduling and record on the same OTel
-// instrument used by IncrementIntCounter, with the same datacenter_name/tenant
-// tag injection. The bypass helper owns the IsReplaying suppression so error
-// semantics stay consistent across replays.
-//
-// Pre-gate in-flight runs continue to schedule the metrics/increment_int_counter
-// activity so their history matches on replay.
-func (m *Module) IncrementIntCounterFromWorkflow(ctx workflow.Context, args IncrementIntCounterArgs) (*IncrementIntCounterResult, error) {
-	if m == nil {
-		workflow.GetLogger(ctx).Error("metrics module is nil, skipping increment_int_counter from workflow", "args", args)
-		return &IncrementIntCounterResult{Count: args.IncrementValue}, nil
-	}
-	if !m.shouldBypassActivityScheduling(ctx) {
-		m.definitionsLock.Lock()
-		args.CounterDescription = m.definedIntCounters[args.CounterName].description
-		m.definitionsLock.Unlock()
-		return m.incrementIntCounterFn(ctx, args).Get(ctx)
-	}
-	return m.incrementIntCounterBypass(ctx, args)
 }
 
 // DefineFloatHistogram defines a new histogram metric with float64 values.
@@ -623,10 +498,7 @@ type (
 	}
 )
 
-// RecordFloatHistogram is the activity entry point. Lazily creates the OTEL
-// histogram on first use using args.HistogramDescription and
-// args.HistogramBoundaries (populated either by RecordFloatHistogramFromWorkflow
-// or by direct callers via lookup of the module's defined map).
+// RecordFloatHistogram records a histogram value from Go code outside a workflow.
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -651,11 +523,6 @@ func (m *Module) RecordFloatHistogram(ctx context.Context, args RecordFloatHisto
 
 // ensureFloatHistogram — see ensureIntGauge.
 func (m *Module) ensureFloatHistogram(name, description string, boundaries []float64) (metric.Float64Histogram, error) {
-	m.instrumentsLock.Lock()
-	defer m.instrumentsLock.Unlock()
-	if h, ok := m.floatHistograms[name]; ok {
-		return h, nil
-	}
 	m.definitionsLock.Lock()
 	def, ok := m.definedFloatHistograms[name]
 	m.definitionsLock.Unlock()
@@ -666,6 +533,11 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 		return nil, fmt.Errorf("metric %q not defined", name)
 	case description == "":
 		description = scriptMetricDescription
+	}
+	m.instrumentsLock.Lock()
+	defer m.instrumentsLock.Unlock()
+	if h, ok := m.floatHistograms[name]; ok {
+		return h, nil
 	}
 	h, err := m.meter.Float64Histogram(
 		name,
@@ -679,22 +551,16 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 	return h, nil
 }
 
-// recordFloatHistogramBypass records a histogram value directly through the
-// underlying OTel instrument, skipping activity scheduling. The instrument is
-// registered on demand via ensureFloatHistogram, with the boundaries from
-// DefineFloatHistogram or from the script's histogram, since on the bypass
-// path no activity ever populates the instrument cache.
-// workflow.DeterministicKeys gives sorted iteration that workflowcheck accepts.
-//
-// Lookup failure is logged-and-skipped rather than errored, because instrument
-// state depends on worker process state (not workflow history) and could
-// legitimately differ between original execution and replay. The IsReplaying
-// check is inside this helper so the workflow function returns the same Result
-// and error in both runs regardless of when emission is suppressed.
-func (m *Module) recordFloatHistogramBypass(ctx workflow.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
+// RecordFloatHistogramFromWorkflow records a histogram value from a Temporal workflow. See
+// SetIntGaugeFromWorkflow.
+func (m *Module) RecordFloatHistogramFromWorkflow(ctx workflow.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
+	if m == nil {
+		workflow.GetLogger(ctx).Error("metrics module is nil, skipping record_float_histogram from workflow", "args", args)
+		return &RecordFloatHistogramResult{Value: args.Value}, nil
+	}
 	histogram, err := m.ensureFloatHistogram(args.HistogramName, args.HistogramDescription, args.HistogramBoundaries)
 	if err != nil {
-		workflow.GetLogger(ctx).Error("histogram not defined, skipping bypass emission", "name", args.HistogramName, "error", err)
+		workflow.GetLogger(ctx).Error("failed to record float histogram", "name", args.HistogramName, "error", err)
 		return &RecordFloatHistogramResult{Value: args.Value}, nil
 	}
 	if workflow.IsReplaying(ctx) {
@@ -707,31 +573,4 @@ func (m *Module) recordFloatHistogramBypass(ctx workflow.Context, args RecordFlo
 	attrs = append(attrs, attribute.String("datacenter_name", m.datacenter), tenantAttrFromWorkflow(ctx))
 	histogram.Record(m.bgCtx, args.Value, metric.WithAttributes(attrs...))
 	return &RecordFloatHistogramResult{Value: args.Value}, nil
-}
-
-// RecordFloatHistogramFromWorkflow records a histogram value from a Temporal
-// workflow.
-//
-// Post-gate runs bypass activity scheduling and record on the same OTel
-// instrument used by RecordFloatHistogram, with the same datacenter_name/tenant
-// tag injection and the same boundaries. The bypass helper owns the IsReplaying
-// suppression so error semantics stay consistent across replays.
-//
-// Pre-gate in-flight runs continue to schedule the metrics/record_float_histogram
-// activity so their history matches on replay.
-func (m *Module) RecordFloatHistogramFromWorkflow(ctx workflow.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
-	if m == nil {
-		workflow.GetLogger(ctx).Error("metrics module is nil, skipping record_float_histogram from workflow", "args", args)
-		return &RecordFloatHistogramResult{Value: args.Value}, nil
-	}
-	if !m.shouldBypassActivityScheduling(ctx) {
-		m.definitionsLock.Lock()
-		def, ok := m.definedFloatHistograms[args.HistogramName]
-		m.definitionsLock.Unlock()
-		if ok {
-			args.HistogramDescription, args.HistogramBoundaries = def.description, def.boundaries
-		}
-		return m.recordFloatHistogramFn(ctx, args).Get(ctx)
-	}
-	return m.recordFloatHistogramBypass(ctx, args)
 }
