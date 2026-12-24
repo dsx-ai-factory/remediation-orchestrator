@@ -5,12 +5,16 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 )
+
+var errEmptyNodeHistoryIdentifier = errors.New("identifier is required")
 
 // nodeHistoryAdapter is the interface for the node history adapter (e.g. history module). Unexported like recidivismBackend.
 // When set on the MCP server, node_history and node_history_batch use it; otherwise they return ErrNodeHistoryBackendNotConfigured.
@@ -18,16 +22,21 @@ type nodeHistoryAdapter interface {
 	GetNodeHistory(ctx context.Context, params *NodeHistoryParams) (NodeHistoryResult, error)
 }
 
-// historyQueryProvider abstracts history query/last-event for the adapter (implemented by *history.Module and mocks in tests).
+// historyQueryProvider reads node history for the adapter.
 type historyQueryProvider interface {
 	Query(ctx context.Context, filter history.QueryConditions) (int, []*history.NodeHistory, error)
-	LastEvent(ctx context.Context, clusterID, hostname string, excludeEventTypes []string, includeEventTypes []string, tags map[string]string) (*history.NodeHistory, error)
 }
 
-// nodeHistoryAdapterImpl implements nodeHistoryAdapter using the history module and optional recidivism module (reuses recidivismBackend).
+// recidivismSummarizer judges recurrence for a history summary without
+// counting a detection (implemented by *recidivism.Module and mocks in tests).
+type recidivismSummarizer interface {
+	RecidivistSummary(ctx context.Context, input recidivism.CheckRecidivistInput) (*recidivism.RecidivistStatus, error)
+}
+
+// nodeHistoryAdapterImpl implements nodeHistoryAdapter using the history module and optional recidivism module.
 type nodeHistoryAdapterImpl struct {
 	historyMod    historyQueryProvider
-	recidivismMod recidivismBackend
+	recidivismMod recidivismSummarizer
 }
 
 // NewNodeHistoryAdapter returns a nodeHistoryAdapter that uses the given history module.
@@ -36,7 +45,7 @@ func NewNodeHistoryAdapter(historyMod *history.Module, recidivismMod *recidivism
 	if historyMod == nil {
 		return nil
 	}
-	var backend recidivismBackend
+	var backend recidivismSummarizer
 	if recidivismMod != nil {
 		backend = recidivismMod
 	}
@@ -45,6 +54,9 @@ func NewNodeHistoryAdapter(historyMod *history.Module, recidivismMod *recidivism
 
 // GetNodeHistory implements nodeHistoryAdapter by querying the history module and building NodeHistoryResult.
 func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *NodeHistoryParams) (NodeHistoryResult, error) {
+	if strings.TrimSpace(params.Identifier) == "" {
+		return NodeHistoryResult{}, errEmptyNodeHistoryIdentifier
+	}
 	lookback := defaultLookbackDays
 	if params.LookbackDays != nil && *params.LookbackDays > 0 {
 		lookback = *params.LookbackDays
@@ -54,7 +66,7 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 	includeDiagnostics := params.IncludeDiagnostics != nil && *params.IncludeDiagnostics
 	includeFailureDetails := params.IncludeFailureDetails != nil && *params.IncludeFailureDetails
 
-	// When cluster_id is omitted, leave empty so the history module does not filter by cluster (search all clusters).
+	// Apply the optional cluster filter within the selected tenant.
 	clusterID := params.ClusterID
 	idType := params.IdentifierType
 	if idType == "" || idType == IdentifierTypeAuto {
@@ -103,11 +115,21 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 		return NodeHistoryResult{}, fmt.Errorf("query node history: %w", err)
 	}
 
-	// Current state from last event (any type) in the window
+	// An event before the lookback window can still determine state at the cutoff.
 	currentState := "UNKNOWN"
-	lastEvent, err := a.historyMod.LastEvent(ctx, clusterID, hostName, []string{}, []string{}, nil)
-	if err == nil && lastEvent != nil {
-		currentState = lastEvent.EventType
+	_, latest, err := a.historyMod.Query(ctx, history.QueryConditions{
+		Hostname:  hostName,
+		ClusterID: clusterID,
+		ToTime:    endTime,
+		SortBy:    "occurred_at",
+		SortOrder: "DESC",
+		Limit:     1,
+	})
+	if err != nil {
+		return NodeHistoryResult{}, fmt.Errorf("query latest node history event: %w", err)
+	}
+	if len(latest) > 0 {
+		currentState = latest[0].EventType
 		switch currentState {
 		case history.EXITED_BREAKFIX:
 			currentState = "HEALTHY"
@@ -148,20 +170,23 @@ func (a *nodeHistoryAdapterImpl) GetNodeHistory(ctx context.Context, params *Nod
 	}
 
 	isRecidivist := false
-	if a.recidivismMod != nil && clusterID != "" {
+	if a.recidivismMod != nil {
 		input := recidivism.CheckRecidivistInput{
-			ClusterID:  clusterID,
-			Hostname:   hostName,
-			TimeWindow: fmt.Sprintf("%dd", lookback),
+			ClusterID:               clusterID,
+			Hostname:                hostName,
+			TimeWindow:              endTime.Sub(startTime).String(),
+			SameClassCountThreshold: -1,
+			Now:                     endTime,
 		}
 		if serialNumber != "" {
 			input.StableIDField = "serial_number"
 			input.DatacenterNodeID = serialNumber
 		}
-		status, err := a.recidivismMod.CheckRecidivistSync(ctx, input)
-		if err == nil && status != nil {
-			isRecidivist = status.IsRecidivist
+		status, err := a.recidivismMod.RecidivistSummary(ctx, input)
+		if err != nil {
+			return NodeHistoryResult{}, fmt.Errorf("recidivism summary: %w", err)
 		}
+		isRecidivist = status.IsRecidivist
 	}
 
 	// Recent tickets from records with ticket tag

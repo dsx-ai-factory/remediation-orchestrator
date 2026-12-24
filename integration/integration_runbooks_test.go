@@ -568,7 +568,7 @@ func TestTriageIbInterface(t *testing.T) {
 				"ibdev2netdev",
 				"sudo ip link set ibp27s0 up",
 				"ibdev2netdev",
-				"find /sys/class/infiniband -path '/sys/class/infiniband/mlx*/device/net/*' -print",
+				`find '/sys/class/infiniband' -mindepth 1 -maxdepth 1 -name 'mlx*' -exec sh -c 'for device do net=$(find "$device/device/" -mindepth 1 -maxdepth 1 -name net -print) || exit "$?"; if [ -n "$net" ]; then find "$net" -mindepth 1 -maxdepth 1 -print || exit "$?"; fi; done' sh {} +`,
 				"readlink -f /sys/class/infiniband/mlx5_1/device/net/ibp27s0/device",
 				"sudo ethtool -S ibp27s0",
 				"find /sys/class/infiniband -mindepth 1 -maxdepth 1 -name 'mlx*' -printf '%f '",
@@ -2037,7 +2037,7 @@ func (eb *ExecutionBuilder) WithDirectIBTriage(recovers bool, executedCommands *
 		},
 	)
 	register(
-		regexp.MustCompile(`find /sys/class/infiniband -path '/sys/class/infiniband/mlx\*/device/net/\*' -print`),
+		regexp.MustCompile(regexp.QuoteMeta(`find '/sys/class/infiniband' -mindepth 1 -maxdepth 1 -name 'mlx*' -exec sh -c 'for device do net=$(find "$device/device/" -mindepth 1 -maxdepth 1 -name net -print) || exit "$?"; if [ -n "$net" ]; then find "$net" -mindepth 1 -maxdepth 1 -print || exit "$?"; fi; done' sh {} +`)),
 		func(int) (int, string, string, bool) {
 			return 0, "/sys/class/infiniband/mlx5_1/device/net/ibp27s0\n", "", false
 		},

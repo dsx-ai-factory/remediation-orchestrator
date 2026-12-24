@@ -88,7 +88,7 @@ type DatacenterNode struct {
 	DatacenterNodeID string                           `json:"datacenter_node_id" toml:"datacenter_node_id"`
 	ClusterID        string                           `json:"cluster_id" toml:"cluster_id"`
 	Hostname         string                           `json:"hostname" toml:"hostname"`
-	IP               netip.Addr                       `json:"ip" toml:"ip"`
+	IP               netip.Addr                       `json:"ip" toml:"ip" swaggertype:"string"`
 	UpdatedAt        time.Time                        `json:"updated_at" toml:"updated_at"`
 	Identifiers      map[string]*SystemNodeIdentifier `json:"identifiers" toml:"identifiers"`
 	Version          int                              `json:"version" toml:"version"`
@@ -594,12 +594,32 @@ type ListNodesWithFiltersArgs struct {
 	ExactHostnamesFilter []string
 	// ExactDatacenterNodeIDsFilter restricts results to nodes whose datacenter_node_id is in this list (exact match). If empty, no datacenter node ID filtering is applied.
 	ExactDatacenterNodeIDsFilter []string
+	// SystemIdentifierFilter restricts results to nodes carrying one of the given
+	// system node IDs under the named system (exact match). A zero value applies
+	// no identifier filtering.
+	SystemIdentifierFilter SystemIdentifierFilter
 	// Page is the page number (1-based). Must be >= 1.
 	Page int
 	// PageSize is the number of nodes per page. Must be >= 1.
 	PageSize int
 	// Randomize determines whether to return nodes in random order instead of ordered by datacenter_node_id
 	Randomize bool
+	// SortByHostname orders nodes by hostname instead of datacenter_node_id. Randomize takes precedence.
+	SortByHostname bool
+}
+
+// SystemIdentifierFilter selects nodes by their identifier under one system,
+// e.g. system "nico" and the NICo machine IDs. Both parts must be set for the
+// filter to apply.
+type SystemIdentifierFilter struct {
+	SystemName         string
+	ExactSystemNodeIDs []string
+}
+
+// Empty reports whether the filter applies no filtering. The store and every
+// mock share this predicate so they cannot drift on when the filter is active.
+func (f SystemIdentifierFilter) Empty() bool {
+	return f.SystemName == "" || len(f.ExactSystemNodeIDs) == 0
 }
 
 type ListNodesWithFiltersResult struct {
@@ -617,7 +637,9 @@ func (n *Module) ListNodesWithFilters(ctx workflow.Context, args ListNodesWithFi
 		ExactClusterIDs:              args.ClusterIDs,
 		ExactHostnamesFilter:         args.ExactHostnamesFilter,
 		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
+		SystemIdentifierFilter:       args.SystemIdentifierFilter,
 		Randomize:                    args.Randomize,
+		SortByHostname:               args.SortByHostname,
 	}).Get(ctx)
 	if err != nil {
 		return &ListNodesWithFiltersResult{}, err
@@ -671,7 +693,9 @@ func (n *Module) ListNodesWithFiltersCtx(ctx context.Context, args ListNodesWith
 		ExactClusterIDs:              args.ClusterIDs,
 		ExactHostnamesFilter:         args.ExactHostnamesFilter,
 		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
+		SystemIdentifierFilter:       args.SystemIdentifierFilter,
 		Randomize:                    args.Randomize,
+		SortByHostname:               args.SortByHostname,
 	})
 	if err != nil {
 		return &ListNodesWithFiltersResult{}, err

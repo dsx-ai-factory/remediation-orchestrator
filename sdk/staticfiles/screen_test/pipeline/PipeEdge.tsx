@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EdgeLayout } from './layout'
+import { pipeLabelLines, pipeLabelStyle, type EdgeLayout } from './layout'
 import { pipeStyle } from './style'
 import { buildPolylinePath } from './svg-utils'
 
@@ -10,8 +10,8 @@ type PipeProps = {
 }
 
 const LABEL_OFFSET_FROM_PIPE = 14
-const LABEL_COUNT_FONT_SIZE = 16
-const LABEL_ANNOTATION_FONT_SIZE = 11
+const LABEL_COUNT_FONT_SIZE = pipeLabelStyle.count.fontSize
+const LABEL_ANNOTATION_FONT_SIZE = pipeLabelStyle.annotation.fontSize
 const LABEL_LINE_GAP = 4
 
 function pipeBodyWidth(weight: number) {
@@ -49,6 +49,10 @@ export function PipeLabel({ layout }: PipeProps) {
     const line1Y =
         layout.labelAnchor.y - gap - totalHeight + LABEL_COUNT_FONT_SIZE
     const line2Y = line1Y + LABEL_LINE_GAP + LABEL_ANNOTATION_FONT_SIZE
+    const [countLine, annotationLine] = pipeLabelLines(
+        layout.runningCount,
+        layout.fromPhaseLabel
+    )
 
     return (
         <g aria-label={`edge ${layout.edgeId} label`}>
@@ -57,19 +61,20 @@ export function PipeLabel({ layout }: PipeProps) {
                 y={line1Y}
                 textAnchor="middle"
                 fontSize={LABEL_COUNT_FONT_SIZE}
-                fontWeight={600}
+                fontWeight={pipeLabelStyle.count.fontWeight}
                 fill={pipeStyle.countFill}
             >
-                {layout.runningCount} running
+                {countLine}
             </text>
             <text
                 x={anchorX}
                 y={line2Y}
                 textAnchor="middle"
                 fontSize={LABEL_ANNOTATION_FONT_SIZE}
+                fontWeight={pipeLabelStyle.annotation.fontWeight}
                 fill={pipeStyle.annotationFill}
             >
-                nodes in {layout.fromPhaseLabel}
+                {annotationLine}
             </text>
         </g>
     )

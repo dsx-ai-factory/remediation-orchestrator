@@ -4,6 +4,7 @@
 """Exercise quickstart ordering, failure detection, and resource ownership."""
 
 import contextlib
+import http.client
 import io
 import os
 from pathlib import Path
@@ -190,6 +191,37 @@ class QuickstartTest(unittest.TestCase):
                     self.app.run_demonstration()
                 posts = [call.args[0] for call in request.call_args_list if len(call.args) == 2]
                 self.assertEqual(sum("poll_remediation_requests" in path for path in posts), 1)
+
+    def test_truncated_poller_response_keeps_stack_inspectable(self):
+        drain_id = "http/drain"
+        opener = mock.Mock()
+        with (
+            mock.patch.object(quickstart.urllib.request, "build_opener", return_value=opener),
+            mock.patch.object(self.app, "pause_poller"),
+            mock.patch.object(self.app, "cleanup") as cleanup,
+            mock.patch("time.sleep"),
+            mock.patch.object(self.app, "check_processes", side_effect=[None, None, KeyboardInterrupt]),
+        ):
+            opener.open.side_effect = [
+                io.BytesIO(b'{"workflow_id": "http/drain"}'),
+                io.BytesIO(b'{"status": "WORKFLOW_EXECUTION_STATUS_COMPLETED"}'),
+                contextlib.nullcontext(
+                    mock.Mock(read=mock.Mock(side_effect=http.client.IncompleteRead(b'{"workflow_id":')))
+                ),
+            ]
+            with self.assertRaises(KeyboardInterrupt):
+                self.app.demonstrate()
+            cleanup.assert_not_called()
+        self.assertEqual(
+            [(call.args[0].get_method(), call.args[0].selector) for call in opener.open.call_args_list],
+            [
+                ("POST", "/api/v1/script/example_entrypoint.star/request_remediation"),
+                ("GET", quickstart.workflow_path("example_entrypoint.star", drain_id)),
+                ("POST", "/api/v1/script/example_poller.star/poll_remediation_requests"),
+            ],
+        )
+        self.assertIn("Check Temporal for an existing run", self.stdout.getvalue())
+        self.assertIn("Stack and Temporal history remain available", self.stdout.getvalue())
 
     def test_schedule_is_paused_and_inflight_run_settles_before_drain(self):
         events = []

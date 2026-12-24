@@ -38,8 +38,8 @@ func newAdminClient(cfg *resolvedGRPCConfig) *adminClient {
 	}
 }
 
-func newCallHomeAdminClient(dispatcher CallHomeDispatcher, siteID string) *adminClient {
-	rpc := &callHomeGRPCClient{dispatcher: dispatcher, siteID: siteID}
+func newCallHomeAdminClient(dispatcher CallHomeDispatcher, cluster string) *adminClient {
+	rpc := &callHomeGRPCClient{dispatcher: dispatcher, cluster: cluster}
 	return &adminClient{rpc: rpc, forge: nicopb.NewForgeClient(rpc)}
 }
 

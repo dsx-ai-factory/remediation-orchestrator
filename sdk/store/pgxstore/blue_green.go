@@ -187,6 +187,17 @@ func (p *PGXStore) UpdateVersionTrafficPercentage(ctx context.Context, scriptID 
 	})
 }
 
+// Both traffic writers must take this lock after locking the tenant.
+func lockScriptTraffic(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID, scriptName string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(@tenant_uuid || ':' || @script_name))`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID.String(), "script_name": scriptName},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to acquire advisory lock: %w", err)
+	}
+	return nil
+}
+
 func (p *PGXStore) updateVersionTrafficPercentageWithTx(
 	ctx context.Context,
 	scriptID uuid.UUID,
@@ -202,12 +213,8 @@ func (p *PGXStore) updateVersionTrafficPercentageWithTx(
 	}
 	scriptName := script.Name
 
-	// Serialize this script's traffic change after locking the tenant.
-	_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(@scriptName))`, pgx.NamedArgs{
-		"scriptName": scriptName,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to acquire advisory lock: %w", err)
+	if err = lockScriptTraffic(ctx, tx, tenantUUID, scriptName); err != nil {
+		return err
 	}
 	var complementDesignation store.ScriptVersionDesignation
 	var complementID uuid.UUID
@@ -435,15 +442,12 @@ func (p *PGXStore) ClearStableDesignation(ctx context.Context, scriptName string
 		tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(txCtx, tenant.DefaultTenantUUID)
 		tx := p.getQuerier(txCtx).(pgx.Tx)
 
-		_, err := tx.Exec(txCtx, `SELECT pg_advisory_xact_lock(hashtext(@scriptName))`, pgx.NamedArgs{
-			"scriptName": scriptName,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to acquire advisory lock: %w", err)
+		if err := lockScriptTraffic(txCtx, tx, tenantUUID, scriptName); err != nil {
+			return err
 		}
 
 		// Clear this tenant's complete traffic split for the script.
-		_, err = tx.Exec(txCtx, `DELETE FROM script_versions_config WHERE script_name = @scriptName AND tenant_uuid = @tenant_uuid`, pgx.NamedArgs{
+		_, err := tx.Exec(txCtx, `DELETE FROM script_versions_config WHERE script_name = @scriptName AND tenant_uuid = @tenant_uuid`, pgx.NamedArgs{
 			"scriptName":  scriptName,
 			"tenant_uuid": tenantUUID,
 		})

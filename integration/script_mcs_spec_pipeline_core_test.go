@@ -70,7 +70,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "SNST",
                 "role": "screening",
-                "suites": ["snst"],
+                "suite": "snst",
                 "grouping": {"unit": "node"},
                 "launch": {"unit": "domain", "mode": "available"},
                 "min_nodes": 1,
@@ -82,7 +82,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "MNST",
                 "role": "screening",
-                "suites": ["mnst"],
+                "suite": "mnst",
                 "grouping": {"unit": "domain"},
                 "launch": {"unit": "domain", "mode": "all_or_nothing"},
                 "min_nodes": 4,
@@ -93,7 +93,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "MRST",
                 "role": "multirack",
-                "suites": ["mrst"],
+                "suite": "mrst",
                 "grouping": {"unit": "domain"},
                 "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
                 "min_nodes": 4,
@@ -104,7 +104,7 @@ def build_spec(stagger_seconds):
             {
                 "name": "WLST",
                 "role": "multirack",
-                "suites": ["wlst"],
+                "suite": "wlst",
                 "grouping": {"unit": "domain"},
                 "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
                 "min_nodes": 4,
@@ -270,10 +270,6 @@ screentest.validator(register_workflow(workload_screen_test_nemo_only))
 // specCoreFailingRegistry stands in for the node registry so a read outage
 // can be shown to fail the whole tick instead of thinning a cohort
 type specCoreFailingRegistry struct{}
-
-func (specCoreFailingRegistry) ListNodesWithFilters(workflow.Context, noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error) {
-	return nil, fmt.Errorf("registry unavailable")
-}
 
 func (specCoreFailingRegistry) ListNodeIDs(workflow.Context, noderegistry.ListNodeIDsArgs) ([]noderegistry.HostnameNodeID, error) {
 	return nil, fmt.Errorf("registry unavailable")
@@ -1114,10 +1110,12 @@ func TestMCSSpecPipelineCoreNonLaunchablePassedNodeDoesNotGraduate(t *testing.T)
 	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMNST, all, "nvl72rack1", screentesthistory.EventTypePassed, base, 1)
 
 	// the down peer owes MRST, but MRST discovery never sees it — it still
-	// sits in the screening role, so no unhealthy_nodes key names it (rule 6)
+	// sits in the screening role, so no unhealthy_nodes key names it (rule 6).
+	// The graduates reach MRST as its only domain, so they wait partnerless
 	mustRunSpecCoreTick(t, env, nil, []string{
 		"graduation_held/MNST/nvl72rack1",
 		"graduation_held/SNST/nvl72rack1",
+		"no_launch_partner/MRST/nvl72rack1",
 	})
 
 	for _, node := range viable {
@@ -1147,7 +1145,8 @@ func TestMCSSpecPipelineCoreForeignMembershipSurvivesGraduationMove(t *testing.T
 	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimSNST, nodes, "nvl72rack1", screentesthistory.EventTypePassed, base, 1)
 	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMNST, nodes, "nvl72rack1", screentesthistory.EventTypePassed, base, 1)
 
-	mustRunSpecCoreTick(t, env, nil, nil)
+	// the graduated domain reaches MRST alone, so it waits partnerless
+	mustRunSpecCoreTick(t, env, nil, []string{"no_launch_partner/MRST/nvl72rack1"})
 
 	for _, node := range nodes[1:] {
 		sim.requireOnlyReservation(t, node, specSimResMultirack)
@@ -1279,8 +1278,11 @@ func TestMCSSpecPipelineCoreRegistryReadErrorFailsTick(t *testing.T) {
 
 // TestMCSSpecPipelineCoreSnstLaunchStaggerAcrossDomains pins launch pacing: one
 // pacing state spans the tick's per-group batches, so the second domain's
-// dispatch waits the full stagger behind the first, visible as wall-clock
-// spacing between the two dispatch rows on the real-time server
+// dispatch waits the full stagger behind the first. Temporal records a start
+// time before the start call returns, and the launcher sleeps the stagger
+// before its next start call, so the two start times are at least a stagger
+// apart. A run row's created_at is written later, by an activity of the
+// started workflow, so its scheduling delay can shrink the gap below the stagger
 func TestMCSSpecPipelineCoreSnstLaunchStaggerAcrossDomains(t *testing.T) {
 	t.Parallel()
 
@@ -1296,19 +1298,45 @@ func TestMCSSpecPipelineCoreSnstLaunchStaggerAcrossDomains(t *testing.T) {
 		t.Fatalf("tick_entry: %v", err)
 	}
 
-	var snstRuns int
-	var staggerSeconds float64
-	if err := env.Pool.QueryRow(specSimTenantContext(t),
-		"SELECT COUNT(*), EXTRACT(EPOCH FROM (MAX(created_at) - MIN(created_at))) FROM screentest_runs WHERE tenant_uuid = $1 AND entrypoint_name = $2",
-		tenant.DefaultTenantUUID, testnames.NormalizeTestWorkflowName(specCoreSnstWorkflow)).Scan(&snstRuns, &staggerSeconds); err != nil {
-		t.Fatalf("count SNST runs: %v", err)
+	starts := specCoreWorkflowStartTimes(t, env, specCoreSnstWorkflow)
+	if len(starts) != 2 {
+		t.Fatalf("SNST dispatches = %d, want one per domain", len(starts))
 	}
-	if snstRuns != 2 {
-		t.Errorf("SNST dispatches = %d, want one per domain", snstRuns)
+	slices.SortFunc(starts, func(a, b time.Time) int { return a.Compare(b) })
+	if gap := starts[1].Sub(starts[0]); gap < time.Second {
+		t.Errorf("SNST workflows started %s apart, want at least the 1s stagger between domains", gap)
 	}
-	if staggerSeconds < 1 {
-		t.Errorf("SNST dispatches %.3fs apart, want at least the 1s stagger between domains", staggerSeconds)
+}
+
+// specCoreWorkflowStartTimes returns the Temporal start time of each run
+// recorded for the workflow
+func specCoreWorkflowStartTimes(t *testing.T, env *TestEnvironment, workflowName string) []time.Time {
+	t.Helper()
+	rows, err := env.Pool.Query(specSimTenantContext(t),
+		"SELECT workflow_id, run_id FROM screentest_runs WHERE tenant_uuid = $1 AND entrypoint_name = $2",
+		tenant.DefaultTenantUUID, testnames.NormalizeTestWorkflowName(workflowName))
+	if err != nil {
+		t.Fatalf("read %s runs: %v", workflowName, err)
 	}
+	defer rows.Close()
+	type runKey struct{ workflowID, runID string }
+	var runs []runKey
+	for rows.Next() {
+		var run runKey
+		if err := rows.Scan(&run.workflowID, &run.runID); err != nil {
+			t.Fatalf("scan %s run: %v", workflowName, err)
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read %s runs: %v", workflowName, err)
+	}
+	starts := make([]time.Time, 0, len(runs))
+	for _, run := range runs {
+		info := describeWorkflowRun(t, env, run.workflowID, run.runID).GetWorkflowExecutionInfo()
+		starts = append(starts, info.GetStartTime().AsTime())
+	}
+	return starts
 }
 
 // TestMCSSpecPipelineCoreGraduationLaunchesNextPhaseSameTick pins that with
@@ -1394,7 +1422,7 @@ func specLateDomainSpec(mnstMinNodes int) string {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -1405,7 +1433,7 @@ func specLateDomainSpec(mnstMinNodes int) string {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": %d,
@@ -1435,7 +1463,7 @@ const specLateBSpec = `{
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -1446,7 +1474,7 @@ const specLateBSpec = `{
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 3,

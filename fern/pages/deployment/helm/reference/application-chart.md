@@ -222,6 +222,7 @@ authentication, exposure and runtime options.
 | `networkPolicy.*`, `kubernetesAccess.*` | Network restriction and namespace-scoped module RBAC. |
 | `extensions.<name>.*` | Pod settings and TOML configuration fragments supplied by extensions ([Extensions](#extensions)). |
 | `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` | Integration hooks for modules. |
+| `extraInitContainers`, `extraContainers` | Init containers and sidecars added to the pod. |
 | `serviceAccount.create`, `serviceAccount.name` | The chart creates the ServiceAccount by default; with `create: false`, `name` is required and must name an existing one. |
 
 When you set `temporal.uiUrl`, use an absolute HTTP(S) URL with a host and no query or
@@ -802,6 +803,7 @@ have their own sections below.
 | Disruption budget | `enabled: auto` creates the budget only when `replicaCount > 1`; `true` requires at least two replicas. Set exactly one of `minAvailable` and `maxUnavailable`, and the other to `null`. | `podDisruptionBudget` |
 | NetworkPolicy | Off by default; the proxy modes require it, and it needs a CNI that enforces NetworkPolicy. Refer to [NetworkPolicy](#networkpolicy). | `networkPolicy` |
 | Extra env and volumes | `extraEnvFrom` supplies module variables. Explicit chart, extension and `extraEnv` entries take precedence over it. The name and path rules are listed below the table. | `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` |
+| Extra containers | Init containers and sidecars, rendered as written. Each must meet the container security baseline listed below the table. | `extraInitContainers`, `extraContainers` |
 | ServiceMonitor | Scrapes `GET /metrics` on the `http` port of the NRO Service. Requires the cluster (or `--api-versions`) to report `monitoring.coreos.com/v1/ServiceMonitor`; the bare group is not enough, and enabling it without that API fails the render. | `metrics.serviceMonitor` |
 | HTTPRoute | Requires the cluster (or `--api-versions`) to report `gateway.networking.k8s.io/v1/HTTPRoute`; enabling it without that API fails the render. | `httpRoute` |
 | Telemetry | Optional. When empty the variables are not set and the binary default (127.0.0.1:4318) applies, which logs export errors if nothing listens there. | `telemetry` |
@@ -828,6 +830,17 @@ For extra environment variables and volumes:
 - `extraVolumes` cannot use `tmp`, `config`, `temporal-tls`, `site-config` or an extension's
   volume names.
 - `extraVolumeMounts` cannot overlap the chart's paths or an extension's mounts.
+
+For extra containers:
+
+- Names must be unique across `extraInitContainers` and `extraContainers` and cannot be
+  `remediation-orchestrator`.
+- Each container needs a `securityContext` that meets the container rules above:
+  `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false` and a
+  `capabilities.drop` with `ALL`. `runAsNonRoot` and `seccompProfile` follow
+  `podSecurityContext` when unset.
+- A container mounts volumes through its own `volumeMounts`. Add writable paths with
+  `extraVolumes`.
 
 ## NetworkPolicy
 

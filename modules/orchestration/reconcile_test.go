@@ -162,7 +162,7 @@ func TestControllerUnlaunchedTimeoutsDoNotQueryTemporal(t *testing.T) {
 func TestControllerDoesNotLaunchWithoutAttemptRecord(t *testing.T) {
 	f := newControllerFixture(t, "")
 	storeErr := errors.New("attempt tracking unavailable")
-	f.controller.config.Runtime.Runs = NewRunStore(&failingRunDB{
+	f.controller.runtime.Runs = NewRunStore(&failingRunDB{
 		runDB: f.pool, queryContains: "SET launch_attempted_at =", err: storeErr,
 	})
 	started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
@@ -174,7 +174,7 @@ func TestControllerDoesNotLaunchWithoutAttemptRecord(t *testing.T) {
 func TestControllerRecoversFailedLaunchConfirmation(t *testing.T) {
 	f := newControllerFixture(t, "")
 	storeErr := errors.New("confirmation unavailable")
-	f.controller.config.Runtime.Runs = NewRunStore(&failingRunDB{runDB: f.pool, queryContains: "SET temporal_run_id =", err: storeErr})
+	f.controller.runtime.Runs = NewRunStore(&failingRunDB{runDB: f.pool, queryContains: "SET temporal_run_id =", err: storeErr})
 	started, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact)
 	if !started || !errors.Is(err, storeErr) {
 		t.Fatalf("launch started=%v error=%v", started, err)
@@ -184,10 +184,9 @@ func TestControllerRecoversFailedLaunchConfirmation(t *testing.T) {
 	}
 	// A fresh controller has no in-memory launch context to rely on for recovery.
 	config := f.controller.config
-	runtime := *config.Runtime
+	runtime := *f.controller.runtime
 	runtime.Runs = NewRunStore(f.pool)
-	config.Runtime = &runtime
-	restarted, err := NewController("breakfix", f.hooks, workertest.NewRecordingWorker(), config)
+	restarted, err := NewController("breakfix", f.hooks, workertest.NewRecordingWorker(), config, &runtime)
 	if err != nil {
 		t.Fatal(err)
 	}

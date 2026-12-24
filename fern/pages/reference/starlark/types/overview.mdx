@@ -45,6 +45,7 @@ Types returned by Remediation Orchestrator globals and modules.
 - [jira.ServiceManagementNamespace](./jira.servicemanagementnamespace.mdx): Jira Service Management namespace.
 - [jira.Space](./jira.space.mdx): A Jira project handle. Exposes the standard issue API (workitem / workitems / work_type). For JSM portal operations (creating customer requests with proper request-type routing), use connection.service_desk(sd_id) instead.
 - [jira.SpaceInfo](./jira.spaceinfo.mdx): Project metadata returned by space.info() / service_desk.info(). Includes project type and service desk id (when JSM).
+- [jira.User](./jira.user.mdx): A Jira user returned by connection.find_user(email).
 - [jira.WorkItem](./jira.workitem.mdx): A Jira work item.
 - [jira.WorkItemCaseJQLEventSource](./jira.workitemcasejqleventsource.mdx): An event source that fires when a Jira work item matches given JQL. Use with patterns.select().
 - [jira.WorkTypeInfo](./jira.worktypeinfo.mdx): Issue type metadata returned by work_type.info().
@@ -66,6 +67,9 @@ Types returned by Remediation Orchestrator globals and modules.
 - [kubernetes.SessionPodDetail](./kubernetes.sessionpoddetail.mdx): Details about a Remediation Orchestrator session pod
 - [kubernetes.SessionPodList](./kubernetes.sessionpodlist.mdx): List of session pods returned by list_session_pods
 - [kubernetes.Taint](./kubernetes.taint.mdx): A taint on a Kubernetes node
+- [launchlayer.Instance](./launchlayer.instance.mdx): A LaunchLayer compute instance.
+- [launchlayer.InstanceHealth](./launchlayer.instancehealth.mdx): A provider observation of instance health.
+- [launchlayer.Operation](./launchlayer.operation.mdx): An asynchronous LaunchLayer lifecycle operation.
 - [messaging.Author](./messaging.author.mdx): A comment author — display name and email address. Carried as the "author" header on comment revisions.
 - [messaging.ElementConstants](./messaging.elementconstants.mdx): Element type constants.
 - [messaging.FormatConstants](./messaging.formatconstants.mdx): MIME content-type constants.
@@ -136,13 +140,19 @@ Types returned by Remediation Orchestrator globals and modules.
 - [screentest.SetPipelineEligibleNodesFilterResult](./screentest.setpipelineeligiblenodesfilterresult.mdx): Pipeline eligible-node filter set result
 - [screentest.SieveConfig](./screentest.sieveconfig.mdx): Configuration for sieve-based node filtering
 - [screentest.Validator](./screentest.validator.mdx): A screen test validator
+- [screentestfact.Fact](./screentestfact.fact.mdx): A named Knowledge Graph selector.
+- [screentestfact.FactCatalog](./screentestfact.factcatalog.mdx): A provider's named Knowledge Graph selectors. Each provider supplies catalog members at runtime; see that module's facts attribute for available selector names. Runtime selectors are not listed in the generated Members section.
 - [signalstore.WorkflowSignal](./signalstore.workflowsignal.mdx): A tenant-scoped durable workflow waiter.
 - [slurm.BreakfixPoliciesConfig](./slurm.breakfixpoliciesconfig.mdx): Breakfix policy snapshot.
 - [slurm.BulkSetSlurmStateNodeResult](./slurm.bulksetslurmstatenoderesult.mdx): Per-node result for a bulk Slurm state update.
 - [slurm.BulkSetSlurmStateResult](./slurm.bulksetslurmstateresult.mdx): Bulk Slurm state update result.
 - [slurm.BulkSetSlurmStateSummary](./slurm.bulksetslurmstatesummary.mdx): Summary counts for a bulk Slurm state update.
+- [slurm.Fact](./slurm.fact.mdx): A named Knowledge Graph selector.
+- [slurm.FactCatalog](./slurm.factcatalog.mdx): A provider's named Knowledge Graph selectors. Each provider supplies catalog members at runtime; see that module's facts attribute for available selector names. Runtime selectors are not listed in the generated Members section.
+- [slurm.LocalWorkload](./slurm.localworkload.mdx): Observations from the target's Slurm cgroups.
 - [slurm.Node](./slurm.node.mdx): A slurm node object.
 - [slurm.ParsedDrainReason](./slurm.parseddrainreason.mdx): A parsed drain reason object containing tags and cleaned reason.
+- [slurm.WorkloadStep](./slurm.workloadstep.mdx): Process membership in a Slurm step on the target.
 - [ssh.ExecuteResult](./ssh.executeresult.mdx): Represents the result of an SSH command execution (stdout, stderr, exit_code).
 - [teleport.Node](./teleport.node.mdx): A Teleport node.
 - [temporal.Schedule](./temporal.schedule.mdx): A Temporal schedule spec.

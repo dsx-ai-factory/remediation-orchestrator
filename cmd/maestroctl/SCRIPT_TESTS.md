@@ -213,7 +213,8 @@ Passing the cluster as `mcs=` runs the environment's real `ssh`, `command` and
 `slurm` modules against it over a loopback SSH server. The environment needs
 PostgreSQL, so `mock_db=True` is rejected. Each node gets a node registry row
 named by its `serial`, or by its `id` when it has none, with `id` as the
-hostname; commands reach the same simulated node by either name. The first
+hostname and the node's `tags` list as its registry tags; commands reach the
+same simulated node by either name. The first
 Slurm sync finishes before `test.environment` returns, and a script that starts
 waiting for a sync with `slurm.poll_until_last_update_after` starts one at
 once. The harness replaces any

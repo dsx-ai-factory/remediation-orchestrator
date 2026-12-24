@@ -47,10 +47,10 @@ type TickContext struct {
 	// routed are the participants our own record last sent to breakfix, with
 	// the nodes routed away earlier this tick
 	routed []string
-	// repairingHoldsChange is the tick's one answer to the touchless_repairing_holds
-	// replay gate: false only on a tick recorded before it, which replays the old
-	// rule; deleted with the gate
-	repairingHoldsChange bool
+	// noLaunchPartnerChange is the tick's one answer to the
+	// touchless_no_launch_partner replay gate: false only on a tick recorded
+	// before it, which raises no partner notice; deleted with the gate
+	noLaunchPartnerChange bool
 	// memo holds the tick's lazily filled reads and derived verdicts
 	memo tickMemo
 	log  tickLog
@@ -115,7 +115,7 @@ type tickMemo struct {
 // phaseFoldRead keeps the evidence read with its fold, so a later caller
 // asking for the same nodes reuses both instead of reading and folding again
 type phaseFoldRead struct {
-	reads     []testRead
+	read      testRead
 	snapshots []nodePhaseSnapshot
 }
 
@@ -260,40 +260,28 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	if err = deps.complete(); err != nil {
 		return nil, err
 	}
-	if changeVersion(ctx, pipelineRegistrationChangeID) != workflow.DefaultVersion {
-		// views still select a cataloged pipeline's runs by its catalog tag,
-		// so a spec named otherwise would hide the pipeline's runs from its
-		// pages. Gated: ticks recorded before this version accepted any name
-		// and must replay the same
-		if spec.Name != scope.RunSelectionTag() {
-			return nil, fmt.Errorf("begin_tick: spec name %q differs from %q, the tag pipeline %s/%s's pages select its runs by; name the spec %q",
-				spec.Name, scope.RunSelectionTag(), scope.Scope().ScriptName, scope.Scope().EntrypointName, scope.RunSelectionTag())
+	// views still select a cataloged pipeline's runs by its catalog tag, so a
+	// spec named otherwise would hide the pipeline's runs from its pages
+	if spec.Name != scope.RunSelectionTag() {
+		return nil, fmt.Errorf("begin_tick: spec name %q differs from %q, the tag pipeline %s/%s's pages select its runs by; name the spec %q",
+			spec.Name, scope.RunSelectionTag(), scope.Scope().ScriptName, scope.Scope().EntrypointName, scope.RunSelectionTag())
+	}
+	// first of the tick's effects, so readers learn the pipeline even from a
+	// tick that fails later. A dry tick records nothing, this included
+	if !dryRun {
+		if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
+			Scope:    scope.Scope(),
+			ScriptID: scope.ScriptID(),
+			Name:     spec.Name,
+			Spec:     spec.encoded,
+		}); err != nil {
+			return nil, fmt.Errorf("begin_tick: %w", err)
 		}
-		// first of the tick's effects, so readers learn the pipeline even from
-		// a tick that fails later. A dry tick records nothing, this included
-		if !dryRun {
-			if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
-				Scope:    scope.Scope(),
-				ScriptID: scope.ScriptID(),
-				Name:     spec.Name,
-				Spec:     spec.encoded,
-			}); err != nil {
-				return nil, fmt.Errorf("begin_tick: %w", err)
-			}
-		}
-	} else if err = validatePhasesForScope(spec, scope); err != nil {
-		// a tick recorded before registration was held to the catalog's
-		// phases, so it must replay that refusal; a registered pipeline's
-		// spec names its own phases
-		//
-		// TODO: delete this branch with the version gate once no history
-		// recorded before it is retained
-		return nil, fmt.Errorf("begin_tick: %w", err)
 	}
 	// before any node work: a test the spec names but no script registers
 	// would otherwise surface only at launch, after discovery and gating
 	for _, phase := range spec.Phases {
-		if err = deps.ScreenTest.ResolveTests(ctx, phase.Name, phase.Suites); err != nil {
+		if err = deps.ScreenTest.ResolveTest(ctx, phase.Name, phase.Suite); err != nil {
 			return nil, fmt.Errorf("begin_tick: resolve tests: %w", err)
 		}
 	}
@@ -345,19 +333,17 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	}
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
-	tick.repairingHoldsChange = changeVersion(ctx, repairingHoldsChangeID) != workflow.DefaultVersion
+	tick.noLaunchPartnerChange = changeVersion(ctx, noLaunchPartnerChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {
-		for _, test := range phase.Suites {
-			participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, test)
-			if readErr != nil {
-				return nil, readErr
-			}
-			for _, participant := range participants {
-				// latest activity wins across tests: it anchors the wait clock
-				known, ok := tick.participation[participant.Hostname]
-				if !ok || participant.LastActiveAt.After(known.LastActiveAt) {
-					tick.participation[participant.Hostname] = participant
-				}
+		participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, phase.Name, phase.Suite)
+		if readErr != nil {
+			return nil, readErr
+		}
+		for _, participant := range participants {
+			// latest activity wins across phases: it anchors the wait clock
+			known, ok := tick.participation[participant.Hostname]
+			if !ok || participant.LastActiveAt.After(known.LastActiveAt) {
+				tick.participation[participant.Hostname] = participant
 			}
 		}
 	}
@@ -387,28 +373,6 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 		tick.log.failed = append(tick.log.failed, fmt.Sprintf("print tick header: %v", err))
 	}
 	return tick, nil
-}
-
-// validatePhasesForScope is the catalog check a tick recorded before
-// registration ran: it refused a spec phase the running scope's catalog entry
-// does not list, and a rack-level phase judged by another unit
-func validatePhasesForScope(spec *pipelineSpec, scope pipeline.ResolvedScope) error {
-	registered, err := pipeline.RegisteredPhases(scope.Scope())
-	if err != nil {
-		return err
-	}
-	for _, phase := range spec.Phases {
-		i := slices.IndexFunc(registered, func(r pipeline.RegisteredPhase) bool { return r.Name == phase.Name })
-		if i < 0 {
-			return fmt.Errorf("phase %q is not registered for pipeline scope %s/%s",
-				phase.Name, scope.Scope().ScriptName, scope.Scope().EntrypointName)
-		}
-		level := registered[i].ScopeLevel
-		if level == pipeline.ScopeLevelRack && phase.GroupingUnit != groupingUnitRack {
-			return fmt.Errorf("phase %q is registered at the %s level and must declare grouping.unit %s, got %s", phase.Name, level, groupingUnitRack, phase.GroupingUnit)
-		}
-	}
-	return nil
 }
 
 // stampRepairWindowStart fetches the same remediation read the on_return
@@ -475,85 +439,82 @@ func (m *Module) retestMarksFor(ctx workflow.Context, tick *TickContext, phase p
 	return out, nil
 }
 
-// phaseEvidenceRaw answers each test's statuses for nodes already read this
+// phaseEvidenceRaw answers the suite's statuses for nodes already read this
 // tick from the memo, so every consumer sees the same snapshot
 //
 //workflowcheck:ignore the map range only copies into a keyed map; no order is observable
-func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, tests []suite, nodes []NodeRef) ([]testRead, error) {
-	reads := make([]testRead, 0, len(tests))
-	for _, test := range tests {
-		memo := tick.memo.testStatuses[test.name()]
-		if memo == nil {
-			memo = &testStatusMemo{asked: map[string]bool{}, statuses: map[string]nodeTestStatus{}}
-			tick.memo.testStatuses[test.name()] = memo
-		}
-		missing := make([]NodeRef, 0, len(nodes))
-		for _, node := range nodes {
-			if node.DatacenterNodeID == "" {
-				return nil, fmt.Errorf("test %s evidence read got a node with no datacenter node id; refusing a producer bug", test.name())
-			}
-			if !memo.asked[node.DatacenterNodeID] {
-				missing = append(missing, node)
-			}
-		}
-		if len(missing) > 0 {
-			statuses, err := tick.deps.Evidence.ReadTestStatuses(ctx, tick.scope, test, missing)
-			if err != nil {
-				return nil, err
-			}
-			for _, node := range missing {
-				memo.asked[node.DatacenterNodeID] = true
-			}
-			for id, status := range statuses {
-				memo.statuses[id] = status
-			}
-		}
-		// the memo is a superset of any one request; the fold looks nodes up
-		// by identity, so extra entries are inert
-		reads = append(reads, testRead{Test: test, Statuses: memo.statuses})
+func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, phase pipeline.PhaseType, test suite, nodes []NodeRef) (testRead, error) {
+	testName := test.name(phase)
+	memo := tick.memo.testStatuses[testName]
+	if memo == nil {
+		memo = &testStatusMemo{asked: map[string]bool{}, statuses: map[string]nodeTestStatus{}}
+		tick.memo.testStatuses[testName] = memo
 	}
-	return reads, nil
+	missing := make([]NodeRef, 0, len(nodes))
+	for _, node := range nodes {
+		if node.DatacenterNodeID == "" {
+			return testRead{}, fmt.Errorf("test %s evidence read got a node with no datacenter node id; refusing a producer bug", testName)
+		}
+		if !memo.asked[node.DatacenterNodeID] {
+			missing = append(missing, node)
+		}
+	}
+	if len(missing) > 0 {
+		statuses, err := tick.deps.Evidence.ReadTestStatuses(ctx, tick.scope, phase, test, missing)
+		if err != nil {
+			return testRead{}, err
+		}
+		for _, node := range missing {
+			memo.asked[node.DatacenterNodeID] = true
+		}
+		for id, status := range statuses {
+			memo.statuses[id] = status
+		}
+	}
+	// the memo is a superset of any one request; the fold looks nodes up
+	// by identity, so extra entries are inert
+	return testRead{Phase: phase, Test: test, Statuses: memo.statuses}, nil
 }
 
-func (m *Module) readPhaseSnapshots(ctx workflow.Context, tick *TickContext, phase phaseSpec, members []NodeRef) ([]testRead, []nodePhaseSnapshot, error) {
+func (m *Module) readPhaseSnapshots(ctx workflow.Context, tick *TickContext, phase phaseSpec, members []NodeRef) (testRead, []nodePhaseSnapshot, error) {
 	if folded, known := tick.memo.foldByPhase[phase.Name]; known {
 		if snapshots, same := folded.snapshotsFor(members); same {
-			return folded.reads, snapshots, nil
+			return folded.read, snapshots, nil
 		}
 	}
-	reads, err := m.phaseEvidenceRaw(ctx, tick, phase.Suites, members)
+	read, err := m.phaseEvidenceRaw(ctx, tick, phase.Name, phase.Suite, members)
 	if err != nil {
-		return nil, nil, err
+		return testRead{}, nil, err
 	}
 	remediation, err := m.remediationEventsFor(ctx, tick, hostnamesOf(members))
 	if err != nil {
-		return nil, nil, err
+		return testRead{}, nil, err
 	}
 	route, err := failureRouteRole(tick.spec, phase)
 	if err != nil {
-		return nil, nil, err
+		return testRead{}, nil, err
 	}
 	remediation = timelyReturns(members, remediation, tick.participation, route)
-	reads = dropReturnedCancels(reads, members, remediation, route)
+	read = dropReturnedCancels(read, members, remediation, route)
 	// a phase that retests on return asks for every member's marks up front,
 	// in one memoized read, so the fold runs once
 	var marks map[string]retestMarks
 	if route.retestsOnReturn() {
 		if marks, err = m.retestMarksFor(ctx, tick, phase.Name, idsOf(members)); err != nil {
-			return nil, nil, err
+			return testRead{}, nil, err
 		}
 	}
-	snapshots, err := planPhaseEvidence(phase, members, reads, remediation, route, marks)
+	snapshots, err := planPhaseEvidence(phase, members, read, remediation, route, marks)
 	if err != nil {
-		return nil, nil, err
+		return testRead{}, nil, err
 	}
 	if _, kept := tick.memo.foldByPhase[phase.Name]; !kept && len(members) > 0 {
 		if tick.memo.foldByPhase == nil {
 			tick.memo.foldByPhase = map[pipeline.PhaseType]phaseFoldRead{}
 		}
-		tick.memo.foldByPhase[phase.Name] = phaseFoldRead{reads: reads, snapshots: snapshots}
+		tick.memo.foldByPhase[phase.Name] = phaseFoldRead{read: read, snapshots: snapshots}
 	}
-	return reads, snapshots, nil
+	return read, snapshots, nil
 }
 
 // classifyMemo answers ClassifyNodes for hostnames already asked this phase
@@ -584,12 +545,8 @@ func (m *Module) classifyMemo(ctx workflow.Context, tick *TickContext, hostnames
 }
 
 // lookupNodeIDs answers the registry lookup from the tick's memo, asking only
-// hostnames not yet asked this tick. A tick recorded before the memo asked
-// every call
+// hostnames not yet asked this tick
 func lookupNodeIDs(ctx workflow.Context, tick *TickContext, hostnames []string) (map[string]string, error) {
-	if changeVersion(ctx, compactReadsChangeID) == workflow.DefaultVersion {
-		return tick.deps.Registry.LookupNodeIDs(ctx, hostnames)
-	}
 	if missing := tick.memo.nodeIDs.missing(hostnames); len(missing) > 0 {
 		found, err := tick.deps.Registry.LookupNodeIDs(ctx, missing)
 		if err != nil {
@@ -654,16 +611,11 @@ func (m *Module) placementForPhase(ctx workflow.Context, tick *TickContext, phas
 		return read, nil
 	}
 	roles := slices.Sorted(maps.Keys(tick.spec.roles))
-	// the flag derives from executor results, so replay reproduces it; a tick
-	// recorded before the change waited on every read
+	// the flag derives from executor results, so replay reproduces it
 	freshness := placementRecent
-	legacy := changeVersion(ctx, changeDrivenSlurmSyncChangeID) == workflow.DefaultVersion
 	effected := tick.exec.takeEffected()
 	if len(tick.memo.placementByPhase) == 0 || effected {
 		freshness = placementFresh
-	}
-	if legacy {
-		freshness = placementFreshEveryRead
 	}
 	read, err := tick.deps.Placement.NodesInRoles(ctx, roles, tick.routed, freshness)
 	if err != nil {

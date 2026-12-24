@@ -37,8 +37,8 @@ func tunnelTestContext(t *testing.T) context.Context {
 
 func TestDialAgentTunnelRouting(t *testing.T) {
 	halls := []dataHallEntry{
-		{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true},
-		{cluster: "dh-direct", siteID: "site-direct"},
+		{cluster: "dh-agent", agentCallHome: true},
+		{cluster: "dh-direct"},
 	}
 
 	t.Run("unknown hall is a permanent route failure", func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestDialAgentTunnelRouting(t *testing.T) {
 		}
 	})
 
-	t.Run("the key carries the hall's site and the context's tenant", func(t *testing.T) {
+	t.Run("the key carries the hall's cluster and the context's tenant", func(t *testing.T) {
 		tenantUUID := uuid.New()
 		client, server := net.Pipe()
 		t.Cleanup(func() { client.Close(); server.Close() })
@@ -101,8 +101,8 @@ func TestDialAgentTunnelRouting(t *testing.T) {
 			t.Fatalf("dialAgentTunnel() error = %v", err)
 		}
 		defer conn.Close()
-		if dispatcher.tunnelKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "site-agent"}) {
-			t.Errorf("session key = %+v, want tenant %s site site-agent", dispatcher.tunnelKey, tenantUUID)
+		if dispatcher.tunnelKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "dh-agent"}) {
+			t.Errorf("session key = %+v, want tenant %s cluster dh-agent", dispatcher.tunnelKey, tenantUUID)
 		}
 		if dispatcher.tunnelTarget != "node:22" {
 			t.Errorf("tunnel target = %q, want node:22", dispatcher.tunnelTarget)
@@ -392,7 +392,7 @@ func assertSSHDialOutcome(t *testing.T, reader *sdkmetric.ManualReader, wantOutc
 }
 
 func TestSSHClientThroughTunnel(t *testing.T) {
-	halls := []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}}
+	halls := []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}}
 
 	t.Run("unconfigured ssh is a config error, not a panic", func(t *testing.T) {
 		acts := &activities{halls: halls, callHomeDispatcher: &recordingCallHomeDispatcher{}}
@@ -517,7 +517,7 @@ func TestSSHClientThroughTunnelStampsLatchedTransportErrors(t *testing.T) {
 	// an SSH-level failure: without it the latched error is indistinguishable
 	// in the chain from the anonymous handshake error it is joined with.
 	acts := &activities{
-		halls:              []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:              []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		callHomeDispatcher: &recordingCallHomeDispatcher{tunnelConn: &faultyConn{readErr: errors.New("stream reset by peer")}},
 		sshSigner:          newSigningCAKeySource(t),
 		sshConfig:          &SSHConfig{ConnectTimeout: time.Second},

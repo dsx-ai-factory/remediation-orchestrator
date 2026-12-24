@@ -93,12 +93,12 @@ type phaseSpec struct {
 	// know it and re-deriving it at every routing decision would mean carrying
 	// the whole phase list into a per-node function
 	NextPhaseRole string
-	// Suites are the phase's declared suites (e.g. "suites": ["mnst"]),
-	// resolved from their names, in declaration order. Resolved once at load,
-	// the same way NextPhaseRole is, since suite coverage is already a
-	// load-time refusal. One suite runs at one phase: evidence reads carry no
-	// pipeline phase, so a suite at two phases would read one evidence set
-	Suites []suite
+	// Suite is the phase's one suite (e.g. "suite": "mnst"), resolved from
+	// its name once at load, the same way NextPhaseRole is, since suite
+	// coverage is already a load-time refusal. One suite runs at one phase:
+	// evidence reads carry no pipeline phase, so a suite at two phases would
+	// read one evidence set
+	Suite suite
 	// OnFailEdges maps a failure granularity to the edge a failing node
 	// takes. An absent entry means the node is held rather than routed,
 	// which is why routing is spec data and not an engine rule

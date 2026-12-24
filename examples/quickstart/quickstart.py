@@ -4,6 +4,7 @@
 """Build and supervise a disposable, local breakfix demonstration."""
 
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -378,7 +379,7 @@ class Quickstart:
                 raise WorkflowSubmissionFailed(
                     f"Remediation poller submission returned HTTP {error.code}; not retrying."
                 ) from error
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as error:
                 # NRO may have accepted the request before the connection failed.
                 raise WorkflowSubmissionFailed(
                     "Remediation poller submission was not confirmed; not retrying. Check Temporal for an existing run."

@@ -163,6 +163,10 @@ func listFilesInTarballActivity(ctx context.Context, archiveFile scriptrt.File) 
 			fileList = append(fileList, header.Name)
 		}
 	}
+	// Tar's end markers can precede a gzip checksum or producer error.
+	if _, err := io.Copy(io.Discard, gr); err != nil {
+		return nil, fmt.Errorf("failed to finish reading archive: %w", err)
+	}
 
 	// Sort the file list for consistency
 	sort.Strings(fileList)
@@ -380,10 +384,8 @@ func (s *safeReadCloser) Close() error {
 func (acs *ArchiveCreatorSource) createArchiveStream(ctx context.Context, archiveInfo ArchiveCreatorID, writer io.Writer) error {
 	// Create gzip and tar writers
 	gw := gzip.NewWriter(writer)
-	defer gw.Close()
 
 	tw := tar.NewWriter(gw)
-	defer tw.Close()
 
 	// Track directories we've already added to avoid duplicates
 	addedDirs := make(map[string]bool)
@@ -434,12 +436,12 @@ func (acs *ArchiveCreatorSource) createArchiveStream(ctx context.Context, archiv
 		}
 	}
 
-	// Ensure everything is flushed before returning
-	if err := tw.Flush(); err != nil {
-		return fmt.Errorf("failed to flush tar writer: %w", err)
+	// Finalize only successful archives, so a source error cannot look like EOF.
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("failed to close tar writer: %w", err)
 	}
-	if err := gw.Flush(); err != nil {
-		return fmt.Errorf("failed to flush gzip writer: %w", err)
+	if err := gw.Close(); err != nil {
+		return fmt.Errorf("failed to close gzip writer: %w", err)
 	}
 
 	return nil

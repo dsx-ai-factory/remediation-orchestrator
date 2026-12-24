@@ -83,3 +83,20 @@ describe('time-range-picker', () => {
         })
     })
 })
+
+test('validates custom ranges without an application notification client', () => {
+    const element = render({ from: '2026-10-20', to: '2026-10-01' })
+    const from = element.querySelector<HTMLInputElement>('.from-date-input')!
+    const to = element.querySelector<HTMLInputElement>('.to-date-input')!
+    const changed = jest.fn()
+    element.addEventListener('change', changed)
+    to.dispatchEvent(new Event('change'))
+    jest.advanceTimersByTime(500)
+    expect(to.validity.customError).toBe(true)
+    expect(changed).not.toHaveBeenCalled()
+    from.value = '2026-09-01'
+    from.dispatchEvent(new Event('change'))
+    jest.advanceTimersByTime(500)
+    expect(to.validity.customError).toBe(false)
+    expect(changed).toHaveBeenCalledTimes(1)
+})

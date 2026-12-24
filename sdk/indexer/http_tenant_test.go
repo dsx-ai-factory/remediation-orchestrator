@@ -223,6 +223,32 @@ func TestBulkReindexMissingTargetRemainsBatchResult(t *testing.T) {
 	}
 }
 
+func TestBulkReindexStartChecksDescribeErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		err          error
+		wantStatus   int
+		wantExecutes int
+	}{
+		{"invalid run ID", serviceerror.NewInvalidArgument("Invalid RunId."), http.StatusOK, 1},
+		{"unavailable", serviceerror.NewUnavailable("frontend unavailable"), http.StatusInternalServerError, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &indexerTenantClient{describeErr: tc.err}
+			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
+				SelectedTenants: []uuid.UUID{uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")},
+				TenantID:        "tenant-a",
+			})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/bulk", bytes.NewReader([]byte(`{"workflows":[{"workflow_id":"target","run_id":"run-1"}]}`)))
+			rec := httptest.NewRecorder()
+			StartBulkReindexHandler(workflowexec.NewTenantExecutor(workflowexec.ModeMulti), func(context.Context) client.Client { return fake }, "queue", "bulk-", "bulk-reindex")(rec, req)
+			if rec.Code != tc.wantStatus || fake.describeCalls != 1 || fake.executeCalls != tc.wantExecutes {
+				t.Fatalf("status = %d, describe calls = %d, execute calls = %d: %s", rec.Code, fake.describeCalls, fake.executeCalls, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestBulkReindexSingleTenantQueryChecksLegacyOwner(t *testing.T) {
 	fake := &indexerTenantClient{legacyOwner: true}
 	getClient := func(context.Context) client.Client { return fake }

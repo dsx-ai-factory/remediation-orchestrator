@@ -128,8 +128,9 @@ func TestPublishRetriesWithinDedicatedActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			registerTestActivities(env, w)
-			config.BaseURL = server.URL + routes.RecordsPath + "?tenant=test-results"
-			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
+			recorded := resolveTestConfig(t, config)
+			recorded.BaseURL = server.URL + routes.RecordsPath + "?tenant=test-results"
+			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 			activityID := ""
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 				if info.ActivityType.Name != "screentest/publish_shared_result_store" || info.ScheduleToCloseTimeout != 30*time.Second {

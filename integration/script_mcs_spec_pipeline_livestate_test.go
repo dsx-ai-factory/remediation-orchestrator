@@ -59,7 +59,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -70,7 +70,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 4,
@@ -80,7 +80,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "multirack",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 4,
@@ -90,7 +90,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "multirack",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 4,
@@ -504,9 +504,10 @@ func TestMCSSpecPipelineLiveStateGraduationMoveStripsSourceReservation(t *testin
 	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
 	seedSpecPassedThrough(t, env, domain, "nvl72rack1", specSimEvidenceBase(), specSimSNST, specSimMNST)
 
-	// WLST waits silently on the unrun prerequisite (coming-chain ruling)
+	// WLST waits silently on the unrun prerequisite (coming-chain ruling);
+	// the graduated domain reaches MRST alone, so it waits partnerless
 	runSpecLiveTick(t, env, specLiveEngineScript, nil, []string{"WLST:nvl72rack1"},
-		nil)
+		[]string{"no_launch_partner/MRST/nvl72rack1"})
 
 	for _, node := range domain {
 		reservations := sim.reservationsOf(t, node)

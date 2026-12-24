@@ -32,6 +32,7 @@ filegroup(
     name = "ts",
     srcs = [
         "ampli.ts",
+        "api_error.ts",
         "bulk_progress.ts",
         "css.d.ts",
         "custom-icons.ts",
@@ -105,6 +106,7 @@ copy_to_bin(
 filegroup(
     name = "ts_tests",
     srcs = [
+        "api_error.test.ts",
         "bulk_progress.test.ts",
         "expanded_timeline.test.ts",
         "file_size.test.ts",
@@ -159,5 +161,15 @@ jest_test(
 copy_to_bin(
     name = "modal_types",
     srcs = ["modal_types.d.ts"],
+    visibility = ["//visibility:public"],
+)
+
+# The reusable React wrapper needs only this element and its escaping helper.
+filegroup(
+    name = "frontend_components",
+    srcs = [
+        "html-utils.ts",
+        "time_range_picker.ts",
+    ],
     visibility = ["//visibility:public"],
 )

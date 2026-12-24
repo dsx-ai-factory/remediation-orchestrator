@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/testnames"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
@@ -36,12 +37,7 @@ def run_named_touchless():
 // runLiveEntry runs entry as the live pipeline's registered workflow
 func runLiveEntry(t *testing.T, cluster *fakeCluster, entry string) error {
 	t.Helper()
-	return runLiveEntryIn(t, (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment(), cluster, entry)
-}
-
-// runLiveEntryIn is runLiveEntry in an environment the caller prepared
-func runLiveEntryIn(t *testing.T, env *testsuite.TestWorkflowEnvironment, cluster *fakeCluster, entry string) error {
-	t.Helper()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
 	live := pipeline.TouchlessPipelineScope()
 	return runScriptEntrypointIn(env, rt, registrationScript, entry, func(ctx workflow.Context) workflow.Context {
@@ -134,61 +130,20 @@ func TestTickRefusesASpecNameThatDiffersFromTheCatalogsTag(t *testing.T) {
 	}
 }
 
-// a tick recorded before registration existed replays without it
-func TestRegistrationIsVersionGated(t *testing.T) {
-	t.Parallel()
-	for name, version := range map[string]workflow.Version{"recorded before": workflow.DefaultVersion, "recorded after": 1} {
-		name, version := name, version
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cluster := newFakeCluster().withRole("screening", "n1", "n2")
-			module := New(cluster.deps())
-			spec, err := module.resolveSpec(engineRootDict())
-			if err != nil {
-				t.Fatal(err)
-			}
-			scope := liveScope(t)
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.OnGetVersion(pipelineRegistrationChangeID, workflow.DefaultVersion, 1).Return(version)
-			wf := func(ctx workflow.Context) error {
-				_, tickErr := module.beginTick(ctx, spec, scope, false)
-				return tickErr
-			}
-			env.RegisterWorkflow(wf)
-			env.ExecuteWorkflow(wf)
-			if err = env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
-			if registered := len(cluster.registered) == 1; registered != (version == 1) {
-				t.Errorf("registered = %+v at version %d", cluster.registered, version)
-			}
-		})
-	}
-}
-
-// a tick recorded before the name check replays as it ran: any name ticks
-// with the catalog tag and registers nothing. A tick recorded after refuses
-// a name other than the catalog tag before any effect, and registers a
-// matching one. Both primitives that open a tick agree
-func TestTickNameCheckIsVersionGated(t *testing.T) {
+// a tick refuses a name other than the catalog tag before any effect, and
+// registers a matching one. Both primitives that open a tick agree
+func TestTickNameCheckFromEitherPrimitive(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		version        workflow.Version
 		entries        []string
 		wantErr        string
 		wantRegistered bool
 	}{
-		"recorded before, named touchless": {
-			version: workflow.DefaultVersion,
-			entries: []string{"tick_named_touchless", "run_named_touchless"},
-		},
-		"recorded after, named touchless": {
-			version: 1,
+		"named touchless": {
 			entries: []string{"tick_named_touchless", "run_named_touchless"},
 			wantErr: `spec name "touchless" differs from "e2e_touchless_pipeline"`,
 		},
-		"recorded after, named as the catalog tag": {
-			version:        1,
+		"named as the catalog tag": {
 			entries:        []string{"tick_one", "run_live"},
 			wantRegistered: true,
 		},
@@ -199,9 +154,7 @@ func TestTickNameCheckIsVersionGated(t *testing.T) {
 			t.Run(name+"/"+entry, func(t *testing.T) {
 				t.Parallel()
 				cluster := newFakeCluster().withRole("screening", "n1", "n2")
-				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-				env.OnGetVersion(pipelineRegistrationChangeID, workflow.DefaultVersion, 1).Return(tc.version)
-				err := runLiveEntryIn(t, env, cluster, entry)
+				err := runLiveEntry(t, cluster, entry)
 				if tc.wantErr != "" {
 					if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 						t.Fatalf("error = %v, want %q", err, tc.wantErr)
@@ -277,17 +230,13 @@ func TestSpecEncodingIsTheRawDict(t *testing.T) {
 	}
 }
 
-// pipeline.DecodeSpecPhases cannot import this parser, so it copies two of its
-// rules: a phase's name is NormalizePhaseToken of its "name", and its scope
-// level is rack only for grouping.unit rack, else domain. The two must never
-// drift, or the store would file overrides and check transitions against
-// phases no tick runs
+// Registry reads must agree with the phases and validators a tick actually runs.
 func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 	t.Parallel()
 	// grouping "" leaves the key out, and next "" makes the phase terminal
 	phase := func(name, grouping, launch, next string, minNodes int) map[string]any {
 		out := map[string]any{
-			"name": name, "role": "screening", "suites": []any{strings.ToLower(strings.TrimSpace(name))},
+			"name": name, "role": "screening", "suite": strings.ToLower(strings.TrimSpace(name)),
 			"launch": map[string]any{"unit": launch}, "min_nodes": minNodes, "max_test_runs": 1,
 			"on_pass": map[string]any{"to_role": "screening"},
 		}
@@ -303,7 +252,7 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 		suites := map[string]any{}
 		raw := make([]any, 0, len(phases))
 		for _, p := range phases {
-			suite := p["suites"].([]any)[0].(string)
+			suite := p["suite"].(string)
 			suites[suite] = map[string]any{"script_name": "st", "workflow_name": suite}
 			raw = append(raw, p)
 		}
@@ -317,21 +266,33 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 			"phases": raw,
 		}
 	}
+	// each phase's one suite is its lowercased name, run as that workflow
+	kind := func(suite string) string { return "screen_test_" + suite }
+	// a dispatch suite keyed apart from its phase: its runs record the
+	// phase's name, not the suite's
+	dispatchSpec := spec(phase("SNST", "", "domain", "", 2))
+	dispatchSpec["suites"] = map[string]any{" burn ": map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+		map[string]any{"test_entry_point": map[string]any{"reference": "diag:burn", "test_type": "smoke"}},
+	}}}
+	dispatchSpec["phases"].([]any)[0].(map[string]any)["suite"] = "burn"
+	// a suite referenced in another case than its key
+	otherCase := spec(phase("MNST", "", "domain", "", 2))
+	otherCase["phases"].([]any)[0].(map[string]any)["suite"] = " MNST "
 	cases := map[string]struct {
 		raw  map[string]any
 		want []pipeline.SpecPhase
 	}{
 		"rack-grouped": {
 			raw:  spec(phase("fast_in_rack", "rack", "rack", "", 2)),
-			want: []pipeline.SpecPhase{{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack}},
+			want: []pipeline.SpecPhase{{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack, TestKind: kind("fast_in_rack")}},
 		},
 		"node-grouped": {
 			raw:  spec(phase("SNST", "node", "node", "", 1)),
-			want: []pipeline.SpecPhase{{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain}},
+			want: []pipeline.SpecPhase{{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("snst")}},
 		},
 		"no grouping unit": {
 			raw:  spec(phase("MNST", "", "domain", "", 2)),
-			want: []pipeline.SpecPhase{{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain}},
+			want: []pipeline.SpecPhase{{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("mnst")}},
 		},
 		"five phases": {
 			raw: spec(
@@ -342,12 +303,20 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 				phase("WLST", "domain", "domain", "", 2),
 			),
 			want: []pipeline.SpecPhase{
-				{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
-				{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
-				{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
-				{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain},
-				{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain},
+				{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("snst")},
+				{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack, TestKind: kind("fast_in_rack")},
+				{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("mnst")},
+				{Name: pipeline.PhaseMRST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("mrst")},
+				{Name: pipeline.PhaseWLST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("wlst")},
 			},
+		},
+		"suite referenced in another case": {
+			raw:  otherCase,
+			want: []pipeline.SpecPhase{{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: kind("mnst")}},
+		},
+		"dispatch suite keyed apart from its phase": {
+			raw:  dispatchSpec,
+			want: []pipeline.SpecPhase{{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain, TestKind: "screen_test_dispatch", Dispatch: true}},
 		},
 	}
 	for name, tc := range cases {
@@ -364,17 +333,58 @@ func TestDecodeSpecPhasesAgreesWithTheParser(t *testing.T) {
 				if p.GroupingUnit == groupingUnitRack {
 					scopeLevel = pipeline.ScopeLevelRack
 				}
-				fromParser = append(fromParser, pipeline.SpecPhase{Name: p.Name, ScopeLevel: scopeLevel})
+				fromParser = append(fromParser, pipeline.SpecPhase{
+					Name: p.Name, ScopeLevel: scopeLevel,
+					TestKind: testnames.NormalizeTestWorkflowName(p.Suite.WorkflowName), Dispatch: recordedPhaseName(p.Name, p.Suite) != "",
+				})
 			}
 			decoded, err := pipeline.DecodeSpecPhases(parsed.encoded)
 			if err != nil {
 				t.Fatalf("decode: %v", err)
 			}
+			if !slices.Equal(fromParser, tc.want) {
+				t.Errorf("parser %+v, want %+v", fromParser, tc.want)
+			}
+			for i, phase := range parsed.Phases {
+				fromParser[i].Successor = phase.OnPassTo
+				fromParser[i].Validator = pipeline.Validator{
+					ScriptName:   phase.Suite.ScriptName,
+					WorkflowName: testnames.NormalizeTestWorkflowName(phase.Suite.WorkflowName),
+					PhaseName:    recordedPhaseName(phase.Name, phase.Suite),
+				}
+			}
 			if !slices.Equal(decoded, fromParser) {
 				t.Errorf("decoded %+v, parser %+v; want them equal", decoded, fromParser)
 			}
-			if !slices.Equal(fromParser, tc.want) {
-				t.Errorf("parser %+v, want %+v", fromParser, tc.want)
+		})
+	}
+	// a spec the parser refuses at load is refused by the store's reader too
+	refused := map[string]func(map[string]any){
+		"no suite":         func(raw map[string]any) { delete(raw["phases"].([]any)[0].(map[string]any), "suite") },
+		"undeclared suite": func(raw map[string]any) { raw["phases"].([]any)[0].(map[string]any)["suite"] = "missing" },
+		"blank workflow": func(raw map[string]any) {
+			raw["suites"].(map[string]any)["mnst"].(map[string]any)["workflow_name"] = " "
+		},
+		"empty invocations": func(raw map[string]any) {
+			raw["suites"].(map[string]any)["mnst"].(map[string]any)["invocations"] = []any{}
+		},
+		"phase named NONE": func(raw map[string]any) { raw["phases"].([]any)[0].(map[string]any)["name"] = "none" },
+	}
+	for name, mutate := range refused {
+		name, mutate := name, mutate
+		t.Run("refuses "+name, func(t *testing.T) {
+			t.Parallel()
+			raw := spec(phase("MNST", "", "domain", "", 2))
+			mutate(raw)
+			if _, err := parseTestSpec(raw); err == nil {
+				t.Fatal("parser accepted the spec; the case no longer pins a refusal")
+			}
+			encoded, err := pipeline.EncodeSpec(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phases, err := pipeline.DecodeSpecPhases(encoded); err == nil {
+				t.Errorf("reader accepted %+v, which the parser refuses", phases)
 			}
 		})
 	}

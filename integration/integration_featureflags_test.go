@@ -587,7 +587,7 @@ register_workflow(run)
 
 	// Call the HTTP API to set the disable flag to false
 	// This should: 1) update the store, 2) send a batch signal to all running workflows
-	reqBody := map[string]any{"enabled": false, "temporal_namespace": env.TemporalService.GetNamespace()}
+	reqBody := map[string]any{"enabled": false}
 	reqBodyBytes, _ := json.Marshal(reqBody)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut,
 		env.ServerURL+"/api/v1/feature-flags/"+disableFlagName,

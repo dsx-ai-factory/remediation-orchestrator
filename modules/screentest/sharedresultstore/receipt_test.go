@@ -91,8 +91,9 @@ func TestEnvelopeRejectsRedirectedLoginResponseFromHTTPActivity(t *testing.T) {
 			registerTestActivities(env, w)
 			// Only the recorded snapshot substitutes the local test server URL;
 			// production constructor validation still requires HTTPS destinations.
-			config.BaseURL = server.URL + routes.RecordsPath + "?tenant=test-results"
-			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
+			recorded := resolveTestConfig(t, config)
+			recorded.BaseURL = server.URL + routes.RecordsPath + "?tenant=test-results"
+			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				return publisher.PublishRecord(ctx, scriptrt.NewFile("record.json", "results", "record.json"))
 			})

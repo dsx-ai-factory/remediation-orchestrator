@@ -232,6 +232,9 @@ func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, ar
 		envConfig.ActivityHook = mcsenv.SyncOnWait(callbacks.hook)
 	}
 	env, err := testenv.New(e.ctx, e.logger, envConfig)
+	if env != nil {
+		e.environments = append(e.environments, env)
+	}
 	if err != nil {
 		// A cancelled context can reject New before it takes listener ownership.
 		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
@@ -239,7 +242,6 @@ func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, ar
 		}
 		return nil, err
 	}
-	e.environments = append(e.environments, env)
 	if cluster != nil {
 		cluster.env = env
 		if err := cluster.sync(thread); err != nil {

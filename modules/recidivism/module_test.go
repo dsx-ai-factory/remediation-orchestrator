@@ -57,6 +57,44 @@ func TestActivityIsRecidivistRejectsStableIDWithoutField(t *testing.T) {
 	}
 }
 
+func TestRecidivistSummaryResolvesStableIDBeforeCutoff(t *testing.T) {
+	mod := createTestRecidivismModule(t, slogt.New(t), nil)
+	mod.cfg.StableIDField = "serial_number"
+	mod.cfg.RepeatFailures = 2
+	cutoff := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	const hostname = "node-with-replacement"
+	if err := mod.historyModule.BatchInsert(t.Context(), []*history.NodeHistory{
+		{
+			Hostname:   hostname,
+			OccurredAt: cutoff.Add(-2 * time.Hour),
+			EventType:  history.ENTERED_BREAKFIX,
+			Tags:       map[string]string{"serial_number": "original-serial"},
+		},
+		{
+			Hostname:   hostname,
+			OccurredAt: cutoff.Add(-time.Hour),
+			EventType:  history.ENTERED_BREAKFIX,
+			Tags:       map[string]string{"serial_number": "original-serial"},
+		},
+		{
+			Hostname:   hostname,
+			OccurredAt: cutoff.Add(time.Hour),
+			EventType:  history.SEEN,
+			Tags:       map[string]string{"serial_number": "replacement-serial"},
+		},
+	}); err != nil {
+		t.Fatalf("insert node history: %v", err)
+	}
+
+	got, err := mod.RecidivistSummary(t.Context(), CheckRecidivistInput{Hostname: hostname, Now: cutoff})
+	if err != nil {
+		t.Fatalf("RecidivistSummary: %v", err)
+	}
+	if got.RecidivistID != "original-serial" || !got.IsRecidivist || len(got.FailureHistory) != 2 {
+		t.Errorf("RecidivistSummary = %+v, want original-serial with two failures", got)
+	}
+}
+
 func TestActivityIsDomainRecidivistAggregatesAcrossRackBlocks(t *testing.T) {
 	ctx := t.Context()
 	mod := createTestRecidivismModule(t, slogt.New(t), nil)

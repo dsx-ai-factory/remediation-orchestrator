@@ -20,6 +20,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `archive` | Experimental |
 | `bcm` | Experimental |
 | `bcm_<name> (named family)` | Experimental |
+| `breakfix` | Experimental |
 | `builtins` | Experimental |
 | `causalgraph` | Experimental |
 | `childworkflow` | Experimental |
@@ -41,6 +42,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `kubernetes` | Experimental |
 | `kv` | Experimental |
 | `lakehouse` | Experimental |
+| `launchlayer` | Experimental |
 | `llm` | Experimental |
 | `llm<name> (named family)` | Experimental |
 | `logging` | Experimental |
@@ -65,6 +67,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `runbooks` | Deprecated |
 | `screentest` | Experimental |
 | `screentest_results` | Experimental |
+| `screentestfact` | Experimental |
 | `scriptnoderegistrypopulator` | Experimental |
 | `signalstore` | Experimental |
 | `slack` | Experimental |

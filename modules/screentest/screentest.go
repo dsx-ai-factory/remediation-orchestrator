@@ -167,9 +167,8 @@ type NodeRegistryProvider interface {
 	WaitForNodeRegistryUpdate(ctx workflow.Context) error
 }
 
-// NicoProvider reports the raw instances in a data hall's tenant-operations
-// VPC; screentest projects its claimed-node view on top. Satisfied by the nico
-// module.
+// NicoProvider reports the raw instances in a data hall; screentest projects
+// its claimed-node view on top. Satisfied by the nico module.
 type NicoProvider interface {
 	ListInstancesCtx(ctx context.Context, dataHall, status string) ([]*nico.Instance, error)
 	// DataHallContexts describes the data halls a selection may scope to.
@@ -341,6 +340,8 @@ const (
 	// ScreenTestContractOptionsKey identifies the validator's declared input/output protocol.
 	ScreenTestContractOptionsKey = "contract"
 
+	screenTestFrameworkNameOptionsKey = "framework_name"
+
 	// ModuleName is the name screentest registers under and its config table.
 	ModuleName = "screentest"
 
@@ -487,7 +488,7 @@ type ModuleConfig struct {
 	CategorySelectionEnabled bool `toml:"category_selection_enabled" json:"category_selection_enabled,omitempty"`
 
 	// ClaimScopedSelectionEnabled scopes every node selection to the set of
-	// nodes claimed through NICo external validation (DSX-class deployments,
+	// nodes the screening claim workflow claimed in NICo (DSX-class deployments,
 	// where screening capacity is provisioned by the claim workflow). It is an
 	// explicit flag because loading the nico module is not a marker for this:
 	// a tenant can use nico for break-fix alone and still screen through
@@ -834,6 +835,9 @@ type Module struct {
 	nodeRegistryProvider        NodeRegistryProvider
 	nicoProvider                NicoProvider
 	nodePresenceProvider        NodePresenceProvider
+	// touchlessPlatform is the platform the tenant's touchless module runs on,
+	// empty when touchless is not configured; set by setTouchlessPlatform
+	touchlessPlatform string
 
 	kg                     knowledge.Graph
 	slackSender            SlackSender
@@ -1356,7 +1360,7 @@ func resolveMaestroURL(hostname string) string {
 
 // NewModule creates a new screentest module.
 //
-// nodeRegistry, topologyProvider, and resultsModule are required;
+// logger, nodeRegistry, topologyProvider, and resultsModule are required;
 // construction fails without them. slurmProvider is optional: the loaders
 // wire it only when the slurm module is loaded, and every call site
 // nil-gates it — slurm-backed features (reservation listing, reservation/
@@ -1396,7 +1400,11 @@ func NewModule(
 	slackSender SlackSender,
 	metrics *Metrics,
 	tenantWorkflowExecutor *workflowexec.TenantExecutor,
+	publisherOptions ...sharedresultstore.Option,
 ) (*Module, error) {
+	if logger == nil {
+		return nil, fmt.Errorf("logger is required")
+	}
 	if tenantWorkflowExecutor == nil {
 		return nil, fmt.Errorf("tenant workflow executor is required")
 	}
@@ -1441,10 +1449,9 @@ func NewModule(
 	}
 
 	thresholdGenerator := results.NewThresholdGenerator(resultsModule.Store(), config.MinSamplesForThreshold)
-	if config.SharedResultStorePublisher != nil && httpModule == nil {
-		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
-	}
-	sharedResultStore, err := sharedresultstore.New(config.SharedResultStorePublisher, httpModule, w)
+	options := []sharedresultstore.Option{sharedresultstore.WithObjectStore("objectstore", objectstoreModule)}
+	options = append(options, publisherOptions...)
+	sharedResultStore, err := sharedresultstore.New(config.SharedResultStorePublisher, httpModule, w, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -1801,7 +1808,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		),
 		"list_claimed_nodes": scriptrt.MakeStarFn(
 			"List the validated claimed nodes screening may use: Ready instances with the "+
-				"external-validation claim labels, hostname resolved from the node registry by serial, "+
+				"screening claim label, hostname and serial resolved from the node registry "+
+				"by NICo machine ID, "+
 				"and the overlay IP the machine is reachable on while claimed. The screening pipeline "+
 				"uses this to map selected hostnames to overlay IPs (and serials) at connect time. "+
 				"Example: r = screentest.list_claimed_nodes(); "+
@@ -2168,10 +2176,11 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "can_launch", Doc: "Optional function to check if the screen test can be launched. The function will be invoked with a list of hostnames and must return a list of hostnames, which the test can be launched on. If no function is provided, it will be assumed that the screen test can be launched.", Optional: true, Default: (*starlark.Function)(nil)},
 				{Name: "node_lock_mode", Doc: "How the orchestrator acquires per-node locks for runs of this validator: one of screentest.NODE_LOCK_MODE_ALL_OR_NOTHING (default), NODE_LOCK_MODE_BEST_EFFORT, NODE_LOCK_MODE_NONE", Optional: true, Default: string(NodeLockAllOrNothing)},
 				{Name: "contract", Doc: "Optional validator protocol. Use \"dispatch\" for dispatch requests and result-record File references. Example: screentest.validator(validation_workflow, contract=\"dispatch\"). Empty string declares no contract.", Optional: true, Default: ""},
+				{Name: "framework_name", Doc: "Optional framework name for a dispatch validator. When a 3.0 dispatch supplies framework.name, it must match this name before execution.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunch *starlark.Function, nodeLockMode, contract string) error {
-				return m.screenTest(s, t, validationWorkflow, onNodePass, onNodeFail, presetConfigJson, launchArgsConfig, canLaunch, nodeLockMode, contract)
+			func(t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunch *starlark.Function, nodeLockMode, contract, expectedFramework string) error {
+				return m.screenTest(s, t, validationWorkflow, onNodePass, onNodeFail, presetConfigJson, launchArgsConfig, canLaunch, nodeLockMode, contract, expectedFramework)
 			},
 			scriptrt.AllowDuringValidation(),
 		),
@@ -2393,7 +2402,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "pipeline_script_name", Doc: "The name of the script containing the pipeline workflow that resets are scoped to. Required when apply_resets=True.", Optional: true, Default: ""},
 				{Name: "pipeline_entrypoint_name", Doc: "The entrypoint name of the pipeline workflow that resets are scoped to. Required when apply_resets=True.", Optional: true, Default: ""},
 				{Name: "verdict_event_types", Doc: "Optional list of event types (PASSED, FAILED, RUNNING, UNKNOWN, SKIPPED, CANCELED) considered a verdict. When set, populates verdict_event_type/verdict_occurred_at on the returned status with the latest event of one of these types, computed alongside the raw event_type/occurred_at fields in the same read. Ignored on the legacy replay branches.", Optional: true, Default: []string{}},
-				{Name: "phase_name", Doc: "Optional exact recorded phase name. Dispatch pipeline runs use the spec suite name. Empty string leaves phase selection unrestricted.", Optional: true, Default: ""},
+				{Name: "phase_name", Doc: "Optional exact recorded phase name. Touchless pipeline dispatch runs record the pipeline phase's name. Empty string leaves phase selection unrestricted.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "statuses", Doc: "The latest screen test status for each node"},
@@ -2543,7 +2552,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "hostname", Doc: "Any hostname in the target domain. The topology provider expands this to the domain's membership, or the rack's when rack_name is set."},
 				{Name: "node_subset", Doc: "Optional list of hostnames to restrict the reset to, within the domain, or the rack when rack_name is set. When set, every listed hostname must resolve in the node registry or the reset fails.", Optional: true, Default: []string{}},
 				{Name: "rack_name", Doc: "Optional rack within the domain. When set, the reset covers that rack's nodes alone (node_subset then narrows within the rack) and the markers name the rack; a rack with no nodes in the domain is refused.", Optional: true, Default: ""},
-				{Name: "suite_name", Doc: "Optional pipeline suite whose dispatch invocations ran the test. When set, the reset applies only to history recorded under that suite name, and get_status sees it only when called with phase_name set to that suite; a target with no history under that suite is refused. When empty, the reset applies to the test in every phase.", Optional: true, Default: ""},
+				{Name: "suite_name", Doc: "Optional recorded phase name to scope the reset to, matched exactly after trimming against the phase name the test's history recorded. Touchless pipeline dispatch runs record the pipeline phase's name (e.g. SNST), so pass the phase name to reset those runs; other runs record the name of the screen test phase that ran them. When set, the reset applies only to history recorded under that phase name, get_status with apply_resets=True sees the cutoff only when called with phase_name set to the same value, and a target with no history under that phase name is refused. When empty, the reset applies to the test whatever phase name its history recorded.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "Reset result with domain_name, reset_hostnames, skipped, and reset_at."},
@@ -2634,7 +2643,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				resetRes, err := m.resetPipelineTestsFn(ctx, pipeline.ResetPipelineTestsArgs{
 					Scope:                   scope,
 					Phase:                   pipeline.PhaseType(phase),
-					Tests:                   []pipeline.ResetTest{{ScriptName: testScriptName, WorkflowName: testWorkflowName, SuiteName: suiteName}},
+					Tests:                   []pipeline.Validator{{ScriptName: testScriptName, WorkflowName: testWorkflowName, PhaseName: suiteName}},
 					DomainName:              domainRes.DomainName,
 					RackName:                rackName,
 					DatacenterNodeIDs:       datacenterNodeIDs,
@@ -3260,7 +3269,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "regex_group_index", Doc: "Which capture group contains the grouping key (1-based)", Optional: true, Default: 0},
 				{Name: "target_groups", Doc: "Which groups to include (e.g., rack IDs)", Optional: true, Default: []string{}},
 				{Name: "categories", Doc: "NodeRegistry categories to select nodes from (OR logic). Requires category_selection_enabled in the screentest module config.", Optional: true, Default: []string{}},
-				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the external-validation claim labels and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
+				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the screening claim label and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "config", Doc: "The NodeSelectionConfig instance"},
@@ -3557,7 +3566,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 }
 
 // screenTest registers a screen test workflow
-func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunchFn *starlark.Function, nodeLockMode, contract string) error {
+func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunchFn *starlark.Function, nodeLockMode, contract, expectedFramework string) error {
 	if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
 		return fmt.Errorf("cannot register ScreenTest workflow from within a temporal workflow")
 	}
@@ -3600,6 +3609,15 @@ func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationW
 	}
 	if contract != "" {
 		opts[ScreenTestContractOptionsKey] = ValidatorContract(contract)
+	}
+	if expectedFramework != "" {
+		if ValidatorContract(contract) != ContractDispatch {
+			return fmt.Errorf("framework_name requires the dispatch contract")
+		}
+		if strings.TrimSpace(expectedFramework) != expectedFramework {
+			return fmt.Errorf("framework_name must have no surrounding whitespace")
+		}
+		opts[screenTestFrameworkNameOptionsKey] = expectedFramework
 	}
 
 	// Register the entrypoint with the workflow specs stored in options
@@ -3899,7 +3917,7 @@ func (m *Module) startScreenTestInWorkflow(ctx workflow.Context, scriptName, wor
 	}
 	postgresBound := postgresWorkflowIDBoundInWorkflow(ctx)
 	if naming.PipelineName != "" {
-		// Dispatch skips node suffixes, but its suite name and tenant prefix
+		// Dispatch skips node suffixes, but its phase name and tenant prefix
 		// still need the final ID bound that the node-suffix path provides.
 		workflowID = ClampWorkflowID(workflowID, workflowIDLengthLimit(postgresBound))
 	}
@@ -5142,16 +5160,6 @@ func ptrToFloat64(f *float64) any {
 		return ""
 	}
 	return *f
-}
-
-// BatchApplyNodeTransition exposes the batch transition write to workflow
-// code; the star binding above and Go callers share one activity
-func (m *Module) BatchApplyNodeTransition(ctx workflow.Context, args pipeline.BatchApplyNodeTransitionArgs) (*pipeline.BatchApplyNodeTransitionResult, error) {
-	res, err := m.batchApplyNodeTransitionFn(ctx, args).Get(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("batch apply node transition activity: %w", err)
-	}
-	return res, nil
 }
 
 // ApplyTransitionRecords applies several batch records in list order through one activity call

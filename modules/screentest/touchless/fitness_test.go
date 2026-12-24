@@ -86,7 +86,8 @@ func TestDomainFitnessSubjectNamesTheDomainAndEveryMember(t *testing.T) {
 	if want := testDomainSubject("dom1", "d-gone", "d-n1", "d-n2"); !reflect.DeepEqual(subject, want) {
 		t.Errorf("subject = %+v, want %+v", subject, want)
 	}
-	if dispatched := sharedresultstore.DispatchTargets(dispatchNodes([]NodeRef{testRef("n1", "dom1")})); !slices.Contains(dispatched[0].TargetIdentifiers, subject.Members[1].TargetIdentifiers[0]) {
+	ref := testRef("n1", "dom1")
+	if dispatched := sharedresultstore.DispatchTargets([]sharedresultstore.DispatchNode{{Hostname: ref.Hostname, DatacenterNodeID: idsOf([]NodeRef{ref})[0]}}); !slices.Contains(dispatched[0].TargetIdentifiers, subject.Members[1].TargetIdentifiers[0]) {
 		t.Errorf("member %+v is named by an id its dispatch target %+v does not carry", subject.Members[1], dispatched[0])
 	}
 }
@@ -135,7 +136,7 @@ func TestParsePhaseSpecRefusesAMisplacedFitnessPolicy(t *testing.T) {
 	terminal := func(edit func(phase, onPass map[string]any)) map[string]any {
 		onPass := map[string]any{"to_role": "healthy", "fitness_policy": map[string]any{"policy_id": "domain.screen", "policy_version": "v1"}}
 		phase := map[string]any{
-			"name": "MNST", "role": "screening", "suites": []any{"mnst"},
+			"name": "MNST", "role": "screening", "suite": "mnst",
 			"launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
 			"on_pass": onPass,
 		}

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The launch planner: which tests a ready group dispatches this tick, on
-// whom, with what floor — and the receipts their outcomes earn. Pure —
+// The launch planner: whether a ready group dispatches its phase's test this
+// tick, on whom, with what floor — and the receipts outcomes earn. Pure —
 // cohort rules in, actions out
 package touchless
 
@@ -37,7 +37,7 @@ func canceledParkRecord(phase phaseSpec, node NodeRef) PlannedAction {
 // The park raises no condition of its own: the gate's review names it. An
 // unrouted park suppresses launches only — observations still return, since a
 // withheld group's evidence still needs recording
-func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnapshot, reads []testRead, quorum int, verdicts map[string]memberVerdict, repairingHoldsChange bool) (observations, launches []PlannedAction, err error) {
+func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnapshot, read testRead, quorum int, verdicts map[string]memberVerdict) (observations, launches []PlannedAction, err error) {
 	if group == "" {
 		return nil, nil, fmt.Errorf("phase %s launch planning got no group label; refusing a producer bug", phase.Name)
 	}
@@ -69,9 +69,8 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 			case comingRunning, comingRouted, comingRetest:
 				coming = true
 			case comingRepairing:
-				// a member under repair holds its group as an away one does; the flag
-				// is the touchless_repairing_holds replay gate's answer
-				coming = coming || repairingHoldsChange
+				// a member under repair holds its group as an away one does
+				coming = true
 			case comingInFlight, comingUpstream:
 			default:
 				return nil, nil, refuseState(snapshot.Hostname, verdict, "launch planning")
@@ -139,15 +138,15 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 	if err != nil {
 		return nil, nil, err
 	}
-	stagger := int(phase.Stagger / time.Second)
-	for _, read := range reads {
-		if !testNeedsRun(read.Test, read.Statuses, cohort, phase.MaxTestRuns) {
-			continue
-		}
-		launches = append(launches, newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
-			read.Test.ScriptName, read.Test.WorkflowName, read.Test.SuiteName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations))
+	if !testNeedsRun(read.Test, read.Statuses, cohort, phase.MaxTestRuns) {
+		return actions, nil, nil
 	}
-	return actions, launches, nil
+	stagger := int(phase.Stagger / time.Second)
+	launch := newLaunchAction(phase.Name, phase.LaunchUnit, cohort,
+		read.Test.ScriptName, read.Test.WorkflowName, group, floor, stagger, launchReasons, read.Test.Tags, read.Test.Invocations)
+	launch.FrameworkConfig = slices.Clone(read.Test.FrameworkConfig)
+	launch.FrameworkName = read.Test.FrameworkName
+	return actions, []PlannedAction{launch}, nil
 }
 
 // groupOwesResolution reports whether any member's state leaves the group's
@@ -198,7 +197,7 @@ func planRetestReset(phase phaseSpec, members []retestCandidate, waiting int) ([
 	if !returned {
 		return nil, nil
 	}
-	return []PlannedAction{newResetPhaseTestAction(phase.Name, phase.GroupingUnit, unit, phase.Suites)}, nil
+	return []PlannedAction{newResetPhaseTestAction(phase.Name, phase.GroupingUnit, unit, phase.Suite)}, nil
 }
 
 // keepsCampaignOpen reports a member whose work at the phase it owes is
@@ -271,6 +270,65 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 	return sets, waiting, nil
 }
 
+// unitMember is one member of a launch unit as the partner check sees it:
+// label is the unit it would join at this phase, verdict its state at the
+// phase that judged it, and hostname names it in a refusal
+type unitMember struct {
+	hostname string
+	label    string
+	verdict  memberVerdict
+}
+
+// partnerExpected reports whether a launch unit outside the waiting ones is
+// expected to reach the pairing table without a new operator action, so a
+// wait that will end by itself stays silent. Pure and total: a state this
+// switch does not handle is refused, not guessed
+func partnerExpected(waiting []string, members []unitMember) (bool, error) {
+	waits := make(map[string]bool, len(waiting))
+	for _, label := range waiting {
+		waits[label] = true
+	}
+	expected := false
+	for _, member := range members {
+		counts := false
+		switch member.verdict.State {
+		case stateComing:
+			// whatever brings it back, it arrives without anyone acting
+			counts = true
+		case stateDue:
+			// with no set formed every ready due group waits, so a due member of
+			// another unit is withheld by its own gate, which ends by itself or
+			// already notifies; asking for a different partner would mislead
+			counts = true
+		case stateHeldByOthers:
+			// someone else's hold is transient, and a notice would post and clear around it
+			counts = true
+		case stateParked:
+			// a parked unit already carries its own review notice, and fixing it
+			// is the operator's right action; a second notice asking for a
+			// different partner would mislead
+			counts = true
+		case stateStranded, stateSettled, stateMovedOn, stateIgnored:
+		default:
+			return false, refuseState(member.hostname, member.verdict, "the launch partner check")
+		}
+		// a blank label is never a waiting one, so missing data counts as expected
+		if counts && !waits[member.label] {
+			expected = true
+		}
+	}
+	return expected, nil
+}
+
+// noLaunchPartnerReason names the partnerless wait from facts that hold
+// still across ticks and across the unit's groups, since the notice's dedup
+// hashes its reason
+func noLaunchPartnerReason(phase phaseSpec, waiting []string) string {
+	labels := slices.Sorted(slices.Values(waiting))
+	return fmt.Sprintf("%s launches %d %ss at a time; %d ready (%s), %d more needed and none is on its way",
+		phase.Name, phase.LaunchCombine, phase.LaunchUnit, len(labels), strings.Join(labels, ", "), phase.LaunchCombine-len(labels))
+}
+
 // testNeedsRun says whether any cohort member still owes this test a run. An
 // advisory test owes exactly one — any recorded outcome settles it — and a
 // required test owes runs until a non-blocking outcome or the cap. The
@@ -327,7 +385,7 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 				}
 			}
 			if len(nodes) == 0 {
-				return nil, fmt.Errorf("refused launch of %s named no blocked nodes from its own action; refusing a producer bug", launch.Action.SuiteName)
+				return nil, fmt.Errorf("refused launch of %s named no blocked nodes from its own action; refusing a producer bug", launch.Action.Phase)
 			}
 			record := newRecordAction(launch.Action.Phase, nodes,
 				pipeline.NodeTransitionPhaseSkipped, pipeline.PhaseStatusSkipped, pipeline.ReasonCodeNone,
@@ -361,10 +419,10 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 				}
 			}
 			if total == 0 {
-				return nil, fmt.Errorf("launch of %s reported hostnames outside its own action; refusing a producer bug", launch.Action.SuiteName)
+				return nil, fmt.Errorf("launch of %s reported hostnames outside its own action; refusing a producer bug", launch.Action.Phase)
 			}
 			for _, reason := range slices.Sorted(maps.Keys(nodesByReason)) {
-				text := "started " + launch.Action.SuiteName
+				text := "started " + string(launch.Action.Phase)
 				if reason != "" {
 					text += "; " + reason
 				}
@@ -375,7 +433,7 @@ func planLaunchReceipts(launches []launchReport) ([]PlannedAction, error) {
 				receipts = append(receipts, record)
 			}
 		default:
-			return nil, fmt.Errorf("launch of %s reported neither a failure, a refusal, nor a launched node; refusing a producer bug", launch.Action.SuiteName)
+			return nil, fmt.Errorf("launch of %s reported neither a failure, a refusal, nor a launched node; refusing a producer bug", launch.Action.Phase)
 		}
 	}
 	return receipts, nil
