@@ -321,7 +321,7 @@ func smRevisionValue(rev *messaging.Revision, schema *models.RequestTypeJiraSche
 	return try(messaging.FormatText)
 }
 
-func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig) {
+func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig, metrics *metrics) {
 	getSMClient := func(ctx context.Context, connName string) (*sm.Client, error) {
 		cfg, ok := configs[connName]
 		if !ok {
@@ -470,6 +470,7 @@ func registerSMActivities(w worker.Worker, configs map[string]*ConnectionConfig)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create customer request: %w", err)
 		}
+		metrics.recordCustomerRequestCreated(ctx, args.Payload)
 		return &smCreateRequestResult{IssueKey: scheme.IssueKey, IssueID: scheme.IssueID}, nil
 	}, temporalutil.DefaultFastTimeout)
 }

@@ -166,6 +166,10 @@ asset.fields(fields=[])      # fetch typed field values
 
 `asset.ref()` returns the dict shape Jira expects for `cmdb-object-field` type fields.
 
+## Metrics
+
+`maestro_jira_customer_requests_created_total` counts the requests that scripts create through the Jira Service Management API, with `jira.open()` or `jira.sm.legacy.open()`. It is tagged by `datacenter_name`, `service_desk_id` and `request_type_id`. Work items created through the Issue API are not counted: those from `jira.legacy.open()`, or from a space or work type scope.
+
 ## Design
 
 **Scope chain.** The API is a funnel: `Connection` → `Space` / `ServiceDesk` → `WorkTypeScope` / `RequestTypeScope` → `WorkItem`. Each step narrows the target without making an API call. Scripts build scopes at load time (before a workflow context exists) and only hit the network when calling leaf methods like `request()` or `read()`.
