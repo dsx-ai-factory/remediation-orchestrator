@@ -6,6 +6,8 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"net/url"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,16 +19,19 @@ type nodeRegistryReader interface {
 	GetNodeCtx(context.Context, string) (*noderegistry.DatacenterNode, error)
 	GetNodeByHostnameCtx(context.Context, string, string) (*noderegistry.DatacenterNode, error)
 	Nodes(context.Context, url.Values) (noderegistry.NodesPage, error)
+	ListNodesWithFiltersCtx(context.Context, noderegistry.ListNodesWithFiltersArgs) (*noderegistry.ListNodesWithFiltersResult, error)
 }
 
 var nodeRegistryLookupTool = &mcp.Tool{
 	Name:        "node_registry_lookup",
-	Description: "Get the latest matching node registry record, including system identifiers and sync status. Supply exactly one of hostname or datacenter_node_id.",
+	Description: "Get the latest matching node registry record, including system identifiers and sync status. Supply exactly one of hostname, datacenter_node_id, or the pair system_name and system_node_id.",
 }
 
 type nodeRegistryLookupParams struct {
 	Hostname         string `json:"hostname,omitempty" jsonschema:"Hostname to look up. Supply exactly one identifier."`
 	DatacenterNodeID string `json:"datacenter_node_id,omitempty" jsonschema:"Datacenter node ID to look up. Supply exactly one identifier."`
+	SystemName       string `json:"system_name,omitempty" jsonschema:"Name of the system that assigned the ID. Requires system_node_id."`
+	SystemNodeID     string `json:"system_node_id,omitempty" jsonschema:"Current node ID in that system. Requires system_name."`
 }
 
 func handleNodeRegistryLookup(registry nodeRegistryReader) mcp.ToolHandlerFor[*nodeRegistryLookupParams, any] {
@@ -34,19 +39,51 @@ func handleNodeRegistryLookup(registry nodeRegistryReader) mcp.ToolHandlerFor[*n
 		if params == nil {
 			params = &nodeRegistryLookupParams{}
 		}
+		byHostname := params.Hostname != ""
+		byID := params.DatacenterNodeID != ""
+		bySystem := params.SystemName != "" || params.SystemNodeID != ""
 		var node *noderegistry.DatacenterNode
 		var err error
 		switch {
-		case params.Hostname != "" && params.DatacenterNodeID == "":
+		case byHostname && !byID && !bySystem:
 			node, err = registry.GetNodeByHostnameCtx(ctx, "", params.Hostname)
-		case params.DatacenterNodeID != "" && params.Hostname == "":
+		case byID && !byHostname && !bySystem:
 			node, err = registry.GetNodeCtx(ctx, params.DatacenterNodeID)
+		case !byHostname && !byID && params.SystemName != "" && params.SystemNodeID != "":
+			node, err = lookupNodeBySystemIdentifier(ctx, registry, params.SystemName, params.SystemNodeID)
 		default:
-			return nil, nil, errors.New("provide exactly one of hostname or datacenter_node_id")
+			return nil, nil, errors.New("provide exactly one of hostname, datacenter_node_id, or the pair system_name and system_node_id")
 		}
 		if err != nil {
 			return nil, nil, err
 		}
 		return jsonToolResult(node)
+	}
+}
+
+func lookupNodeBySystemIdentifier(ctx context.Context, registry nodeRegistryReader, systemName, systemNodeID string) (*noderegistry.DatacenterNode, error) {
+	result, err := registry.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
+		SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
+			SystemName:         systemName,
+			ExactSystemNodeIDs: []string{systemNodeID},
+		},
+		// Keep all matches in one snapshot so an ambiguity error can name every node.
+		Page:     1,
+		PageSize: math.MaxInt32,
+	})
+	if err != nil {
+		return nil, err
+	}
+	switch result.Total {
+	case 0:
+		return nil, fmt.Errorf("%w: system_name %q, system_node_id %q", noderegistry.ErrNodeNotFound, systemName, systemNodeID)
+	case 1:
+		return result.Nodes[0], nil
+	default:
+		ids := make([]string, len(result.Nodes))
+		for i, node := range result.Nodes {
+			ids[i] = node.DatacenterNodeID
+		}
+		return nil, fmt.Errorf("multiple nodes match system_name %q and system_node_id %q (datacenter node IDs %q)", systemName, systemNodeID, ids)
 	}
 }
