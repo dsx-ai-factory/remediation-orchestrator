@@ -71,6 +71,9 @@ func (d *Declarer) Trigger(wf *Workflow, name string, et EntrypointType, args, o
 // the metrics they record by name. A script that loads only to be checked shares
 // nothing, so ScriptRT does not run apply for it. What apply did stays when the call
 // fails afterwards, so call Share last.
+//
+// Share is temporary. It goes away once scripts no longer record metrics by name, so
+// don't use it for anything else.
 func (d *Declarer) Share(apply func() error) error {
 	if d.closed() {
 		return errDeclarerClosed
