@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -511,6 +512,49 @@ func TestAddRevisionAllowedValues(t *testing.T) {
 				t.Fatalf("AddRevision error = %v, want error = %v", err, tt.wantErr)
 			}
 			assertWorkItemUpdatePayload(t, got, tt.want)
+		})
+	}
+}
+
+func TestAddRevisionMatchesOptionByPresentIDs(t *testing.T) {
+	memory := map[string]any{"id": "1", "value": "Memory"}
+	disk := map[string]any{"id": "2", "value": "Disk"}
+	tests := []struct {
+		name    string
+		value   any
+		legacy  bool
+		want    any
+		wantErr bool
+	}{
+		{name: "dict with a value", value: map[string]any{"value": "disk"}, want: disk},
+		{name: "dict with an id", value: map[string]any{"id": "2"}, want: disk},
+		{name: "string", value: "Disk", want: disk},
+		{name: "unknown dict", value: map[string]any{"value": "Network"}, wantErr: true},
+		{name: "empty string", value: "", wantErr: true},
+		{name: "recorded histories keep the first option", value: map[string]any{"value": "disk"}, legacy: true, want: memory},
+		{name: "list with one known option", value: []any{"Network", "Disk"}, want: []any{disk}},
+		{name: "list with no known option", value: []any{map[string]any{"value": "Network"}}, wantErr: true},
+		{name: "empty list clears the field", value: []any{}, want: []any(nil)},
+		{name: "recorded histories clear the field", value: []any{"Network"}, legacy: true, want: []any(nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			schemaType := "option"
+			if reflect.TypeOf(tt.value).Kind() == reflect.Slice {
+				schemaType = "array"
+			}
+			meta := &atlassian.WorkItemFieldMetadata{
+				Key: "customfield_1", Operations: []string{"set"},
+				Schema: &models.IssueFieldSchemaScheme{Type: schemaType}, AllowedValues: []any{memory, disk},
+			}
+			got := workItemUpdates{matchEmptyIDs: tt.legacy}
+			err := got.AddRevision(meta, true, nil, messaging.Field(meta.Key, messaging.SetContent(messaging.FormatText, tt.value)))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("AddRevision error = %v, want error = %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(got.Fields["customfield_1"], tt.want) {
+				t.Fatalf("customfield_1 = %v, want %v", got.Fields["customfield_1"], tt.want)
+			}
 		})
 	}
 }

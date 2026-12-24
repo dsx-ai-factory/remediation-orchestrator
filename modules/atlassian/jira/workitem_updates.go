@@ -120,6 +120,11 @@ type workItemUpdates struct {
 	Attachments        []*scriptrt.File               `json:"-"`
 	AttachmentMediaIDs map[string]*scriptrt.File      `json:"-"`
 	RemoteLinks        []*models.RemoteLinkScheme     `json:"-"`
+
+	// matchEmptyIDs treats two missing identifiers as equal when matching a value to
+	// a field's options, which picks the first option. It also lets a list that matches
+	// no option clear the field. Only for recorded histories.
+	matchEmptyIDs bool
 }
 
 func (u *workItemUpdates) IsEmpty() bool {
@@ -636,6 +641,13 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 							continue
 						}
 
+						if !u.matchEmptyIDs {
+							if str, ok := v.(string); ok && avids.matchesAny(str) || !ok && avids.Matches(ids) {
+								return av
+							}
+							continue
+						}
+
 						switch s := v.(type) {
 						case string:
 							if strings.EqualFold(avids.ID, s) || strings.EqualFold(avids.AccountID, s) || strings.EqualFold(avids.Name, s) || strings.EqualFold(avids.Value, s) || strings.EqualFold(avids.DisplayName, s) || strings.EqualFold(avids.Key, s) {
@@ -663,7 +675,10 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 							result = append(result, el)
 						}
 					}
-					return result, nil
+					// Only an empty list may clear the field.
+					if len(result) > 0 || rv.Len() == 0 || u.matchEmptyIDs {
+						return result, nil
+					}
 				default:
 					if el := getval(v); el != nil {
 						// If the field schema is an array type but the caller provided a
