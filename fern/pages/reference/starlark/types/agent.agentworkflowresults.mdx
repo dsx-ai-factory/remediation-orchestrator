@@ -70,13 +70,13 @@ LLM model used for the last iteration (may differ from config default if the cap
 
 ## reflection_gaps
 
-<StarlarkMember signature="agent.AgentWorkflowResults.reflection_gaps" type="none">
+<StarlarkMember signature="agent.AgentWorkflowResults.reflection_gaps" type="any">
 Capability gaps the agent reported after choosing; present only when reflect\_gaps was set and the agent reported something, otherwise None.
 </StarlarkMember>
 
 ## reflection_handoff
 
-<StarlarkMember signature="agent.AgentWorkflowResults.reflection_handoff" type="none">
+<StarlarkMember signature="agent.AgentWorkflowResults.reflection_handoff" type="any">
 Suggested next steps for a human (advisory, never executed); present only when reflect\_handoff was set and the agent had a useful suggestion, otherwise None.
 </StarlarkMember>
 
