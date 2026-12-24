@@ -6,6 +6,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -167,6 +168,71 @@ func TestHistogramNameWithoutGoDefinitionIsNotRecorded(t *testing.T) {
 				t.Errorf("recorded %+v without boundaries", got)
 			}
 		})
+	}
+}
+
+// The activity is in the history of an older run, so a replay has to schedule it again.
+func TestOlderRunStillRecordsAHistogramNameThroughTheActivity(t *testing.T) {
+	logger := slogt.New(t)
+	m := NewModule(workertest.NewRecordingWorker(), sdkmetric.NewMeterProvider(), "dc", logger)
+	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `
+metrics.define_float_histogram("a_histogram", "A histogram.", [1.0, 5.0])
+def main():
+    metrics.record_float_histogram("a_histogram", 3.0)
+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := 0
+	if err := runMain(t, session, workflow.DefaultVersion, map[string]any{
+		"metrics/record_float_histogram": func(_ context.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
+			recorded++
+			return &RecordFloatHistogramResult{Value: args.Value}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if recorded != 1 {
+		t.Errorf("the activity ran %d times, want 1", recorded)
+	}
+}
+
+// Tenants share a process. OpenTelemetry tells their histograms apart by the description,
+// not by the boundaries.
+func TestTenantsKeepTheirOwnHistogram(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	for _, definition := range []string{`"One text.", [1.0, 5.0]`, `"Another text.", [100.0, 200.0]`} {
+		logger := slogt.New(t)
+		m := NewModule(workertest.NewRecordingWorker(), provider, "dc", logger)
+		rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", m)))
+		session, err := rt.LoadScript(&scriptrt.Script{Name: "main.star", Contents: `
+histogram = metrics.define_float_histogram("a_histogram", ` + definition + `)
+def main():
+    metrics.record_float_histogram(histogram, 3.0)
+`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := runMain(t, session, 1, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]float64{}
+	for _, m := range rm.ScopeMetrics[0].Metrics {
+		h, _ := m.Data.(metricdata.Histogram[float64])
+		for _, point := range h.DataPoints {
+			got[m.Description] = point.Bounds
+		}
+	}
+	want := map[string][]float64{"One text.": {1, 5}, "Another text.": {100, 200}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("histograms = %v, want %v", got, want)
 	}
 }
 

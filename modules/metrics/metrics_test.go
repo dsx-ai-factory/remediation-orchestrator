@@ -82,8 +82,8 @@ func TestScriptMetricsEmitTenantFromWorkflowBypassPaths(t *testing.T) {
 
 	m := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
 
-	// The bypass helpers resolve instruments from the defined map rather than
-	// registering them, so each has to be defined before it can be recorded.
+	// A histogram recorded by name needs a definition from Go. The counter and the gauge
+	// have one only to keep their own description.
 	if err := m.DefineIntCounter("maestro_bypass_counter", "counter used to assert label injection"); err != nil {
 		t.Fatalf("DefineIntCounter() error = %v", err)
 	}

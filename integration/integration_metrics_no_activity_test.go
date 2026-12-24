@@ -76,10 +76,10 @@ func TestMetricsHistogramNoActivityScheduling(t *testing.T) {
 		WithModuleConfig("metrics", ``),
 		WithScript("metrics_histogram_no_activity_test.star", `
 def test_histogram_no_activity():
-	metrics.record_float_histogram('no_activity_histogram', 0.5, attrs={"k": "v"})
+	metrics.record_float_histogram(histogram, 0.5, attrs={"k": "v"})
 
 register_workflow(test_histogram_no_activity)
-metrics.define_float_histogram('no_activity_histogram', 'no_activity_histogram_desc', [0.1, 0.5, 1.0])
+histogram = metrics.define_float_histogram('no_activity_histogram', 'no_activity_histogram_desc', [0.1, 0.5, 1.0])
 `),
 	)
 

@@ -29,9 +29,9 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// Per-instrument-type definition records carried by the script-side defined*
-// maps. Each holds the metadata the worker needs to lazily register the OTEL
-// instrument on first use.
+// Per-instrument-type definition records in the defined* maps. Go modules make
+// them, scripts don't. Each holds the metadata the worker needs to lazily
+// register the OTEL instrument on first use.
 type (
 	intGaugeDef struct {
 		description string
@@ -46,19 +46,21 @@ type (
 )
 
 // FloatHistogram is the histogram that define_float_histogram returns. A script records
-// through it, because the module doesn't store the boundaries. If a Go module defines a
+// through it, because the module doesn't store the definition. If a Go module defines a
 // histogram with the same name, Go's definition counts.
 type FloatHistogram struct {
-	Name       string
-	Boundaries []float64 `json:"-"`
+	Name        string
+	Description string    `json:"-"`
+	Boundaries  []float64 `json:"-"`
 }
 
 func (h *FloatHistogram) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{"name": scriptrt.MakeStarValue("The name of the metric.", h.Name)}
 }
 
-// scriptMetricDescription describes the metrics that no Go module defines. It can't be
-// empty: the metrics page fails if another metric with the same name has a description.
+// scriptMetricDescription describes a counter or gauge that no Go module defines, and a
+// histogram without a description. It can't be empty: the metrics page can't show the
+// metric if another one with the same name has a description.
 const scriptMetricDescription = "Recorded by a script."
 
 // Module represents the metrics module.
@@ -265,18 +267,18 @@ func (m *Module) Bindings() scriptrt.StarDict {
 			[]scriptrt.Return{
 				{Name: "histogram", Doc: "The histogram to pass to record_float_histogram."},
 			},
-			func(name, _ string, boundaries []float64) (*FloatHistogram, error) {
+			func(name, description string, boundaries []float64) (*FloatHistogram, error) {
 				if len(boundaries) == 0 {
 					return nil, errors.New("boundaries must be set")
 				}
-				return &FloatHistogram{Name: name, Boundaries: boundaries}, nil
+				return &FloatHistogram{Name: name, Description: description, Boundaries: boundaries}, nil
 			},
 			scriptrt.AllowDuringValidation(),
 		),
 		"record_float_histogram": scriptrt.MakeStarFn(
 			"Records a value in a float histogram metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The histogram that define_float_histogram returned. A name records only if a Go module defines the histogram."},
+				{Name: "name", Doc: "The histogram that define_float_histogram returned. A name records only if a Go module defines the histogram through this module."},
 				{Name: "value", Doc: "The value to record."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -287,7 +289,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 				args := RecordFloatHistogramArgs{Value: value, AttributeValues: attrMap}
 				switch h := histogram.(type) {
 				case *FloatHistogram:
-					args.HistogramName, args.HistogramBoundaries = h.Name, h.Boundaries
+					args.HistogramName, args.HistogramDescription, args.HistogramBoundaries = h.Name, h.Description, h.Boundaries
 				case string:
 					args.HistogramName = h
 				default:
@@ -679,11 +681,10 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 
 // recordFloatHistogramBypass records a histogram value directly through the
 // underlying OTel instrument, skipping activity scheduling. The instrument is
-// registered on demand via ensureFloatHistogram (lazy registration off the
-// defined map), which preserves the custom bucket boundaries from
-// DefineFloatHistogram, since on the bypass path no activity ever populates
-// the instrument cache. workflow.DeterministicKeys gives sorted iteration that
-// workflowcheck accepts.
+// registered on demand via ensureFloatHistogram, with the boundaries from
+// DefineFloatHistogram or from the script's histogram, since on the bypass
+// path no activity ever populates the instrument cache.
+// workflow.DeterministicKeys gives sorted iteration that workflowcheck accepts.
 //
 // Lookup failure is logged-and-skipped rather than errored, because instrument
 // state depends on worker process state (not workflow history) and could
@@ -691,7 +692,7 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 // check is inside this helper so the workflow function returns the same Result
 // and error in both runs regardless of when emission is suppressed.
 func (m *Module) recordFloatHistogramBypass(ctx workflow.Context, args RecordFloatHistogramArgs) (*RecordFloatHistogramResult, error) {
-	histogram, err := m.ensureFloatHistogram(args.HistogramName, "", args.HistogramBoundaries)
+	histogram, err := m.ensureFloatHistogram(args.HistogramName, args.HistogramDescription, args.HistogramBoundaries)
 	if err != nil {
 		workflow.GetLogger(ctx).Error("histogram not defined, skipping bypass emission", "name", args.HistogramName, "error", err)
 		return &RecordFloatHistogramResult{Value: args.Value}, nil
@@ -713,8 +714,8 @@ func (m *Module) recordFloatHistogramBypass(ctx workflow.Context, args RecordFlo
 //
 // Post-gate runs bypass activity scheduling and record on the same OTel
 // instrument used by RecordFloatHistogram, with the same datacenter_name/tenant
-// tag injection and the same custom bucket boundaries from DefineFloatHistogram. The bypass helper owns the IsReplaying suppression
-// so error semantics stay consistent across replays.
+// tag injection and the same boundaries. The bypass helper owns the IsReplaying
+// suppression so error semantics stay consistent across replays.
 //
 // Pre-gate in-flight runs continue to schedule the metrics/record_float_histogram
 // activity so their history matches on replay.
@@ -729,8 +730,6 @@ func (m *Module) RecordFloatHistogramFromWorkflow(ctx workflow.Context, args Rec
 		m.definitionsLock.Unlock()
 		if ok {
 			args.HistogramDescription, args.HistogramBoundaries = def.description, def.boundaries
-		} else if len(args.HistogramBoundaries) == 0 {
-			return nil, fmt.Errorf("metric %q not defined", args.HistogramName)
 		}
 		return m.recordFloatHistogramFn(ctx, args).Get(ctx)
 	}
