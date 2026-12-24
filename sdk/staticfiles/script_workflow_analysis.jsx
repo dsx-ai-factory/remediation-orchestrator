@@ -20,6 +20,7 @@ import {
     getWorkflowBadgeStatus,
     getWorkflowTimeRange,
     isWorkflowAnalysisEventError,
+    isWorkflowRunning,
     normalizeWorkflowStatus,
 } from './timeline_utils.js'
 import {
@@ -253,27 +254,11 @@ function WorkflowAnalysisApp() {
               previousRunID
           )
         : ''
-    const workflowLogsURL = useMemo(
-        function findWorkflowLogsURL() {
-            const workflowLogsEvent = events.find(
-                function isWorkflowLogsEvent(event) {
-                    return (
-                        event.type === 'ActivityComplete' &&
-                        event.details?.activityType?.includes(
-                            'get_workflow_logs_url'
-                        )
-                    )
-                }
-            )
-            return workflowLogsEvent?.details?.result?.WorkflowLogsURL || ''
-        },
-        [events]
-    )
-    const configuredGrafanaBasePath =
+    // Use the configured dashboard because historical activity results can contain stale URLs.
+    const grafanaBasePath =
         document
             .getElementById('workflow-analysis-root')
             ?.getAttribute('data-grafana-base-path') || ''
-    const grafanaBasePath = workflowLogsURL || configuredGrafanaBasePath
     const sourceCatalog = useMemo(
         function createSourceCatalog() {
             return buildSourceCatalog(analysisData)
@@ -831,6 +816,14 @@ function WorkflowAnalysisApp() {
                             workflow-id={workflowID}
                             run-id={activeRunID}
                             grafana-base-path={grafanaBasePath}
+                            start-time={workflowTimeRange?.start}
+                            end-time={
+                                isWorkflowRunning(
+                                    analysisData?.workflow_close_time
+                                )
+                                    ? undefined
+                                    : workflowTimeRange?.end
+                            }
                             temporal-ui-base-path={temporalUIBaseURL}
                         />
                     )}

@@ -149,7 +149,6 @@ func TestWorkflowPagesUseTenantTemporalUIBaseURL(t *testing.T) {
 	grafanaBasePath := "https://metrics.example/d/workflow?orgId=1"
 	ss := &ScriptServer{
 		temporalUIBaseURL: serverTemporalUIBaseURL,
-		grafanaBasePath:   grafanaBasePath,
 	}
 	mux := testScriptServerMux(ss)
 
@@ -178,7 +177,8 @@ func TestWorkflowPagesUseTenantTemporalUIBaseURL(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
-				TemporalUIBaseURL: tenantTemporalUIBaseURL,
+				TemporalUIBaseURL:   tenantTemporalUIBaseURL,
+				WorkflowLogsBaseURL: grafanaBasePath,
 			})
 			ctx = rbac.ContextWithScopeChecker(ctx, func(_ context.Context, scope string) bool {
 				return scope == rbac.ScopeSiteAdmin

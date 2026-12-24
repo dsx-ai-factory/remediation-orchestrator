@@ -278,10 +278,11 @@ func createWorkflowRunsInlineActions(temporalUIBaseURL, tenantID string) []htmlu
 	}
 }
 
-func createWorkflowRunsContextMenuActions(tenantID string) []htmlutil.RowAction {
+func createWorkflowRunsContextMenuActions(workflowLogsBaseURL, tenantID string) []htmlutil.RowAction {
 	return []htmlutil.RowAction{
 		workflowRunActionForTenant(htmlutil.Analysis(htmlutil.ExtractWorkflowIDs), tenantID),
 		workflowRunActionForTenant(htmlutil.Debug(htmlutil.ExtractWorkflowIDs), tenantID),
+		htmlutil.WorkflowRunGrafana(workflowLogsBaseURL),
 		workflowRunActionForTenant(htmlutil.DownloadWorkflowAnalysis(htmlutil.ExtractWorkflowIDs), tenantID),
 	}
 }

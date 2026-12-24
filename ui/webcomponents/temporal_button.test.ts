@@ -73,6 +73,52 @@ describe('temporal-button navigation', () => {
         })
     }
 
+    test('builds a Grafana query for a dashboard without parameters', () => {
+        const element = render()
+        element.setAttribute(
+            'grafana-base-path',
+            'https://metrics.example/d/logs'
+        )
+        element.setAttribute('start-time', '1700000000000')
+        const open = jest.spyOn(window, 'open').mockReturnValue(null)
+        clickBadge(element, 'Grafana')
+        expect(open).toHaveBeenCalledWith(
+            'https://metrics.example/d/logs?var-WorkflowID=tenant%3Aworkflow%2Fid&var-RunID=run%3Fattempt%3D1&from=1699999700000&to=now',
+            '_blank'
+        )
+    })
+
+    test('replaces stale Grafana parameters and keeps dashboard settings', () => {
+        const element = render()
+        element.setAttribute('not-script-workflow', '')
+        element.setAttribute(
+            'grafana-base-path',
+            '/d/logs?orgId=1&var-WorkflowID=old&var-RunID=old&from=old&from=older&to=old#panel'
+        )
+        element.setAttribute('start-time', '1700000000000')
+        element.setAttribute('end-time', '1700000060000')
+        const open = jest.spyOn(window, 'open').mockReturnValue(null)
+        clickBadge(element, 'Grafana')
+        expect(open).toHaveBeenCalledWith(
+            '/d/logs?orgId=1&var-WorkflowID=tenant%3Aworkflow%2Fid&var-RunID=run%3Fattempt%3D1&from=1699999700000&to=1700001860000#panel',
+            '_blank'
+        )
+    })
+
+    test.each([
+        '',
+        '  ',
+        '&var-WorkflowID=old',
+        '//metrics.example',
+        'ftp://metrics.example',
+    ])('omits Grafana for invalid base path %p', (basePath) => {
+        const element = render()
+        element.setAttribute('grafana-base-path', basePath)
+        expect(
+            element.querySelector('[data-tooltip-content="Grafana"]')
+        ).toBeNull()
+    })
+
     test('resolves storage at click time, including a cleared selection', () => {
         sessionStorage.setItem('selectedTenantID', 'old')
         const element = render()
@@ -124,10 +170,14 @@ describe('temporal-button navigation', () => {
             clickBadge(element, 'Grafana')
 
             expect(element.querySelector('#injected')).toBeNull()
-            expect(open).toHaveBeenLastCalledWith(
-                `${basePath}&var-WorkflowID=tenant%3Aworkflow%2Fid&var-RunID=run%3Fattempt%3D1&from=now-7d&to=now`,
-                '_blank'
+            const link = new URL(open.mock.calls[0][0] as string)
+            expect(link.searchParams.get('orgId')).toBe(
+                '1"><img id="injected">'
             )
+            expect(link.searchParams.get('var-WorkflowID')).toBe(
+                'tenant:workflow/id'
+            )
+            expect(link.searchParams.get('var-RunID')).toBe('run?attempt=1')
         })
     }
 

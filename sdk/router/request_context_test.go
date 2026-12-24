@@ -33,6 +33,7 @@ func TestWithRequestContext_ResolvesTenantContext(t *testing.T) {
 	defaultUUID := uuid.New()
 	if err := store.UpsertDefaultTenant(t.Context(), defaultUUID, tenant.DefaultTenantID, `
 datacenter = "pdx-prod"
+workflow_logs_base_url = "https://default.example/logs"
 [modules.dynamic_default_only]
 `); err != nil {
 		t.Fatalf("UpsertDefaultTenant(default) error = %v", err)
@@ -50,6 +51,7 @@ datacenter = "pdx-prod"
 		TenantUUID: historyTenantUUID,
 		ConfigTOML: `
 datacenter = "ord-prod"
+workflow_logs_base_url = "https://history.example/logs"
 [modules.history]
 `,
 		Version: 1,
@@ -82,12 +84,14 @@ datacenter = "ord-prod"
 		tenantHeader   string
 		wantTenantID   string
 		wantDatacenter string
+		wantLogsURL    string
 	}{
 		{
 			name:           "default tenant fallback uses static modules",
 			requestPath:    "/monitor",
 			wantTenantID:   tenant.DefaultTenantID,
 			wantDatacenter: "pdx-prod",
+			wantLogsURL:    "https://default.example/logs",
 		},
 		{
 			name:           "metrics tenant alias selects default tenant",
@@ -95,12 +99,14 @@ datacenter = "ord-prod"
 			tenantHeader:   historyTenantUUID.String(),
 			wantTenantID:   tenant.DefaultTenantID,
 			wantDatacenter: "pdx-prod",
+			wantLogsURL:    "https://default.example/logs",
 		},
 		{
 			name:           "query tenant selection uses parsed config modules",
 			requestPath:    "/history?tenant=" + historyTenantID,
 			wantTenantID:   historyTenantID,
 			wantDatacenter: "ord-prod",
+			wantLogsURL:    "https://history.example/logs",
 		},
 		{
 			name:           "header tenant selection uses parsed config modules",
@@ -108,6 +114,7 @@ datacenter = "ord-prod"
 			tenantHeader:   historyTenantUUID.String(),
 			wantTenantID:   historyTenantID,
 			wantDatacenter: "ord-prod",
+			wantLogsURL:    "https://history.example/logs",
 		},
 		{
 			name:           "tenant without modules does not report any enabled modules",
@@ -129,6 +136,9 @@ datacenter = "ord-prod"
 					}
 					if tc.TenantID != tt.wantTenantID {
 						t.Fatalf("TenantID = %q, want %q", tc.TenantID, tt.wantTenantID)
+					}
+					if got := tenant.WorkflowLogsBaseURL(r.Context()); got != tt.wantLogsURL {
+						t.Fatalf("WorkflowLogsBaseURL = %q, want %q", got, tt.wantLogsURL)
 					}
 					if tc.Datacenter != tt.wantDatacenter {
 						t.Fatalf("Datacenter = %q, want %q", tc.Datacenter, tt.wantDatacenter)

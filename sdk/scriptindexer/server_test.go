@@ -543,13 +543,16 @@ func setupTestWorkflowData(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	}
 }
 
-func TestServer_QueryWorkflows_TenantIsolation(t *testing.T) {
-	ctx := context.Background()
+func newTestServerWithTenantWorkflows(t *testing.T) (*Server, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	ctx := t.Context()
 	pool := dbtest.NewMaestroTestDB(t)
-	mainStore, _, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
+	mainStore, cleanup, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slog.Default())
 	if err != nil {
 		t.Fatalf("Failed to create main store: %v", err)
 	}
+	t.Cleanup(cleanup)
+
 	indexerStore := NewScriptStore(mainStore, pool)
 	server := NewServer(indexerStore, "test-queue", nil, testSingleTenantWorkflowExecutor())
 
@@ -596,6 +599,53 @@ func TestServer_QueryWorkflows_TenantIsolation(t *testing.T) {
 			t.Fatalf("Failed to insert run %s: %v", info.wfID, err)
 		}
 	}
+
+	return server, tenantA, tenantB
+}
+
+func TestWorkflowRunsGrafanaDashboard(t *testing.T) {
+	server, tenantA, tenantB := newTestServerWithTenantWorkflows(t)
+
+	for _, test := range []struct {
+		name       string
+		tenantID   uuid.UUID
+		workflowID string
+		dashboard  string
+	}{
+		{"tenant A", tenantA, "server-wf-a", "https://a.example/logs"},
+		{"tenant B", tenantB, "server-wf-b", "https://b.example/logs"},
+		{"no dashboard", tenantB, "server-wf-b", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requestCtx := tenant.NewContext(t.Context(), &tenant.TenantContext{
+				SelectedTenants:     []uuid.UUID{test.tenantID},
+				WorkflowLogsBaseURL: test.dashboard,
+			})
+			req := httptest.NewRequestWithContext(requestCtx, http.MethodGet, "/indexer/workflow_runs", nil)
+			req.Header.Set("HX-Request", "true")
+			w := httptest.NewRecorder()
+			server.getWorkflowRuns(w, req)
+
+			body := w.Body.String()
+			if w.Code != http.StatusOK || !strings.Contains(body, test.workflowID) {
+				t.Fatalf("expected workflow %s in response, got status %d: %s", test.workflowID, w.Code, body)
+			}
+			if test.dashboard == "" {
+				if strings.Contains(body, "Grafana Logs") {
+					t.Error("Grafana Logs should be hidden without a dashboard")
+				}
+			} else if !strings.Contains(body, `href="`+test.dashboard+"?") {
+				t.Errorf("missing Grafana link to %s", test.dashboard)
+			}
+		})
+	}
+}
+
+func TestServer_QueryWorkflows_TenantIsolation(t *testing.T) {
+	server, tenantA, tenantB := newTestServerWithTenantWorkflows(t)
+	ctx := t.Context()
+	ctxA := tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantA}})
+	ctxB := tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantB}})
 
 	t.Run("queryWorkflows tenant A", func(t *testing.T) {
 		workflows, total, err := server.queryWorkflows(ctxA, WorkflowQueryParams{Page: 1, PageSize: 50})
@@ -1095,10 +1145,58 @@ func TestServer_BulkSkipIndexing(t *testing.T) {
 	}
 }
 
+func TestWorkflowRunsGrafanaMenu(t *testing.T) {
+	start := time.UnixMilli(1700000000000)
+	end := start.Add(time.Minute)
+	for _, test := range []struct {
+		name        string
+		completedAt *time.Time
+		wantTo      string
+	}{
+		{name: "completed", completedAt: &end, wantTo: "1700001860000"},
+		{name: "running", wantTo: "now"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			row := map[string]any{
+				"workflow_id":  "example/workflow & retry",
+				"run_id":       "run?attempt=1",
+				"started_at":   start,
+				"completed_at": test.completedAt,
+			}
+			for _, action := range createWorkflowRunsContextMenuActions("https://metrics.example/d/logs", "example") {
+				if action.Label != "Grafana Logs" {
+					continue
+				}
+				if action.HiddenFromTable || action.DisableReason(row) != "" {
+					t.Fatal("Grafana Logs should be available for an indexed run")
+				}
+				link, err := url.Parse(action.Href(row))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if link.Host != "metrics.example" || link.Path != "/d/logs" {
+					t.Fatalf("unexpected Grafana destination: %s", link)
+				}
+				want := url.Values{
+					"var-WorkflowID": {"example/workflow & retry"},
+					"var-RunID":      {"run?attempt=1"},
+					"from":           {"1699999700000"},
+					"to":             {test.wantTo},
+				}
+				if link.Query().Encode() != want.Encode() {
+					t.Errorf("Grafana query = %q, want %q", link.RawQuery, want.Encode())
+				}
+				return
+			}
+			t.Fatal("missing Grafana Logs menu action")
+		})
+	}
+}
+
 func TestWorkflowRunActionLinksIncludeTenant(t *testing.T) {
 	for _, tenantID := range []string{"fleet-demo", "other&ops", ""} {
 		t.Run(tenantID, func(t *testing.T) {
-			actions := append(createWorkflowRunsInlineActions("https://temporal.example/", tenantID), createWorkflowRunsContextMenuActions(tenantID)...)
+			actions := append(createWorkflowRunsInlineActions("https://temporal.example/", tenantID), createWorkflowRunsContextMenuActions("https://metrics.example/d/logs", tenantID)...)
 			for _, runID := range []string{"run-id", ""} {
 				row := map[string]any{"workflow_id": "workflow/id", "run_id": runID}
 				for _, action := range actions {

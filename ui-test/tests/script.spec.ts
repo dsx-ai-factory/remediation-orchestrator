@@ -24,6 +24,7 @@ type WorkflowAnalysisEvent = {
         activityStartSequenceID?: number
         result?: {
             DependencyScripts?: Record<string, { name: string }>
+            WorkflowLogsURL?: string
         }
     }
     timing?: {
@@ -507,6 +508,49 @@ test.describe('Script Explorer', () => {
             await timelinePage.close()
         })
     }
+
+    test('Grafana uses the current dashboard for historical runs', async ({
+        page,
+        testData,
+    }) => {
+        const workflowID = testData['SCRIPT_ANALYSIS_WORKFLOW_ID']
+        const runID = testData['SCRIPT_ANALYSIS_RUN_ID']
+        let startTime: number
+        let closeTime: number
+        await page.route('**/api/v1/script/debug?**', async (route) => {
+            const response = await route.fetch()
+            const analysis = await response.json()
+            startTime = Date.parse(analysis.workflow_start_time)
+            closeTime = Date.parse(analysis.workflow_close_time)
+            const recorded = analysis.events.find(
+                (event: WorkflowAnalysisEvent) =>
+                    event.type === 'ActivityComplete' &&
+                    event.details.result?.WorkflowLogsURL
+            )
+            expect(recorded).toBeDefined()
+            recorded.details.result.WorkflowLogsURL =
+                'https://old.example/d/logs?var-RunID=old'
+            await route.fulfill({ json: analysis })
+        })
+
+        await page.goto(
+            `/script/analysis?workflow_id=${encodeURIComponent(workflowID)}`
+        )
+        const badge = page
+            .getByTestId('analysis-workflow-actions')
+            .locator('[data-tooltip-content="Grafana"]')
+        await expect(badge).toBeVisible()
+        const link = new URL((await badge.getAttribute('data-url'))!)
+        expect(link.origin).toBe('https://dashboards.example.com')
+        expect(link.searchParams.getAll('var-WorkflowID')).toEqual([workflowID])
+        expect(link.searchParams.getAll('var-RunID')).toEqual([runID])
+        expect(link.searchParams.get('from')).toBe(
+            String(startTime! - 5 * 60_000)
+        )
+        expect(link.searchParams.get('to')).toBe(
+            String(closeTime! + 30 * 60_000)
+        )
+    })
 
     test('screenshot test debug view', async ({ page, testData }, testInfo) => {
         const workflowId = testData['SCRIPT_WORKFLOW_ID']
