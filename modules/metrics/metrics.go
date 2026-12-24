@@ -233,7 +233,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 		"set_int_gauge": scriptrt.MakeStarFn(
 			"Sets the value of an integer gauge metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The gauge that define_int_gauge returned. Passing its name is deprecated."},
+				{Name: "name", Doc: "The gauge that define_int_gauge returned. Passing its name is deprecated. No removal release is scheduled."},
 				{Name: "value", Doc: "The value to set."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -278,7 +278,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 		"increment_int_counter": scriptrt.MakeStarFn(
 			"Increments an integer counter metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The counter that define_int_counter returned. Passing its name is deprecated."},
+				{Name: "name", Doc: "The counter that define_int_counter returned. Passing its name is deprecated. No removal release is scheduled."},
 				{Name: "value", Doc: "The value to increment the metric by."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
@@ -327,7 +327,7 @@ func (m *Module) Bindings() scriptrt.StarDict {
 		"record_float_histogram": scriptrt.MakeStarFn(
 			"Records a value in a float histogram metric.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "The histogram that define_float_histogram returned. Passing its name is deprecated."},
+				{Name: "name", Doc: "The histogram that define_float_histogram returned. Passing its name is deprecated. No removal release is scheduled."},
 				{Name: "value", Doc: "The value to record."},
 				{Name: "attrs", Doc: "A dict of attribute key-value pairs.", Optional: true, Default: map[string]string{}},
 			},
