@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -507,11 +508,14 @@ func formatStarlarkValue(value any) string {
 		if len(v) == 0 {
 			return "{}"
 		}
-		// Show first key-value pair
-		for key, val := range v {
-			return fmt.Sprintf(`{"%s": %s, ...}`, key, formatStarlarkValue(val))
+		// Show one key-value pair: the name if there is one, or else the first key in order.
+		key := slices.Min(slices.Collect(maps.Keys(v)))
+		for _, name := range []string{"Name", "name"} {
+			if _, ok := v[name]; ok {
+				key = name
+			}
 		}
-		return "{...}"
+		return fmt.Sprintf(`{"%s": %s, ...}`, key, formatStarlarkValue(v[key]))
 	default:
 		return "..."
 	}

@@ -1044,6 +1044,23 @@ func TestRunningWorkflowStatus_LatestFunctionCall(t *testing.T) {
 		t.Logf("Function call formatted as: %s", result)
 	})
 
+	t.Run("ObjectArgument", func(t *testing.T) {
+		for want, object := range map[string]map[string]any{
+			`f({"Name": "a_metric", ...})`: {"Name": "a_metric", "Description": "A metric.", "Boundaries": []any{1, 5}},
+			`f({"name": "a_node", ...})`:   {"name": "a_node", "id": "1", "labels": nil},
+			`f({"a": "1", ...})`:           {"c": "3", "a": "1", "b": "2"},
+		} {
+			details := scriptworkflow.FunctionCallDetails{FunctionName: "f", Args: []any{object}}
+			// A map's order is random, so one call is not enough.
+			for range 50 {
+				if got := formatStarlarkFunctionCall(details); got != want {
+					t.Errorf("got %s, want %s", got, want)
+					break
+				}
+			}
+		}
+	})
+
 	t.Run("WithoutEventData", func(t *testing.T) {
 		status := &RunningWorkflowStatus{
 			WorkflowID:         "test-workflow",
