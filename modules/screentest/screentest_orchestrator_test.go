@@ -455,6 +455,40 @@ func TestComputeNodeStatuses_DeterminismAndMapping(t *testing.T) {
 			want:       map[string]history.EventType{"n1": history.EventTypeUnknown, "n2": history.EventTypeFailed, "n3": history.EventTypeUnknown, "n4": history.EventTypeUnknown},
 			canceled:   true,
 		},
+		{
+			// n2 is skipped, bad and passed: skipped wins. n3 is bad and passed: bad wins.
+			// The repeated name and the hostname outside the group must not add entries.
+			name: "failure_with_passed_nodes",
+			vr1: &ValidatorResult{
+				KnownBadNodes: map[string]string{"n2": "Insufficient number of nodes per rack", "n3": "XID"},
+				SkippedNodes:  map[string]string{"n2": "Rack distribution validation"},
+				PassedNodes:   []string{"n4", "n2", "n3", "n4", "outside"},
+			},
+			vr2: &ValidatorResult{
+				KnownBadNodes: map[string]string{"n3": "XID", "n2": "Insufficient number of nodes per rack"},
+				SkippedNodes:  map[string]string{"n2": "Rack distribution validation"},
+				PassedNodes:   []string{"outside", "n3", "n2", "n4"},
+			},
+			phaseError: "failed",
+			want:       map[string]history.EventType{"n1": history.EventTypeUnknown, "n2": history.EventTypeSkipped, "n3": history.EventTypeFailed, "n4": history.EventTypePassed},
+			canceled:   false,
+		},
+		{
+			name:       "success_ignores_passed_nodes",
+			vr1:        &ValidatorResult{Result: true, KnownBadNodes: map[string]string{"n2": "xid"}, PassedNodes: []string{"n2"}},
+			vr2:        &ValidatorResult{Result: true, KnownBadNodes: map[string]string{"n2": "xid"}, PassedNodes: []string{"n2"}},
+			phaseError: "",
+			want:       map[string]history.EventType{"n1": history.EventTypePassed, "n2": history.EventTypeFailed, "n3": history.EventTypePassed, "n4": history.EventTypePassed},
+			canceled:   false,
+		},
+		{
+			name:       "canceled_ignores_passed_nodes",
+			vr1:        &ValidatorResult{PassedNodes: []string{"n1"}},
+			vr2:        &ValidatorResult{PassedNodes: []string{"n1"}},
+			phaseError: "",
+			want:       map[string]history.EventType{"n1": history.EventTypeUnknown, "n2": history.EventTypeUnknown, "n3": history.EventTypeUnknown, "n4": history.EventTypeUnknown},
+			canceled:   true,
+		},
 	}
 
 	for _, tc := range cases {
@@ -475,6 +509,39 @@ func TestComputeNodeStatuses_DeterminismAndMapping(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCreateFinalHistoryEventsForNodeGroup_PassedNodeTags(t *testing.T) {
+	const groupError = "validator returned a failure: submission timed out"
+	input := &PhaseRunInput{PhaseNum: 1, PhaseName: "single", Options: ScreenTestOptions{EntrypointName: "screen_test_validate"}}
+	group := &tracker.NodeGroup{ID: "group-1", Nodes: []string{"n1", "n2", "n3"}}
+	events := createFinalHistoryEventsForNodeGroup(input, group, GroupResults{
+		Error: groupError,
+		ValidatorResult: &ValidatorResult{
+			KnownBadNodes: map[string]string{"n2": "submission timed out"},
+			PassedNodes:   []string{"n3", "n1"},
+		},
+	})
+	if len(events) != len(group.Nodes) {
+		t.Fatalf("event count = %d, want one per group member", len(events))
+	}
+	for i, event := range events {
+		// The batch keeps group order so replay rebuilds the same activity input.
+		if *event.Hostname != group.Nodes[i] {
+			t.Fatalf("event %d hostname = %s, want %s", i, *event.Hostname, group.Nodes[i])
+		}
+		gotError, hasError := event.Tags["error"]
+		reason, hasReason := event.Tags["reason"]
+		if *event.Hostname == "n2" {
+			if event.EventType != history.EventTypeFailed || gotError != groupError || reason != "submission timed out" {
+				t.Errorf("n2 event = %s tags %v, want FAILED with the group error and its reason", event.EventType, event.Tags)
+			}
+			continue
+		}
+		if event.EventType != history.EventTypePassed || !hasError || gotError != "" || hasReason {
+			t.Errorf("%s event = %s tags %v, want PASSED with an empty error tag and no reason", *event.Hostname, event.EventType, event.Tags)
+		}
 	}
 }
 
