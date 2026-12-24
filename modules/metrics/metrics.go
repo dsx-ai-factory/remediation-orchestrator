@@ -46,8 +46,8 @@ type (
 )
 
 // IntGauge, IntCounter and FloatHistogram are the metrics that define_* returns.
-// A script records through the value it holds. An empty description is still looked
-// up in the module's defined* maps.
+// A script records through the value it holds. The definition in the module's defined*
+// maps still counts first, so a metric that a Go module defines too keeps Go's.
 type (
 	IntGauge struct {
 		Name        string
@@ -80,11 +80,11 @@ const recordedByNameMetric = "maestro_metric_recorded_by_name_total"
 //
 // State is split across two roles, both per-instance:
 //
-//   - Definition tracking (defined*): populated by define_* and by Go modules,
-//     and read when a metric is recorded by name, to check that it was declared
-//     and to forward the description in the activity payload. A script that
-//     records through the metric it holds needs this only when the description
-//     is empty. Lives on whatever instance handles the script's Starlark calls.
+//   - Definition tracking (defined*): populated by define_* and by Go modules.
+//     The first definition of a name counts when the OTEL instrument is
+//     created. Also read when a metric is recorded by name, to check that it
+//     was declared and to forward the description in the activity payload.
+//     Lives on whatever instance handles the script's Starlark calls.
 //
 //   - Activity-side OTEL instrument cache (intGauges, intCounters,
 //     floatHistograms): populated lazily by Set/Increment/Record activities on
@@ -396,9 +396,8 @@ type (
 )
 
 // SetIntGauge is the activity entry point. Lazily creates the OTEL gauge on
-// first use using args.GaugeDescription (populated either by
-// SetIntGaugeFromWorkflow or by direct callers via lookup of the module's
-// defined map).
+// first use from the module's defined map, or else from
+// args.GaugeDescription.
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -422,24 +421,23 @@ func (m *Module) SetIntGauge(ctx context.Context, args SetIntGaugeArgs) (*SetInt
 }
 
 // ensureIntGauge returns a registered OTEL gauge for this module instance,
-// creating it on demand. description is used only on first registration.
-// If description is empty, falls back to the module's defined map (covering
-// in-process direct callers that don't pass a description). Errors are not
-// fatal to the caller — see SetIntGauge.
+// creating it on demand. The first registration uses the definition in the
+// module's defined map, and description only when there is none, such as on a
+// worker that hasn't loaded the script. Errors are not fatal to the caller —
+// see SetIntGauge.
 func (m *Module) ensureIntGauge(name, description string) (*telemetry.TimestampedIntGauge, error) {
 	m.instrumentsLock.Lock()
 	defer m.instrumentsLock.Unlock()
 	if g, ok := m.intGauges[name]; ok {
 		return g, nil
 	}
-	if description == "" {
-		m.definitionsLock.Lock()
-		def, ok := m.definedIntGauges[name]
-		m.definitionsLock.Unlock()
-		if !ok {
-			return nil, fmt.Errorf("metric %q not defined", name)
-		}
+	m.definitionsLock.Lock()
+	def, ok := m.definedIntGauges[name]
+	m.definitionsLock.Unlock()
+	if ok {
 		description = def.description
+	} else if description == "" {
+		return nil, fmt.Errorf("metric %q not defined", name)
 	}
 	g, err := telemetry.NewTimestampedIntGauge(m.meter, telemetry.TimestampedIntGaugeConfig{
 		GaugeName:        name,
@@ -466,7 +464,7 @@ func (m *Module) shouldBypassActivityScheduling(ctx workflow.Context) bool {
 
 // setIntGaugeBypass records a gauge directly through the underlying OTel
 // instrument, skipping activity scheduling. The instrument is registered on
-// demand via ensureIntGauge (from args, or else the defined map), since on
+// demand via ensureIntGauge (from the defined map, or else args), since on
 // the bypass path no activity ever populates the instrument cache.
 // workflow.DeterministicKeys gives sorted iteration that workflowcheck
 // accepts; an explicit timestamp through TimestampedIntGauge.RecordAt avoids
@@ -551,9 +549,8 @@ type (
 )
 
 // IncrementIntCounter is the activity entry point. Lazily creates the OTEL
-// counter on first use using args.CounterDescription (populated either by
-// IncrementIntCounterFromWorkflow or by direct callers via lookup of the
-// module's defined map).
+// counter on first use from the module's defined map, or else from
+// args.CounterDescription.
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -586,14 +583,13 @@ func (m *Module) ensureIntCounter(name, description string) (metric.Int64Counter
 	if c, ok := m.intCounters[name]; ok {
 		return c, nil
 	}
-	if description == "" {
-		m.definitionsLock.Lock()
-		def, ok := m.definedIntCounters[name]
-		m.definitionsLock.Unlock()
-		if !ok {
-			return nil, fmt.Errorf("metric %q not defined", name)
-		}
+	m.definitionsLock.Lock()
+	def, ok := m.definedIntCounters[name]
+	m.definitionsLock.Unlock()
+	if ok {
 		description = def.description
+	} else if description == "" {
+		return nil, fmt.Errorf("metric %q not defined", name)
 	}
 	c, err := m.meter.Int64Counter(name, metric.WithDescription(description))
 	if err != nil {
@@ -605,7 +601,7 @@ func (m *Module) ensureIntCounter(name, description string) (metric.Int64Counter
 
 // incrementIntCounterBypass increments a counter directly through the underlying
 // OTel instrument, skipping activity scheduling. The instrument is registered
-// on demand via ensureIntCounter (from args, or else the defined map),
+// on demand via ensureIntCounter (from the defined map, or else args),
 // since on the bypass path no activity ever populates the instrument cache.
 // workflow.DeterministicKeys gives sorted iteration that workflowcheck accepts.
 //
@@ -706,9 +702,8 @@ type (
 )
 
 // RecordFloatHistogram is the activity entry point. Lazily creates the OTEL
-// histogram on first use using args.HistogramDescription and
-// args.HistogramBoundaries (populated either by RecordFloatHistogramFromWorkflow
-// or by direct callers via lookup of the module's defined map).
+// histogram on first use from the module's defined map, or else from
+// args.HistogramDescription and args.HistogramBoundaries.
 //
 // Please conform to the naming convention at
 // https://opentelemetry.io/docs/specs/semconv/general/metrics/
@@ -738,19 +733,13 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 	if h, ok := m.floatHistograms[name]; ok {
 		return h, nil
 	}
-	if description == "" || len(boundaries) == 0 {
-		m.definitionsLock.Lock()
-		def, ok := m.definedFloatHistograms[name]
-		m.definitionsLock.Unlock()
-		if !ok {
-			return nil, fmt.Errorf("metric %q not defined", name)
-		}
-		if description == "" {
-			description = def.description
-		}
-		if len(boundaries) == 0 {
-			boundaries = def.boundaries
-		}
+	m.definitionsLock.Lock()
+	def, ok := m.definedFloatHistograms[name]
+	m.definitionsLock.Unlock()
+	if ok {
+		description, boundaries = def.description, def.boundaries
+	} else if description == "" || len(boundaries) == 0 {
+		return nil, fmt.Errorf("metric %q not defined", name)
 	}
 	h, err := m.meter.Float64Histogram(
 		name,
@@ -766,8 +755,8 @@ func (m *Module) ensureFloatHistogram(name, description string, boundaries []flo
 
 // recordFloatHistogramBypass records a histogram value directly through the
 // underlying OTel instrument, skipping activity scheduling. The instrument is
-// registered on demand via ensureFloatHistogram (from args, or else the
-// defined map), which preserves the custom bucket boundaries from
+// registered on demand via ensureFloatHistogram (from the defined map,
+// or else args), which preserves the custom bucket boundaries from
 // DefineFloatHistogram, since on the bypass path no activity ever populates
 // the instrument cache. workflow.DeterministicKeys gives sorted iteration that
 // workflowcheck accepts.

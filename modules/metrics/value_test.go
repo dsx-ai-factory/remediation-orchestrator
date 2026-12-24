@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
@@ -38,6 +40,8 @@ type scriptRun struct {
 	module  *Module
 	reader  *sdkmetric.ManualReader
 	version workflow.Version
+	// defined, when set, runs before the script loads, as Go modules do.
+	defined func()
 	// loaded, when set, runs between the script's load and main().
 	loaded func()
 }
@@ -52,6 +56,9 @@ func (r *scriptRun) load(t *testing.T, body string) (func(workflow.Context) erro
 	logger := slogt.New(t)
 	w := workertest.NewRecordingWorker()
 	r.module = NewModule(w, sdkmetric.NewMeterProvider(sdkmetric.WithReader(r.reader)), "dc", logger)
+	if r.defined != nil {
+		r.defined()
+	}
 	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("metrics", r.module)))
 	source := func(_ context.Context, name string) (*scriptrt.Script, error) {
 		return &scriptrt.Script{Name: name, Contents: definitionsStar}, nil
@@ -70,6 +77,7 @@ def main():
 		r.loaded()
 	}
 	return func(ctx workflow.Context) error {
+		ctx = tenantcontext.WithTenantID(ctx, "a-tenant")
 		_, err := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
 		return err
 	}, w
@@ -113,12 +121,49 @@ func TestScriptRecordsThroughTheMetricItHolds(t *testing.T) {
 					t.Errorf("%s was not recorded", metric)
 				}
 			}
+			if kind := got["a_counter"]["kind"]; kind != "test" {
+				t.Errorf("a_counter has kind %q, want test", kind)
+			}
 			if _, ok := got[recordedByNameMetric]; ok {
 				t.Error("recording through a value counted as recording by name")
 			}
-			h, _ := collected(t, r.reader, "a_histogram").(metricdata.Histogram[float64])
+			h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
 			if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{1, 5}) {
 				t.Errorf("histogram = %+v, want one point with boundaries 1 and 5", h.DataPoints)
+			}
+		})
+	}
+}
+
+func TestGoDefinitionCountsOverTheScripts(t *testing.T) {
+	for name, version := range map[string]workflow.Version{"direct": 1, "through an activity": workflow.DefaultVersion} {
+		t.Run(name, func(t *testing.T) {
+			r := newScriptRun()
+			r.version = version
+			r.defined = func() {
+				if err := errors.Join(
+					r.module.DefineIntGauge("a_gauge", "From Go."),
+					r.module.DefineIntCounter("a_counter", "From Go."),
+					r.module.DefineFloatHistogram("a_histogram", "From Go.", []float64{100, 200}),
+				); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.run(t, `
+    metrics.set_int_gauge(gauge, 7)
+    metrics.increment_int_counter(counter, 2)
+    metrics.record_float_histogram(histogram, 3.0)
+`); err != nil {
+				t.Fatal(err)
+			}
+			for _, metric := range []string{"a_gauge", "a_counter", "a_histogram"} {
+				if got := collected(t, r.reader, metric).Description; got != "From Go." {
+					t.Errorf("%s has description %q, want Go's", metric, got)
+				}
+			}
+			h, _ := collected(t, r.reader, "a_histogram").Data.(metricdata.Histogram[float64])
+			if len(h.DataPoints) != 1 || !slices.Equal(h.DataPoints[0].Bounds, []float64{100, 200}) {
+				t.Errorf("histogram = %+v, want one point with Go's boundaries 100 and 200", h.DataPoints)
 			}
 		})
 	}
@@ -140,8 +185,11 @@ func TestRecordingByNameStillWorksAndIsCounted(t *testing.T) {
 			t.Errorf("%s was not recorded", metric)
 		}
 	}
+	if tenant := got[recordedByNameMetric]["tenant"]; tenant != "a-tenant" {
+		t.Errorf("recorded by name was counted for tenant %q, want a-tenant", tenant)
+	}
 	counts := map[string]int64{}
-	sum, _ := collected(t, r.reader, recordedByNameMetric).(metricdata.Sum[int64])
+	sum, _ := collected(t, r.reader, recordedByNameMetric).Data.(metricdata.Sum[int64])
 	for _, point := range sum.DataPoints {
 		metric, _ := point.Attributes.Value("metric")
 		counts[metric.AsString()] = point.Value
@@ -178,7 +226,7 @@ func TestReplayDoesNotCountRecordingByNameAgain(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := collected(t, r.reader, recordedByNameMetric); got != nil {
+	if got := collected(t, r.reader, recordedByNameMetric).Data; got != nil {
 		t.Errorf("a replay counted %+v", got)
 	}
 }
@@ -221,7 +269,7 @@ func TestREPLLoadsFileThatDefinesMetrics(t *testing.T) {
 	}
 }
 
-func collected(t *testing.T, reader *sdkmetric.ManualReader, name string) metricdata.Aggregation {
+func collected(t *testing.T, reader *sdkmetric.ManualReader, name string) metricdata.Metrics {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &rm); err != nil {
@@ -230,9 +278,9 @@ func collected(t *testing.T, reader *sdkmetric.ManualReader, name string) metric
 	for _, scope := range rm.ScopeMetrics {
 		for _, m := range scope.Metrics {
 			if m.Name == name {
-				return m.Data
+				return m
 			}
 		}
 	}
-	return nil
+	return metricdata.Metrics{}
 }
