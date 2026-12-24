@@ -29,8 +29,6 @@ type supportRequest struct {
 	removeSrSignalFn signalstore.RemovePollerSignalFunc
 
 	onIncidentEventErrors []error
-
-	rt *scriptrt.Runtime
 }
 
 func (r *supportRequest) Attrs() scriptrt.StarDict {
@@ -41,20 +39,11 @@ func (r *supportRequest) Attrs() scriptrt.StarDict {
 			[]scriptrt.Param{
 				{
 					Name: "on_incident_event_fn",
-					Doc:  "A function to invoke when there is a change in incident detected. The function will receive 2 arguments: previous_state (type: ocisr.IncidentState) and current_state (type: ocisr.IncidentState).",
+					Doc:  "A function to invoke when there is a change in incident detected. The function will receive 2 arguments, in this order: previous_state (type: ocisr.IncidentState) and current_state (type: ocisr.IncidentState).",
 				},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, onIncidentEventFn *starlark.Function) error {
-				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-				if !ok {
-					return errors.New("cannot call poll_async from outside temporal workflow")
-				}
-
-				if onIncidentEventFn == nil {
-					return errors.New("on_incident_event_fn is required")
-				}
-
+			func(ctx workflow.Context, onIncidentEventFn func(_ workflow.Context, previous, current *incidentState) error) error {
 				// Get the incident key
 				if r.incident.Key == nil {
 					return errors.New("incident key is missing")
@@ -106,7 +95,7 @@ func (r *supportRequest) Attrs() scriptrt.StarDict {
 
 						// process event
 						l.Info("Received incident event", "IncidentEvent", incidentEvent)
-						if _, err = scriptrt.ExecuteFn(ctx, r.rt, onIncidentEventFn, map[string]any{"previous_state": &incidentEvent.PreviousState, "current_state": &incidentEvent.CurrentState}); err != nil {
+						if err = onIncidentEventFn(ctx, &incidentEvent.PreviousState, &incidentEvent.CurrentState); err != nil {
 							r.onIncidentEventErrors = append(r.onIncidentEventErrors, err)
 							l.Error("on_incident_event_fn returned an error", "Error", err)
 						}

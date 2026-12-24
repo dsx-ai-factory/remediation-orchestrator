@@ -6,16 +6,13 @@ package patterns
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"log/slog"
 
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-func (m *Module) expressionAttrs(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+func (m *Module) expressionAttrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"halt": scriptrt.MakeStarValue("A value compelling patterns to halt iterating through cases.", Halt{}),
 	}
@@ -69,16 +66,17 @@ type Conditional struct {
 	Then Expression
 }
 
-func StarExpression(t *starlark.Thread, rt *scriptrt.Runtime, value any) (Expression, error) {
-	if callable, ok := value.(starlark.Callable); ok {
-		return ExpressionFunc(func(ctx workflow.Context, precursor *Precursor) (any, error) {
-			args, err := scriptrt.MakeTuple(rt, []any{precursor})
-			if err != nil {
-				return nil, fmt.Errorf("failed to make args: %w", err)
-			}
+// scriptValue is a value that a script writes, or computes with a function of the precursor.
+type scriptValue = scriptrt.FuncOrValue[ExpressionFunc]
 
-			// Shove the precursor into thread local storage so we
-			// can retrieve it later, to get metadata and other info.
+// scriptCases maps the cases of a pattern to their handlers.
+type scriptCases = scriptrt.Dict[scriptValue, scriptValue]
+
+func scriptExpression(v scriptValue) Expression {
+	if v.Func != nil {
+		return ExpressionFunc(func(ctx workflow.Context, precursor *Precursor) (any, error) {
+			// Keep the precursor in the storage of the workflow, so that a
+			// pattern called by the function finds its metadata and other info.
 			// This lets us avoid having to manually propagate
 			// the precursor in Starlark, which would be unwieldy
 			// and error prone.
@@ -94,76 +92,38 @@ func StarExpression(t *starlark.Thread, rt *scriptrt.Runtime, value any) (Expres
 			//     { "value": lambda d: patterns.sequence(..., precursor=d)}.
 			//     Again, feels pretty brittle.
 
-			tls, ok := scriptrt.GetThreadLocalStorage(t)
-			if ok {
-				starPrecursor, err2 := scriptrt.MakeStarValue("the value that got us here", precursor).ToStarValue(rt, "precursor")
-				if err2 != nil {
-					return nil, fmt.Errorf("failed to make starlark choice value: %w", err2)
-				}
-				prev := tls.Get(precursorKey)
-				tls.Set(precursorKey, starPrecursor)
+			if tls, ok := scriptrt.GetThreadLocalStorageFromContext(ctx); ok {
+				prev := tls.GetAny(precursorKey)
+				tls.SetAny(precursorKey, precursor)
 				// reset to maintain scope.
-				defer func() {
-					tls.Set(precursorKey, prev)
-				}()
+				defer tls.SetAny(precursorKey, prev)
 			}
-			v, err := starlark.Call(t, callable, args, nil)
-			if err != nil {
-				return nil, err
-			}
-			return scriptrt.FromStarValue(v)
-		}), nil
+			return v.Func(ctx, precursor)
+		})
 	}
-	if v, ok := value.(starlark.Value); ok {
-		var err error
-		value, err = scriptrt.FromStarValue(v)
-		if err != nil {
-			return nil, fmt.Errorf("couldn't convert starlark value to go type: %w", err)
-		}
+	if v.Value == nil {
+		return nil
 	}
-	if value == nil {
-		return nil, nil
-	}
-
-	return NewConstant(value), nil
+	return NewConstant(v.Value)
 }
 
-func StarConditional(t *starlark.Thread, rt *scriptrt.Runtime, when, then any) (*Conditional, error) {
-	c := new(Conditional)
-	var err error
-	c.When, err = StarExpression(t, rt, when)
-	if err != nil {
-		return nil, err
+func scriptConditionals(cases scriptCases) []*Conditional {
+	conditionals := make([]*Conditional, len(cases))
+	for i, c := range cases {
+		conditionals[i] = &Conditional{When: scriptExpression(c.Key), Then: scriptExpression(c.Value)}
 	}
-	c.Then, err = StarExpression(t, rt, then)
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
+	return conditionals
 }
 
-func StarConditionals(t *starlark.Thread, rt *scriptrt.Runtime, starmap starlark.IterableMapping) ([]*Conditional, error) {
-	var conditionals []*Conditional
-	for _, p := range starmap.Items() {
-		conditional, err := StarConditional(t, rt, p[0], p[1])
-		if err != nil {
-			return nil, err
-		}
-		conditionals = append(conditionals, conditional)
-	}
-	return conditionals, nil
-}
-
-func StarScenario(t *starlark.Thread, s string) (string, error) {
+func scenarioOrParent(ctx workflow.Context, s string) (string, error) {
 	if s != "" {
 		return s, nil
 	}
 	// look to see if we're nested in another expression.
 	// If we are, then we'll find the most recent precursor
-	// in thread local storage. We'll use that to populate
+	// in the storage of the workflow. We'll use that to populate
 	// metadata so that it flows from the parent.
-	decision := PrecursorFromThread(t)
-	if decision != nil && s == "" {
+	if decision := PrecursorFromContext(ctx); decision != nil {
 		// carry forward scenario name if empty
 		return decision.Scenario, nil
 	}
@@ -267,18 +227,12 @@ const (
 	precursorKey = "patterns-precursor"
 )
 
-func PrecursorFromThread(t *starlark.Thread) *Precursor {
-	tls, ok := scriptrt.GetThreadLocalStorage(t)
-	if !ok || tls == nil {
+// PrecursorFromContext returns the precursor of the function that the script runs.
+func PrecursorFromContext(ctx workflow.Context) *Precursor {
+	tls, ok := scriptrt.GetThreadLocalStorageFromContext(ctx)
+	if !ok {
 		return nil
 	}
-	starChoice := tls.Get(precursorKey)
-	if starChoice != nil {
-		v, err := scriptrt.FromStarValue(starChoice)
-		if err != nil {
-			return nil
-		}
-		return v.(*Precursor)
-	}
-	return nil
+	precursor, _ := tls.GetAny(precursorKey).(*Precursor)
+	return precursor
 }

@@ -4,15 +4,19 @@
 package ocisr
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/slogt"
 	"github.com/oracle/oci-go-sdk/v65/cims"
 	"go.temporal.io/sdk/activity"
+	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -20,6 +24,20 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
+
+// incidentRuntime gives scripts a support request as incident.request.
+func incidentRuntime(t *testing.T, updated *int) (*supportRequest, *scriptrt.Runtime) {
+	t.Helper()
+	key := "synthetic-incident"
+	request := &supportRequest{
+		incident:         cims.Incident{Key: &key, Ticket: &cims.Ticket{TimeUpdated: updated}},
+		createSrSignalFn: signalstore.CreatePollerSignalFunc(temporalutil.NewExecuteActivityFunc[signalstore.CreatePollerSignalArgs, signalstore.CreateSignalResult]("test", "create", nil, temporalutil.DefaultFastTimeout)),
+		removeSrSignalFn: signalstore.RemovePollerSignalFunc(temporalutil.NewExecuteActivityFunc[signalstore.RemoveSignalArgs, signalstore.RemoveSignalResult]("test", "remove", nil, temporalutil.DefaultFastTimeout)),
+	}
+	return request, scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("incident", scriptrt.ModuleFunc("incident", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
+		return scriptrt.StarDict{"request": scriptrt.MakeStarValue("Synthetic support request.", request)}
+	}, (&Module{}).StarTypes()...))))
+}
 
 func TestClosedIncidentStopsSubscriptionWhileWorkflowRemainsOpen(t *testing.T) {
 	for _, version := range []workflow.Version{workflow.DefaultVersion, 1} {
@@ -35,16 +53,9 @@ func TestClosedIncidentStopsSubscriptionWhileWorkflowRemainsOpen(t *testing.T) {
 				removed++
 				return &signalstore.RemoveSignalResult{}, nil
 			}, activity.RegisterOptions{Name: "test/remove"})
-			key, updated := "synthetic-incident", 1
-			request := &supportRequest{
-				incident:         cims.Incident{Key: &key, Ticket: &cims.Ticket{TimeUpdated: &updated}},
-				createSrSignalFn: signalstore.CreatePollerSignalFunc(temporalutil.NewExecuteActivityFunc[signalstore.CreatePollerSignalArgs, signalstore.CreateSignalResult]("test", "create", nil, temporalutil.DefaultFastTimeout)),
-				removeSrSignalFn: signalstore.RemovePollerSignalFunc(temporalutil.NewExecuteActivityFunc[signalstore.RemoveSignalArgs, signalstore.RemoveSignalResult]("test", "remove", nil, temporalutil.DefaultFastTimeout)),
-			}
-			request.rt = scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("incident", scriptrt.ModuleFunc("incident", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
-				return scriptrt.StarDict{"request": scriptrt.MakeStarValue("Synthetic support request.", request)}
-			}, (&Module{}).StarTypes()...))))
-			session, err := request.rt.LoadScript(&scriptrt.Script{Name: "incident.star", Contents: `
+			updated := 1
+			request, rt := incidentRuntime(t, &updated)
+			session, err := rt.LoadScript(&scriptrt.Script{Name: "incident.star", Contents: `
 def changed(previous_state, current_state):
     """Validate an incident notification.
 
@@ -98,4 +109,69 @@ def main():
 			}
 		})
 	}
+}
+
+// The callback comes from a helper file. Its log lines name the script that
+// subscribed, and the helper as the file they are written in.
+func TestIncidentCallbackLogsForTheRunningScript(t *testing.T) {
+	var logs bytes.Buffer
+	suite := &testsuite.WorkflowTestSuite{}
+	suite.SetLogger(temporallog.NewStructuredLogger(slog.New(slog.NewJSONHandler(&logs, nil))))
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(func(context.Context, signalstore.CreatePollerSignalArgs) (*signalstore.CreateSignalResult, error) {
+		return &signalstore.CreateSignalResult{SignalName: "incident"}, nil
+	}, activity.RegisterOptions{Name: "test/create"})
+	env.RegisterActivityWithOptions(func(context.Context, signalstore.RemoveSignalArgs) (*signalstore.RemoveSignalResult, error) {
+		return &signalstore.RemoveSignalResult{}, nil
+	}, activity.RegisterOptions{Name: "test/remove"})
+	updated := 1
+	_, rt := incidentRuntime(t, &updated)
+	helper := &scriptrt.Script{Name: "helper.star", Contents: `
+def changed(previous_state, current_state):
+    """Print an incident notification.
+
+    Args:
+        previous_state: incident.IncidentState, previous state.
+        current_state: incident.IncidentState, current state.
+    """
+    print("incident changed")
+`}
+	script := &scriptrt.Script{Name: "main.star", Contents: `
+load("helper.star", "changed")
+def main():
+    incident.request.subscribe_to_incident_events(changed)
+`}
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow("incident", incidentChangeEvent{CurrentState: incidentState{LifecycleState: cims.LifecycleStateClosed, TimeUpdated: &updated}})
+	}, time.Second)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		session, err := rt.LoadScript(script, scriptrt.WithDependencyScripts(map[string]*scriptrt.Script{helper.Name: helper}), scriptrt.WithWorkflowContext(ctx))
+		if err != nil {
+			return err
+		}
+		main, err := session.GetGlobal("main")
+		if err != nil {
+			return err
+		}
+		if _, err := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx)); err != nil {
+			return err
+		}
+		return workflow.Sleep(ctx, time.Minute)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(logs.String()) {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["msg"] == "incident changed" {
+			if entry["script_name"] != "main.star" || entry["loaded_script"] != "helper.star" {
+				t.Errorf("script_name = %v, loaded_script = %v, want main.star and helper.star", entry["script_name"], entry["loaded_script"])
+			}
+			return
+		}
+	}
+	t.Errorf("the callback logged nothing: %s", logs.String())
 }

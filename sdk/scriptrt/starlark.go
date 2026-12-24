@@ -252,7 +252,7 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 		if param.Optional {
 			seenOptional = true
 			if param.Default == nil {
-				if t == reflect.TypeFor[*starlark.Function]() || t == reflect.TypeFor[*Callback]() {
+				if t == reflect.TypeFor[*starlark.Function]() || isFunctionParam(t) {
 					param.Default = reflect.Zero(t).Interface()
 				} else if t != reflect.TypeFor[starlark.Callable]() {
 					return nil, fmt.Errorf("optional param %s must have a default value", param.Name)
@@ -269,11 +269,10 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 			return nil, fmt.Errorf("param %s: ClusterIDFilter is only supported for an optional string or []string", param.Name)
 		}
 
-		// Callback is a Go parameter type. Scripts still pass a function.
-		scriptType := t
-		if t == reflect.TypeFor[*Callback]() {
-			scriptType = reflect.TypeFor[*starlark.Function]()
+		if err := checkParamType(t); err != nil {
+			return nil, fmt.Errorf("param %s: %w", param.Name, err)
 		}
+		scriptType := scriptParamType(t)
 		starType, err := toStarType(rt, scriptType.String())
 		if err != nil {
 			return nil, fmt.Errorf("couldn't convert param %s with type %s to starlark type: %w", param.Name, t.String(), err)
@@ -292,6 +291,22 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 	}
 
 	return paramTypes, nil
+}
+
+// isFunctionParam reports whether a script passes a function for a parameter of type t.
+func isFunctionParam(t reflect.Type) bool {
+	return t == reflect.TypeFor[*Callback]() || t.Kind() == reflect.Func
+}
+
+// scriptParamType returns the type that the docs of a script show for a parameter of type t.
+func scriptParamType(t reflect.Type) reflect.Type {
+	if isFunctionParam(t) {
+		return reflect.TypeFor[*starlark.Function]()
+	}
+	if arg, ok := reflect.New(t).Interface().(scriptArgument); ok {
+		return arg.scriptType()
+	}
+	return t
 }
 
 func (s *starFn) validateReturnSignature() error {
@@ -386,9 +401,13 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //   - The Go function must return an error type.
 //   - Document the script arguments in order, omitting the implicit parameters.
 //   - Optional parameters must come after required parameters.
+//   - A function that calls a script's function right away takes it as a Go function, such as
+//     func(workflow.Context, string) (bool, error). It takes workflow.Context first, and
+//     returns an error, or a bool or any and an error. It works only in the workflow run that
+//     passed it. The script's function may leave out the last arguments.
 //   - Use *Callback for functions registered during file evaluation and invoked later.
-//     An optional *Callback defaults to nil and accepts None.
-//   - Optional parameters must provide default values except for *Callback, *starlark.Function and starlark.Callable.
+//   - An optional Go function or *Callback defaults to nil and accepts None.
+//   - Optional parameters must provide default values except for functions and starlark.Callable.
 //     Use immutable values or containers of such values. Each call gets private copies of
 //     mutable Go maps and slices and Starlark lists, dictionaries and sets. Frozen containers
 //     stay read-only. Slice copies include only visible elements. Identical slice views share

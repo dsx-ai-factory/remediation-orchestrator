@@ -316,7 +316,7 @@ func makeStarFnWithKwargs(rt *Runtime, name string, gofn reflect.Value, inputs s
 
 		recordDeprecatedArguments(rt, thread, name, boundStarFnArgs.deprecatedValues)
 
-		goArguments, err := toGoFnArguments(thread, name, inputs.explicit, matchedStarFnSignature, boundStarFnArgs)
+		goArguments, err := toGoFnArguments(rt, thread, name, inputs.explicit, matchedStarFnSignature, boundStarFnArgs)
 		if err != nil {
 			return starlark.None, err
 		}
@@ -502,7 +502,7 @@ func recordDeprecatedArguments(rt *Runtime, thread *starlark.Thread, functionNam
 	}
 }
 
-func convertStarArgument(thread *starlark.Thread, value starlark.Value, target reflect.Type) (reflect.Value, error) {
+func convertStarArgument(rt *Runtime, thread *starlark.Thread, value starlark.Value, target reflect.Type) (reflect.Value, error) {
 	// A callback can request the concrete Starlark value itself. Converting
 	// it to Go first would turn a *starlark.Dict into a map, for example.
 	if reflect.TypeOf(value) == target {
@@ -526,6 +526,19 @@ func convertStarArgument(thread *starlark.Thread, value starlark.Value, target r
 		// A Go slice or map would lose the original Starlark interfaces.
 		return convertReflectValue(reflect.ValueOf(value), target)
 	}
+	if target.Kind() == reflect.Func {
+		fn, ok := value.(starlark.Callable)
+		if !ok {
+			return reflect.Value{}, fmt.Errorf("expected function, got %s", value.Type())
+		}
+		return bindFunction(rt, thread, fn, target), nil
+	}
+	if arg, ok := reflect.New(target).Interface().(scriptArgument); ok {
+		err := arg.fromScript(func(part starlark.Value, t reflect.Type) (reflect.Value, error) {
+			return convertStarArgument(rt, thread, part, t)
+		}, value)
+		return reflect.ValueOf(arg).Elem(), err
+	}
 	v, err := FromStarValue(value)
 	if err != nil {
 		return reflect.Value{}, err
@@ -535,11 +548,11 @@ func convertStarArgument(thread *starlark.Thread, value starlark.Value, target r
 
 // toGoFnArguments runs only after binding so conversion cannot influence
 // which Starlark signature is accepted.
-func toGoFnArguments(thread *starlark.Thread, functionName string, paramTypes []reflect.Type, signature starFnSignature, bound starFnArgs) ([]reflect.Value, error) {
+func toGoFnArguments(rt *Runtime, thread *starlark.Thread, functionName string, paramTypes []reflect.Type, signature starFnSignature, bound starFnArgs) ([]reflect.Value, error) {
 	// Leave room for the arguments that prependContext adds after conversion.
 	rvs := make([]reflect.Value, len(paramTypes), len(paramTypes)+4)
 	for i, arg := range bound.requiredValues {
-		value, err := convertStarArgument(thread, arg, paramTypes[i])
+		value, err := convertStarArgument(rt, thread, arg, paramTypes[i])
 		if err != nil {
 			return nil, fmt.Errorf("error in %s: couldn't convert arg %d: %w", functionName, i, err)
 		}
@@ -549,11 +562,11 @@ func toGoFnArguments(thread *starlark.Thread, functionName string, paramTypes []
 	optional := rvs[len(bound.requiredValues):]
 	for _, kwarg := range bound.optionalKeywords {
 		param := signature.optionalParams[kwarg.index]
-		if param.ReflectType == reflect.TypeFor[*Callback]() && kwarg.value == starlark.None {
-			// The only valid callback default is nil.
+		if isFunctionParam(param.ReflectType) && kwarg.value == starlark.None {
+			// The only valid default for a function is nil.
 			continue
 		}
-		value, err := convertStarArgument(thread, kwarg.value, param.ReflectType)
+		value, err := convertStarArgument(rt, thread, kwarg.value, param.ReflectType)
 		if err != nil {
 			return nil, fmt.Errorf("error in %s: couldn't convert reflect value for kwarg %q: %w", functionName, param.Name, err)
 		}
