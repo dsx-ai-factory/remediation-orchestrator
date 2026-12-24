@@ -5,10 +5,14 @@ package jira
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"sync"
+
+	"golang.org/x/sync/semaphore"
 )
+
+var errConnectionNotFound = errors.New("not found")
 
 type jiraClientProvider struct {
 	entries map[string]*jiraClientEntry
@@ -16,7 +20,7 @@ type jiraClientProvider struct {
 
 type jiraClientEntry struct {
 	config *ConnectionConfig
-	mu     sync.Mutex
+	lock   *semaphore.Weighted // unlike a mutex, waiting for it ends with the caller's context
 	client *connectionImpl
 }
 
@@ -32,7 +36,7 @@ func newJiraClientProvider(configs map[string]*ConnectionConfig) *jiraClientProv
 			continue
 		}
 		configCopy := copyConnectionConfig(config)
-		entries[name] = &jiraClientEntry{config: configCopy}
+		entries[name] = &jiraClientEntry{config: configCopy, lock: semaphore.NewWeighted(1)}
 	}
 	return &jiraClientProvider{entries: entries}
 }
@@ -53,11 +57,13 @@ func copyConnectionConfig(config *ConnectionConfig) *ConnectionConfig {
 func (p *jiraClientProvider) Client(ctx context.Context, name string) (*connectionImpl, error) {
 	entry, ok := p.entries[name]
 	if !ok {
-		return nil, fmt.Errorf("connection %q not found", name)
+		return nil, fmt.Errorf("connection %q %w", name, errConnectionNotFound)
 	}
 
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
+	if err := entry.lock.Acquire(ctx, 1); err != nil {
+		return nil, fmt.Errorf("failed to wait for the client of connection %q: %w", name, err)
+	}
+	defer entry.lock.Release(1)
 
 	if entry.client != nil {
 		return entry.client, nil

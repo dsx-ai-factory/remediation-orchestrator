@@ -501,7 +501,7 @@ func (m *Module) startWorkflowWhenFilter(ctx workflow.Context, args core.Entrypo
 
 const workItemCaseJQLSignalKind = "workitem.case_jql"
 
-// Each condition makes a serial Jira request within a one-minute activity.
+// The conditions on one connection make serial Jira requests within a one-minute activity.
 const workItemCaseJQLBatchSize = 50
 
 func (m *Module) registerWorkItemCaseJQLPoller(w worker.Worker, signalstoreModule *signalstore.Module, pollingInterval time.Duration) {
@@ -512,8 +512,10 @@ func (m *Module) workItemCaseJQLSignalFilter(ctx workflow.Context, args signalst
 	if len(args.Signals) == 0 {
 		return &signalstore.SignalFilterResult{}, nil
 	}
-	items := make([]workItemCaseJQLMatchItem, 0, len(args.Signals))
-	for _, sig := range args.Signals {
+	// Items line up with the signals, so a match's index finds its signal.
+	items := make([]workItemCaseJQLMatchItem, len(args.Signals))
+	complete := false
+	for i, sig := range args.Signals {
 		connName, _ := sig.Metadata["connection_name"].(string)
 		key, _ := sig.Metadata["work_item_key"].(string)
 		id, _ := sig.Metadata["work_item_id"].(string)
@@ -525,14 +527,15 @@ func (m *Module) workItemCaseJQLSignalFilter(ctx workflow.Context, args signalst
 		if connName == "" || id == "" || jql == "" {
 			continue
 		}
-		items = append(items, workItemCaseJQLMatchItem{
+		items[i] = workItemCaseJQLMatchItem{
 			ConnectionName: connName,
 			WorkItemKey:    key,
 			WorkItemID:     id,
 			JQL:            jql,
-		})
+		}
+		complete = true
 	}
-	if len(items) == 0 {
+	if !complete {
 		return &signalstore.SignalFilterResult{}, nil
 	}
 	result, err := executeWorkItemCaseJQLMatch(ctx, items)
@@ -550,5 +553,9 @@ func (m *Module) workItemCaseJQLSignalFilter(ctx workflow.Context, args signalst
 			filtered.Args = append(filtered.Args, matchVal)
 		}
 	}
-	return &filtered, nil
+	var errs []error
+	for _, failure := range result.Errors {
+		errs = append(errs, fmt.Errorf("work item case JQL match: %s", failure))
+	}
+	return &filtered, errors.Join(errs...)
 }

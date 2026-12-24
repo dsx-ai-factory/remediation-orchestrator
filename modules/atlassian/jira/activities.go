@@ -9,12 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 	"jaytaylor.com/html2text"
@@ -415,6 +418,7 @@ type (
 	workItemCaseJQLMatchResult struct {
 		MatchingIndices []int
 		MatchValues     []string // value for each matching index (e.g. the JQL that matched), same order as MatchingIndices
+		Errors          []string // conditions that could not be checked
 	}
 )
 
@@ -1034,28 +1038,104 @@ func registerHelperActivities(w worker.Worker, clients *jiraClientProvider) {
 // registerPollerActivities registers poller-related activities
 func registerPollerActivities(w worker.Worker, clients *jiraClientProvider) {
 	temporalutil.RegisterActivity(w, ModuleName, ActivityWorkItemCaseJQLMatch, func(ctx context.Context, args workItemCaseJQLMatchArgs) (*workItemCaseJQLMatchResult, error) {
-		var matching []int
-		var matchValues []string
+		matched, errs := matchWorkItemCaseJQLs(ctx, clients, args.Items)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		result := &workItemCaseJQLMatchResult{}
+		temporary := false
 		for idx, item := range args.Items {
-			client, err := clients.Client(ctx, item.ConnectionName)
-			if err != nil {
-				return nil, fmt.Errorf("failed to get client: %w", err)
-			}
-
-			// Build JQL query: "(key = ITEM-123) AND (user_jql)"
-			fullJQL := fmt.Sprintf("(key = %s) AND (%s)", item.WorkItemKey, item.JQL)
-			results, err := atlassian.ErrorFromResponseWithValue(client.IssueSearchJQL(ctx, fullJQL, nil, nil, 1, ""))
-			if err != nil {
-				return nil, fmt.Errorf("failed to search JQL: %w", err)
-			}
-
-			if len(results.Issues) > 0 {
-				matching = append(matching, idx)
-				matchValues = append(matchValues, item.JQL)
+			if err := errs[idx]; err != nil {
+				temporary = temporary || isTemporaryJiraError(err)
+				result.Errors = append(result.Errors, fmt.Sprintf("work item %s on connection %q, condition %q: %s",
+					item.WorkItemKey, item.ConnectionName, item.JQL, shortErrorText(err)))
+			} else if matched[idx] {
+				result.MatchingIndices = append(result.MatchingIndices, idx)
+				result.MatchValues = append(result.MatchValues, item.JQL)
 			}
 		}
-		return &workItemCaseJQLMatchResult{MatchingIndices: matching, MatchValues: matchValues}, nil
+		// The next poll can come after a short wait has timed out, so give Jira a
+		// moment to recover first. A longer outage must not hold up the matches.
+		if temporary && activity.GetInfo(ctx).Attempt < caseJQLMatchAttempts {
+			return nil, errors.New(strings.Join(result.Errors, "; "))
+		}
+		return result, nil
 	}, temporalutil.DefaultFastTimeout)
+}
+
+// caseJQLMatchAttempts is how often a batch is checked while Jira fails temporarily.
+const caseJQLMatchAttempts = 3
+
+var errConnectionTimedOut = errors.New("not checked, the connection already timed out")
+
+// isTemporaryJiraError reports whether trying again could help. Jira's client errors
+// are already marked non-retryable, and a provider's connections never change.
+func isTemporaryJiraError(err error) bool {
+	var appErr *temporal.ApplicationError
+	if errors.As(err, &appErr) && appErr.NonRetryable() {
+		return false
+	}
+	return !errors.Is(err, errConnectionNotFound)
+}
+
+// shortErrorText keeps a proxy's HTML error page from pushing a batch over Temporal's
+// payload limit, which would lose the matches too.
+func shortErrorText(err error) string {
+	const maxLen = 500
+	text := err.Error()
+	if len(text) <= maxLen {
+		return text
+	}
+	return strings.ToValidUTF8(text[:maxLen], "") + "..."
+}
+
+// matchWorkItemCaseJQLs checks the connections side by side and stops at the first
+// timeout on each, so a slow one doesn't use up the time of the others.
+func matchWorkItemCaseJQLs(ctx context.Context, clients *jiraClientProvider, items []workItemCaseJQLMatchItem) ([]bool, []error) {
+	// Matches are lost if the attempt runs out of time, so stop early enough to return them.
+	ctx, cancel := context.WithTimeout(ctx, temporalutil.DefaultFastTimeout.StartToClose*3/4)
+	defer cancel()
+	byConnection := map[string][]int{}
+	for idx, item := range items {
+		if item.JQL != "" {
+			byConnection[item.ConnectionName] = append(byConnection[item.ConnectionName], idx)
+		}
+	}
+	matched := make([]bool, len(items))
+	errs := make([]error, len(items))
+	var wg sync.WaitGroup
+	for _, indices := range byConnection {
+		wg.Go(func() {
+			timedOut := false
+			for _, idx := range indices {
+				if timedOut {
+					errs[idx] = errConnectionTimedOut
+					continue
+				}
+				// Keep checking after other errors, so one bad condition does not hold up the other waiters.
+				matched[idx], errs[idx] = matchWorkItemCaseJQL(ctx, clients, items[idx])
+				var netErr net.Error
+				timedOut = errors.As(errs[idx], &netErr) && netErr.Timeout()
+			}
+		})
+	}
+	wg.Wait()
+	return matched, errs
+}
+
+func matchWorkItemCaseJQL(ctx context.Context, clients *jiraClientProvider, item workItemCaseJQLMatchItem) (bool, error) {
+	client, err := clients.Client(ctx, item.ConnectionName)
+	if err != nil {
+		return false, fmt.Errorf("failed to get client: %w", err)
+	}
+
+	// Build JQL query: "(key = ITEM-123) AND (user_jql)"
+	fullJQL := fmt.Sprintf("(key = %s) AND (%s)", item.WorkItemKey, item.JQL)
+	results, err := atlassian.ErrorFromResponseWithValue(client.IssueSearchJQL(ctx, fullJQL, nil, nil, 1, ""))
+	if err != nil {
+		return false, fmt.Errorf("failed to search JQL: %w", err)
+	}
+	return len(results.Issues) > 0, nil
 }
 
 // Package-level helper functions for paginated and composite activity execution
