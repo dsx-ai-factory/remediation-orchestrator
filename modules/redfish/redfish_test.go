@@ -4,10 +4,12 @@
 package redfish
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1197,6 +1199,38 @@ func TestGetConsoleTextReleasesTunnelAndTempFiles(t *testing.T) {
 				t.Errorf("screen capture files left behind: %v", left)
 			}
 		})
+	}
+}
+
+func TestGetConsoleTextWarnsWhenScreenshotRemovalFails(t *testing.T) {
+	events := &cleanupEvents{}
+	srv := newFakeBMC(t, events, fakeBMCOptions{})
+
+	// This stand-in tesseract swaps the screenshot for a non-empty directory,
+	// which os.Remove cannot delete even when the test runs as root.
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'console text' > \"$2.txt\"\n/bin/rm \"$1\"\n/bin/mkdir -p \"$1/keep\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tesseract"), []byte(script), 0o755); err != nil {
+		t.Fatalf("failed to write fake tesseract: %v", err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("TMPDIR", t.TempDir())
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := getConsoleText(ctx, newTunneledModule(srv, events), "bmc.example.com", "admin", ""); err != nil {
+		t.Fatalf("getConsoleText() unexpected error: %v", err)
+	}
+
+	for _, want := range []string{"level=WARN", "failed to remove temporary screenshot", "bmc-screencap-"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs = %q, want substring %q", logs.String(), want)
+		}
 	}
 }
 

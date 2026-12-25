@@ -900,7 +900,11 @@ func getConsoleText(ctx context.Context, redfishModule *Module, target, username
 	}
 
 	// Schedule the temporary image file to be closed and deleted
-	defer os.Remove(tmpImgFile.Name())
+	defer func() {
+		if err := os.Remove(tmpImgFile.Name()); err != nil {
+			slog.WarnContext(ctx, "failed to remove temporary screenshot", "path", tmpImgFile.Name(), "error", err)
+		}
+	}()
 	defer tmpImgFile.Close()
 
 	// Copy the response body to the temporary image file
