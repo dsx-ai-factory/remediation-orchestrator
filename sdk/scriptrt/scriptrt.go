@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,6 +51,7 @@ var (
 	temporalLocalKey             = "temporal-context"
 	localStorageInWorkflowCtxKey = "workflow-context-local-storage"
 	metadataValidationLocalKey   = "metadata-validation"
+	callbackOwnerKey             = "scriptrt.callbackOwner"
 )
 
 const (
@@ -542,6 +544,12 @@ func (s *Session) executeGlobal() error {
 		}
 
 		thread := s.getThread()
+		// A cloned thread shares this reference and can outlive evaluation.
+		// Expire the reference without changing an owner already in use.
+		var active atomic.Pointer[callbackOwner]
+		active.Store(&callbackOwner{rt: s.rt, name: s.script.Name})
+		thread.SetLocal(callbackOwnerKey, &active)
+		defer active.Store(nil)
 		globals, err = prog.Init(thread, builtIns)
 		//workflowcheck:ignore freezing Starlark globals iterates a map in order-independent fashion, matching starlark.ExecFileOptions
 		globals.Freeze()
