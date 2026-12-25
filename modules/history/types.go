@@ -3,9 +3,7 @@
 
 package history
 
-// TicketSettings represents configuration for a specific ticket type
-type TicketSettings struct {
-	Prefix     string
-	BaseURL    string
-	IsProvider bool
-}
+import breakfixui "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/ui"
+
+// TicketSettings retains the history module's configuration contract.
+type TicketSettings = breakfixui.TicketSettings
