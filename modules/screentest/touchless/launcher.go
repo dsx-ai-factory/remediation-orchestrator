@@ -96,6 +96,12 @@ func (l *screentestLauncher) GetOrCreatePipelineRun(ctx workflow.Context, scope 
 	return l.screentest.GetOrCreatePipelineRun(ctx, scope.Scope())
 }
 
+// ProcessPendingPipelineRequests uses the pipeline's stable scope so queued
+// requests survive a rename.
+func (l *screentestLauncher) ProcessPendingPipelineRequests(ctx workflow.Context, scope pipeline.ResolvedScope, runID int64, spec []byte) error {
+	return l.screentest.ProcessPendingPipelineRequests(ctx, scope.Scope(), runID, spec)
+}
+
 // refusedOutcome names the requested nodes the gate left out of accepted
 func refusedOutcome(hostnames, accepted []string) LaunchOutcome {
 	acceptedSet := make(map[string]bool, len(accepted))

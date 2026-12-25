@@ -2106,3 +2106,51 @@ func summaryContainsHostname(summary FailSummary, hostname string) bool {
 	}
 	return false
 }
+
+type phaseResetDomainsArgs struct {
+	HostnameByID map[string]string
+}
+
+type phaseResetMembership struct {
+	Domains []pipeline.PhaseResetDomain
+}
+
+// Project a single hierarchy snapshot so counts and assignments agree even
+// during topology refreshes. Only selected hosts need to enter workflow history.
+func (sta *screentestActivities) phaseResetDomains(ctx context.Context, args phaseResetDomainsArgs) (*phaseResetMembership, error) {
+	hierarchy, err := sta.module.topologyProvider.GetTopologyHierarchyCtx(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read reset topology: %w", err)
+	}
+	if hierarchy == nil || hierarchy.Root() == nil {
+		return nil, fmt.Errorf("no topology hierarchy available")
+	}
+	remaining := make(map[string]string, len(args.HostnameByID))
+	for id, host := range args.HostnameByID {
+		remaining[host] = id
+	}
+	result := &phaseResetMembership{}
+	// NewHierarchy deduplicates hostnames and sorts the domain children by name.
+	for _, domain := range hierarchy.Root().ChildrenOfType(topology.ScopeTypeDomain) {
+		coverage := pipeline.PhaseResetDomain{Name: domain.Name}
+		for _, host := range domain.DescendantNodeNames() {
+			if isSlurmTopologyPlaceholder(host) {
+				continue
+			}
+			coverage.Total++
+			if id, ok := remaining[host]; ok {
+				coverage.Targets = append(coverage.Targets, pipeline.PhaseResetTarget{Hostname: host, DatacenterNodeID: id})
+				delete(remaining, host)
+			}
+		}
+		if len(coverage.Targets) > 0 {
+			result.Domains = append(result.Domains, coverage)
+		}
+	}
+	if len(remaining) > 0 {
+		host := slices.Sorted(maps.Keys(remaining))[0]
+		err = fmt.Errorf("no topology domain for hostname %q", host)
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
+	}
+	return result, nil
+}

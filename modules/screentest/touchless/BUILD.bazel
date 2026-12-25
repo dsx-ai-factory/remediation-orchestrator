@@ -317,6 +317,7 @@ go_test(
         "//modules/noderegistry",
         "//modules/screentest/history",
         "//modules/screentest/pipeline",
+        "//modules/screentest/pipeline/pipelinetest",
         "//modules/screentest/results/parser/v1:parser",
         "//modules/screentest/results/parser/v2:parser",
         "//modules/screentest/sharedresultstore",

@@ -22,8 +22,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	st_history "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -53,7 +55,7 @@ func setupScreenTestEnv(t *testing.T, scriptName string, scriptContent string, s
 	return setupScreenTestEnvExtended(t, map[string]string{scriptName: scriptContent}, screentestConfig)
 }
 
-func setupScreenTestEnvExtended(t *testing.T, scripts map[string]string, screentestConfig string) *TestEnvironment {
+func setupScreenTestEnvExtended(t *testing.T, scripts map[string]string, screentestConfig string, options ...TestOption) *TestEnvironment {
 	scriptOpts := make([]TestOption, 0)
 	for scriptName, scriptContent := range scripts {
 		scriptOpts = append(scriptOpts, WithScript(scriptName, scriptContent))
@@ -76,6 +78,7 @@ allow_insecure_host_key = true
 `))
 	scriptOpts = append(scriptOpts, WithModuleConfig("testing", ``))
 
+	scriptOpts = append(scriptOpts, options...)
 	return NewTestEnvironment(t,
 		scriptOpts...,
 	)
@@ -5252,22 +5255,7 @@ register_workflow(do_reset)
 	// is present in topology and stale in node registry, so it must still be reset:
 	// the registry sync marks every node stale up front and re-marks them one batch
 	// at a time, so filtering on sync status here would reset part of a domain.
-	topologyBlocks := []struct {
-		index   int
-		name    string
-		pattern string
-		size    int
-	}{
-		{0, "topo72001", "topo72001-T[01-03]", 3},
-		{1, "topo72002", "topo72002-T[01-02]", 2},
-	}
-	for _, b := range topologyBlocks {
-		if _, err := env.Pool.Exec(ctx, `
-			INSERT INTO slurm_topology_blocks (cluster_id, index, name, pattern, size)
-			VALUES ('test-cluster', $1, $2, $3, $4)`, b.index, b.name, b.pattern, b.size); err != nil {
-			t.Fatalf("insert slurm_topology_blocks (%s): %v", b.name, err)
-		}
-	}
+	seedPhaseResetBlocks(t, env)
 
 	const representativeHostname = "topo72001-T01"
 	const pipelineScriptName = "break_fix.star"
@@ -5950,5 +5938,141 @@ pipeline_wf = register_workflow(create_pipeline_run_twice)
 	}
 	if entrypointName != "create_pipeline_run_twice" {
 		t.Errorf("entrypoint_name = %q, want %q", entrypointName, "create_pipeline_run_twice")
+	}
+}
+
+func seedPhaseResetBlocks(t *testing.T, env *TestEnvironment) {
+	t.Helper()
+	ctx := t.Context()
+	topologyBlocks := []struct {
+		index   int
+		name    string
+		pattern string
+		size    int
+	}{
+		{0, "topo72001", "topo72001-T[01-03]", 3},
+		{1, "topo72002", "topo72002-T[01-02]", 2},
+	}
+	for _, b := range topologyBlocks {
+		if _, err := env.Pool.Exec(ctx, `
+			INSERT INTO slurm_topology_blocks (cluster_id, index, name, pattern, size)
+			VALUES ('test-cluster', $1, $2, $3, $4)`, b.index, b.name, b.pattern, b.size); err != nil {
+			t.Fatalf("insert slurm_topology_blocks (%s): %v", b.name, err)
+		}
+	}
+}
+
+func TestScreenTest_PhaseResetRequest(t *testing.T) {
+	t.Parallel()
+	const script = `
+def check(phase_request, status):
+    if sorted(phase_request.keys()) != ["failure_reason", "kind", "payload", "pipeline", "processed_at", "request_id", "requested_at", "result", "status"]:
+        fail("unexpected fields: %s" % phase_request)
+    if phase_request["kind"] != "reset_from_phase" or phase_request["status"] != status or phase_request["payload"]["phase"] != "MNST" or phase_request["pipeline"] != "example":
+        fail("unexpected request: %s" % phase_request)
+    if phase_request["payload"]["domains"] != [{"name":"topo72001","selected":3,"total":3}, {"name":"topo72002","selected":2,"total":2}]:
+        fail("unexpected domain coverage: %s" % phase_request)
+    if phase_request["payload"]["reset_hostnames"] != ["topo72001-T01", "topo72001-T02", "topo72001-T03", "topo72002-T01", "topo72002-T02"]:
+        fail("unexpected hosts: %s" % phase_request)
+    if phase_request["failure_reason"] != None or not phase_request["requested_at"]:
+        fail("unexpected outcome: %s" % phase_request)
+
+def submit():
+    """Request a reset."""
+    removed = screentest.pipeline_request_reset_from_phase(pipeline="example", phase="REMOVED", node_list="topo72001-T01")
+    if removed["status"] != "pending":
+        fail("phase must be checked by the tick")
+    r = screentest.pipeline_request_reset_from_phase(pipeline="example", phase=" mnst ", node_list="topo72002-T[01-02],topo72001-T[01-03],topo72001-T01")
+    check(r, "pending")
+    if r["processed_at"] != None or r["result"] != None or r != screentest.pipeline_get_request(r["request_id"]):
+        fail("unstable pending request: %s" % r)
+
+def verify(request_id, failed_id):
+    """Read the processed request.
+
+    Args:
+        request_id: string, ID of the valid reset.
+        failed_id: string, ID of the removed phase reset.
+    """
+    failed = screentest.pipeline_get_request(request_id=failed_id)
+    if failed["status"] != "failed" or failed["result"] != None or not failed["processed_at"] or "REMOVED" not in failed["failure_reason"]:
+        fail("unexpected failure: %s" % failed)
+    if failed["payload"]["phase"] != "REMOVED" or failed["payload"]["reset_hostnames"] != ["topo72001-T01"]:
+        fail("lost failed request selection: %s" % failed)
+    r = screentest.pipeline_get_request(request_id=request_id)
+    check(r, "applied")
+    if not r["processed_at"] or r["result"] != {"phases":["MNST"]}:
+        fail("unexpected applied request: %s" % r)
+
+register_workflow(submit)
+register_workflow(verify)
+`
+	env := setupScreenTestEnvExtended(t, map[string]string{"requests.star": script}, "", WithAdditionalConfig("slurm", `
+[rack_naming_pattern]
+node_id_pattern = '^(topo[0-9]+)-T([0-9]+)$'
+domain_name_match_group = 1
+rack_name_match_group = 1
+node_index_match_group = 2
+nodes_per_rack = 3
+`))
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenant.DefaultTenantUUID.String())
+	seedPhaseResetBlocks(t, env)
+	hosts := []string{"topo72001-T01", "topo72001-T02", "topo72001-T03", "topo72002-T01", "topo72002-T02"}
+	SeedRegistryNodes(t, env, hosts...)
+	scope := pipeline.PipelineScope{ScriptName: "pipeline.star", EntrypointName: "main"}
+	pipelinetest.SeedRegisteredPipeline(t, ctx, env.Pool, scope, "example", []pipeline.SpecPhase{
+		{Name: pipeline.PhaseMNST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	const actor = "operator@example.com"
+	if err := env.RunWorkflow("requests.star", "submit", map[string]any{}, WithActor(actor)).Get(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	params := pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "script": scope.ScriptName, "entry": scope.EntrypointName}
+	rows, err := env.Pool.Query(ctx, `SELECT array_agg(request_id ORDER BY sequence)
+		FROM screentest_pipeline_requests
+		WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry`, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]uuid.UUID])
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("queued requests: %v, %v", ids, err)
+	}
+	failedID, id := ids[0], ids[1]
+	request, err := pipeline.GetRequest(ctx, env.Pool, id)
+	if err != nil || request.RequestedBy != actor || request.Status != pipeline.RequestStatusPending {
+		t.Fatalf("submit: %+v %v", request, err)
+	}
+	// Simulate a topology refresh and hardware replacement while this pipeline is paused.
+	if _, err = env.Pool.Exec(ctx, `DELETE FROM slurm_topology_blocks WHERE name IN ('topo72001','topo72002')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = env.Pool.Exec(ctx, `UPDATE datacenter_nodes SET datacenter_node_id='replacement' WHERE hostname='topo72001-T01' AND tenant_uuid=@tenant`, params); err != nil {
+		t.Fatal(err)
+	}
+	run := seedPipelineRun(t, env, scope.ScriptName, scope.EntrypointName)
+	acts := pipeline.NewActivities(env.Pool, nil, nil)
+	tickCtx := identity.WithIdentity(ctx, identity.ForWorkflow("processor"))
+	_, err = acts.ProcessPendingPipelineRequests(tickCtx, pipeline.ProcessPendingPipelineRequestsArgs{Scope: scope, RunID: run, Spec: []byte(`{"suites":{"m":{"script_name":"test.star","workflow_name":"mnst"}},"phases":[{"name":"MNST","suite":"m"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := acts.EnqueueRequest(tickCtx, request.EnqueueRequestArgs)
+	if err != nil || retry.Status != pipeline.RequestStatusApplied || retry.RequestedBy != actor || !retry.RequestedAt.Equal(request.RequestedAt) {
+		t.Fatalf("retry: %+v %v", retry, err)
+	}
+	if err = env.RunWorkflow("requests.star", "verify", map[string]any{"request_id": id.String(), "failed_id": failedID.String()}).Get(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = env.Pool.Query(ctx, `SELECT array_agg(datacenter_node_id ORDER BY datacenter_node_id)
+		FROM screentest_pipeline_node_transitions
+		WHERE tenant_uuid=@tenant AND script_name=@script AND entrypoint_name=@entry
+		AND transition_type='RESET' AND created_by=@actor`, pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "script": scope.ScriptName, "entry": scope.EntrypointName, "actor": actor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[[]string])
+	if err != nil || !slices.Equal(markers, hosts) {
+		t.Fatalf("reset markers: %v %v", markers, err)
 	}
 }
