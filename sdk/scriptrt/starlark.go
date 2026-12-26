@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"iter"
+	"log/slog"
 	"reflect"
 	"runtime"
 	"strings"
@@ -105,6 +106,9 @@ type Param struct {
 	Default  any
 	// Deprecated supports only cluster_id to preserve legacy calls during its removal.
 	Deprecated bool
+	// ClusterIDFilter names an optional cluster_id filter in the warning that ScriptRT
+	// writes when a script sets it, until such filters are removed.
+	ClusterIDFilter string
 }
 
 // Return describes a function return type.
@@ -160,6 +164,7 @@ type starFnInputs struct {
 	workflow bool
 	thread   bool
 	declarer bool
+	logger   bool
 	explicit []reflect.Type
 }
 
@@ -176,6 +181,10 @@ func parseStarFnInputs(fn reflect.Type) starFnInputs {
 	}
 	if i < fn.NumIn() && fn.In(i) == reflect.TypeFor[*Declarer]() {
 		inputs.declarer = true
+		i++
+	}
+	if i < fn.NumIn() && fn.In(i) == reflect.TypeFor[*slog.Logger]() {
+		inputs.logger = true
 		i++
 	}
 	inputs.explicit = make([]reflect.Type, fn.NumIn()-i)
@@ -256,6 +265,9 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 		} else if seenOptional {
 			return nil, fmt.Errorf("optional params must come after required params")
 		}
+		if param.ClusterIDFilter != "" && (!param.Optional || t != reflect.TypeFor[string]() && t != reflect.TypeFor[[]string]()) {
+			return nil, fmt.Errorf("param %s: ClusterIDFilter is only supported for an optional string or []string", param.Name)
+		}
 
 		// Callback is a Go parameter type. Scripts still pass a function.
 		scriptType := t
@@ -274,6 +286,8 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 			Optional:    param.Optional,
 			ReflectType: t,
 			Default:     param.Default,
+
+			clusterIDFilter: param.ClusterIDFilter,
 		})
 	}
 
@@ -366,6 +380,9 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //     *starlark.Thread as its second parameter when it must invoke a Starlark callback.
 //   - A function that declares a workflow or a trigger requests *Declarer before its script
 //     arguments. Scripts can only call it while they load.
+//   - A function that logs requests *slog.Logger as the last parameter before its script
+//     arguments. The logger belongs to the script that is loading, or to the workflow or
+//     activity that is running, and writes nothing while a script is only validated.
 //   - The Go function must return an error type.
 //   - Document the script arguments in order, omitting the implicit parameters.
 //   - Optional parameters must come after required parameters.

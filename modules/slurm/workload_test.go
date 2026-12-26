@@ -440,7 +440,7 @@ func (f *inspectionFixture) runStarlark(t *testing.T, contents string) {
 	t.Helper()
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
 		scriptrt.WithBuiltin(workflows.NewModule(nil)),
-		scriptrt.WithModule("slurm", scriptrt.ModuleFunc(f.sm.Doc(), f.sm.ToStarDict, f.sm.StarTypes()...))))
+		scriptrt.WithModule("slurm", f.sm)))
 	session, err := rt.LoadScript(&scriptrt.Script{Name: "workload.star", Contents: contents})
 	if err != nil {
 		t.Fatal(err)

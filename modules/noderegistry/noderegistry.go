@@ -352,7 +352,7 @@ func (n *Module) recordListNodesClusterIDFilterUsage(clusterIDFilter string, exa
 	telemetry.RecordClusterIDUsageWorkflow(listNodesExactClusterIDsFilterFunction, exactClusterIDsToken)
 }
 
-func (n *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
+func (n *Module) Bindings() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"get_node": scriptrt.MakeStarFn(
 			"Get a node by its datacenter node ID.",
@@ -377,11 +377,11 @@ func (n *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			"List all nodes in the node registry.",
 			[]scriptrt.Param{
 				{Name: "datacenter_node_id", Doc: "Filter by datacenter node ID.", Optional: true, Default: ""},
-				{Name: "cluster_id", Doc: "Filter by cluster ID.", Optional: true, Default: ""},
+				{Name: "cluster_id", Doc: "Filter by cluster ID.", Optional: true, Default: "", ClusterIDFilter: listNodesClusterIDFilterFunction},
 				{Name: "hostname", Doc: "Filter by hostname.", Optional: true, Default: ""},
 				{Name: "sync_status", Doc: fmt.Sprintf("Filter by sync status ('%s', '%s', '%s').", SyncStatusCurrent, SyncStatusStale, SyncStatusUnknown), Optional: true, Default: ""},
 				{Name: "exact_datacenter_node_ids", Doc: "Filter by exact list of datacenter node IDs.", Optional: true, Default: []string{}},
-				{Name: "exact_cluster_ids", Doc: "Filter by exact list of cluster IDs.", Optional: true, Default: []string{}},
+				{Name: "exact_cluster_ids", Doc: "Filter by exact list of cluster IDs.", Optional: true, Default: []string{}, ClusterIDFilter: listNodesExactClusterIDsFilterFunction},
 				{Name: "exact_hostnames", Doc: "Filter by exact list of hostnames.", Optional: true, Default: []string{}},
 				{Name: "exact_tags", Doc: "Filter by list of tags.", Optional: true, Default: []string{}},
 				{Name: "exact_categories", Doc: "Filter by list of categories (OR logic — nodes matching any of the specified categories are returned).", Optional: true, Default: []string{}},
@@ -389,7 +389,7 @@ func (n *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Return{
 				{Name: "nodes", Doc: "Iterator over the list of datacenter node objects."},
 			},
-			func(t *starlark.Thread, datacenterNodeID, clusterID, hostname, syncStatusStr string, exactDatacenterNodeIDs, exactClusterIDs, exactHostnames, exactTags, exactCategories []string) (*scriptrt.ListIterator[*DatacenterNode], error) {
+			func(t *starlark.Thread, l *slog.Logger, datacenterNodeID, clusterID, hostname, syncStatusStr string, exactDatacenterNodeIDs, exactClusterIDs, exactHostnames, exactTags, exactCategories []string) (*scriptrt.ListIterator[*DatacenterNode], error) {
 				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
 				if !ok {
 					return nil, fmt.Errorf("cannot call list_nodes from outside temporal workflow")
@@ -398,12 +398,6 @@ func (n *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				// Record before the thread fallback below overwrites these, so the
 				// gate measures what callers actually pass.
 				n.recordListNodesClusterIDFilterUsage(clusterID, exactClusterIDs)
-				if clusterID != "" {
-					s.Runtime().LogClusterIDFilterUsage(ctx, listNodesClusterIDFilterFunction, clusterID)
-				}
-				if len(exactClusterIDs) > 0 {
-					s.Runtime().LogClusterIDFilterUsage(ctx, listNodesExactClusterIDsFilterFunction, strings.Join(exactClusterIDs, ","))
-				}
 
 				var syncStatus SyncStatus
 				if syncStatusStr != "" {

@@ -251,9 +251,11 @@ func shouldLogClusterIDTrace(function, state string, isReplay bool) bool {
 	return true
 }
 
-// LogClusterIDFilterUsage emits a rate-limited trace for allowlisted bindings.
-func (rt *Runtime) LogClusterIDFilterUsage(wctx workflow.Context, function, clusterID string) {
-	if rt == nil || rt.logger == nil || !clusterIDLogFunctions[function] {
+// logClusterIDUsage emits a rate-limited trace for allowlisted bindings. It also
+// traces replays, so it uses the runtime's logger: a workflow's logger drops them.
+func (rt *Runtime) logClusterIDUsage(thread *starlark.Thread, function, clusterID string) {
+	wctx, ok := TemporalWorkflowContextFromThread(thread)
+	if !ok || rt == nil || rt.logger == nil || !clusterIDLogFunctions[function] {
 		return
 	}
 	state := "set"
@@ -276,14 +278,25 @@ func (rt *Runtime) LogClusterIDFilterUsage(wctx workflow.Context, function, clus
 	)
 }
 
-// logDeprecatedClusterIDArg routes a Deprecated cluster_id arg arrival through
-// LogClusterIDFilterUsage, pulling the workflow context off the Starlark thread.
-func (rt *Runtime) logDeprecatedClusterIDArg(thread *starlark.Thread, function, clusterID string) {
-	wctx, ok := TemporalWorkflowContextFromThread(thread)
-	if !ok {
-		return
+// logClusterIDFilters traces the cluster_id filters that a call sets. The optional
+// arguments come last in goArguments.
+func (rt *Runtime) logClusterIDFilters(thread *starlark.Thread, optionalParams []ArgType, goArguments []reflect.Value) {
+	optional := goArguments[len(goArguments)-len(optionalParams):]
+	for i, param := range optionalParams {
+		if param.clusterIDFilter == "" {
+			continue
+		}
+		switch value := optional[i].Interface().(type) {
+		case string:
+			if value != "" {
+				rt.logClusterIDUsage(thread, param.clusterIDFilter, value)
+			}
+		case []string:
+			if len(value) > 0 {
+				rt.logClusterIDUsage(thread, param.clusterIDFilter, strings.Join(value, ","))
+			}
+		}
 	}
-	rt.LogClusterIDFilterUsage(wctx, function, clusterID)
 }
 
 // makeStarFnWithKwargs keeps execution separate from binding so accepted
@@ -307,6 +320,7 @@ func makeStarFnWithKwargs(rt *Runtime, name string, gofn reflect.Value, inputs s
 		if err != nil {
 			return starlark.None, err
 		}
+		rt.logClusterIDFilters(thread, matchedStarFnSignature.optionalParams, goArguments)
 
 		goArguments, declarer, err := inputs.prependContext(name, thread, goArguments)
 		if err != nil {
@@ -484,7 +498,7 @@ func recordDeprecatedArguments(rt *Runtime, thread *starlark.Thread, functionNam
 	for _, value := range values {
 		valueString, _ := starlark.AsString(value)
 		telemetry.RecordClusterIDUsageWorkflow(functionName, valueString)
-		rt.logDeprecatedClusterIDArg(thread, functionName, valueString)
+		rt.logClusterIDUsage(thread, functionName, valueString)
 	}
 }
 
@@ -522,8 +536,8 @@ func convertStarArgument(thread *starlark.Thread, value starlark.Value, target r
 // toGoFnArguments runs only after binding so conversion cannot influence
 // which Starlark signature is accepted.
 func toGoFnArguments(thread *starlark.Thread, functionName string, paramTypes []reflect.Type, signature starFnSignature, bound starFnArgs) ([]reflect.Value, error) {
-	// Leave room for the workflow context, thread and Declarer supplied after conversion.
-	rvs := make([]reflect.Value, len(paramTypes), len(paramTypes)+3)
+	// Leave room for the arguments that prependContext adds after conversion.
+	rvs := make([]reflect.Value, len(paramTypes), len(paramTypes)+4)
 	for i, arg := range bound.requiredValues {
 		value, err := convertStarArgument(thread, arg, paramTypes[i])
 		if err != nil {
@@ -647,6 +661,13 @@ func (copies defaultCopies) cloneStarValue(value starlark.Value) starlark.Value 
 // prependContext adds the arguments that ScriptRT supplies. It also returns the
 // Declarer, if the function takes one, because the caller has to finish it.
 func (inputs starFnInputs) prependContext(name string, thread *starlark.Thread, args []reflect.Value) ([]reflect.Value, *Declarer, error) {
+	if inputs.logger {
+		logger, ok := thread.Local(loggerKey).(scriptLogger)
+		if !ok {
+			return nil, nil, fmt.Errorf("%s was called on a thread without a logger", name)
+		}
+		args = slices.Insert(args, 0, reflect.ValueOf(logger.forCall(thread)))
+	}
 	var declarer *Declarer
 	if inputs.declarer {
 		s := loadingSession(thread)
