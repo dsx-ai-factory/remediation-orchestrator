@@ -121,9 +121,7 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 	var output strings.Builder
 
 	thread := s.getThread()
-	// Override thread.Print so print() calls from loaded modules (which use the
-	// thread's Print function rather than the REPL globals' print builtin) are
-	// also captured in the output buffer.
+	// Local and imported functions print to the command that calls them.
 	thread.Print = func(_ *starlark.Thread, msg string) {
 		output.WriteString(msg)
 		output.WriteString("\n")
@@ -139,10 +137,7 @@ func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.V
 		tm(thread)
 	}
 
-	s.globals["print"] = starlark.NewBuiltin("print", func(thread *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		output.WriteString(replPrint(args, kwargs))
-		return starlark.None, nil
-	})
+	s.globals["print"] = starlark.NewBuiltin("print", replPrint)
 
 	// Add extra builtins from options
 	for name, fn := range wfutil.Iterate(opts.extraBuiltins) {
@@ -392,8 +387,11 @@ func (s *REPLSession) GetSessionVariables() (string, error) {
 	return string(jsonBytes), nil
 }
 
-// replPrint simulates the behavior of the REPL's print function.
-func replPrint(args starlark.Tuple, kwargs []starlark.Tuple) string {
+// A saved print can outlive its defining command. Use the calling thread's printer.
+func replPrint(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if thread.Print == nil {
+		return nil, fmt.Errorf("print: no output configured for the current thread")
+	}
 	var sb strings.Builder
 
 	// Process positional arguments
@@ -418,8 +416,8 @@ func replPrint(args starlark.Tuple, kwargs []starlark.Tuple) string {
 		sb.WriteString(formatStarlarkValue(val, 0)) // Use formatStarlarkValue, indent 0
 	}
 
-	sb.WriteString("\n") // REPL print always adds a newline
-	return sb.String()
+	thread.Print(thread, sb.String())
+	return starlark.None, nil
 }
 
 // trackFunctionDefinitions extracts and stores function source in TLS for use by agent module
