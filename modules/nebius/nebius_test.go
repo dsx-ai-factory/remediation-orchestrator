@@ -110,8 +110,8 @@ func TestSimulatorTransportRequiresLoopback(t *testing.T) {
 	}
 }
 
-func TestToStarDictExportsSupportedRuntimeAPIOnly(t *testing.T) {
-	dict := (&module{}).ToStarDict(nil, nil)
+func TestBindingsExportSupportedRuntimeAPIOnly(t *testing.T) {
+	dict := (&module{}).Bindings()
 	wantExports := []string{
 		"get_instance_by_id",
 		"get_instance_by_name",
@@ -124,16 +124,16 @@ func TestToStarDictExportsSupportedRuntimeAPIOnly(t *testing.T) {
 		"wait_for_maintenance_event",
 	}
 	if len(dict) != len(wantExports) {
-		t.Fatalf("ToStarDict() returned %d exports, want %d", len(dict), len(wantExports))
+		t.Fatalf("Bindings() returned %d exports, want %d", len(dict), len(wantExports))
 	}
 	for _, name := range wantExports {
 		if _, ok := dict[name]; !ok {
-			t.Errorf("ToStarDict() is missing supported export %q", name)
+			t.Errorf("Bindings() is missing supported export %q", name)
 		}
 	}
 	for _, name := range []string{"set_maintenance_event", "unset_maintenance_event"} {
 		if _, ok := dict[name]; ok {
-			t.Errorf("ToStarDict() unexpectedly exposes %q", name)
+			t.Errorf("Bindings() unexpectedly exposes %q", name)
 		}
 	}
 }
