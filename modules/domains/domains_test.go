@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/neilotoole/slogt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	commonpb "go.temporal.io/api/common/v1"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -269,9 +271,8 @@ func TestPerformOnDomain(t *testing.T) {
 
 			var performResult *PerformResult
 			testWorkflow := func(ctx workflow.Context) error {
-				t := &starlark.Thread{}
 				var err error
-				performResult, err = m.performOnDomain(ctx, t, "test-cluster", tc.hostname, testFn, tc.excludeTriggering, tc.timeout)
+				performResult, err = m.performOnDomain(ctx, "test-cluster", tc.hostname, testFn, tc.excludeTriggering, tc.timeout)
 				return err
 			}
 
@@ -296,6 +297,46 @@ func TestPerformOnDomain(t *testing.T) {
 			assert.ElementsMatch(t, tc.wantSucceeded, *succeeded)
 		})
 	}
+}
+
+func TestPerformCallsTheFunctionOfTheScript(t *testing.T) {
+	getNodes := func(context.Context, getNodesArgs) (*getNodesResult, error) {
+		return &getNodesResult{Hostnames: []string{"node-1", "node-2", "node-3"}}, nil
+	}
+	m := &Module{
+		clusterID:          func() string { return "test-cluster" },
+		getNodesInDomainFn: temporalutil.RegisterActivity(worker.NewMockWorker(), "domains", "get_nodes", getNodes, temporalutil.DefaultFastTimeout),
+	}
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("domains", m)))
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "repair.star", Contents: `
+def drain(node_id):
+    if node_id == "node-2":
+        fail("broken")
+
+def main():
+    result = domains.perform("node-1", drain, timeout = "1s")
+    return "succeeded: %s, failed: %s" % (result.succeeded, result.failed)
+`})
+	require.NoError(t, err)
+	main, err := session.GetGlobal("main")
+	require.NoError(t, err)
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(getNodes, activity.RegisterOptions{Name: "domains/get_nodes"})
+	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+		handle, executeErr := session.Execute(ctx, main, &scriptrt.Args{})
+		if executeErr != nil {
+			return "", executeErr
+		}
+		var result string
+		getErr := handle.Get(&result)
+		return result, getErr
+	})
+	require.NoError(t, env.GetWorkflowError())
+	var got string
+	require.NoError(t, env.GetWorkflowResult(&got))
+	assert.Equal(t, `succeeded: ["node-3"], failed: ["node-2"]`, got)
 }
 
 func TestCancelWorkflowsVisibilityQueryTenantScope(t *testing.T) {
@@ -459,15 +500,12 @@ func domainWorkflowExecution(workflowID, runID, tenantUUID string) *workflowpb.W
 	}
 }
 
-func makeTestCallable(permanentFails map[string]error, failUntilAttempt map[string]int) (starlark.Callable, *[]string) {
+func makeTestCallable(permanentFails map[string]error, failUntilAttempt map[string]int) (scriptrt.Function, *[]string) {
 	var succeeded []string
 	attempts := map[string]int{}
 
-	fn := starlark.NewBuiltin("test_fn", func(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-		var nodeID string
-		if err := starlark.UnpackArgs(b.Name(), args, kwargs, "node_id", &nodeID); err != nil {
-			return nil, err
-		}
+	fn := func(_ workflow.Context, args ...any) (starlark.Value, error) {
+		nodeID := args[0].(string)
 		attempts[nodeID]++
 
 		if err, ok := permanentFails[nodeID]; ok {
@@ -478,7 +516,7 @@ func makeTestCallable(permanentFails map[string]error, failUntilAttempt map[stri
 		}
 		succeeded = append(succeeded, nodeID)
 		return starlark.None, nil
-	})
+	}
 
 	return fn, &succeeded
 }
