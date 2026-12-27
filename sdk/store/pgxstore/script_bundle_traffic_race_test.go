@@ -86,6 +86,16 @@ func runFirstReleaseTrafficRace(t *testing.T, operation trafficRaceOperation, fi
 		nil,
 	)
 
+	// The unscoped context selects the default tenant, distinct from tenantUUID.
+	var otherScriptID uuid.UUID
+	if first == "traffic" {
+		other, err := db.AddNewScript(runCtx, "traffic.star", "version = 'other'\n", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		otherScriptID = other.ID
+	}
+
 	gateTx, beginErr := db.Pool().Begin(runCtx)
 	if beginErr != nil {
 		t.Fatal(beginErr)
@@ -93,8 +103,8 @@ func runFirstReleaseTrafficRace(t *testing.T, operation trafficRaceOperation, fi
 	defer func() { _ = gateTx.Rollback(context.WithoutCancel(runCtx)) }()
 	if first == "traffic" {
 		_, gateErr := gateTx.Exec(runCtx,
-			`SELECT pg_advisory_xact_lock(hashtext(@script_name))`,
-			pgx.NamedArgs{"script_name": "traffic.star"},
+			`SELECT pg_advisory_xact_lock(hashtext(@tenant_uuid || ':' || @script_name))`,
+			pgx.NamedArgs{"tenant_uuid": tenantUUID.String(), "script_name": "traffic.star"},
 		)
 		if gateErr != nil {
 			t.Fatal(gateErr)
@@ -132,6 +142,12 @@ func runFirstReleaseTrafficRace(t *testing.T, operation trafficRaceOperation, fi
 	}
 	waitForTenantRowLock(t, runCtx, db, tenantUUID)
 	if first == "traffic" {
+		waitForTrafficLock(t, runCtx, gateTx, trafficResult)
+		if err := db.UpdateVersionTrafficPercentage(
+			runCtx, otherScriptID, store.ScriptVersionDesignationLatest, 100, "test",
+		); err != nil {
+			t.Fatalf("same-name update for another tenant while gate held: %v", err)
+		}
 		startActivation()
 	} else {
 		startTraffic()
@@ -181,6 +197,34 @@ func runTrafficRaceOperation(
 		60,
 		"test",
 	)
+}
+
+func waitForTrafficLock(t *testing.T, ctx context.Context, gate pgx.Tx, result <-chan error) {
+	t.Helper()
+	// A tenant row lock alone doesn't prove the writer reached the advisory gate.
+	for {
+		select {
+		case err := <-result:
+			t.Fatalf("traffic writer finished before gate release: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("wait for traffic lock: %v", ctx.Err())
+		default:
+		}
+		var waiting bool
+		err := gate.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT FROM pg_locks
+				WHERE locktype = 'advisory' AND NOT granted
+				  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+			)`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+		runtime.Gosched()
+	}
 }
 
 func waitForTenantRowLock(

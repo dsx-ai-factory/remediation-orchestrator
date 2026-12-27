@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 var kubernetesBindingsKeys = []string{"fence_taint_key", "tolerated_taint_keys"}
@@ -68,6 +70,46 @@ func parseKubernetesBindings(raw map[string]any, specName string, bound pipeline
 		return kubernetesBindings{}, err
 	}
 	return kubernetesBindings{roleByValue: roleByValue, fenceTaintKey: fenceKey, toleratedTaintKeys: tolerated}, nil
+}
+
+// placement checks the fence. The engine fences every node it moves into a
+// bound role and lifts the fence on release, so the fence spans every role: a
+// missing fence means the node left the pipeline, not that it left its role
+func (b kubernetesBindings) placement(phaseBindings map[pipeline.PhaseType]string) pipeline.Placement {
+	return pipeline.Placement{Predicate: kubernetesFencePlaced{fenceTaintKey: b.fenceTaintKey}, PhaseBindings: phaseBindings}
+}
+
+// kubernetesFencePlaced reads the kubernetes sync's table: a node is placed
+// while it carries the fence taint. The fence spans every role, so the binding
+// goes unread
+type kubernetesFencePlaced struct {
+	fenceTaintKey string
+}
+
+// PlacedSQL matches the node by name only: the pipeline's node ID is the
+// node registry's, which is the Kubernetes UID only when the registry is
+// populated from Kubernetes, so it cannot stand in for the row's uid
+func (kubernetesFencePlaced) PlacedSQL(hostnameExpr, _ string) string {
+	// the sync stores taints as its marshalled Taint slice, keyed "key"
+	return `EXISTS (
+			SELECT 1 FROM kubernetes_nodes AS kn
+			WHERE kn.tenant_uuid = @tenant_uuid
+				AND kn.name = ` + hostnameExpr + `
+				AND kn.taints @> jsonb_build_array(jsonb_build_object('key', @kubernetes_fence_taint_key::text))
+		)`
+}
+
+func (p kubernetesFencePlaced) Args() map[string]any {
+	return map[string]any{"kubernetes_fence_taint_key": p.fenceTaintKey}
+}
+
+// Validate refuses a check with no fence taint key, which would read every
+// node as gone
+func (p kubernetesFencePlaced) Validate(map[pipeline.PhaseType]string) error {
+	if p.fenceTaintKey == "" {
+		return fmt.Errorf("kubernetes placement check has no fence taint key")
+	}
+	return nil
 }
 
 func parseKubeFenceTaintKey(raw map[string]any, context string) (string, error) {

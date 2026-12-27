@@ -569,7 +569,7 @@ func TestPowerControlTraysBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-a"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, powerControlTraysActFn: temporalutil.NewExecuteActivityFunc[PowerControlTraysArgs, PowerControlTraysResult](
 		"nico", "power_cycle_trays", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -597,7 +597,7 @@ func TestPowerControlTrayBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-2"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, powerControlTrayActFn: temporalutil.NewExecuteActivityFunc[PowerControlTrayArgs, PowerControlTrayResult](
 		"nico", "power_cycle_tray", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -619,7 +619,7 @@ func TestPowerControlTrayBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{activities: a, powerControlTrayActFn: temporalutil.NewExecuteActivityFunc[PowerControlTrayArgs, PowerControlTrayResult](
 				"nico", "power_cycle_tray", nil, temporalutil.DefaultFastTimeout,
 			)}
@@ -652,7 +652,7 @@ func TestFirmwareUpdateTraysBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-a","task-b"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, firmwareUpdateTraysActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateTraysArgs, FirmwareUpdateTraysResult](
 		"nico", "firmware_update_trays", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -685,7 +685,7 @@ func TestFirmwareUpdateTrayBindingRoutesByDataHall(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"taskIds":["task-2"]}`)
 	})
-	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", siteID: "site-2", client: client}}}
+	a := &activities{halls: []dataHallEntry{{cluster: "hall-2", client: client}}}
 	m := &Module{activities: a, firmwareUpdateTrayActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateTrayArgs, FirmwareUpdateTrayResult](
 		"nico", "firmware_update_tray", nil, temporalutil.DefaultFastTimeout,
 	)}
@@ -709,7 +709,7 @@ func TestFirmwareUpdateTrayBindingRejectsInvalidIdentityWithoutIO(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
 			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{activities: a, firmwareUpdateTrayActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateTrayArgs, FirmwareUpdateTrayResult](
 				"nico", "firmware_update_tray", nil, temporalutil.DefaultFastTimeout,
 			)}
@@ -732,7 +732,7 @@ func TestBatchTraySubmitterBindingsConvertNICoNullToEmptyLists(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			client := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"taskIds":null}`) })
-			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
+			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", client: client}}}
 			m := &Module{
 				activities:               a,
 				firmwareUpdateTraysActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateTraysArgs, FirmwareUpdateTraysResult]("nico", "firmware_update_trays", nil, temporalutil.DefaultFastTimeout),
@@ -773,8 +773,8 @@ func TestListTraysBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `[{"id":"tray-2","name":"selected"}]`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ListTraysActivity, activity.RegisterOptions{Name: "nico/list_trays"})
@@ -809,8 +809,8 @@ func TestGetTrayBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"id":"tray-2","name":"selected"}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.GetTrayActivity, activity.RegisterOptions{Name: "nico/get_tray"})
@@ -876,8 +876,8 @@ func TestValidateTraysBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"totalDiffs":3,"unexpectedCount":2}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ValidateTraysActivity, activity.RegisterOptions{Name: "nico/validate_trays"})
@@ -911,8 +911,8 @@ func TestValidateTrayBindingRoutesByDataHall(t *testing.T) {
 		fmt.Fprint(w, `{"totalDiffs":4,"mismatchCount":3}`)
 	})
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "hall-1", siteID: "site-1", client: wrong},
-		{cluster: "hall-2", siteID: "site-2", client: selected},
+		{cluster: "hall-1", client: wrong},
+		{cluster: "hall-2", client: selected},
 	}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(a.ValidateTrayActivity, activity.RegisterOptions{Name: "nico/validate_tray"})

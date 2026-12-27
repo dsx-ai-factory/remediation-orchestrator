@@ -181,6 +181,16 @@ func (conn *Connection) Attrs() scriptrt.StarDict {
 				return conn.ServerInfo(ctx)
 			}),
 
+		"find_user": scriptrt.MakeStarFn("Find the active user with an email address. User fields such as the assignee take the user's account_id on Jira Cloud and name on Server and Data Center; Jira ignores an email address there. Fails when no active user, or more than one, has the address.",
+			[]scriptrt.Param{
+				{Doc: "The user's email address.", Name: "email"},
+			},
+			[]scriptrt.Return{
+				{Doc: "The user.", Name: "user"},
+			}, func(ctx workflow.Context, email string) (*User, error) {
+				return conn.FindUser(ctx, email)
+			}),
+
 		"workitem": scriptrt.MakeStarFn("Get a work item and optionally create it if it doesn't exist.",
 			[]scriptrt.Param{
 				{Doc: "A work item key or ID or a JQL query used to find a single work item. If the empty string is provided, then the work item must be created.", Name: "query"},

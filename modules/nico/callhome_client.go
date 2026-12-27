@@ -50,7 +50,7 @@ func (unavailableCallHomeDispatcher) OpenTunnel(context.Context, callhome.Sessio
 
 type callHomeRESTClient struct {
 	dispatcher     CallHomeDispatcher
-	siteID         string
+	cluster        string
 	requestTimeout time.Duration
 }
 
@@ -122,7 +122,7 @@ func (c *callHomeRESTClient) relay(ctx context.Context, method, apiPath string, 
 	requestCtx, cancel := context.WithTimeout(ctx, c.requestTimeout)
 	defer cancel()
 
-	key, err := callHomeSessionKey(requestCtx, c.siteID)
+	key, err := callHomeSessionKey(requestCtx, c.cluster)
 	if err != nil {
 		return nil, &notSubmittedError{err: err}
 	}
@@ -160,12 +160,12 @@ func (c *callHomeRESTClient) relay(ctx context.Context, method, apiPath string, 
 
 type callHomeGRPCClient struct {
 	dispatcher CallHomeDispatcher
-	siteID     string
+	cluster    string
 }
 
 // Invoke implements grpc.ClientConnInterface for generated unary NICo clients.
 func (c *callHomeGRPCClient) Invoke(ctx context.Context, method string, request, response any, opts ...grpc.CallOption) error {
-	key, err := callHomeSessionKey(ctx, c.siteID)
+	key, err := callHomeSessionKey(ctx, c.cluster)
 	if err != nil {
 		return err
 	}
@@ -199,12 +199,15 @@ func (c *callHomeGRPCClient) NewStream(context.Context, *grpc.StreamDesc, string
 	return nil, status.Error(codes.Unimplemented, "Agent call-home supports unary NICo gRPC requests only")
 }
 
-func callHomeSessionKey(ctx context.Context, siteID string) (callhome.SessionKey, error) {
+// callHomeSessionKey addresses an Agent call-home session by tenant and data
+// hall cluster label. The session protocol's SiteID field carries that cluster
+// label.
+func callHomeSessionKey(ctx context.Context, cluster string) (callhome.SessionKey, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
 	if tenantUUID == nil {
 		return callhome.SessionKey{}, errors.New("Agent call-home requires a tenant UUID in the request context")
 	}
-	return callhome.SessionKey{TenantUUID: *tenantUUID, SiteID: siteID}, nil
+	return callhome.SessionKey{TenantUUID: *tenantUUID, SiteID: cluster}, nil
 }
 
 func applyCallHomeMetadata(opts []grpc.CallOption, headers, trailers []*callhomev1.MetadataEntry) {

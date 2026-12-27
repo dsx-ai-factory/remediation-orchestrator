@@ -7,6 +7,7 @@ package touchless
 
 import (
 	"fmt"
+	"iter"
 	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
@@ -114,46 +115,48 @@ func (s *pipelineSpec) entryPhase() (phaseSpec, error) {
 	return entries[0], nil
 }
 
-// phaseAdvancesTo reports whether walking the declared passing edges from
-// one phase reaches another — the spec's own order, used to tell a record
-// restating superseded history from one stating news
+// passChainFrom includes the starting phase. Pass edges determine execution order
+// even when the phases are declared in a different order.
+func (s *pipelineSpec) passChainFrom(start pipeline.PhaseType) iter.Seq2[phaseSpec, error] {
+	return func(yield func(phaseSpec, error) bool) {
+		name := start
+		for range s.Phases {
+			phase, err := s.phaseByName(name)
+			if err != nil {
+				yield(phaseSpec{}, err)
+				return
+			}
+			if !yield(phase, nil) || phase.Terminal() {
+				return
+			}
+			name = phase.OnPassTo
+		}
+		yield(phaseSpec{}, fmt.Errorf("pass chain from %s never reached a terminal phase", start))
+	}
+}
+
 func (s *pipelineSpec) phaseAdvancesTo(from, to pipeline.PhaseType) bool {
 	if from == to {
 		return false
 	}
-	// bounded by the phase count: the graph was validated acyclic at load
-	current := from
-	for range s.Phases {
-		var next pipeline.PhaseType
-		for _, phase := range s.Phases {
-			if phase.Name == current {
-				next = phase.OnPassTo
-				break
-			}
-		}
-		if next == "" {
+	for phase, err := range s.passChainFrom(from) {
+		if err != nil {
 			return false
 		}
-		if next == to {
+		if phase.Name == to {
 			return true
 		}
-		current = next
 	}
 	return false
 }
 
-// resolveSuites collects each phase's suites in declaration order —
-// the order evidence reads and launches happen in — once at load, since
+// resolveSuites resolves each phase's suite once at load, since
 // validateSuiteCoverage has already refused any suite a phase names but the
 // spec does not declare
-func resolveSuites(phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) []phaseSpec {
+func resolveSuites(phases []phaseSpec, phaseSuiteNames []string, suitesByName map[string]suite) []phaseSpec {
 	resolved := make([]phaseSpec, 0, len(phases))
 	for i, phase := range phases {
-		suites := make([]suite, 0, len(phaseSuiteNames[i]))
-		for _, suiteName := range phaseSuiteNames[i] {
-			suites = append(suites, suitesByName[suiteName])
-		}
-		phase.Suites = suites
+		phase.Suite = suitesByName[phaseSuiteNames[i]]
 		resolved = append(resolved, phase)
 	}
 	return resolved

@@ -38,7 +38,7 @@ type dispatchPublicationObservation struct {
 func TestOrchestrationPublishesDispatchResultAfterSettlingPhase(t *testing.T) {
 	poster := &publicationTestPoster{}
 	fixture, reader := newDispatchPublicationFixture(t, true, poster)
-	recorded := *publicationTestConfig()
+	recorded := publicationTestDestination(t)
 	recorded.BaseURL = "https://recorded.example.com/dataflow/original/posting"
 	fixture.phaseResult = func(input PhaseRunInput) PhaseRunResult {
 		return dispatchPublicationPhaseResult(input, true, &dispatchResultPublication{Dispatch: testValidatedDispatch(), Config: recorded})
@@ -132,7 +132,7 @@ func newDispatchPublicationFixture(t *testing.T, passed bool, poster *publicatio
 		t.Fatal(err)
 	}
 	fixture.phaseResult = func(input PhaseRunInput) PhaseRunResult {
-		return dispatchPublicationPhaseResult(input, passed, &dispatchResultPublication{Dispatch: testValidatedDispatch(), Config: *publicationTestConfig()})
+		return dispatchPublicationPhaseResult(input, passed, &dispatchResultPublication{Dispatch: testValidatedDispatch(), Config: publicationTestDestination(t)})
 	}
 	return fixture, reader
 }

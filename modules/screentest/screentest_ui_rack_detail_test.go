@@ -306,11 +306,11 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 
 	racks := hierarchy.Root().Child(topology.ScopeTypeDomain, "domain-a").ChildrenOfType(topology.ScopeTypeRack)
 	specView := resolvedTestView(t, ctx, module, specResultsView)
-	specColumns, err := module.domainSummaryPhaseColumns(ctx, specView)
+	specPhases, err := module.domainSummaryPhases(ctx, specView)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specColumns, htmlutil.TableRequest{
+	data, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specPhases, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, SortColumn: "rack", Filters: map[string]string{},
 	})
 	if err != nil {
@@ -326,7 +326,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 		if got := row["nodes"].(int); got != wantNodes[rack] {
 			t.Errorf("%s node count = %d, want %d", rack, got, wantNodes[rack])
 		}
-		cell := row["snst"].(domainPhaseCell)
+		cell := row["phase:SNST"].(domainPhaseCell)
 		wantStatus := phaseCellNone
 		if rack == "rack-a" {
 			wantStatus = phaseCellPart
@@ -337,7 +337,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 		if cell.Status != wantStatus {
 			t.Errorf("%s SNST = %s, want %s", rack, cell.Status, wantStatus)
 		}
-		fastInDomainCell := row["fast_in_domain"].(domainPhaseCell)
+		fastInDomainCell := row["phase:FAST_IN_DOMAIN"].(domainPhaseCell)
 		if fastInDomainCell.Status != wantStatus {
 			t.Errorf("%s FAST_IN_DOMAIN = %s, want %s", rack, fastInDomainCell.Status, wantStatus)
 		}
@@ -353,7 +353,7 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 		}
 	}
 
-	filtered, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specColumns, htmlutil.TableRequest{
+	filtered, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specPhases, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, SortColumn: "rack", Filters: map[string]string{"rack": "rack-b"},
 	})
 	if err != nil {
@@ -377,17 +377,17 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 		t.Fatalf("insert pipeline reset: %v", resetErr)
 	}
 
-	resetAware, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specColumns, htmlutil.TableRequest{
+	resetAware, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specPhases, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, SortColumn: "rack", Filters: map[string]string{"rack": "rack-a"},
 	})
 	if err != nil {
 		t.Fatalf("reset-aware getDomainRacksData() error = %v", err)
 	}
-	if got := resetAware.Rows[0].(map[string]any)["snst"].(domainPhaseCell).Status; got != phaseCellNone {
+	if got := resetAware.Rows[0].(map[string]any)["phase:SNST"].(domainPhaseCell).Status; got != phaseCellNone {
 		t.Errorf("reset-aware rack SNST = %s, want %s", got, phaseCellNone)
 	}
 
-	withPreReset, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specColumns, htmlutil.TableRequest{
+	withPreReset, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specPhases, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, SortColumn: "rack", Filters: map[string]string{
 			"rack":                "rack-a",
 			showPreResetRunsParam: "true",
@@ -396,11 +396,11 @@ func TestGetDomainRacksDataRollsUpContainedNodeState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pre-reset getDomainRacksData() error = %v", err)
 	}
-	if got := withPreReset.Rows[0].(map[string]any)["snst"].(domainPhaseCell).Status; got != phaseCellPart {
+	if got := withPreReset.Rows[0].(map[string]any)["phase:SNST"].(domainPhaseCell).Status; got != phaseCellPart {
 		t.Errorf("pre-reset rack SNST = %s, want %s", got, phaseCellPart)
 	}
 
-	sorted, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specColumns, htmlutil.TableRequest{
+	sorted, err := module.getDomainRacksData(ctx, "domain-a", racks, specView, specPhases, htmlutil.TableRequest{
 		Page: 1, PageSize: 50, SortColumn: "notifications", SortDir: htmlutil.SortDesc, Filters: map[string]string{},
 	})
 	if err != nil {

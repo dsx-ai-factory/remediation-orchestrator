@@ -4,6 +4,7 @@
 package mcpserver
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -62,8 +63,8 @@ func newSessionGuard(next http.Handler) *sessionGuard {
 // audit log resolves identity: email, then subject, then the application
 // client ID for service tokens. Empty means an unauthenticated deployment
 // (allow-all), where every caller matches every session by design.
-func callerIdentity(r *http.Request) string {
-	claims := token.ClaimsFromContext(r.Context())
+func callerIdentity(ctx context.Context) string {
+	claims := token.ClaimsFromContext(ctx)
 	if claims == nil {
 		return ""
 	}
@@ -77,7 +78,7 @@ func callerIdentity(r *http.Request) string {
 }
 
 func (g *sessionGuard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	caller := callerIdentity(r)
+	caller := callerIdentity(r.Context())
 	sid := r.Header.Get(mcpSessionHeader)
 	requestHadSession := sid != ""
 	held := false

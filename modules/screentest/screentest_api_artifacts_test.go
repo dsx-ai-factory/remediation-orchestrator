@@ -21,17 +21,22 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse/httpresponsetest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 )
 
 // serveRunArtifacts goes through the module's own route table, so the patterns
 // and the path value extraction are the production ones.
 func serveRunArtifacts(m *Module, target string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	runArtifactsMux(m).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	return rec
+}
+
+func runArtifactsMux(m *Module) *http.ServeMux {
 	mux := http.NewServeMux()
 	m.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
-	return rec
+	return mux
 }
 
 // TestAPIRunArtifacts shares one database across the listing subtests: the
@@ -188,10 +193,18 @@ func TestAPIRunArtifactDownloadURL(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid artifact ID returns 400", func(t *testing.T) {
-		m := &Module{logger: logger, resultsStore: &stubResultsStore{}, presignedURLProvider: mustNotSign}
-		if rec := serveRunArtifacts(m, "/api/v1/screen-test/run-artifacts/abc/download-url"); rec.Code != http.StatusBadRequest {
-			t.Errorf("status = %d, want 400", rec.Code)
+	t.Run("invalid artifact ID returns 400 in both response forms", func(t *testing.T) {
+		mux := runArtifactsMux(&Module{logger: logger, resultsStore: &stubResultsStore{}, presignedURLProvider: mustNotSign})
+		for _, id := range []string{"abc", "0", "-7"} {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/screen-test/run-artifacts/"+id+"/download-url", nil)
+			for _, asJSON := range []bool{false, true} {
+				accept := ""
+				if asJSON {
+					accept = "application/json"
+				}
+				rec := httpresponsetest.Serve(t, mux, req, accept)
+				httpresponsetest.AssertError(t, rec, http.StatusBadRequest, "invalid artifact ID", "", asJSON)
+			}
 		}
 	})
 

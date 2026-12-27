@@ -151,7 +151,6 @@ var touchlessLogReasonCodeMetadata = map[string]touchlessLogEnumMetadata{
 }
 
 var (
-	touchlessLogPhaseOptions      = touchlessLogEnumOptions(touchlessLogPhaseMetadata)
 	touchlessLogTransitionOptions = touchlessLogEnumOptions(touchlessLogTransitionMetadata)
 	touchlessLogReasonCodeOptions = touchlessLogEnumOptions(touchlessLogReasonCodeMetadata)
 )
@@ -193,7 +192,13 @@ func (m *Module) handleTouchlessPipelineLog(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	table, err := m.createTouchlessPipelineLogTable()
+	specPhases, err := m.selectedSpecPhases(r.Context(), resultsView)
+	if err != nil {
+		m.logger.ErrorContext(r.Context(), "failed to read phases for touchless log", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "failed to read pipeline phases")
+		return
+	}
+	table, err := m.createTouchlessPipelineLogTable(touchlessLogPhaseOptions(specPhases.columns))
 	if err != nil {
 		m.logger.Error("failed to create touchless log table", "error", err)
 		htmlutil.WriteInternalServerError(w, r, "failed to create touchless log table")
@@ -232,7 +237,23 @@ func newTouchlessLogViewSelector(r *http.Request, view screenTestResultsView) sc
 	return selector
 }
 
-func (m *Module) createTouchlessPipelineLogTable() (*htmlutil.Table, error) {
+// touchlessLogPhaseOptions offers specColumns, the selected pipeline's
+// registered spec phases, and None, the phase a reset records. A phase the
+// metadata labels keeps that label; any other spec phase is offered by its name
+func touchlessLogPhaseOptions(specColumns []domainSummaryPhaseColumn) map[string]string {
+	none := string(pipeline.PhaseNone)
+	options := map[string]string{none: touchlessLogPhaseMetadata[none].optionLabel}
+	for _, column := range specColumns {
+		phase := string(column.Phase)
+		options[phase] = phase
+		if metadata, ok := touchlessLogPhaseMetadata[phase]; ok {
+			options[phase] = metadata.optionLabel
+		}
+	}
+	return options
+}
+
+func (m *Module) createTouchlessPipelineLogTable(phaseOptions map[string]string) (*htmlutil.Table, error) {
 	return htmlutil.NewTable(htmlutil.TableOptions{
 		ID:       "screentest-touchless-log-table",
 		BasePath: touchlessLogBasePath,
@@ -240,13 +261,13 @@ func (m *Module) createTouchlessPipelineLogTable() (*htmlutil.Table, error) {
 			{ID: "transition_at", Header: "Transition At", Field: "TransitionAt", Sortable: true, Width: htmlutil.TimestampColumnWidth, MinWidth: htmlutil.TimestampColumnWidth},
 			{ID: "hostname", Header: "Hostname", Field: "Hostname", Filterable: true, FilterType: "text", FilterDescription: "exact hostname, comma-separated for multiple", Groupable: true, Width: "140px", MinWidth: "140px", WrapContent: true, ShowInlineFilterButton: true},
 			{ID: "domain_name", Header: "Domain", Field: "DomainName", Filterable: true, FilterType: "text", FilterDescription: htmlutil.RegexFilterDescription, Groupable: true, Width: "120px", MinWidth: "120px", WrapContent: true, ShowInlineFilterButton: true},
-			{ID: "phase", Header: "Phase", Field: "Phase", Sortable: true, Filterable: true, FilterType: "select", EnumOptions: touchlessLogPhaseOptions, Groupable: true, Width: "165px", MinWidth: "165px", WrapContent: true},
+			{ID: "phase", Header: "Phase", Field: "Phase", Sortable: true, Filterable: true, FilterType: "select", EnumOptions: phaseOptions, Groupable: true, Width: "165px", MinWidth: "165px", WrapContent: true},
 			{ID: "transition_type", Header: "Type", Field: "TransitionType", Sortable: true, Filterable: true, FilterType: "select", EnumOptions: touchlessLogTransitionOptions, Groupable: true, GroupByLabel: "Type", Width: "240px", MinWidth: "240px", WrapContent: true},
 			{ID: "reason_code", Header: "Reason Code", Field: "ReasonCode", Filterable: true, FilterType: "select", EnumOptions: touchlessLogReasonCodeOptions, Groupable: true, Width: "240px", MinWidth: "240px", WrapContent: true},
 			{ID: "reason", Header: "Reason", Field: "Reason", Sortable: true, Filterable: true, FilterType: "text", FilterDescription: htmlutil.RegexFilterDescription, MinWidth: "240px", WrapContent: true},
 			{ID: "pipeline_run_id", Header: "Pipeline Run", Field: "PipelineRunID", Sortable: true, Filterable: true, FilterType: "text", FilterDescription: htmlutil.RegexFilterDescription, Width: "170px", MinWidth: "170px"},
 			{ID: "domain_status", Header: "Domain Status", Field: "DomainStatus", Filterable: true, FilterType: "select", EnumOptions: touchlessLogDomainStatusOptions, DefaultFilterValue: touchlessLogDomainStatusActive, FilterDescription: "default: active — recent activity or node still in the cluster; hostname/domain searches ignore this", HiddenByDefault: true, Width: "120px", MinWidth: "120px"},
-			{ID: "is_missing", Header: "Missing", Field: "IsMissing", Filterable: true, FilterType: "select", EnumOptions: touchlessLogIsMissingOptions, FilterDescription: "left its live slurm reservation without the pipeline observing the move", HiddenByDefault: true, Width: "100px", MinWidth: "100px"},
+			{ID: "is_missing", Header: "Missing", Field: "IsMissing", Filterable: true, FilterType: "select", EnumOptions: touchlessLogIsMissingOptions, FilterDescription: "left where the pipeline placed it without the pipeline observing the move", HiddenByDefault: true, Width: "100px", MinWidth: "100px"},
 		},
 		DefaultSort:       &htmlutil.SortOption{Column: "transition_at", Direction: htmlutil.SortDesc},
 		ExtraFilterParams: []string{screenTestPipelineQueryParam},
@@ -391,19 +412,26 @@ func touchlessLogSQL(ctx context.Context, req htmlutil.TableRequest, module *Mod
 		"t.entrypoint_name = @entrypoint_name",
 	}
 
-	// The reservations are the touchless pipeline's own. Checked against them, a
-	// node of another pipeline would read as missing from a reservation it was
-	// never meant to sit in, so another pipeline's nodes are never missing here
-	var reservations pipeline.PhaseReservations
+	// The placement is the touchless pipeline's own. Checked against it, a node
+	// of another pipeline would read as missing from a placement it was never
+	// meant to have, so another pipeline's nodes are never missing here
+	placement := pipeline.Placement{Predicate: pipeline.AlwaysPlaced}
 	if scope == pipeline.TouchlessPipelineScope() {
-		reservations = module.touchlessPhaseReservations(ctx)
+		// is_missing checks placement only once a spec names the phases' bindings
+		shape, registered, err := module.touchlessSpecShape(ctx)
+		if err != nil {
+			return touchlessLogSQLParts{}, err
+		}
+		if registered {
+			placement = shape.Placement
+		}
 	}
 
 	// is_missing is computed live off the same reconciliation the pipeline page's Missing tile
 	// uses (pipeline.GetPhaseActivityInfo), rather than the caller enumerating a capped,
 	// combined hostname list -- the log page owns the concept and always reflects the current
 	// set, flattened across every tracked phase.
-	phaseInfo, missingErr := pipeline.GetPhaseActivityInfo(ctx, module.pool, scope, reservations)
+	phaseInfo, missingErr := pipeline.GetPhaseActivityInfo(ctx, module.pool, scope, placement)
 	if missingErr != nil {
 		return touchlessLogSQLParts{}, fmt.Errorf("get phase activity info: %w", missingErr)
 	}

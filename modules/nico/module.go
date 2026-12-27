@@ -52,7 +52,6 @@ type Module struct {
 	setRepairOutcomeLabelsActFn    temporalutil.ExecuteActivityFunc[SetRepairOutcomeLabelsArgs, UpdateMachineResult]
 	releaseRepairInstanceActFn     temporalutil.ExecuteActivityFunc[ReleaseRepairInstanceArgs, ReleaseRepairInstanceResult]
 	getInstanceActFn               temporalutil.ExecuteActivityFunc[GetInstanceArgs, GetInstanceResult]
-	listInstancesActFn             temporalutil.ExecuteActivityFunc[ListInstancesArgs, ListInstancesResult]
 	listOperatingSystemsActFn      temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
 	getSubnetActFn                 temporalutil.ExecuteActivityFunc[GetSubnetArgs, GetSubnetResult]
 	getVPCActFn                    temporalutil.ExecuteActivityFunc[GetVPCArgs, GetVPCResult]
@@ -645,7 +644,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	for _, name := range []string{
 		"INSTANCE_STATUS_READY",
 		"get_instance",
-		"list_instances",
 		"get_subnet",
 		"get_vpc",
 		"create_vpc",
@@ -683,9 +681,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	return dict
 }
 
-// ListInstancesCtx lists the instances in dataHall's tenant-operations VPC,
-// optionally filtered by status. It does live NICo I/O, so it must not be
-// called from workflow code.
+// ListInstancesCtx lists the instances in dataHall, optionally filtered by
+// status. It does live NICo I/O, so it must not be called from workflow code.
 func (m *Module) ListInstancesCtx(ctx context.Context, dataHall, status string) ([]*Instance, error) {
 	instances, err := m.activities.listInstances(ctx, dataHall, status)
 	if err != nil {

@@ -121,13 +121,21 @@ const tooltipPanelStyle: React.CSSProperties = {
     boxShadow: 'var(--nve-sys-shadow-popover, 0 4px 24px rgba(0, 0, 0, 0.12))',
 }
 
+/** Suggestions use the caller's authenticated, routed client. Changing the
+ * client's identity does not refresh suggestions. Remount the control when
+ * switching authentication or tenant context to reset suggestion state. */
+export type TagsSuggestionsProps =
+    | { suggestionsEndpoint: string; fetcher: typeof fetch }
+    | { suggestionsEndpoint?: ''; fetcher?: undefined }
+
 // Tags Input Component - reusable across modules
-type TagsInputProps = {
+export type TagsInputProps = {
+    /** Called after clearing duplicate input; omitted callbacks leave duplicates silent. */
+    onDuplicateTag?: () => void
     tags: string[]
     setTags: (tags: string[]) => void
     focusInput?: boolean // set true to focus the text input when the component is mounted
     // Optional customization props for reuse across modules
-    suggestionsEndpoint?: string // endpoint for tag suggestions (e.g., "/screen-test/tags"), null to disable
     showCard?: boolean // whether to wrap in a card with header (default: true)
     /** When true and showCard=false, show the "Tags" label above the input. */
     showLabel?: boolean
@@ -141,16 +149,20 @@ type TagsInputProps = {
     /** When true, hide the input row (autocomplete + Add button). Existing
      * tag pills stay closable so the consumer can clear filters. */
     filterOnly?: boolean
-}
+} & TagsSuggestionsProps
 
 export const TagsInput = ({
     tags,
     setTags,
     focusInput = false,
-    suggestionsEndpoint = '/screen-test/tags',
+    suggestionsEndpoint = '',
+    fetcher,
+    onDuplicateTag,
     showCard = true,
     showLabel = false,
-    helpText = 'Add tags to organize and filter. Start typing to see suggestions.',
+    helpText = suggestionsEndpoint
+        ? 'Add tags to organize and filter. Start typing to see suggestions.'
+        : 'Add tags to organize and filter.',
     onTagsChange,
     required = false,
     error = false,
@@ -159,6 +171,13 @@ export const TagsInput = ({
     maxTags,
     filterOnly = false,
 }: TagsInputProps) => {
+    const fetcherRef = useRef(fetcher)
+    useLayoutEffect(
+        function publishClient() {
+            fetcherRef.current = fetcher
+        },
+        [fetcher]
+    )
     const [newTag, setNewTag] = useState<string>('')
     const [addButtonHovered, setAddButtonHovered] = useState(false)
     const addButtonAnchorRef = useRef<HTMLSpanElement>(null)
@@ -227,8 +246,9 @@ export const TagsInput = ({
     // Fetch tag suggestions from the backend
     const getSuggestions = useCallback(
         async (prefix: string, signal: AbortSignal | null) => {
-            // If no suggestions endpoint, return empty
-            if (!suggestionsEndpoint) {
+            // JavaScript callers can omit a required prop at runtime.
+            const client = fetcherRef.current
+            if (!suggestionsEndpoint || !client) {
                 return []
             }
 
@@ -236,12 +256,8 @@ export const TagsInput = ({
                 return []
             }
 
-            if (signal === null) {
-                signal = new AbortSignal()
-            }
-
             try {
-                const response = await window.maestro.fetch(
+                const response = await client(
                     `${suggestionsEndpoint}?search=${encodeURIComponent(prefix)}&limit=10`,
                     { signal }
                 )
@@ -272,16 +288,13 @@ export const TagsInput = ({
             if (validateTag(trimmedTag) !== null) return
             if (tags.includes(trimmedTag)) {
                 setNewTag('')
-                window.maestro?.displayNotification({
-                    title: 'Tag is already added',
-                    type: 'warning',
-                })
+                onDuplicateTag?.()
                 return
             }
             setTags([...tags, trimmedTag])
             setNewTag('')
         },
-        [atLimit, tags, setTags, validateTag]
+        [atLimit, tags, setTags, validateTag, onDuplicateTag]
     )
 
     const removeTag = (idx: number) => {
@@ -352,7 +365,9 @@ export const TagsInput = ({
                         }
                         nveInputStyle={nveInputStyle}
                         startFocused={focusInput && !atLimit}
-                        disableSuggestions={!suggestionsEndpoint || atLimit}
+                        disableSuggestions={
+                            !suggestionsEndpoint || !fetcher || atLimit
+                        }
                         disabled={atLimit}
                         controlHelpText={tagFieldHelpText}
                     />

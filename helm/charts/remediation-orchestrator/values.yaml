@@ -578,6 +578,12 @@ extraEnvFrom: []
 # are reserved. Each extraVolumeMounts entry must name an extraVolumes entry.
 extraVolumes: []
 extraVolumeMounts: []
+# Extra init containers and sidecar containers (standard Container objects). Names must be
+# unique and cannot be remediation-orchestrator. Each securityContext must meet the same
+# baseline as securityContext: readOnlyRootFilesystem true, allowPrivilegeEscalation false
+# and capabilities.drop containing ALL.
+extraInitContainers: []
+extraContainers: []
 
 # ---------------------------------------------------------------------------
 # helm test

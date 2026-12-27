@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
+load("@aspect_rules_js//npm:defs.bzl", "npm_link_package")
+load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
+load("@npm//:vite/package_json.bzl", vite_bin = "bin")
+
+npm_link_package(
+    name = "node_modules/@nvidia/remediation-orchestrator-frontend",
+    src = "//sdk/staticfiles:package",
+    root_package = "sdk/frontend_consumer",
+)
+
+# The consumer supplies its own build tools and shared runtime instances.
+# Internal component dependencies must come through the linked package.
+CONSUMER_DEPS = [
+    "//:node_modules/@tailwindcss/vite",
+    "//:node_modules/chart.js",
+    "//:node_modules/react",
+    "//:node_modules/react-dom",
+    "//:node_modules/vite",
+]
+
+vite_bin.vite(
+    name = "bundle",
+    srcs = [
+        "bar.tsx",
+        "browser.ts",
+        "charts.tsx",
+        "consumer.tsx",
+        "index.html",
+        "scatter.tsx",
+        "tsconfig.json",
+        "vite.config.ts",
+        ":node_modules/@nvidia/remediation-orchestrator-frontend",
+    ] + CONSUMER_DEPS,
+    args = ["build --config vite.config.ts"],
+    chdir = package_name(),
+    out_dirs = ["dist"],
+    tags = ["no-sandbox"],
+)
+
+js_test(
+    name = "bundle_test",
+    size = "small",
+    args = [
+        "$(rootpath :bundle)",
+        "$(rootpath //sdk/staticfiles:package)",
+    ],
+    data = [
+        ":bundle",
+        "//sdk/staticfiles:package",
+    ],
+    entry_point = "bundle_test.mjs",
+)
+
+jest_test(
+    name = "runtime_test",
+    config = "runtime.config.mjs",
+    data = [
+        "bar.test.mjs",
+        "chart-test-support.mjs",
+        "runtime.test.mjs",
+        "scatter.test.mjs",
+        ":bundle",
+        "//:node_modules/jest-environment-jsdom",
+    ],
+    env = {"CONSUMER_DIST": "$(rootpath :bundle)"},
+    node_modules = "//:node_modules",
+    node_options = ["--experimental-vm-modules"],
+)
+
+# Optional real-browser smoke test. Supply CHROME_BIN for an installed Chromium.
+js_test(
+    name = "browser_test",
+    size = "medium",
+    args = ["$(rootpath :bundle)"],
+    data = [":bundle"],
+    entry_point = "browser_test.mjs",
+    tags = [
+        "manual",
+        "no-sandbox",
+    ],
+)
+
+js_library(
+    name = "tsconfig_bin",
+    srcs = ["tsconfig.json"],
+)
+
+ts_project(
+    name = "consumer_types",
+    srcs = glob([
+        "*.ts",
+        "*.tsx",
+    ]),
+    allow_js = True,
+    no_emit = True,
+    transpiler = "tsc",
+    tsconfig = "tsconfig.json",
+    deps = [
+        ":node_modules/@nvidia/remediation-orchestrator-frontend",
+        ":tsconfig_bin",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/react",
+        "//:node_modules/@types/react-dom",
+    ] + CONSUMER_DEPS,
+)
+
+test_suite(
+    name = "typecheck_test",
+    tests = [":consumer_types_typecheck_test"],
+)
+
+js_test(
+    name = "dependencies_test",
+    size = "small",
+    args = ["$(rootpath :node_modules/@nvidia/remediation-orchestrator-frontend/dir)"],
+    data = [
+        ":node_modules/@nvidia/remediation-orchestrator-frontend",
+        ":node_modules/@nvidia/remediation-orchestrator-frontend/dir",
+        "//:node_modules/typescript",
+    ],
+    entry_point = "dependencies_test.mjs",
+)

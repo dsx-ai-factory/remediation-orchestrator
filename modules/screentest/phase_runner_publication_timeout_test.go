@@ -46,7 +46,7 @@ func TestPhaseRunnerPublicationFailureKeepsValidatedTestRunnable(t *testing.T) {
 				t.Fatalf("validation=%d, test starts=%d, upload attempts=%d", len(state.validation), state.childStarts, len(state.publication))
 			}
 			for _, args := range state.publication {
-				if args.RunID != "dispatch-run" || args.Publication != *publicationTestConfig() {
+				if args.RunID != "dispatch-run" || args.Publication != publicationTestDestination(t) {
 					t.Fatalf("upload retry changed its run or destination: %+v", args)
 				}
 			}
@@ -57,7 +57,7 @@ func TestPhaseRunnerPublicationFailureKeepsValidatedTestRunnable(t *testing.T) {
 			if !strings.Contains(logs.String(), `level=WARN msg="failed to publish validated dispatch"`) {
 				t.Fatalf("upload failure did not produce a local warning: %s", logs.String())
 			}
-			if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config != *publicationTestConfig() {
+			if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config != publicationTestDestination(t) {
 				t.Fatalf("upload failure lost publication handoff: %+v", result.DispatchPublication)
 			}
 			wantStatus, wantEvent := HostStatusFailed, history.EventTypeFailed

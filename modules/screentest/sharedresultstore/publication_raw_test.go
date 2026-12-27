@@ -35,7 +35,7 @@ func TestRawPublicationUsesRecordedFormatAndPreservesBytes(t *testing.T) {
 			config := validConfig()
 			client := &fakeFilePoster{readFileBodies: true, responses: []httpmodule.Response{{StatusCode: test.status}}}
 			publisher, env := newTestPublisher(t, &config, client)
-			recorded := config
+			recorded := resolveTestConfig(t, config)
 			recorded.Format = "raw"
 			recorded.BaseURL = "https://raw.example.com/posting"
 			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
@@ -75,7 +75,7 @@ func TestPublishVerifiedDispatchInActivity_Raw(t *testing.T) {
 	config.Format = "raw"
 	client := &fakeFilePoster{readFileBodies: true, responses: []httpmodule.Response{{StatusCode: http.StatusNoContent}}}
 	publisher, _ := newTestPublisher(t, &config, client)
-	err := publisher.PublishVerifiedDispatchInActivity(t.Context(), config, contract, DocumentIdentity{ID: "dispatch-1", ContentHash: receiptContentHash})
+	err := publisher.PublishVerifiedDispatchInActivity(t.Context(), resolveTestConfig(t, config), contract, DocumentIdentity{ID: "dispatch-1", ContentHash: receiptContentHash})
 	if err != nil {
 		t.Fatalf("publish raw dispatch through the original registry: %v", err)
 	}
@@ -88,8 +88,9 @@ func TestUnknownRecordedPublicationFormatFailsWithoutHTTP(t *testing.T) {
 	config := validConfig()
 	client := &fakeFilePoster{}
 	publisher, env := newTestPublisher(t, &config, client)
-	config.Format = "unsupported"
-	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
+	recorded := resolveTestConfig(t, config)
+	recorded.Format = "unsupported"
+	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		return publisher.PublishRecord(ctx, scriptrt.NewFile("record.json", "original", "record"))
 	})
@@ -106,7 +107,7 @@ func TestRecordedEnvelopeFormatSurvivesRawDefault(t *testing.T) {
 	live.Format = ""
 	client := &fakeFilePoster{readFileBodies: true, responses: []httpmodule.Response{{StatusCode: http.StatusCreated, Body: `{"status":"Created"}`}}}
 	publisher, env := newTestPublisher(t, &live, client)
-	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: validConfig()}).Once()
+	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: resolveTestConfig(t, validConfig())}).Once()
 	const body = `{"record_id":"record-1","correlation_id":"run-1","schema_version":"3.0.0"}`
 	registry := scriptrt.NewFileSourceRegistry()
 	registry.Register("original", &observedFileSource{body: body})
@@ -158,8 +159,9 @@ func TestRecordedMissingFormatUsesRawDefault(t *testing.T) {
 	config := validConfig()
 	client := &fakeFilePoster{readFileBodies: true, responses: []httpmodule.Response{{StatusCode: http.StatusNoContent}}}
 	publisher, env := newTestPublisher(t, &config, client)
-	config.Format = ""
-	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
+	recorded := resolveTestConfig(t, config)
+	recorded.Format = ""
+	env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 	const body = `{"custom.key":1.00}`
 	registry := scriptrt.NewFileSourceRegistry()
 	registry.Register("original", &observedFileSource{body: body})

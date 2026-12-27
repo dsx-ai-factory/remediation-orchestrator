@@ -49,5 +49,8 @@ go_test(
     name = "temporaltest_test",
     srcs = ["temporaltest_test.go"],
     embed = [":temporaltest"],
-    deps = ["@com_github_neilotoole_slogt//:slogt"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//client",
+    ],
 )

@@ -65,8 +65,8 @@ func TestGeneratedRESTSelectsConnectionAndPreservesPagination(t *testing.T) {
 			cfg := validConfig()
 			cfg.SSATokenURL = upstream.URL + "/token"
 			cfg.DataHalls = []DataHallConfig{
-				{Cluster: "wrong-hall", RESTBaseURL: wrong.URL, SiteID: "configured-site"},
-				{Cluster: "selected-hall", RESTBaseURL: upstream.URL, SiteID: "configured-site"},
+				{Cluster: "wrong-hall", RESTBaseURL: wrong.URL},
+				{Cluster: "selected-hall", RESTBaseURL: upstream.URL},
 			}
 			w := workertest.NewRecordingWorker()
 			module, err := NewModule(&cfg, w)
@@ -94,7 +94,7 @@ func TestGeneratedRESTSelectsConnectionAndPreservesPagination(t *testing.T) {
 				defer server.Close()
 				selected.agent = &agentRESTClient{endpoint: server.URL + "/v1/relay/rest", httpClient: server.Client()}
 			case "call-home":
-				selected.callHome = &callHomeRESTClient{dispatcher: dispatcher, siteID: "configured-site", requestTimeout: time.Second}
+				selected.callHome = &callHomeRESTClient{dispatcher: dispatcher, cluster: "selected-hall", requestTimeout: time.Second}
 			}
 
 			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", module)))
@@ -125,7 +125,7 @@ page = nico.rest.get_all_machine(request=request, data_hall="selected-hall")`)
 				t.Fatal("request reached the unselected connection")
 			}
 			if transport == "call-home" {
-				if calls.Load() != 0 || dispatcher.restKey.TenantUUID != tenantUUID || dispatcher.restKey.SiteID != "configured-site" {
+				if calls.Load() != 0 || dispatcher.restKey.TenantUUID != tenantUUID || dispatcher.restKey.SiteID != "selected-hall" {
 					t.Fatalf("wrong Agent route: %+v", dispatcher.restKey)
 				}
 				if dispatcher.restRequest.GetPath() != "v2/org/ncx/nico/machine" || dispatcher.restRequest.GetQuery()["siteId"].GetValues()[0] != "caller-site" {

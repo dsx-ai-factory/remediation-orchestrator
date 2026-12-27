@@ -17,7 +17,7 @@ export type TimeRangeChangeDetail = {
     to: string
 }
 
-type TimeRangePickerAttributes = DetailedHTMLProps<
+export type TimeRangePickerAttributes = DetailedHTMLProps<
     HTMLAttributes<HTMLElement> & {
         'quick-filters'?: string
         value?: string

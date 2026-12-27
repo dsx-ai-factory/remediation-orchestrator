@@ -20,7 +20,8 @@ var sharedBindingsKeys = []string{
 
 // pipelineBindings is the spec's platform-facing half: role placements and
 // the knobs the wrappers built over them read. platform is the wired
-// platform's parsed block, opaque to core; only that platform's wrappers read it
+// platform's parsed block. Core asks it only how placement is checked;
+// everything else in it is read only by that platform's wrappers
 type pipelineBindings struct {
 	roleBindings map[string]string
 	// releaseRoles are delivered to by clearing a node's placements, never by
@@ -31,7 +32,7 @@ type pipelineBindings struct {
 	notificationChannel string
 	maxParallelTests    int
 	checkBCM            bool
-	platform            any
+	platform            platformBindings
 }
 
 // deliversTo says the role is one the bindings can deliver to: bound to a

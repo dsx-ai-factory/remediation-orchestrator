@@ -85,6 +85,7 @@ id = "node3"
 [[node]]
 id = "node4"
 serial = "S4"
+tags = ["group-a"]
 [[reservation]]
 name = "maint"
 nodes = ["node3"]
@@ -159,6 +160,14 @@ def stale(node_id):
         node_id: string, node to read.
     '''
     return slurm.get_node_by_key(node_id, wait_for_sync=False).stale
+
+def registry_tags(node_id):
+    '''Read a node's registry tags.
+
+    Args:
+        node_id: string, datacenter node ID to read.
+    '''
+    return noderegistry.get_node(node_id).tags
 
 def secret_env(host):
     '''Run a script whose environment names a tenant secret.
@@ -268,8 +277,9 @@ sync_interval = "5m"
 
 def test_mcs():
     cluster = test.mcs(cluster="cluster.toml")
-    env = test.environment(scripts={"nodes.star": NODES}, mcs=cluster, config=TENANT_CONFIG)
+    env = test.environment(scripts={"nodes.star": NODES}, mcs=cluster, config=[TENANT_CONFIG, "[modules.noderegistry]\n"])
     assert.eq(env.call("nodes.star", "read", args={"node_id": "node2"}).value, {"state": ["IDLE", "DRAIN"], "reason": "seeded"})
+    assert.eq([env.call("nodes.star", "registry_tags", args={"node_id": n}).value for n in ["S4", "S1"]], [["group-a"], []])
 
     env.call("nodes.star", "drain", args={"node_id": "node1", "reason": "gpu fault"})
     node = cluster.node("S1")

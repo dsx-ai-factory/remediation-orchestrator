@@ -17,6 +17,7 @@ A Jira connection.
 
 - [name](#name)
 - [assets](#assets)
+- [find_user](#find_user)
 - [info](#info)
 - [service_desk](#service_desk)
 - [space](#space)
@@ -41,6 +42,21 @@ Get an Atlassian Assets workspace scope.
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="workspace" type="jira.AssetsWorkspace">An AssetsWorkspace handle.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## find_user
+
+<StarlarkMember signature="jira.Connection.find_user(email)">
+Find the active user with an email address. User fields such as the assignee take the user's account\_id on Jira Cloud and name on Server and Data Center; Jira ignores an email address there. Fails when no active user, or more than one, has the address.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="email" type="string">The user's email address.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="user" type="jira.User">The user.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

@@ -14,8 +14,6 @@ import (
 	"go.temporal.io/sdk/testsuite"
 )
 
-const testScreeningSiteID = "9b7f8f66-30f3-4f56-9f7e-2a4dc4b1c111"
-
 // validCreateRequest is the request the reconciler would send for the shared
 // fixtures, rendered by the production code so the template cannot drift from
 // the test.
@@ -114,7 +112,7 @@ func TestCreateOperatingSystemConflictIsTyped(t *testing.T) {
 func screeningActivities(t *testing.T, handler http.HandlerFunc) *activities {
 	t.Helper()
 	return &activities{
-		halls:          []dataHallEntry{{cluster: "dh1", siteID: testScreeningSiteID, client: restClient(t, handler)}},
+		halls:          []dataHallEntry{{cluster: "dh1", client: restClient(t, handler)}},
 		screeningImage: screeningImage(),
 	}
 }
@@ -240,7 +238,7 @@ func TestCreateScreeningOperatingSystemActivityErrors(t *testing.T) {
 		"data hall omitted with several halls": {
 			activities: func(t *testing.T) *activities {
 				a := screeningActivities(t, statusHandler(http.StatusCreated))
-				a.halls = append(a.halls, dataHallEntry{cluster: "dh2", siteID: testScreeningSiteID, client: a.halls[0].client})
+				a.halls = append(a.halls, dataHallEntry{cluster: "dh2", client: a.halls[0].client})
 				return a
 			},
 			mutate:  func(args *CreateScreeningOperatingSystemArgs) { args.DataHall = "" },

@@ -65,9 +65,10 @@ import (
 // with the Kubernetes API. The kubeconfig is read from disk on every call so
 // that a periodically refreshed file is always used.
 type Activities struct {
-	kubeConfigPath      string
-	domainLabelKey      string
-	allowedClusterNames map[string]struct{}
+	kubeConfigPath       string
+	domainLabelKey       string
+	allowedClusterNames  map[string]struct{}
+	deniedAnnotationKeys []string
 
 	store           store.Store
 	executeWorkflow func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error)
@@ -717,6 +718,15 @@ type (
 )
 
 func (a *Activities) updateCRMetadata(ctx context.Context, args updateCRMetadataArgs) (*updateCRMetadataResult, error) {
+	// Enforce at execution time so existing workflow histories cannot bypass the policy.
+	for key, value := range args.Annotations {
+		if value != "" && slices.Contains(a.deniedAnnotationKeys, key) {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("nonempty writes to annotation %q are disabled by Kubernetes module policy", key),
+				"KubernetesAnnotationWriteDenied", nil,
+			)
+		}
+	}
 	resource, cr, err := a.getCRForMutation(ctx, args.ClusterName, args.CRName, args.GVR, args.ExpectedUID, "")
 	if err != nil {
 		return nil, err

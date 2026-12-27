@@ -1,0 +1,36 @@
+---
+title: "jira.User"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+A Jira user returned by connection.find_user(email).
+
+## Members
+
+- [account_id](#account_id)
+- [display_name](#display_name)
+- [name](#name)
+
+## account_id
+
+<StarlarkMember signature="jira.User.account_id" type="string">
+The account ID that identifies the user on Jira Cloud. Empty on Server and Data Center.
+</StarlarkMember>
+
+## display_name
+
+<StarlarkMember signature="jira.User.display_name" type="string">
+The user's display name.
+</StarlarkMember>
+
+## name
+
+<StarlarkMember signature="jira.User.name" type="string">
+The username that identifies the user on Jira Server and Data Center. Empty on Cloud.
+</StarlarkMember>

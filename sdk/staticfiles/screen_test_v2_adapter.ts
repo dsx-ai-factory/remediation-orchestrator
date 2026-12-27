@@ -10,6 +10,8 @@ import type {
     TestRecord,
     V2Group,
     V2Overview,
+    V2Phase,
+    V2Summary,
 } from './screen_test_v2_types'
 
 export type Verdict = {
@@ -17,7 +19,12 @@ export type Verdict = {
     text: string
 }
 
-function participants(groups: V2Group[]): {
+// A group without hostnames, or a summary without a group, makes the hosts a
+// floor.
+export function participants(
+    groups: V2Group[],
+    summaries: V2Summary[]
+): {
     hosts: string[]
     partial: boolean
 } {
@@ -29,15 +36,20 @@ function participants(groups: V2Group[]): {
                 })
             ),
         ],
-        partial: groups.some((group) => {
-            return !group.hostnames.length
-        }),
+        partial:
+            groups.some((group) => {
+                return !group.hostnames.length
+            }) ||
+            summaries.some((summary) => {
+                return summary.group_key === null
+            }),
     }
 }
 
 export function reportVerdict(
     summaryCount: number,
     loaded: number,
+    loading: number,
     recordedAttention: boolean,
     hasEffectiveAttention: boolean
 ): Verdict {
@@ -47,10 +59,18 @@ export function reportVerdict(
         return { status: 'danger', text: 'FAILED' }
     if (loaded === summaryCount)
         return { status: 'success', text: 'ALL PASSED' }
+    if (loading > 0) return { status: 'unknown', text: 'LOADING RESULTS' }
     return { status: 'unknown', text: 'RESULTS NOT LOADED' }
 }
 
-const ATTENTION_ORDER = ['FAIL', 'ERROR', 'TIMEOUT', 'ABORTED']
+// A summary is loading until its read settles. The page requests every summary
+// when it mounts.
+function isLoading(state: SummaryState | undefined): boolean {
+    return state === undefined || state.kind === 'loading'
+}
+
+// Worst first. The failure breakdown lists statuses in this order.
+const FAILED_STATUSES = ['FAIL', 'ERROR', 'TIMEOUT', 'ABORTED']
 
 // Every value except PASS and SKIPPED needs attention, so a status this page
 // does not know is never hidden.
@@ -102,12 +122,13 @@ export type HeaderFacts = {
     schemas: string[]
     verdict: Verdict
     recordedAttention: boolean
-    effectiveAttention: [status: string, count: number][]
+    attentionByStatus: [status: string, count: number][]
     // Stored attention for unloaded, unavailable or unmatched summaries.
     storedAttention: number
     overriddenCount: number
     loaded: number
     unavailable: number
+    failedPhases: number
 }
 
 export function headerFacts(
@@ -115,27 +136,26 @@ export function headerFacts(
     states: ReadonlyMap<number, SummaryState>
 ): HeaderFacts {
     const counts = new Map<string, number>()
+    const { passed, total } = summaryFacts(overview.sources)
     const facts = {
-        passed: 0,
-        total: 0,
+        passed,
+        total,
         storedAttention: 0,
         overriddenCount: 0,
         loaded: 0,
         unavailable: 0,
     }
     let recordedAttention = false
+    let loading = 0
     const schemas = new Set<string>()
     for (const summary of overview.sources) {
-        facts.passed += summary.passed_tests
-        facts.total += summary.total_tests
-        recordedAttention ||=
-            !summary.overall_passed || summary.flagged_results.length > 0
+        recordedAttention ||= hasStoredAttention(summary)
         schemas.add(summary.schema_version)
         const state = states.get(summary.summary_id)
         if (state?.kind !== 'loaded' || !state.matched) {
             facts.storedAttention += summary.flagged_results.length
-            if (state?.kind === 'error' || state?.kind === 'loaded')
-                facts.unavailable++
+            if (isLoading(state)) loading++
+            else facts.unavailable++
             continue
         }
         facts.loaded++
@@ -145,8 +165,8 @@ export function headerFacts(
                 counts.set(status, (counts.get(status) ?? 0) + 1)
         }
     }
-    const effectiveAttention = [...counts].sort(([a], [b]) => {
-        const order = rank(a) - rank(b)
+    const attentionByStatus = [...counts].sort(([a], [b]) => {
+        const order = statusRank(a) - statusRank(b)
         if (order !== 0) return order
         if (a < b) return -1
         return a > b ? 1 : 0
@@ -155,15 +175,20 @@ export function headerFacts(
     const verdict = reportVerdict(
         summaryCount,
         facts.loaded,
+        loading,
         recordedAttention,
-        effectiveAttention.length > 0
+        attentionByStatus.length > 0
     )
     const members = participants(
         overview.phases.flatMap((phase) => {
             return phase.groups
-        })
+        }),
+        overview.sources
     )
     const pending = ['NOT_STARTED', 'RUNNING'].includes(overview.status)
+    const failedPhases = phaseCards(overview).filter(({ phase, summaries }) => {
+        return phase && phaseVerdict(summaries, states).status === 'danger'
+    }).length
     return {
         ...facts,
         recordedAttention,
@@ -171,20 +196,129 @@ export function headerFacts(
         nodeCount: members.hosts.length || null,
         partialNodes:
             members.partial ||
-            overview.sources.some((summary) => {
-                return summary.group_key === null
-            }) ||
             (!pending &&
                 overview.phases.some((phase) => {
                     return phase.groups.length === 0
                 })),
         schemas: [...schemas].sort(),
         verdict,
-        effectiveAttention,
+        attentionByStatus,
+        failedPhases,
     }
 }
 
-function rank(status: string): number {
-    const i = ATTENTION_ORDER.indexOf(status)
-    return i < 0 ? ATTENTION_ORDER.length : i
+export function countLabel(count: number, noun: string): string {
+    return `${count} ${window.maestro.pluralize(noun, count)}`
+}
+
+// The failed statuses in order, then any other recorded value.
+function statusRank(status: string): number {
+    const failed = FAILED_STATUSES.indexOf(status)
+    return failed < 0 ? FAILED_STATUSES.length : failed
+}
+
+function hasStoredAttention(summary: V2Summary): boolean {
+    return !summary.overall_passed || summary.flagged_results.length > 0
+}
+
+export type PhaseCardData = { phase: V2Phase | null; summaries: V2Summary[] }
+
+// Stored test counts and the sorted distinct test types.
+export function summaryFacts(summaries: V2Summary[]): {
+    passed: number
+    total: number
+    types: string[]
+} {
+    const facts = { passed: 0, total: 0 }
+    const types = new Set<string>()
+    for (const summary of summaries) {
+        facts.passed += summary.passed_tests
+        facts.total += summary.total_tests
+        types.add(summary.test_type)
+    }
+    return { ...facts, types: [...types].sort() }
+}
+
+export function phaseCards(overview: V2Overview): PhaseCardData[] {
+    const cards: PhaseCardData[] = overview.phases.map((phase) => {
+        const summaries = overview.sources.filter((summary) => {
+            return summary.phase_key === phase.key
+        })
+        return { phase, summaries }
+    })
+    const unassigned = overview.sources.filter((summary) => {
+        return summary.phase_key === null
+    })
+    if (unassigned.length) cards.push({ phase: null, summaries: unassigned })
+    return cards
+}
+
+// A summary whose analysis does not match its document counts as not loaded.
+function matchedRecords(state: SummaryState | undefined): TestRecord[] | null {
+    return state?.kind === 'loaded' && state.matched ? state.records : null
+}
+
+// The header verdict's rule, applied to one phase's summaries.
+export function phaseVerdict(
+    summaries: V2Summary[],
+    states: ReadonlyMap<number, SummaryState>
+): Verdict {
+    let loaded = 0
+    let loading = 0
+    let failed = false
+    for (const summary of summaries) {
+        const state = states.get(summary.summary_id)
+        if (isLoading(state)) loading++
+        const records = matchedRecords(state)
+        if (!records) continue
+        loaded++
+        failed ||= records.some(({ status }) => {
+            return needsAttention(status)
+        })
+    }
+    const verdict = reportVerdict(
+        summaries.length,
+        loaded,
+        loading,
+        summaries.some(hasStoredAttention),
+        failed
+    )
+    return verdict.status === 'success'
+        ? { status: 'success', text: 'PASSED' }
+        : verdict
+}
+
+export type PhaseCardView = {
+    id: string
+    title: string
+    verdict: Verdict
+    participants: string | null
+    tests: { passed: number; total: number; types: string[] } | null
+}
+
+const UNASSIGNED_ANCHOR = 'unassigned-results'
+
+function phaseTitle(phase: V2Phase | null): string {
+    if (!phase) return 'Results without a recorded phase'
+    return phase.name || `Phase ${phase.number}`
+}
+
+function participantText(phase: V2Phase, summaries: V2Summary[]): string {
+    const members = participants(phase.groups, summaries)
+    if (!members.hosts.length) return 'Participants not recorded'
+    const label = countLabel(members.hosts.length, 'phase participant')
+    return members.partial ? `At least ${label}` : label
+}
+
+export function phaseCardView(
+    { phase, summaries }: PhaseCardData,
+    states: ReadonlyMap<number, SummaryState>
+): PhaseCardView {
+    return {
+        id: phase?.key ?? UNASSIGNED_ANCHOR,
+        title: phaseTitle(phase),
+        verdict: phaseVerdict(summaries, states),
+        participants: phase && participantText(phase, summaries),
+        tests: summaries.length > 0 ? summaryFacts(summaries) : null,
+    }
 }

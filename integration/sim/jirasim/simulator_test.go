@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -2178,6 +2179,66 @@ func uploadTestAttachment(t *testing.T, baseURL, issueKey, filename string, cont
 		t.Fatalf("Failed to decode attachment response: %v", err)
 	}
 	return attachments
+}
+
+// TestAttachmentUploadRejectsNonListAttachmentField verifies that an upload to
+// an issue whose attachment field is not a list is rejected and releases the
+// simulator lock. The test calls ServeHTTP directly because a held lock would
+// also block the server's stop function.
+func TestAttachmentUploadRejectsNonListAttachmentField(t *testing.T) {
+	sim, err := NewJiraSimulator(ConnectionTest)
+	if err != nil {
+		t.Fatalf("Failed to create simulator: %v", err)
+	}
+
+	issueBody, _ := json.Marshal(map[string]interface{}{
+		"fields": map[string]interface{}{
+			"project":    map[string]interface{}{"key": "TEST"},
+			"issuetype":  map[string]interface{}{"id": "1"},
+			"summary":    "Attachment field is not a list",
+			"attachment": "not a list",
+		},
+	})
+	createRec := httptest.NewRecorder()
+	sim.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/rest/api/3/issue", bytes.NewReader(issueBody)))
+	if createRec.Code != http.StatusCreated {
+		t.Fatalf("Expected 201 from create, got %d: %s", createRec.Code, createRec.Body.String())
+	}
+	var created map[string]interface{}
+	if err := json.NewDecoder(createRec.Body).Decode(&created); err != nil {
+		t.Fatalf("Failed to decode create response: %v", err)
+	}
+	issueKey := created["key"].(string)
+
+	upload := func() (code int, panicked any) {
+		defer func() { panicked = recover() }()
+		var formBody bytes.Buffer
+		mw := multipart.NewWriter(&formBody)
+		fw, err := mw.CreateFormFile("file", "test.txt")
+		if err != nil {
+			t.Fatalf("Failed to create form file: %v", err)
+		}
+		fw.Write([]byte("hello"))
+		mw.Close()
+		req := httptest.NewRequest(http.MethodPost, "/rest/api/3/issue/"+issueKey+"/attachments", &formBody)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.Header.Set("X-Atlassian-Token", "no-check")
+		rec := httptest.NewRecorder()
+		sim.ServeHTTP(rec, req)
+		return rec.Code, nil
+	}
+
+	code, panicked := upload()
+	if panicked != nil {
+		t.Errorf("Upload panicked: %v", panicked)
+	}
+	if !sim.mu.TryLock() {
+		t.Fatal("Upload left the simulator lock held")
+	}
+	sim.mu.Unlock()
+	if code != http.StatusBadRequest {
+		t.Errorf("Expected 400 from upload, got %d", code)
+	}
 }
 
 // TestAttachmentMediaRedirect verifies that a HEAD request to the attachment content URL

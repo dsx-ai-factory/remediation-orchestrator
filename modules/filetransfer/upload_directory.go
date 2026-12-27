@@ -20,6 +20,8 @@ import (
 )
 
 const (
+	// S3 Web Identity requires a signing session that covers the entire POST duration.
+	// A default one-hour STS session can have less than an hour left even after a refresh.
 	uploadDirectoryPostDuration   = time.Hour
 	uploadDirectoryCommandTimeout = 30 * time.Minute
 

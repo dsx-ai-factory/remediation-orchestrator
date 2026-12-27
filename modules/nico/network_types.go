@@ -74,37 +74,6 @@ func (r *GetVPCResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-// ListInstancesArgs names the data hall whose tenant-operations VPC instances
-// should be listed.
-type ListInstancesArgs struct {
-	DataHall string `json:"data_hall,omitempty"`
-	// Status keeps only instances whose status matches; empty keeps every
-	// instance. It is passed through to NICo's instance listing as its status
-	// query parameter, so matching semantics are NICo's.
-	Status string `json:"status,omitempty"`
-}
-
-// ListInstancesResult contains the instances of one data hall's
-// tenant-operations VPC, each with its Machine relation expanded so callers can
-// read the hardware serial number.
-type ListInstancesResult struct {
-	Success   bool        `json:"success"`
-	Error     string      `json:"error,omitempty"`
-	DataHall  string      `json:"data_hall,omitempty"`
-	Instances []*Instance `json:"instances,omitempty"`
-	Count     int         `json:"count"`
-}
-
-func (r *ListInstancesResult) Attrs() scriptrt.StarDict {
-	return scriptrt.StarDict{
-		"success":   scriptrt.MakeStarValue("Whether the call succeeded", r.Success),
-		"error":     scriptrt.MakeStarValue("Error message if failed", r.Error),
-		"data_hall": scriptrt.MakeStarValue("Source data hall label", r.DataHall),
-		"instances": scriptrt.MakeStarValue("Instances returned by NICo, each with .machine expanded", instancesAsStarValues(r.Instances)),
-		"count":     scriptrt.MakeStarValue("Number of instances returned", r.Count),
-	}
-}
-
 // CreateVPCArgs contains the NICo VPC fields and data hall routing context.
 type CreateVPCArgs struct {
 	VPCID       string            `json:"vpc_id,omitempty"`
@@ -529,14 +498,6 @@ func vpcsAsStarValues(vpcs []*VPC) []interface{} {
 	values := make([]interface{}, len(vpcs))
 	for i, vpc := range vpcs {
 		values[i] = vpc
-	}
-	return values
-}
-
-func instancesAsStarValues(instances []*Instance) []interface{} {
-	values := make([]interface{}, len(instances))
-	for i, instance := range instances {
-		values[i] = instance
 	}
 	return values
 }

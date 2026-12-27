@@ -339,14 +339,16 @@ func newEnvironment(t *testing.T, hook testenv.ActivityHook) *testenv.Environmen
 		AdditionalModules: []scriptrt.ModuleOptions{scriptrt.WithModule("testsignal", testSignal{})},
 		ActivityHook:      hook,
 	})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := env.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
 	return env
 }
 

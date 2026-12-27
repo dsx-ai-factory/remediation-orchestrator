@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Keep the lifecycle timeout scoped to the parent package.
+# gazelle:map_kind go_test go_test //rules/go:defs.bzl
+
 load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_test")
 

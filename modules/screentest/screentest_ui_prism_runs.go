@@ -513,14 +513,14 @@ func (m *Module) exportPrismRunsCSV(w http.ResponseWriter, r *http.Request, filt
 			rowNum++
 			if writeErr := csvWriter.Write([]string{
 				strconv.FormatInt(row.SummaryID, 10),
-				row.RunID,
-				row.WorkflowID,
-				strings.Join(row.Hostnames, ", "),
-				row.TestType,
-				fmt.Sprintf("%d/%d", row.FailedTests, row.TotalTests),
-				prismStatusExportValue(row),
+				htmlutil.CSVText(row.RunID),
+				htmlutil.CSVText(row.WorkflowID),
+				htmlutil.CSVText(strings.Join(row.Hostnames, ", ")),
+				htmlutil.CSVText(row.TestType),
+				htmlutil.CSVText(fmt.Sprintf("%d/%d", row.FailedTests, row.TotalTests)),
+				htmlutil.CSVText(prismStatusExportValue(row)),
 				row.TestTimestamp.Format(time.RFC3339),
-				prismChoiceExportValue(row),
+				htmlutil.CSVText(prismChoiceExportValue(row)),
 			}); writeErr != nil {
 				m.logger.Error("PRISM runs CSV export: write failed", "err", writeErr, "rowsWritten", rowNum)
 				flush()

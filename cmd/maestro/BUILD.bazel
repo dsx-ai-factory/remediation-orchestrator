@@ -45,7 +45,7 @@ go_library(
 
 go_binary(
     name = "maestro",
-    base_image = "//validation/images/debian_curl:noble",
+    base_image = "//validation/images/debian_curl:nro_runtime",
     # lakehouse pulls the Zerobus SDK (cgo); the image must be built on the cgo
     # platform or the SDK's wrapper symbols are dropped at compile time.
     cgo = True,  # keep

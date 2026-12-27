@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//rules/go:defs.bzl", "go_test")
 
 go_library(
@@ -121,4 +122,12 @@ go_test(
         "@io_temporal_go_sdk//testsuite",
         "@io_temporal_go_sdk//workflow",
     ],
+)
+
+sh_test(
+    name = "cdc_test_lib_test",
+    size = "small",
+    srcs = ["cdc_test_lib_test.sh"],
+    args = ["$(location cdc_test_lib.sh)"],
+    data = ["cdc_test_lib.sh"],
 )

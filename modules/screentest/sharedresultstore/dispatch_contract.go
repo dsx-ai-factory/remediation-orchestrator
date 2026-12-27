@@ -4,6 +4,7 @@
 package sharedresultstore
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -38,14 +39,16 @@ type DispatchInvocation struct {
 // plain data so the contract is a pure function of it: a replay that supplies
 // the same input sends the same bytes
 type DispatchContractInput struct {
-	Metadata       *v3.Metadata
-	RunID          string
-	LaunchSequence uint64
-	SentAt         time.Time
-	SuiteName      string
-	Sender         string
-	Nodes          []DispatchNode
-	Invocations    []DispatchInvocation
+	Metadata        *v3.Metadata
+	RunID           string
+	LaunchSequence  uint64
+	SentAt          time.Time
+	SuiteName       string
+	Sender          string
+	Nodes           []DispatchNode
+	Invocations     []DispatchInvocation
+	FrameworkName   string
+	FrameworkConfig json.RawMessage
 }
 
 // BuildDispatchContract encodes a test invocation message for one launch.
@@ -60,6 +63,13 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 	}
 	if len(input.Invocations) == 0 {
 		return "", fmt.Errorf("dispatch launch for suite %s carries no invocations", input.SuiteName)
+	}
+
+	if len(input.FrameworkConfig) > 0 {
+		config := bytes.TrimSpace(input.FrameworkConfig)
+		if len(config) == 0 || config[0] != '{' || !json.Valid(config) {
+			return "", fmt.Errorf("dispatch launch for suite %s: framework_config must be a JSON object", input.SuiteName)
+		}
 	}
 
 	if err := validateDispatchNodes(input.Nodes); err != nil {
@@ -86,7 +96,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		})
 	}
 
-	messageJSON, err := json.Marshal(v3.TestInvocationMessage{
+	message := v3.TestInvocationMessage{
 		Metadata:      input.Metadata,
 		SchemaVersion: v3.SchemaVersion300,
 		MessageID:     uuid.NewSHA1(launchNamespace, []byte("message")).String(),
@@ -95,9 +105,14 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		Sender:        input.Sender,
 		SentAt:        input.SentAt.UTC().Format(time.RFC3339Nano),
 		TestInvocation: v3.TestInvocationBody{
-			Invocations: invocations,
+			Invocations:     invocations,
+			FrameworkConfig: input.FrameworkConfig,
 		},
-	})
+	}
+	if input.FrameworkName != "" {
+		message.Framework = &v3.Framework{Name: input.FrameworkName}
+	}
+	messageJSON, err := json.Marshal(message)
 	if err != nil {
 		return "", fmt.Errorf("encode dispatch contract for suite %s: %w", input.SuiteName, err)
 	}

@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
@@ -205,12 +206,23 @@ type OciInstance struct {
 }
 
 func (i *OciInstance) Attrs() scriptrt.StarDict {
+	tag := map[string]any{"present": nil, "value": nil}
+	if i.Instance != nil {
+		raw, present := lookupInstanceCustomerReportedHostStatusTag(i.Instance)
+		tag["present"] = present
+		if value, ok := raw.(string); ok {
+			tag["value"] = value
+		}
+	}
+	hostStatusTag := scriptrt.MakeStarValue("The ComputeInstanceHostActions.CustomerReportedHostStatus defined tag. The present key is None when the instance is unavailable. The value key is the original string or None.", tag)
+
 	if i.Instance == nil {
 		return scriptrt.StarDict{
-			"lifecycle_state": scriptrt.MakeStarValue("The current lifecycle state of the instance.", ""),
-			"cluster_id":      scriptrt.MakeStarValue("The cluster id of the instance.", "unknown"),
-			"instance_id":     scriptrt.MakeStarValue("The instance id of the instance.", ""),
-			"display_name":    scriptrt.MakeStarValue("The display name (hostname) of the instance.", ""),
+			"customer_reported_host_status_tag": hostStatusTag,
+			"lifecycle_state":                   scriptrt.MakeStarValue("The current lifecycle state of the instance.", ""),
+			"cluster_id":                        scriptrt.MakeStarValue("The cluster id of the instance.", "unknown"),
+			"instance_id":                       scriptrt.MakeStarValue("The instance id of the instance.", ""),
+			"display_name":                      scriptrt.MakeStarValue("The display name (hostname) of the instance.", ""),
 		}
 	}
 	var ok bool
@@ -226,10 +238,11 @@ func (i *OciInstance) Attrs() scriptrt.StarDict {
 	}
 
 	return scriptrt.StarDict{
-		"lifecycle_state": scriptrt.MakeStarValue("The current lifecycle state of the instance.", string(i.Instance.LifecycleState)),
-		"cluster_id":      scriptrt.MakeStarValue("The cluster id of the instance.", cluster_id),
-		"instance_id":     scriptrt.MakeStarValue("The instance id of the instance.", i.Instance.Id),
-		"display_name":    scriptrt.MakeStarValue("The display name (hostname) of the instance.", displayName),
+		"customer_reported_host_status_tag": hostStatusTag,
+		"lifecycle_state":                   scriptrt.MakeStarValue("The current lifecycle state of the instance.", string(i.Instance.LifecycleState)),
+		"cluster_id":                        scriptrt.MakeStarValue("The cluster id of the instance.", cluster_id),
+		"instance_id":                       scriptrt.MakeStarValue("The instance id of the instance.", i.Instance.Id),
+		"display_name":                      scriptrt.MakeStarValue("The display name (hostname) of the instance.", displayName),
 	}
 }
 
@@ -337,6 +350,9 @@ func (a *ociActivities) setInstanceUnhealthy(ctx context.Context, i *core.Instan
 	instanceOCID := *i.Id
 	l := log.With(activity.GetLogger(ctx), "InstanceOCID", instanceOCID, "RequestID", reqID)
 
+	if i.DefinedTags == nil {
+		i.DefinedTags = make(map[string]map[string]any)
+	}
 	i.DefinedTags[InstanceTagComputeInstanceHostActionsKey] = map[string]interface{}{
 		InstanceTagCustomerReportedHostStatusKey: InstanceTagCustomerReportedStatusUnhealthyValue,
 	}
@@ -1047,26 +1063,28 @@ func GetOnMaintenanceWorkflowID(scriptName, name, maintenanceEventID string) str
 	return fmt.Sprintf("%s-%s-%s", prefix, name, maintenanceEventID)
 }
 
-func fetchInstanceCustomerReportedHostStatusTag(i *core.Instance) string {
+func lookupInstanceCustomerReportedHostStatusTag(i *core.Instance) (any, bool) {
 	if i == nil {
-		return ""
+		return nil, false
 	}
-	if i.DefinedTags == nil {
-		return ""
+	for _, namespace := range workflow.DeterministicKeys(i.DefinedTags) {
+		if !strings.EqualFold(namespace, InstanceTagComputeInstanceHostActionsKey) {
+			continue
+		}
+		tags := i.DefinedTags[namespace]
+		for _, key := range workflow.DeterministicKeys(tags) {
+			if strings.EqualFold(key, InstanceTagCustomerReportedHostStatusKey) {
+				return tags[key], true
+			}
+		}
 	}
-	computeInstanceHostActionsVal, ok := i.DefinedTags[InstanceTagComputeInstanceHostActionsKey]
-	if !ok {
-		return ""
-	}
-	customerReportedHostStatusVal, ok := computeInstanceHostActionsVal[InstanceTagCustomerReportedHostStatusKey]
-	if !ok {
-		return ""
-	}
-	customerReportedHostStatusValStr, ok := customerReportedHostStatusVal.(string)
-	if !ok {
-		return ""
-	}
-	return customerReportedHostStatusValStr
+	return nil, false
+}
+
+func fetchInstanceCustomerReportedHostStatusTag(i *core.Instance) string {
+	value, _ := lookupInstanceCustomerReportedHostStatusTag(i)
+	status, _ := value.(string)
+	return status
 }
 
 func fetchGpuMemoryClusterCustomerReportedGmcStatusTag(gmc *core.ComputeGpuMemoryCluster) string {

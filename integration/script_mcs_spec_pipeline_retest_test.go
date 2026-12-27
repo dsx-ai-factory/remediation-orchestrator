@@ -56,7 +56,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "domain"},
             "min_nodes": %d,
             "max_test_runs": 1,
@@ -67,7 +67,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "min_nodes": %d,
             "max_test_runs": %d,
@@ -78,7 +78,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "multirack",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "min_nodes": %d,
             "max_test_runs": 3,
@@ -391,7 +391,7 @@ func specRetestManualReset(t *testing.T, env *TestEnvironment, domain string, no
 	if _, err := pipeline.ResetPipelineTests(specSimTenantContext(t), env.Pool, specRetestOperatorCreatedBy, pipeline.ResetPipelineTestsArgs{
 		Scope:                   pipeline.TouchlessPipelineScope(),
 		Phase:                   pipeline.PhaseMNST,
-		Tests:                   []pipeline.ResetTest{{ScriptName: specSimNodeSuiteScript, WorkflowName: specSimMNST.workflow}},
+		Tests:                   []pipeline.Validator{{ScriptName: specSimNodeSuiteScript, WorkflowName: specSimMNST.workflow}},
 		DomainName:              domain,
 		DatacenterNodeIDs:       nodes,
 		DatacenterNodeHostnames: hostnames,
@@ -1153,7 +1153,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "min_nodes": 1,
             "max_test_runs": 2,

@@ -59,7 +59,7 @@ func (k kubeFixture) routes(ctx context.Context, tc Case) (string, error) {
 	for _, hall := range halls {
 		if hall["cluster"] == tc.DataHall {
 			matched++
-			if hall["site_id"] != tc.SiteID || hall["rest_base_url"] != k.cfg.RESTPublicURL || hall["admin_grpc_addr"] != k.cfg.GRPCPublicAddress || hall["agent_grpc_addr"] != nil && hall["agent_grpc_addr"] != "" || hall["agent_call_home"] == true || (hall["agent_rest_url"] != nil && hall["agent_rest_url"] != "") {
+			if hall["rest_base_url"] != k.cfg.RESTPublicURL || hall["admin_grpc_addr"] != k.cfg.GRPCPublicAddress || hall["agent_grpc_addr"] != nil && hall["agent_grpc_addr"] != "" || hall["agent_call_home"] == true || (hall["agent_rest_url"] != nil && hall["agent_rest_url"] != "") {
 				return "", errors.New("test NICo routes bypass fixture")
 			}
 		}

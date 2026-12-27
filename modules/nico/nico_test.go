@@ -48,30 +48,23 @@ func TestValidate_OK(t *testing.T) {
 	}
 }
 
-// A site is a NICo request parameter, not a connection identity: one site may
-// be reachable over several routes, and only the cluster label must be unique.
-func TestValidate_ClusterLabelsUniqueSitesShared(t *testing.T) {
+// Cluster labels are the connection names callers route by, so only the
+// cluster label must be unique across entries.
+func TestValidate_ClusterLabelsUnique(t *testing.T) {
 	tests := []struct {
 		name      string
 		dataHalls []DataHallConfig
 		wantErr   string
 	}{
 		{
-			name: "same site over two routes",
+			name: "direct and agent routes with distinct labels",
 			dataHalls: []DataHallConfig{
-				{Cluster: "dh1", RESTBaseURL: "http://localhost:18081", SiteID: "site-1"},
-				{Cluster: "dh1-agent", AgentRESTURL: "https://agent.example.com", AgentTLSServerName: "agent.example.com", SiteID: "site-1"},
+				{Cluster: "dh1", RESTBaseURL: "http://localhost:18081"},
+				{Cluster: "dh1-agent", AgentRESTURL: "https://agent.example.com", AgentTLSServerName: "agent.example.com"},
 			},
 		},
 		{
-			name: "distinct site IDs",
-			dataHalls: []DataHallConfig{
-				{Cluster: "dh1", RESTBaseURL: "http://localhost:18081", SiteID: "site-1"},
-				{Cluster: "dh2", RESTBaseURL: "http://localhost:18082", SiteID: "site-2"},
-			},
-		},
-		{
-			name: "unset site IDs",
+			name: "distinct direct routes",
 			dataHalls: []DataHallConfig{
 				{Cluster: "dh1", RESTBaseURL: "http://localhost:18081"},
 				{Cluster: "dh2", RESTBaseURL: "http://localhost:18082"},
@@ -80,8 +73,8 @@ func TestValidate_ClusterLabelsUniqueSitesShared(t *testing.T) {
 		{
 			name: "duplicate cluster label",
 			dataHalls: []DataHallConfig{
-				{Cluster: "dh1", RESTBaseURL: "http://localhost:18081", SiteID: "site-1"},
-				{Cluster: "dh1", RESTBaseURL: "http://localhost:18082", SiteID: "site-2"},
+				{Cluster: "dh1", RESTBaseURL: "http://localhost:18081"},
+				{Cluster: "dh1", RESTBaseURL: "http://localhost:18082"},
 			},
 			wantErr: `data_halls[1].cluster "dh1" duplicates data_halls[0]`,
 		},
@@ -311,8 +304,8 @@ func TestListMachinesActivityListsOnlyTheNamedDataHall(t *testing.T) {
 		writeJSON(t, w, []*Machine{{ID: "machine-agent"}})
 	})
 	activities := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: directClient},
-		{cluster: "dh1-agent", siteID: "site-1", client: agentClient},
+		{cluster: "dh1", client: directClient},
+		{cluster: "dh1-agent", client: agentClient},
 	}}
 
 	result, err := executeTestActivity(t, activities.ListMachinesActivity, ListMachinesArgs{DataHall: "dh1-agent"})

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline/pipelinetest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -148,7 +149,9 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	tenantUUID := uuid.New()
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
-	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, nil)
+	// registers the pipeline the log resolves, and the reservations each phase
+	// is verified against come from its spec
+	registerTouchlessSpecForUITest(t, ctx, pool, tenantUUID, fourPhaseHoldingRoleSpec())
 	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
 
 	registerNode := func(datacenterNodeID, hostname string) {
@@ -164,7 +167,7 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	// Live-placed in the SNST/MNST reservation -> not missing.
 	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-live", "live-host",
 		pipeline.NodeTransitionMovedToNextPhaseReservation, pipeline.PhaseSNST, pipeline.PhaseStatusDiscovered, pipeline.PhaseSNST)
-	placeTouchlessNodesInSlurmReservation(t, ctx, pool, touchlessPipelineSNSTMNSTReservation, "live-host")
+	placeTouchlessNodesInSlurmReservation(t, ctx, pool, "screening_reservation", "live-host")
 	registerNode("dcn-live", "live-host")
 
 	// Registered (node-live) but never placed -> missing.
@@ -179,6 +182,7 @@ func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
 	registerNode("dcn-mrst-stale", "mrst-stale-host")
 
 	module := &Module{pool: pool, slurmProvider: &mockSlurmProvider{}}
+	module.setTouchlessPlatform(touchless.PlatformSlurm)
 	provider := &touchlessLogProvider{module: module}
 
 	t.Run("unfiltered rows carry a per-row is_missing value", func(t *testing.T) {
@@ -412,6 +416,50 @@ func TestTouchlessLogPageWithoutPipelinesExplainsEmptyLog(t *testing.T) {
 	for _, unwanted := range []string{`aria-label="ScreenTest results view"`, "view=others", `value="others"`} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("page contains %q, want no selector without a pipeline", unwanted)
+		}
+	}
+}
+
+func TestTouchlessLogPhaseFilterOffersSelectedSpecPhases(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+	domain := func(name pipeline.PhaseType) pipeline.SpecPhase {
+		return pipeline.SpecPhase{Name: name, ScopeLevel: pipeline.ScopeLevelDomain}
+	}
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineScope(), pipeline.E2ETouchlessPipelineTag, []pipeline.SpecPhase{
+		domain(pipeline.PhaseSNST), domain(pipeline.PhaseMNST),
+	})
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, pipeline.TouchlessPipelineSpecScope(), pipeline.E2ETouchlessSpecPipelineTag, []pipeline.SpecPhase{
+		domain(pipeline.PhaseSNST),
+		{Name: pipeline.PhaseFastInRack, ScopeLevel: pipeline.ScopeLevelRack},
+	})
+	module := &Module{logger: slogt.New(t), pool: pool}
+
+	for _, tt := range []struct {
+		pipeline string
+		want     []string
+		unwanted []string
+	}{
+		// a phase outside the template is offered by its name
+		{pipeline: pipeline.E2ETouchlessSpecPipelineTag, want: []string{"SNST", "FAST_IN_RACK", "NONE"}, unwanted: []string{"MNST"}},
+		{pipeline: pipeline.E2ETouchlessPipelineTag, want: []string{"SNST", "MNST", "NONE"}, unwanted: []string{"FAST_IN_RACK"}},
+	} {
+		rec := httptest.NewRecorder()
+		module.handleTouchlessPipelineLog(rec, httptest.NewRequest(http.MethodGet, touchlessLogBasePath+"?pipeline="+tt.pipeline, nil).WithContext(ctx))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200: %s", tt.pipeline, rec.Code, rec.Body.String())
+		}
+		body := strings.Join(strings.Fields(rec.Body.String()), " ")
+		for _, phase := range tt.want {
+			if !strings.Contains(body, `<option value="`+phase+`"`) {
+				t.Errorf("%s: phase filter does not offer %s", tt.pipeline, phase)
+			}
+		}
+		for _, phase := range tt.unwanted {
+			if strings.Contains(body, `<option value="`+phase+`"`) {
+				t.Errorf("%s: phase filter offers %s, which its spec does not run", tt.pipeline, phase)
+			}
 		}
 	}
 }

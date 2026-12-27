@@ -745,3 +745,100 @@ def test_invalid_extra_env_and_volumes():
         files=LOCAL,
     )
     s.neg('{"extraVolumeMounts":[{"name":"nope","mountPath":"/nope"}]}', "not listed in extraVolumes", files=LOCAL)
+
+
+HARDENED = {"readOnlyRootFilesystem": True, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+
+
+def test_extra_containers():
+    s = ChartTest()
+    s.render()
+    s.deploy_jq(
+        '($pod | has("initContainers") | not) and ($pod.containers | map(.name)) == ["remediation-orchestrator"]',
+        "default pod gained extra containers",
+    )
+    values = {
+        "extraVolumes": [{"name": "shared", "emptyDir": {}}],
+        "extraInitContainers": [
+            {"name": "prepare", "image": "busybox:1.36", "securityContext": HARDENED},
+        ],
+        "extraContainers": [
+            {
+                "name": "shipper",
+                "image": "busybox:1.36",
+                "securityContext": HARDENED,
+                "volumeMounts": [{"name": "shared", "mountPath": "/shared"}],
+            },
+        ],
+    }
+    s.render(json.dumps(values))
+    s.deploy_jq(
+        '($pod.initContainers | map(.name)) == ["prepare"]'
+        ' and ($pod.containers | map(.name)) == ["remediation-orchestrator", "shipper"]'
+        ' and $pod.containers[1].volumeMounts == [{"name": "shared", "mountPath": "/shared"}]',
+        "extra containers did not render as written",
+    )
+
+
+def test_invalid_extra_containers():
+    s = ChartTest()
+
+    def one(field, container):
+        return json.dumps({field: [container]})
+
+    for field in ["extraInitContainers", "extraContainers"]:
+        at = field + "[0]"
+        s.guard(
+            one(field, {"name": "remediation-orchestrator", "image": "x", "securityContext": HARDENED}),
+            at + " name remediation-orchestrator is already used by the chart; rename it",
+        )
+        s.neg(one(field, {"name": "side", "image": "x"}), "missing property 'securityContext'")
+        s.neg(one(field, {"name": "Side", "image": "x", "securityContext": HARDENED}), "/" + field + "/0/name")
+        s.guard(
+            one(
+                field, {"name": "side", "image": "x", "securityContext": {**HARDENED, "readOnlyRootFilesystem": False}}
+            ),
+            at
+            + ".securityContext.readOnlyRootFilesystem must be true; add writable paths with extraVolumes and "
+            + at
+            + ".volumeMounts",
+        )
+        s.guard(
+            one(
+                field, {"name": "side", "image": "x", "securityContext": {**HARDENED, "allowPrivilegeEscalation": True}}
+            ),
+            at + ".securityContext.allowPrivilegeEscalation must be false",
+        )
+        s.guard(
+            one(field, {"name": "side", "image": "x", "securityContext": {**HARDENED, "capabilities": {"drop": []}}}),
+            at
+            + ".securityContext.capabilities.drop must contain ALL; add back individual capabilities with "
+            + at
+            + ".securityContext.capabilities.add",
+        )
+        s.guard(
+            one(field, {"name": "side", "image": "x", "securityContext": {**HARDENED, "runAsNonRoot": False}}),
+            at + ".securityContext.runAsNonRoot must be true or unset (the container setting overrides "
+            "podSecurityContext.runAsNonRoot)",
+        )
+        s.guard(
+            one(
+                field,
+                {
+                    "name": "side",
+                    "image": "x",
+                    "securityContext": {**HARDENED, "seccompProfile": {"type": "Unconfined"}},
+                },
+            ),
+            at + ".securityContext.seccompProfile.type must be RuntimeDefault or Localhost when set (the container "
+            "setting overrides podSecurityContext.seccompProfile)",
+        )
+    s.guard(
+        json.dumps(
+            {
+                "extraInitContainers": [{"name": "side", "image": "x", "securityContext": HARDENED}],
+                "extraContainers": [{"name": "side", "image": "x", "securityContext": HARDENED}],
+            }
+        ),
+        "extraContainers[0] name side is already used by extraInitContainers[0]; rename it",
+    )

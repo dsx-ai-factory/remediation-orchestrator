@@ -4,6 +4,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -12,6 +14,32 @@ import (
 )
 
 const tunnelServiceName = "maestro.agent.v1.Tunnel"
+
+func TestHealthChecks(t *testing.T) {
+	status := &serviceStatus{}
+	mux := http.NewServeMux()
+	mux.Handle("GET /status/", status)
+	for _, state := range []struct {
+		name   string
+		ready  bool
+		status int
+	}{
+		{"startup", false, http.StatusServiceUnavailable},
+		{"ready", true, http.StatusOK},
+		{"shutdown", false, http.StatusServiceUnavailable},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			status.setReady(state.ready)
+			for path, want := range map[string]int{"/status/livez": http.StatusOK, "/status/readyz": state.status} {
+				response := httptest.NewRecorder()
+				mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+				if response.Code != want {
+					t.Errorf("GET %s status = %d, want %d", path, response.Code, want)
+				}
+			}
+		})
+	}
+}
 
 func TestRegisterTunnelDisabledByDefault(t *testing.T) {
 	server := grpc.NewServer()

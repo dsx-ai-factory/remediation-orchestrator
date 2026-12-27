@@ -398,7 +398,7 @@ func TestHandleRevokeDomainThresholdOverrideRejectsInvalidID(t *testing.T) {
 func TestDomainThresholdOverrideRevokeRouteRequiresManageScope(t *testing.T) {
 	mux := http.NewServeMux()
 	authorizer := &thresholdOverrideRecordingAuthorizer{}
-	module := &Module{}
+	module := &Module{logger: slogt.New(t)}
 	module.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authorizer))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/screen-test/domain-threshold-overrides/42/revoke", nil)
@@ -431,5 +431,35 @@ func TestDomainThresholdOverridesPanelOffersSpecPhases(t *testing.T) {
 	}
 	if want := `["FAST_IN_RACK","WLST"]`; panel.phasesJSON != want {
 		t.Errorf("panel phases = %s, want %s", panel.phasesJSON, want)
+	}
+}
+
+// the results-view resolver reads only the selection, never the selected
+// pipeline's spec, so a page that places no runs, such as a threshold
+// override, still names its pipeline when the spec cannot be read
+func TestThresholdOverrideScopeResolvesWithoutReadingTheSpec(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
+	pipelinetest.SeedRegisteredPipeline(t, ctx, pool, specTestScope, specResultsView, []pipeline.SpecPhase{
+		{Name: pipeline.PhaseSNST, ScopeLevel: pipeline.ScopeLevelDomain},
+	})
+	if _, err := pool.Exec(ctx, "DROP TABLE screentest_pipeline_specs CASCADE"); err != nil {
+		t.Fatalf("drop specs: %v", err)
+	}
+	module := &Module{logger: slogt.New(t), pool: pool}
+	view, err := module.resolveScreenTestResultsView(ctx, specResultsView, "")
+	if err != nil {
+		t.Fatalf("resolve %s: %v", specResultsView, err)
+	}
+	if _, err := module.selectedSpecPhases(ctx, view); err == nil {
+		t.Fatal("selectedSpecPhases succeeded without the specs table, want the spec read to fail there")
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/?pipeline="+specResultsView, nil).WithContext(ctx)
+	scope, ok := module.thresholdOverrideScopeFromRequest(rec, req)
+	if !ok || scope != specTestScope {
+		t.Errorf("threshold override scope = %+v, %v (%d %s), want %+v", scope, ok, rec.Code, rec.Body.String(), specTestScope)
 	}
 }

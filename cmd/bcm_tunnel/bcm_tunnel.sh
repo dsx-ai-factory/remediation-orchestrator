@@ -95,9 +95,23 @@ run_on_jump() {
 	ssh -o BatchMode=yes -o ConnectTimeout=10 "$jump_target" "$@"
 }
 
+# mktemp creates the file with mode 0600 and mv replaces the destination, so
+# the copy is owner-only whatever the umask or the mode of an earlier copy.
+copy_from_bcm() {
+	local remote_path="$1"
+	local dest="$2"
+	local tmp
+	tmp="$(mktemp "${dest}.XXXXXX")"
+	if ! run_on_jump "ssh -o StrictHostKeyChecking=accept-new root@${BCM_HOST} cat ${remote_path}" >"$tmp"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	mv -f "$tmp" "$dest"
+}
+
 echo "Copying BCM client certificates from ${BCM_HOST}..."
-run_on_jump "ssh -o StrictHostKeyChecking=accept-new root@${BCM_HOST} cat /root/.cm/admin.pem" >"$BCM_CERT_PATH"
-run_on_jump "ssh -o StrictHostKeyChecking=accept-new root@${BCM_HOST} cat /root/.cm/admin.key" >"$BCM_KEY_PATH"
+copy_from_bcm /root/.cm/admin.pem "$BCM_CERT_PATH"
+copy_from_bcm /root/.cm/admin.key "$BCM_KEY_PATH"
 echo "Copied admin.pem -> $BCM_CERT_PATH and admin.key -> $BCM_KEY_PATH"
 
 if [[ "$RUN_TUNNEL" -eq 0 ]]; then

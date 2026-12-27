@@ -6,6 +6,7 @@ package mcs
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -163,7 +164,7 @@ func (c *ClusterState) applyReservationCommandLocked(event Event, now time.Time)
 		return nil
 	}
 
-	nodes, err := c.knownNodesLocked(commandReservationNodes(event.Command))
+	nodes, err := c.knownNodesLocked(commandReservationHostlist(event.Command))
 	if err != nil {
 		return fmt.Errorf("update reservation %s: %w", name, err)
 	}
@@ -227,7 +228,7 @@ func (c *ClusterState) nodesForCommandLocked(event Event) ([]*NodeState, error) 
 		}
 		nodeID = event.NodeID
 	}
-	nodes, err := c.knownNodesLocked(expandSlurmHostlist(nodeID))
+	nodes, err := c.knownNodesLocked(nodeID)
 	if err != nil {
 		return nil, fmt.Errorf("slurm_update error: %w", err)
 	}
@@ -236,7 +237,11 @@ func (c *ClusterState) nodesForCommandLocked(event Event) ([]*NodeState, error) 
 
 // knownNodesLocked returns the named nodes, or Slurm's error when a name is
 // not a node.
-func (c *ClusterState) knownNodesLocked(nodeIDs []string) ([]*NodeState, error) {
+func (c *ClusterState) knownNodesLocked(hostlist string) ([]*NodeState, error) {
+	nodeIDs, err := expandSlurmHostlist(hostlist)
+	if err != nil {
+		return nil, err
+	}
 	nodes := make([]*NodeState, 0, len(nodeIDs))
 	for _, id := range nodeIDs {
 		node, ok := c.nodes[id]
@@ -280,7 +285,7 @@ func (c *ClusterState) ensureReservationLocked(name string) *Reservation {
 	return reservation
 }
 
-func commandReservationNodes(command string) []string {
+func commandReservationHostlist(command string) string {
 	nodes := regexFirstSubmatch(reservationAddRE, command)
 	if nodes == "" {
 		nodes = regexFirstSubmatch(reservationDelRE, command)
@@ -288,10 +293,7 @@ func commandReservationNodes(command string) []string {
 	if nodes == "" {
 		nodes = regexFirstSubmatch(reservationNodeRE, command)
 	}
-	if nodes == "" {
-		return nil
-	}
-	return expandSlurmHostlist(nodes)
+	return nodes
 }
 
 func slurmSnapshotNodeState(node SlurmNodeSnapshot) NodeState {
@@ -353,8 +355,10 @@ func slurmStateFromScontrolStates(states []string) (SlurmState, map[SlurmFlag]bo
 }
 
 // ExpandSlurmHostlist expands simple Slurm hostlist ranges into concrete node IDs.
+// An over-limit list has no matches.
 func ExpandSlurmHostlist(value string) []string {
-	return expandSlurmHostlist(value)
+	names, _ := expandSlurmHostlist(value)
+	return names
 }
 
 func parseSlurmState(value string) SlurmState {
@@ -370,47 +374,59 @@ func parseSlurmState(value string) SlurmState {
 	}
 }
 
-func expandSlurmHostlist(value string) []string {
+// maxHostlistNames bounds the names one hostlist expansion can produce. Slurm
+// treats a range of more than MAX_SLURM_NODES (65536) hosts as an error; one
+// hostlist can hold many ranges, so the bound applies to the total.
+const maxHostlistNames = 65536
+
+func expandSlurmHostlist(value string) ([]string, error) {
 	value = strings.Trim(strings.TrimSpace(value), `"'`)
-	if value == "" {
-		return nil
-	}
 	var out []string
-	for _, part := range splitHostlistParts(value) {
-		out = append(out, expandHostlistPart(part)...)
+	for part := range splitHostlistParts(value) {
+		names := expandHostlistPart(part, maxHostlistNames-len(out))
+		if names == nil {
+			return nil, fmt.Errorf("hostlist exceeds %d names", maxHostlistNames)
+		}
+		out = append(out, names...)
 	}
-	return out
+	return out, nil
 }
 
-func splitHostlistParts(value string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i, r := range value {
-		switch r {
-		case '[':
-			depth++
-		case ']':
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				part := strings.TrimSpace(value[start:i])
-				if part != "" {
-					parts = append(parts, part)
+func splitHostlistParts(value string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		depth := 0
+		start := 0
+		for i, r := range value {
+			switch r {
+			case '[':
+				depth++
+			case ']':
+				if depth > 0 {
+					depth--
 				}
-				start = i + 1
+			case ',':
+				if depth == 0 {
+					part := strings.TrimSpace(value[start:i])
+					if part != "" && !yield(part) {
+						return
+					}
+					start = i + 1
+				}
 			}
 		}
+		if part := strings.TrimSpace(value[start:]); part != "" {
+			yield(part)
+		}
 	}
-	if part := strings.TrimSpace(value[start:]); part != "" {
-		parts = append(parts, part)
-	}
-	return parts
 }
 
-func expandHostlistPart(part string) []string {
+// expandHostlistPart expands one hostlist part. A range that would take the
+// part past limit names stays literal, like a range that does not parse.
+// It returns nil when even the literal names exceed the remaining capacity.
+func expandHostlistPart(part string, limit int) []string {
+	if limit == 0 {
+		return nil
+	}
 	open := strings.Index(part, "[")
 	close := strings.Index(part, "]")
 	if open < 0 || close < open {
@@ -420,10 +436,13 @@ func expandHostlistPart(part string) []string {
 	body := part[open+1 : close]
 	suffix := part[close+1:]
 	var out []string
-	for _, item := range strings.Split(body, ",") {
+	for item := range strings.SplitSeq(body, ",") {
 		item = strings.TrimSpace(item)
 		if item == "" {
 			continue
+		}
+		if len(out) == limit {
+			return nil
 		}
 		if !strings.Contains(item, "-") {
 			out = append(out, prefix+item+suffix)
@@ -432,13 +451,13 @@ func expandHostlistPart(part string) []string {
 		bounds := strings.SplitN(item, "-", 2)
 		start, startErr := strconv.Atoi(bounds[0])
 		end, endErr := strconv.Atoi(bounds[1])
-		if startErr != nil || endErr != nil || start > end {
+		if startErr != nil || endErr != nil || start > end || end-start >= limit-len(out) {
 			out = append(out, prefix+item+suffix)
 			continue
 		}
 		width := max(len(bounds[0]), len(bounds[1]))
-		for i := start; i <= end; i++ {
-			out = append(out, fmt.Sprintf("%s%0*d%s", prefix, width, i, suffix))
+		for offset := range end - start + 1 {
+			out = append(out, fmt.Sprintf("%s%0*d%s", prefix, width, start+offset, suffix))
 		}
 	}
 	if len(out) == 0 {

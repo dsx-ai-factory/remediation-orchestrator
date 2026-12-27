@@ -58,14 +58,16 @@ func NewTestEnvironment(t *testing.T, options ...testOption) *TestEnvironment {
 	}
 	// Cleanup callbacks use the environment before Close runs.
 	inner, err := testenv.New(context.Background(), logger, cfg)
+	if inner != nil {
+		t.Cleanup(func() {
+			if closeErr := inner.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := inner.Close(); err != nil {
-			t.Error(err)
-		}
-	})
 	return &TestEnvironment{Environment: inner, t: t, logger: logger}
 }
 

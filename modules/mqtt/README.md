@@ -7,6 +7,18 @@ so subscriptions can be rebuilt after a Remediation Orchestrator restart.
 Creating a module does not connect to the broker; the first MQTT activity that
 needs a connection opens it.
 
+## Machine-state callbacks
+
+Use `mqtt.on_machine_state(name, workflow, topic = ...)` to launch a workflow
+for a NICo machine-state failure. Set `failure_cause` to the exact serialized
+variant name, using lowercase ASCII letters and digits and starting with a
+letter. Omit it or pass an empty string to accept all causes.
+
+The filter matches the string value or the only key in an object, as described
+in the [DSX Exchange NICo schema](https://docs.nvidia.com/dsx-exchange/schema/nico/schemas#failurecause).
+For example, `failure_cause = "spdmattestationfailed"` matches
+`{"spdmattestationfailed":{"err":"verification failed"}}`.
+
 ## Requirements
 
 The `signalstore` module must be configured. MQTT uses signalstore rows as the
@@ -78,6 +90,21 @@ scope = "mqtt"
 
 If the broker is exposed with `ssl://` or `tls://`, also configure
 `root_ca_path`.
+
+## Registry log correlation
+
+Registry-owned logs carry an opaque `registry` attribute, including initial
+connection, subscription rebuild, stale-row cleanup and reconnect resubscription
+records. This identity stays the same across repeated activity calls and broker
+reconnects. A newly initialized registry gets a different identity, including
+after application replacement or a failed connection attempt. It is a log
+correlation value, not an MQTT client ID, tenant identity or metric label.
+
+Rebuild runs during registry initialization before the initial broker connection.
+A failed connection attempt can therefore have a rebuild record without a
+successful connection record. Broker reconnects reuse the live registry and
+resubscribe its in-memory topics. Correlate records by `registry`; shared broker
+settings or nearby timestamps cannot identify the owning registry.
 
 ## Known Gaps
 

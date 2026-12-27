@@ -224,7 +224,7 @@ func putFeatureFlagForTenant(t *testing.T, env *TestEnvironment, tenantUUID uuid
 		t.Fatalf("failed to build feature flag URL: %v", err)
 	}
 
-	reqBody := map[string]any{"enabled": enabled, "temporal_namespace": env.TemporalService.GetNamespace()}
+	reqBody := map[string]any{"enabled": enabled, "temporal_namespace": "ignored-client-namespace"}
 	reqBodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		t.Fatalf("failed to marshal feature flag request: %v", err)

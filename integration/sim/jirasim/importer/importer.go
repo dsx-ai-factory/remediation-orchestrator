@@ -172,6 +172,27 @@ func (imp *Importer) Import() error {
 		}
 	}
 
+	// Resolve every file name before writing, so a rejected name leaves no
+	// partial connection behind.
+	projectFiles := make([]string, len(projects))
+	for i, proj := range projects {
+		projKey := proj["key"].(string)
+		filename, ok := jsonFileName(projKey)
+		if !ok {
+			return fmt.Errorf("project key %q does not name a file in the projects directory", projKey)
+		}
+		projectFiles[i] = filename
+	}
+	issueTypeFiles := make(map[string]string, len(workflows))
+	for issueTypeID, workflow := range workflows {
+		issueTypeName := workflow.(map[string]interface{})["issuetypeName"].(string)
+		filename, ok := jsonFileName(issueTypeFileStem(issueTypeName))
+		if !ok {
+			return fmt.Errorf("issue type name %q does not name a file in the issuetypes directory", issueTypeName)
+		}
+		issueTypeFiles[issueTypeID] = filename
+	}
+
 	// Write files
 	if !imp.config.DryRun {
 		fmt.Println("\nWriting files...")
@@ -206,9 +227,8 @@ func (imp *Importer) Import() error {
 		fmt.Println("  ✓ fields/fields.json")
 
 		// Write project files
-		for _, proj := range projects {
-			projKey := proj["key"].(string)
-			filename := fmt.Sprintf("%s.json", projKey)
+		for i, proj := range projects {
+			filename := projectFiles[i]
 			if err := imp.writeJSON(filepath.Join(projectsDir, filename), proj); err != nil {
 				return fmt.Errorf("failed to write %s: %w", filename, err)
 			}
@@ -217,12 +237,7 @@ func (imp *Importer) Import() error {
 
 		// Write workflow files
 		for issueTypeID, workflow := range workflows {
-			wf := workflow.(map[string]interface{})
-			issueTypeName := strings.ToLower(wf["issuetypeName"].(string))
-			issueTypeName = strings.ReplaceAll(issueTypeName, " ", "_")
-			issueTypeName = strings.ReplaceAll(issueTypeName, "-", "_")
-			filename := fmt.Sprintf("%s.json", issueTypeName)
-
+			filename := issueTypeFiles[issueTypeID]
 			if err := imp.writeJSON(filepath.Join(issuetypesDir, filename), workflow); err != nil {
 				return fmt.Errorf("failed to write %s: %w", filename, err)
 			}
@@ -232,18 +247,29 @@ func (imp *Importer) Import() error {
 		fmt.Println("\n[DRY RUN] Would write:")
 		fmt.Println("  - serverinfo.json")
 		fmt.Printf("  - fields/fields.json (%d fields)\n", len(fields))
-		for _, proj := range projects {
-			fmt.Printf("  - projects/%s.json\n", proj["key"])
+		for _, filename := range projectFiles {
+			fmt.Printf("  - projects/%s\n", filename)
 		}
-		for _, workflow := range workflows {
-			wf := workflow.(map[string]interface{})
-			issueTypeName := strings.ToLower(wf["issuetypeName"].(string))
-			issueTypeName = strings.ReplaceAll(issueTypeName, " ", "_")
-			fmt.Printf("  - issuetypes/%s.json\n", issueTypeName)
+		for _, filename := range issueTypeFiles {
+			fmt.Printf("  - issuetypes/%s\n", filename)
 		}
 	}
 
 	return nil
+}
+
+// issueTypeFileStem returns the workflow file stem for an issue type name.
+func issueTypeFileStem(name string) string {
+	stem := strings.ToLower(name)
+	stem = strings.ReplaceAll(stem, " ", "_")
+	return strings.ReplaceAll(stem, "-", "_")
+}
+
+// jsonFileName returns stem + ".json" and whether that is a single file name.
+// The simulator loads only files directly inside projects/ and issuetypes/.
+func jsonFileName(stem string) (string, bool) {
+	filename := stem + ".json"
+	return filename, filepath.IsLocal(filename) && filepath.Base(filename) == filename
 }
 
 // detectAPIVersion detects whether the Jira server uses v2 or v3 API and returns serverInfo

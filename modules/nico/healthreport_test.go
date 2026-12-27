@@ -143,8 +143,8 @@ func TestMachineHealthReportsActivity_UnknownMachineOnRoutedHallIsNonRetryable(t
 		writeJSON(t, w, []*MachineHealthReport{})
 	})
 	acts := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: "site-1", client: c},
-		{cluster: "dh2", siteID: "site-2", client: other},
+		{cluster: "dh1", client: c},
+		{cluster: "dh2", client: other},
 	}}
 
 	_, err := executeTestActivity(t, acts.MachineHealthReportsActivity, MachineHealthReportsArgs{

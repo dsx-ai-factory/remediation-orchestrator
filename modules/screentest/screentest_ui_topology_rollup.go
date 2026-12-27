@@ -37,6 +37,7 @@ func (m *Module) loadTopologySummaryRollup(
 	ctx context.Context,
 	hostnames []string,
 	resultsView screenTestResultsView,
+	phases viewPhases,
 	options history.HistoryQueryOptions,
 ) (*topologySummaryRollup, error) {
 	if m.nodeRegistryProvider == nil {
@@ -70,8 +71,8 @@ func (m *Module) loadTopologySummaryRollup(
 		if status.OccurredAt.After(rollup.lastActivityByHost[hostname]) {
 			rollup.lastActivityByHost[hostname] = status.OccurredAt
 		}
-		phase := phaseForEvent(status.TestKind, *status.PhaseName)
-		if phase == pipeline.PhaseNone {
+		phase := phases.phaseForRun(status.TestKind, *status.PhaseName)
+		if phase == "" {
 			continue
 		}
 		key := topologySummaryHostPhase{hostname: hostname, phase: phase}
@@ -99,11 +100,7 @@ func (r *topologySummaryRollup) cells(hostnames []string, phaseColumns []domainS
 		phase := col.Phase
 		counts := make(map[history.EventType]int)
 		for _, hostname := range hostnames {
-			status, ok := phaseValueForColumn(phase, phaseColumns, func(p pipeline.PhaseType) (*history.ScreenTestHistory, bool) {
-				status := r.latestByHostPhase[topologySummaryHostPhase{hostname: hostname, phase: p}]
-				return status, status != nil
-			})
-			if ok {
+			if status := r.latestByHostPhase[topologySummaryHostPhase{hostname: hostname, phase: phase}]; status != nil {
 				counts[status.EventType]++
 			}
 		}

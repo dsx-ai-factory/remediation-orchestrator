@@ -4,9 +4,11 @@
 package screentest
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse"
 )
 
 // metricsCatalogResponse is the body of GET /api/v1/screen-test/metrics/catalog.
@@ -29,15 +31,28 @@ type metricsCatalogResponse struct {
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/screen-test/metrics/catalog [get]
 func (m *Module) apiMetricsCatalog(w http.ResponseWriter, r *http.Request) {
-	catalog, err := m.resultsStore.GetTestMetricMap(r.Context())
+	catalog, err := m.MetricsCatalog(r.Context())
 	if err != nil {
-		m.logger.Error("failed to query test metric catalog", "error", err)
-		http.Error(w, "failed to query test metric catalog", http.StatusInternalServerError)
+		httpresponse.WriteError(w, r, m.logger, err)
 		return
 	}
+	m.writeJSON(w, r, catalog)
+}
 
-	m.writeJSON(w, r, metricsCatalogResponse{
+// TestMetricCatalog is the screen test metric catalog.
+type TestMetricCatalog = metricsCatalogResponse
+
+// MetricsCatalog returns the test names that have numeric metrics, with the
+// metric names of each test. The errors are those of
+// GET /api/v1/screen-test/metrics/catalog.
+func (m *Module) MetricsCatalog(ctx context.Context) (TestMetricCatalog, error) {
+	catalog, err := m.resultsStore.GetTestMetricMap(ctx)
+	if err != nil {
+		m.logger.Error("failed to query test metric catalog", "error", err)
+		return TestMetricCatalog{}, internalError("failed to query test metric catalog")
+	}
+	return TestMetricCatalog{
 		TestMetrics:  catalog,
 		LookbackDays: results.TestMetricCatalogLookbackDays,
-	})
+	}, nil
 }

@@ -44,7 +44,7 @@ bazel run //tools/format
 
 - Always use slogt.New(t) to get a testing compatible slog logger if needed
 - Never use testify/require or testify/assert
-- Use dbtest.SetupTestDB(t) to get a testcontainers backed pgxpool
+- Use dbtest.NewMaestroTestDB(t) for a migrated PostgreSQL pool backed by embedded PostgreSQL; the fixture handles cleanup automatically.
 - Before writing a new mock or stub for a dependency, check the dependency's own module for an existing exported mock (e.g. `noderegistry.MockNodeRegistry`). Prefer reusing or extending that mock over redeclaring an equivalent one in the consuming package.
 
 <a id="running-tests-in-maestro"></a>
@@ -239,6 +239,15 @@ if err != nil {
     panic(err)
 }
 ```
+
+## HTTP API Responses
+
+- JSON API handlers return `error` and are registered through `httpresponse.Handler` (`sdk/httpresponse`). They do not call `http.Error` or write error bodies themselves.
+- Success bodies go through `httpresponse.WriteJSON`.
+- A public message is text this repository writes about the client's input, for example `invalid status filter value: "x"`. Text from a library or infrastructure error (`err.Error()` from `strconv`, `regexp`, the database or the network) is never sent. It goes in `httpresponse.Error.Cause`, with a fixed `Message` and a `LogMessage`.
+- Error bodies are `httpresponse.Body`: `{"error": "...", "code": "..."}`. `httpresponse.WriteError` sends it as JSON when the request's Accept lists `application/json`, and as plain text otherwise. The nested envelope in `sdk/tenantapi` is an existing exception. Do not copy it.
+- A failure whose body carries state the client acts on, such as a 409 that returns the current state of a resource, may send its own type through `httpresponse.WriteJSON` instead of returning a `httpresponse.Error`.
+- Error-path tests serve the registered route with `sdk/httpresponse/httpresponsetest` and check private causes with `AssertPrivate`.
 
 ## Route Authorization
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { maestroTagsInputProps } from './maestro_tags'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import ReactDOM from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -4510,6 +4511,7 @@ function ScreenTestFormApp() {
                         style={{ width: '100%', minWidth: 0 }}
                     >
                         <TagsInput
+                            {...maestroTagsInputProps}
                             tags={tags}
                             setTags={(newTags) => {
                                 // Clear validation error when user adds tags

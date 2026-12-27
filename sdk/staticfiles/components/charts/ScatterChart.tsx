@@ -8,7 +8,16 @@
 
 import { useCallback, useMemo } from 'react'
 import { Scatter } from 'react-chartjs-2'
-import type { ChartOptions } from 'chart.js'
+import {
+    Chart as ChartJS,
+    ScatterController,
+    PointElement,
+    LinearScale,
+    TimeScale,
+    Tooltip,
+    type ChartOptions,
+} from 'chart.js'
+import './register-date-adapter'
 import { ChartCard } from './ChartCard'
 import type { ChartCardProps } from './ChartCard'
 import type { ScatterDataset, ChartTimeUnit } from './chart-types'
@@ -20,6 +29,14 @@ import { useChartLegend } from './useChartLegend'
 import './crosshair-plugin'
 import { useChartTooltip } from './chart-tooltip'
 import { formatXLabel } from './chart-utils'
+
+ChartJS.register(
+    ScatterController,
+    PointElement,
+    LinearScale,
+    TimeScale,
+    Tooltip
+)
 
 type ScatterChartProps = Omit<ChartCardProps, 'children' | 'legend'> & {
     datasets: ScatterDataset[]
@@ -61,11 +78,14 @@ export function ScatterChart({
 
     const formatTitle = useCallback(
         (rawX: unknown): string => {
-            return formatXLabel(
-                rawX as number | Date | string,
-                theme.timezone,
-                timeUnit
-            )
+            if (
+                typeof rawX !== 'number' &&
+                typeof rawX !== 'string' &&
+                !(rawX instanceof Date)
+            ) {
+                return ''
+            }
+            return formatXLabel(rawX, theme.timezone, timeUnit)
         },
         [theme.timezone, timeUnit]
     )

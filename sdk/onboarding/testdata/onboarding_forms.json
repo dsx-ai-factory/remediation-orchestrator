@@ -587,59 +587,6 @@
     "Dependencies": null
   },
   {
-    "ModuleName": "noderegistry",
-    "DisplayName": "Node Registry Module",
-    "Description": "Node registry sync behavior",
-    "FieldGroups": [
-      {
-        "Label": "Topology",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "noderegistry-topology-provider",
-                "JSONPath": "topology_provider",
-                "Label": "Topology Provider",
-                "Type": "text",
-                "Placeholder": "empty or \"per_node\"",
-                "HelpText": "Leave blank when another module (slurm or nautobot) provides topology. Set to per_node to treat every node as its own domain and rack, for clusters with no topology source at all (e.g. single-node GPU architectures such as RTX PRO 6000). per_node is never a fallback: it only applies when set here.",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "Label": "",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "noderegistry-enable-knowledge-graph-sync",
-                "JSONPath": "enable_knowledge_graph_sync",
-                "Label": "Enable Knowledge Graph Sync",
-                "Type": "checkbox",
-                "Placeholder": "",
-                "HelpText": "Sync node registry facts to the knowledge graph",
-                "Required": false
-              },
-              {
-                "ID": "noderegistry-enable-atomic-sync",
-                "JSONPath": "enable_atomic_sync",
-                "Label": "Enable Atomic Sync",
-                "Type": "checkbox",
-                "Placeholder": "",
-                "HelpText": "Buffer batches in a Temporal session and commit them in a single transaction",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "Dependencies": null
-  },
-  {
     "ModuleName": "objectstore",
     "DisplayName": "Object Store",
     "Description": "Reads, lists and uploads objects in an S3 or GCS bucket",
@@ -668,7 +615,7 @@
                 "Label": "Access Key ID",
                 "Type": "text",
                 "Placeholder": "",
-                "HelpText": "The S3 access key. Required for the s3 backend.",
+                "HelpText": "The S3 access key. Required for the s3 backend unless web_identity_token_file is set.",
                 "Required": false
               }
             ]
@@ -681,7 +628,7 @@
                 "Label": "Secret Access Key",
                 "Type": "text",
                 "Placeholder": "e.g. {env:OBJECTSTORE_SECRET_ACCESS_KEY}",
-                "HelpText": "The secret for access_key_id. Required for the s3 backend.",
+                "HelpText": "The secret for access_key_id. Required for the s3 backend unless web_identity_token_file is set.",
                 "Required": false
               }
             ]
@@ -694,7 +641,33 @@
                 "Label": "Role ARN",
                 "Type": "text",
                 "Placeholder": "",
-                "HelpText": "An IAM role S3 requests run as, assumed with the access key above. Leave it blank to use the access key directly.",
+                "HelpText": "An IAM role S3 requests run as, assumed with static keys or a web identity token. Required when web_identity_token_file is set.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-web-identity-token-file",
+                "JSONPath": "web_identity_token_file",
+                "Label": "Web Identity Token File",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "Selects JWT-based role assumption instead of static keys, using an absolute non-root path. Requires role_arn and region. The SDK rereads the file when it refreshes the temporary credentials.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-web-identity-session-duration",
+                "JSONPath": "web_identity_session_duration",
+                "Label": "Web Identity Session Duration",
+                "Type": "duration",
+                "Placeholder": "",
+                "HelpText": "The requested AWS STS session lifetime. Leave it unset to use the STS default. Requires web_identity_token_file.",
                 "Required": false
               }
             ]
@@ -1089,98 +1062,6 @@
     ]
   },
   {
-    "ModuleName": "kubernetes",
-    "DisplayName": "Kubernetes Module",
-    "Description": "Kubernetes cluster connection and node sync settings. Pair with noderegistry and syncnoderegistry (populator = \"kubernetes\") to populate the Node Registry from cluster nodes.",
-    "FieldGroups": [
-      {
-        "Label": "",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "k8s-kube-config-path",
-                "JSONPath": "kube_config_path",
-                "Label": "Kube Config Path",
-                "Type": "text",
-                "Placeholder": "e.g. /etc/maestro/kubeconfig",
-                "HelpText": "Path to the kubeconfig file for cluster authentication",
-                "Required": true
-              },
-              {
-                "ID": "k8s-sync-nodes-interval",
-                "JSONPath": "sync_nodes_interval",
-                "Label": "Sync Nodes Interval",
-                "Type": "text",
-                "Placeholder": "e.g. 5m",
-                "HelpText": "How often to sync node state from the cluster (Go duration)",
-                "Required": true
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-cr-status-polling-interval",
-                "JSONPath": "cr_status_polling_interval",
-                "Label": "CR Status Polling Interval",
-                "Type": "text",
-                "Placeholder": "e.g. 30s",
-                "HelpText": "How often to poll custom resource status (Go duration, optional)",
-                "Required": false
-              },
-              {
-                "ID": "k8s-domain-label-key",
-                "JSONPath": "domain_label_key",
-                "Label": "Domain Label Key",
-                "Type": "text",
-                "Placeholder": "e.g. nvidia.com/domain",
-                "HelpText": "Kubernetes node label key used to identify domains",
-                "Required": false
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-cluster-names",
-                "JSONPath": "cluster_names",
-                "Label": "Cluster Names",
-                "Type": "text_list",
-                "Placeholder": "e.g. alpha,beta",
-                "HelpText": "Optional kubeconfig context names to sync. Empty syncs all contexts.",
-                "Required": false
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "k8s-idle-blocker-enabled",
-                "JSONPath": "idle_blocker_enabled",
-                "Label": "Idle Blocker Enabled",
-                "Type": "checkbox",
-                "Placeholder": "",
-                "HelpText": "When enabled, Remediation Orchestrator maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods.",
-                "Required": false
-              },
-              {
-                "ID": "k8s-idle-blocker-namespace",
-                "JSONPath": "idle_blocker_namespace",
-                "Label": "Idle Blocker Namespace",
-                "Type": "text",
-                "Placeholder": "default",
-                "HelpText": "Optional. Defaults to \"default\". Overrides the default namespace for idle-blocker pods during sync auto-activation and when Starlark calls omit namespace.",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "Dependencies": null
-  },
-  {
     "ModuleName": "mqtt",
     "DisplayName": "MQTT",
     "Description": "Starts workflows from messages on an MQTT broker",
@@ -1297,63 +1178,6 @@
     ],
     "Dependencies": [
       "signalstore"
-    ]
-  },
-  {
-    "ModuleName": "scriptnoderegistrypopulator",
-    "DisplayName": "Script Node Registry Populator",
-    "Description": "Populates the node registry from a Starlark script entrypoint; no additional configuration required",
-    "FieldGroups": null,
-    "Dependencies": null
-  },
-  {
-    "ModuleName": "syncnoderegistry",
-    "DisplayName": "Sync Node Registry Module",
-    "Description": "Periodically syncs the node registry from a populator (e.g. a Starlark script)",
-    "FieldGroups": [
-      {
-        "Label": "",
-        "Rows": [
-          {
-            "Fields": [
-              {
-                "ID": "syncnoderegistry-sync-interval",
-                "JSONPath": "sync_interval",
-                "Label": "Sync Interval",
-                "Type": "duration",
-                "Placeholder": "e.g. 300s, 5m, 1h",
-                "HelpText": "How often to run the populator and sync the node registry",
-                "Required": true
-              },
-              {
-                "ID": "syncnoderegistry-populator",
-                "JSONPath": "populator",
-                "Label": "Populator",
-                "Type": "text",
-                "Placeholder": "script",
-                "HelpText": "Source used to populate node registry rows; 'script' or 'kubernetes' are supported. Select that module too: script needs Script Node Registry Populator and kubernetes needs Kubernetes Module",
-                "Required": true
-              }
-            ]
-          },
-          {
-            "Fields": [
-              {
-                "ID": "syncnoderegistry-hostname-tag-patterns",
-                "JSONPath": "hostname_tag_patterns",
-                "Label": "Hostname Tag Patterns",
-                "Type": "key_value_map",
-                "Placeholder": "scontrol-host = .*-login.*",
-                "HelpText": "One `tag = hostname_regex` pair per line; nodes whose hostname matches the regex get the tag",
-                "Required": false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "Dependencies": [
-      "noderegistry"
     ]
   },
   {
@@ -1919,6 +1743,221 @@
     "Dependencies": [
       "command",
       "ssh"
+    ]
+  },
+  {
+    "ModuleName": "noderegistry",
+    "DisplayName": "Node Registry Module",
+    "Description": "Node registry sync behavior",
+    "FieldGroups": [
+      {
+        "Label": "Topology",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "noderegistry-topology-provider",
+                "JSONPath": "topology_provider",
+                "Label": "Topology Provider",
+                "Type": "text",
+                "Placeholder": "empty or \"per_node\"",
+                "HelpText": "Leave blank when another module (slurm or nautobot) provides topology. Set to per_node to treat every node as its own domain and rack, for clusters with no topology source at all (e.g. single-node GPU architectures such as RTX PRO 6000). per_node is never a fallback: it only applies when set here.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "noderegistry-enable-knowledge-graph-sync",
+                "JSONPath": "enable_knowledge_graph_sync",
+                "Label": "Enable Knowledge Graph Sync",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Sync node registry facts to the knowledge graph",
+                "Required": false
+              },
+              {
+                "ID": "noderegistry-enable-atomic-sync",
+                "JSONPath": "enable_atomic_sync",
+                "Label": "Enable Atomic Sync",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Buffer batches in a Temporal session and commit them in a single transaction",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "kubernetes",
+    "DisplayName": "Kubernetes Module",
+    "Description": "Kubernetes cluster connection and node sync settings. Pair with noderegistry and syncnoderegistry (populator = \"kubernetes\") to populate the Node Registry from cluster nodes.",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "k8s-kube-config-path",
+                "JSONPath": "kube_config_path",
+                "Label": "Kube Config Path",
+                "Type": "text",
+                "Placeholder": "e.g. /etc/maestro/kubeconfig",
+                "HelpText": "Path to the kubeconfig file for cluster authentication",
+                "Required": true
+              },
+              {
+                "ID": "k8s-sync-nodes-interval",
+                "JSONPath": "sync_nodes_interval",
+                "Label": "Sync Nodes Interval",
+                "Type": "text",
+                "Placeholder": "e.g. 5m",
+                "HelpText": "How often to sync node state from the cluster (Go duration)",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-cr-status-polling-interval",
+                "JSONPath": "cr_status_polling_interval",
+                "Label": "CR Status Polling Interval",
+                "Type": "text",
+                "Placeholder": "e.g. 30s",
+                "HelpText": "How often to poll custom resource status (Go duration, optional)",
+                "Required": false
+              },
+              {
+                "ID": "k8s-domain-label-key",
+                "JSONPath": "domain_label_key",
+                "Label": "Domain Label Key",
+                "Type": "text",
+                "Placeholder": "e.g. nvidia.com/domain",
+                "HelpText": "Kubernetes node label key used to identify domains",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-cluster-names",
+                "JSONPath": "cluster_names",
+                "Label": "Cluster Names",
+                "Type": "text_list",
+                "Placeholder": "e.g. alpha,beta",
+                "HelpText": "Optional kubeconfig context names to sync. Empty syncs all contexts.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-denied-annotation-keys",
+                "JSONPath": "denied_annotation_keys",
+                "Label": "Denied Annotation Keys",
+                "Type": "text_list",
+                "Placeholder": "e.g. example.com/retired-check",
+                "HelpText": "Reject nonempty writes to these exact annotation keys in update_cr_metadata. Empty values remain allowed for cleanup. Enforced by activities, including calls from existing workflows. Empty permits all keys.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "k8s-idle-blocker-enabled",
+                "JSONPath": "idle_blocker_enabled",
+                "Label": "Idle Blocker Enabled",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "When enabled, Remediation Orchestrator maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods.",
+                "Required": false
+              },
+              {
+                "ID": "k8s-idle-blocker-namespace",
+                "JSONPath": "idle_blocker_namespace",
+                "Label": "Idle Blocker Namespace",
+                "Type": "text",
+                "Placeholder": "default",
+                "HelpText": "Optional. Defaults to \"default\". Overrides the default namespace for idle-blocker pods during sync auto-activation and when Starlark calls omit namespace.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "scriptnoderegistrypopulator",
+    "DisplayName": "Script Node Registry Populator",
+    "Description": "Populates the node registry from a Starlark script entrypoint; no additional configuration required",
+    "FieldGroups": null,
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "syncnoderegistry",
+    "DisplayName": "Sync Node Registry Module",
+    "Description": "Periodically syncs the node registry from a populator (e.g. a Starlark script)",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "syncnoderegistry-sync-interval",
+                "JSONPath": "sync_interval",
+                "Label": "Sync Interval",
+                "Type": "duration",
+                "Placeholder": "e.g. 300s, 5m, 1h",
+                "HelpText": "How often to run the populator and sync the node registry",
+                "Required": true
+              },
+              {
+                "ID": "syncnoderegistry-populator",
+                "JSONPath": "populator",
+                "Label": "Populator",
+                "Type": "text",
+                "Placeholder": "script",
+                "HelpText": "Source used to populate node registry rows; 'script' or 'kubernetes' are supported. Select that module too: script needs Script Node Registry Populator and kubernetes needs Kubernetes Module",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "syncnoderegistry-hostname-tag-patterns",
+                "JSONPath": "hostname_tag_patterns",
+                "Label": "Hostname Tag Patterns",
+                "Type": "key_value_map",
+                "Placeholder": "scontrol-host = .*-login.*",
+                "HelpText": "One `tag = hostname_regex` pair per line; nodes whose hostname matches the regex get the tag",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": [
+      "noderegistry"
     ]
   },
   {
@@ -3180,12 +3219,12 @@
           {
             "Fields": [
               {
-                "ID": "screentest-shared-store-base-url",
-                "JSONPath": "shared_result_store_publisher.base_url",
-                "Label": "Posting URL",
+                "ID": "screentest-publication-uri",
+                "JSONPath": "shared_result_store_publisher.publish_uri",
+                "Label": "Publish URI",
                 "Type": "text",
-                "Placeholder": "e.g. https://ingest.example.com/documents",
-                "HelpText": "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy.",
+                "Placeholder": "s3://example-results/screen-test-results/",
+                "HelpText": "Use https:// for a complete posting URL. For object storage, use s3:// or gs:// with the bucket and optional key prefix. Leave the publisher section unset to disable uploads.",
                 "Required": false
               }
             ]
@@ -3193,12 +3232,38 @@
           {
             "Fields": [
               {
-                "ID": "screentest-shared-store-auth-profile",
-                "JSONPath": "shared_result_store_publisher.auth_profile",
-                "Label": "Optional Auth Profile",
+                "ID": "screentest-shared-store-http-auth-profile",
+                "JSONPath": "shared_result_store_publisher.http_auth_profile",
+                "Label": "Optional HTTP Auth Profile",
                 "Type": "text",
                 "Placeholder": "e.g. shared_result_store",
-                "HelpText": "Existing modules.http.auth profile for posting requests. Leave blank to send without a bearer token.",
+                "HelpText": "For HTTPS publication only: an existing modules.http.auth profile. Leave blank to send without a bearer token.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "screentest-publication-s3-objectstore-module",
+                "JSONPath": "shared_result_store_publisher.s3_objectstore_module",
+                "Label": "S3 Objectstore Module",
+                "Type": "text",
+                "Placeholder": "objectstore_results",
+                "HelpText": "Required for s3:// publication. Select an S3 objectstore module configured for the URI bucket.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "screentest-publication-gcs-objectstore-module",
+                "JSONPath": "shared_result_store_publisher.gcs_objectstore_module",
+                "Label": "GCS Objectstore Module",
+                "Type": "text",
+                "Placeholder": "objectstore_archive",
+                "HelpText": "Required for gs:// publication. Select a GCS objectstore module configured for the URI bucket.",
                 "Required": false
               }
             ]
@@ -3211,7 +3276,7 @@
                 "Label": "Publication Format",
                 "Type": "text",
                 "Placeholder": "raw",
-                "HelpText": "raw (default) sends the original JSON unchanged and accepts any HTTP 2xx response. envelope adds indexed metadata and requires HTTP 201 with status Created. HTTP acceptance does not confirm downstream storage.",
+                "HelpText": "raw (default) sends original JSON; envelope adds indexed metadata. HTTP raw accepts 2xx; HTTP envelope requires 201 with status Created. Objectstore succeeds when upload completes. Publication does not confirm downstream ingestion.",
                 "Required": false
               }
             ]
@@ -3269,7 +3334,7 @@
                 "Label": "Claim-Scoped Node Selection",
                 "Type": "checkbox",
                 "Placeholder": "",
-                "HelpText": "Scope every node selection to nodes claimed through NICo external validation (DSX-class deployments). Requires the nico module; loading nico alone does not enable this.",
+                "HelpText": "Scope every node selection to nodes claimed for validation in NICo (DSX-class deployments). Requires the nico module; loading nico alone does not enable this.",
                 "Required": false
               }
             ]

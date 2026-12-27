@@ -78,10 +78,26 @@ def test_agent_image_and_existing_flag_environment_contract():
     check.eq(pod["automountServiceAccountToken"], False)
     check.eq(pod["securityContext"]["runAsUser"], 65532)
     check.eq(app["securityContext"]["readOnlyRootFilesystem"], True)
+    check.eq(app["readinessProbe"], {"httpGet": {"path": "/status/readyz", "port": "metrics"}})
+    check.eq(app["livenessProbe"], {"httpGet": {"path": "/status/livez", "port": "metrics"}})
     check.eq(sorted(doc["kind"] for doc in docs), ["Deployment", "Service", "ServiceMonitor"])
     service = one(docs, "Service")
     check.eq(service["spec"]["selector"], one(docs, "Deployment")["spec"]["selector"]["matchLabels"])
     check.eq([p["port"] for p in service["spec"]["ports"]], [8443, 9443, 9090])
+
+
+def test_optional_worker_scheduling():
+    pod = one(helm(), "Deployment")["spec"]["template"]["spec"]
+    check.false("nodeSelector" in pod)
+    check.false("tolerations" in pod)
+
+    scheduling = {
+        "nodeSelector": {"example.com/role": "relay"},
+        "tolerations": [{"key": "example.com/role", "operator": "Equal", "value": "relay", "effect": "NoSchedule"}],
+    }
+    pod = one(helm(scheduling), "Deployment")["spec"]["template"]["spec"]
+    check.eq(pod["nodeSelector"], scheduling["nodeSelector"])
+    check.eq(pod["tolerations"], scheduling["tolerations"])
 
 
 def test_explicit_image_tag_or_digest():

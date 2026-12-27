@@ -119,13 +119,13 @@ const (
 	// response reflects rather than restating the number in prose that drifts
 	// when this changes.
 	TestMetricCatalogLookbackDays = 90
-	dailyMaxWindow                = 14 * 24 * time.Hour
+	DailyBucketMaxWindow          = 14 * 24 * time.Hour
 )
 
 // trendBucketUnit selects the DATE_TRUNC unit for the given window so that
 // narrow windows produce fine-grained buckets and wide windows stay readable.
 func trendBucketUnit(d time.Duration) string {
-	if d <= dailyMaxWindow {
+	if d <= DailyBucketMaxWindow {
 		return "day"
 	}
 	return "week"

@@ -162,7 +162,7 @@ func TestPipelineResetDomainTestBindingScopesTheResetToTheSuite(t *testing.T) {
 	if run.err != nil {
 		t.Fatalf("workflow failed: %v", run.err)
 	}
-	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].SuiteName != "gpu_burn" {
+	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].PhaseName != "gpu_burn" {
 		t.Errorf("reset = %+v, want one test scoped to suite gpu_burn", run.testsReset)
 	}
 }

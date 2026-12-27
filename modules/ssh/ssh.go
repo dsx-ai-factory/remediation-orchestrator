@@ -82,18 +82,29 @@ var nodeUnreachableSignals = []string{
 }
 
 const (
-	errorCategoryNodeUnreachable = "node_unreachable"
-	errorCategoryTimeout         = "timeout"
-	errorCategoryAuthFailure     = "auth_failure"
-	errorCategoryUnknown         = "unknown"
+	errorCategoryNodeUnreachable  = "node_unreachable"
+	errorCategoryTimeout          = "timeout"
+	errorCategoryAuthFailure      = "auth_failure"
+	errorCategoryUnknown          = "unknown"
+	errorCategoryCanceled         = "canceled"
+	errorCategoryHostKeyRejected  = "host_key_rejected"
+	errorCategoryHandshakeFailure = "handshake_failure"
 )
 
 // classifyConnectionError categorizes an SSH connection error for structured logging.
-// Categories: "node_unreachable" (Teleport agent offline), "timeout" (deadline/context),
-// "auth_failure" (credentials), or "unknown".
+// Cancellation, credentials, host identity and protocol failures remain distinct
+// so connection telemetry does not attribute them to the wrong failure domain.
 func classifyConnectionError(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return errorCategoryCanceled
+	}
+	// Hostnames in caller-added context must not determine the failure category.
+	connectionErr := err
+	for underlying := errors.Unwrap(err); underlying != nil; underlying = errors.Unwrap(err) {
+		err = underlying
 	}
 	msg := err.Error()
 	for _, signal := range nodeUnreachableSignals {
@@ -101,11 +112,20 @@ func classifyConnectionError(err error) string {
 			return errorCategoryNodeUnreachable
 		}
 	}
-	if strings.Contains(msg, "timeout") || errors.Is(err, context.DeadlineExceeded) {
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(connectionErr, &netErr) && netErr.Timeout()) || strings.Contains(msg, "timeout") {
 		return errorCategoryTimeout
 	}
-	if strings.Contains(msg, "unable to authenticate") || strings.Contains(msg, "ssh: handshake failed") {
+	var keyErr *knownhosts.KeyError
+	var revokedErr *knownhosts.RevokedError
+	if errors.As(connectionErr, &keyErr) || errors.As(connectionErr, &revokedErr) {
+		return errorCategoryHostKeyRejected
+	}
+	if strings.Contains(msg, "unable to authenticate") {
 		return errorCategoryAuthFailure
+	}
+	if strings.Contains(connectionErr.Error(), "ssh: handshake failed") {
+		return errorCategoryHandshakeFailure
 	}
 	return errorCategoryUnknown
 }
@@ -297,7 +317,16 @@ func loadTeleportCreds(ctx context.Context, path string) (client.Credentials, er
 	return client.LoadProfile("", ""), nil
 }
 
-func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOptionsName string) (*ssh.ClientConfig, int, error) {
+func (sa *sshActivities) getSSHClientConfigAndPort(ctx context.Context, logger log.Logger, clientOptionsName string) (_ *ssh.ClientConfig, _ int, _ func(), resultErr error) {
+	closeAuth := func() {}
+	defer func() {
+		if resultErr != nil {
+			closeAuth()
+			if ctx.Err() != nil {
+				resultErr = ctx.Err()
+			}
+		}
+	}()
 	authMethods := []ssh.AuthMethod{}
 	if clientOptionsName == "" {
 		clientOptionsName = clientOptionsNameDefault
@@ -310,22 +339,32 @@ func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOpti
 			if agentDialTimeout == 0 {
 				agentDialTimeout = defaultAgentDialTimeout
 			}
-			conn, err := net.DialTimeout("unix", sshAgentSock, agentDialTimeout)
+			agentCtx, cancelAgent := context.WithTimeout(ctx, sa.config.ConnectTimeout)
+			conn, err := (&net.Dialer{Timeout: agentDialTimeout}).DialContext(agentCtx, "unix", sshAgentSock)
 			if err != nil {
+				cancelAgent()
+				if ctx.Err() != nil {
+					return nil, 0, nil, ctx.Err()
+				}
 				logger.Warn("Failed to connect to SSH agent socket", "socket", sshAgentSock, "error", err)
-				// Do not return error here; allow fallback to other auth methods.
 			} else {
-				agentClient := agent.NewClient(conn) // Takes ownership of conn
-				signers, err := agentClient.Signers()
+				// Signing uses a separate socket from the SSH transport. Both must
+				// unblock when the connection budget or activity context ends.
+				stop := context.AfterFunc(agentCtx, func() { conn.Close() })
+				closeAuth = func() { stop(); conn.Close(); cancelAgent() }
+				signers, err := agent.NewClient(conn).Signers()
 				if err != nil {
-					conn.Close() // Close conn as agentClient.Signers() failed
+					agentErr := agentCtx.Err()
+					closeAuth()
+					if agentErr != nil {
+						return nil, 0, nil, agentErr
+					}
 					logger.Warn("Failed to get signers from SSH agent", "error", err)
-					// Do not return error here; allow fallback.
 				} else if len(signers) > 0 {
 					authMethods = append(authMethods, ssh.PublicKeys(signers...))
 					logger.Info("Using SSH agent for authentication")
 				} else {
-					conn.Close() // No signers, close the connection
+					closeAuth()
 					logger.Info("SSH agent found but reported no keys")
 				}
 			}
@@ -336,18 +375,18 @@ func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOpti
 
 	co, ok := sa.config.ClientOptions[clientOptionsName]
 	if !ok {
-		return nil, 0, errors.New("ssh config: client_options." + clientOptionsName + " not declared")
+		return nil, 0, nil, errors.New("ssh config: client_options." + clientOptionsName + " not declared")
 	}
 
 	if co.CertificateFile != "" && co.IdentityFile == "" {
-		return nil, 0, errors.New("ssh config: client_options." + clientOptionsName + ".certificate_file requires identity_file")
+		return nil, 0, nil, errors.New("ssh config: client_options." + clientOptionsName + ".certificate_file requires identity_file")
 	}
 
 	if co.IdentityFile != "" {
 		var signer ssh.Signer
 		key, err := os.ReadFile(co.IdentityFile)
 		if err != nil {
-			return nil, 0, fmt.Errorf("failed to read private key from %s: %w", co.IdentityFile, err)
+			return nil, 0, nil, fmt.Errorf("failed to read private key from %s: %w", co.IdentityFile, err)
 		}
 
 		signer, err = ssh.ParsePrivateKey(key)
@@ -355,32 +394,32 @@ func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOpti
 			if _, ok := err.(*ssh.PassphraseMissingError); ok && co.Password != "" {
 				signer, err = ssh.ParsePrivateKeyWithPassphrase(key, []byte(co.Password))
 				if err != nil {
-					return nil, 0, fmt.Errorf("failed to parse private key %s with provided password: %w", co.IdentityFile, err)
+					return nil, 0, nil, fmt.Errorf("failed to parse private key %s with provided password: %w", co.IdentityFile, err)
 				}
 			} else {
-				return nil, 0, fmt.Errorf("failed to parse private key from %s: %w", co.IdentityFile, err)
+				return nil, 0, nil, fmt.Errorf("failed to parse private key from %s: %w", co.IdentityFile, err)
 			}
 		}
 
 		if co.CertificateFile != "" {
 			certBytes, err := os.ReadFile(co.CertificateFile)
 			if err != nil {
-				return nil, 0, fmt.Errorf("failed to read SSH certificate from %s: %w", co.CertificateFile, err)
+				return nil, 0, nil, fmt.Errorf("failed to read SSH certificate from %s: %w", co.CertificateFile, err)
 			}
 
 			pub, _, _, _, err := ssh.ParseAuthorizedKey(certBytes)
 			if err != nil {
-				return nil, 0, fmt.Errorf("failed to parse SSH certificate from %s: %w", co.CertificateFile, err)
+				return nil, 0, nil, fmt.Errorf("failed to parse SSH certificate from %s: %w", co.CertificateFile, err)
 			}
 
 			cert, ok := pub.(*ssh.Certificate)
 			if !ok {
-				return nil, 0, fmt.Errorf("failed to parse SSH certificate from %s: parsed key is not a certificate", co.CertificateFile)
+				return nil, 0, nil, fmt.Errorf("failed to parse SSH certificate from %s: parsed key is not a certificate", co.CertificateFile)
 			}
 
 			certSigner, err := ssh.NewCertSigner(cert, signer)
 			if err != nil {
-				return nil, 0, fmt.Errorf("failed to create certificate signer from %s: %w", co.CertificateFile, err)
+				return nil, 0, nil, fmt.Errorf("failed to create certificate signer from %s: %w", co.CertificateFile, err)
 			}
 			signer = certSigner
 		}
@@ -391,7 +430,7 @@ func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOpti
 	}
 
 	if len(authMethods) == 0 {
-		return nil, 0, errors.New("no suitable SSH authentication method configured (identity_file or password)")
+		return nil, 0, nil, errors.New("no suitable SSH authentication method configured (identity_file or password)")
 	}
 
 	var hostKeyCallback ssh.HostKeyCallback
@@ -400,7 +439,7 @@ func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOpti
 	} else {
 		callback, err := knownhosts.New(*co.KnownHostsFile)
 		if err != nil {
-			return nil, 0, fmt.Errorf("failed to create known_hosts callback from file %s: %w", *co.KnownHostsFile, err)
+			return nil, 0, nil, fmt.Errorf("failed to create known_hosts callback from file %s: %w", *co.KnownHostsFile, err)
 		}
 		hostKeyCallback = callback
 	}
@@ -410,7 +449,7 @@ func (sa *sshActivities) getSSHClientConfigAndPort(logger log.Logger, clientOpti
 		Auth:            authMethods,
 		HostKeyCallback: hostKeyCallback,
 		Timeout:         sa.config.ConnectTimeout,
-	}, co.Port, nil
+	}, co.Port, closeAuth, nil
 }
 
 func ensureHostWithPort(originalHost string, originalPort int) string {
@@ -716,10 +755,11 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 		// This is to enable certain environments where Teleport agents are not installed on compute nodes, and only on management nodes.
 		// In other environments where Teleport agents are installed on compute nodes, we should use the direct connection path.
 		if useTeleportJumpbox {
-			nativeSSHConfig, nativeSSHPort, configErr := sa.getSSHClientConfigAndPort(logger, clientOptionsName)
+			nativeSSHConfig, nativeSSHPort, closeNativeAuth, configErr := sa.getSSHClientConfigAndPort(ctx, logger, clientOptionsName)
 			if configErr != nil {
 				return nil, nil, fmt.Errorf("failed to get native SSH client config: %w", configErr)
 			}
+			defer closeNativeAuth()
 
 			// When using jumpbox, the teleport connection is to the jumpbox, not the target.
 			// Look up jumpbox teleport node ID if cluster ID is configured.
@@ -1060,10 +1100,13 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 		return client, close, teleportErr
 	}
 
-	clientConfig, clientPort, err := sa.getSSHClientConfigAndPort(logger, clientOptionsName)
+	ctx, cancelConnection := context.WithTimeout(ctx, sa.config.ConnectTimeout)
+	defer cancelConnection()
+	clientConfig, clientPort, closeAuth, err := sa.getSSHClientConfigAndPort(ctx, logger, clientOptionsName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get SSH client config: %w", err)
 	}
+	defer closeAuth()
 
 	targetAddr := ensureHostWithPort(targetHost, clientPort)
 
@@ -1073,33 +1116,22 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 			targetAddr = sa.config.DialAddress
 		}
 		logger.Debug("Dialing SSH server (direct)", "address", targetAddr, "user", clientConfig.User)
+		dialStart := time.Now()
 
 		// Create a context with timeout for the target host connection
 		dialCtx, cancel := context.WithTimeout(ctx, clientConfig.Timeout)
 		defer cancel()
 
-		// Use a channel to handle the dial operation with timeout
-		type dialResultDirect struct {
-			client *ssh.Client
-			err    error
+		targetClient, err = sa.dialDirectSSH(dialCtx, targetAddr, clientConfig)
+		if sa.metrics != nil {
+			sa.metrics.RecordDirectEstablishmentDuration(ctx, recordDirectEstablishmentDurationArgs{
+				DurationSeconds: time.Since(dialStart).Seconds(),
+				Success:         err == nil,
+				ErrorCategory:   classifyConnectionError(err),
+			})
 		}
-		dialCh := make(chan dialResultDirect, 1)
-
-		go func() {
-			client, dialErr := ssh.Dial("tcp", targetAddr, clientConfig)
-			dialCh <- dialResultDirect{client: client, err: dialErr}
-		}()
-
-		select {
-		// We got results from dial attempt within timeout
-		case result := <-dialCh:
-			if result.err != nil {
-				return nil, nil, fmt.Errorf("failed to dial target host %s (direct): %w", targetAddr, result.err)
-			}
-			targetClient = result.client
-		// We didn't get results from dial attempt within timeout
-		case <-dialCtx.Done():
-			return nil, nil, fmt.Errorf("timeout while dialing target host %s (direct): %w", targetAddr, dialCtx.Err())
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to establish SSH connection to target host %s (direct): %w", targetAddr, err)
 		}
 
 		// Connection was successful
@@ -1123,10 +1155,11 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 	// If a jumpbox is configured, dial the jumpbox and then the target host through the jumpbox.
 	// The jumpbox uses the caller-supplied client options (default). The worker hop uses
 	// jumpbox_to_worker_options if configured, otherwise falls back to the same profile.
-	jumpboxConfig, jumpboxPort, err := sa.getSSHClientConfigAndPort(logger, clientOptionsName)
+	jumpboxConfig, jumpboxPort, closeJumpboxAuth, err := sa.getSSHClientConfigAndPort(ctx, logger, clientOptionsName)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get jumpbox SSH client config: %w", err)
 	}
+	defer closeJumpboxAuth()
 	jumpboxAddr := ensureHostWithPort(sa.config.Jumpbox, jumpboxPort)
 	logger.Debug("Dialing jumpbox server", "address", jumpboxAddr, "user", jumpboxConfig.User)
 	jumpboxClient, err := ssh.Dial("tcp", jumpboxAddr, jumpboxConfig)
@@ -1142,11 +1175,13 @@ func (sa *sshActivities) makeClientToHost(ctx context.Context, targetHost string
 
 	// Use jumpbox_to_worker_options for the target hop if configured.
 	if sa.config.JumpboxToWorkerOptions != "" {
-		clientConfig, clientPort, err = sa.getSSHClientConfigAndPort(logger, sa.config.JumpboxToWorkerOptions)
+		var closeWorkerAuth func()
+		clientConfig, clientPort, closeWorkerAuth, err = sa.getSSHClientConfigAndPort(ctx, logger, sa.config.JumpboxToWorkerOptions)
 		if err != nil {
 			jumpboxClient.Close()
 			return nil, nil, fmt.Errorf("failed to get worker SSH client config: %w", err)
 		}
+		defer closeWorkerAuth()
 		targetAddr = ensureHostWithPort(targetHost, clientPort)
 	}
 

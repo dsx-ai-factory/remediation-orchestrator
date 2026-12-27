@@ -5,6 +5,7 @@ package testenv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -30,14 +31,16 @@ func TestEnvironmentExecutesAndReplaysFunction(t *testing.T) {
 		MockDB:   true,
 		Scripts:  map[string]string{"function_test.star": "def succeed():\n    return 7\ndef fail():\n    return 1 // 0\n"},
 	})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := env.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
 	result, run, err := ExecuteStarlarkFunction[int](env, "function_test.star", "succeed", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +101,46 @@ func TestEnvironmentExecutesAndReplaysFunction(t *testing.T) {
 	}
 	if closeErr := env.Close(); closeErr != nil {
 		t.Fatal(closeErr)
+	}
+}
+
+func TestSeedScriptsRefreshesChangedDependencies(t *testing.T) {
+	scripts := map[string]string{
+		"caller.star":    "load(\"lib/value.star\", \"value\")\ndef read():\n    return value\n",
+		"lib/value.star": "value = 1\n",
+	}
+	env, setupErr := New(t.Context(), slogt.New(t), Config{TestName: t.Name(), MockDB: true, Scripts: scripts})
+	if env != nil {
+		t.Cleanup(func() {
+			if err := env.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+
+	if err := env.SeedScripts(scripts); err != nil {
+		t.Fatal(err)
+	}
+	for name := range scripts {
+		versions, err := env.Store.GetAllScripts(t.Context(), name)
+		if err != nil || len(versions) != 1 {
+			t.Fatalf("unchanged %s has %d versions, want 1, error = %v", name, len(versions), err)
+		}
+	}
+
+	// An unchanged caller must pick up a dependency updated outside its fixture set.
+	if err := env.SeedScripts(map[string]string{"lib/value.star": "value = 2\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.SeedScripts(map[string]string{"caller.star": scripts["caller.star"]}); err != nil {
+		t.Fatal(err)
+	}
+	result, _, err := ExecuteStarlarkFunction[int](env, "caller.star", "read", nil)
+	if err != nil || result != 2 {
+		t.Fatalf("caller returned %d, want 2, error = %v", result, err)
 	}
 }
 
@@ -173,11 +216,18 @@ func TestEnvironmentCleansPartialInitialization(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	simulator := &invalidConfigSimulator{}
-	_, err = New(t.Context(), slogt.New(t), Config{
+	env, err := New(t.Context(), slogt.New(t), Config{
 		TestName: t.Name(), MockDB: true,
 		HTTPListener: listener,
 		Simulators:   map[string]Simulator{"example": simulator},
 	})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err == nil {
 		t.Fatal("expected invalid configuration error")
 	}
@@ -221,14 +271,16 @@ func TestHTTPSetupPreservesRegisteredCleanup(t *testing.T) {
 				env.cleanups = append(env.cleanups, func() error { cleaned = true; return nil })
 			}
 			env, err := New(t.Context(), slogt.New(t), cfg)
+			if env != nil {
+				t.Cleanup(func() {
+					if closeErr := env.Close(); closeErr != nil {
+						t.Error(closeErr)
+					}
+				})
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() {
-				if err := env.Close(); err != nil {
-					t.Error(err)
-				}
-			})
 			if err := env.Close(); err != nil {
 				t.Error(err)
 			}
@@ -241,6 +293,13 @@ func TestHTTPSetupPreservesRegisteredCleanup(t *testing.T) {
 
 func TestCloseClosesConnectionsWithoutRequests(t *testing.T) {
 	env, err := New(t.Context(), slogt.New(t), Config{TestName: t.Name(), MockDB: true})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,14 +321,16 @@ func TestEnvironmentOwnsFreshDatabase(t *testing.T) {
 	}
 	cfg.TempDir = directory
 	env, err := New(t.Context(), slogt.New(t), Config{TestName: t.Name(), PostgreSQL: cfg, TempDir: directory})
+	if env != nil {
+		t.Cleanup(func() {
+			if closeErr := env.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if closeErr := env.Close(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
 	if err = env.Pool.Ping(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -296,5 +357,50 @@ func TestEnvironmentOwnsFreshDatabase(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("cleanup left %v", entries)
+	}
+}
+
+func TestEnvironmentRetainsFailedInitializationCleanupWithoutServices(t *testing.T) {
+	startupErr := errors.New("injected application startup failure")
+	cleanupErr := errors.New("transient application cleanup failure")
+	attempts, completed := 0, 0
+	env, startErr := New(t.Context(), slogt.New(t), Config{
+		TestName: t.Name(), MockDB: true,
+		SetupEnvBeforeWorkerStartHook: func(env *Environment) error {
+			env.cleanups = append(env.cleanups,
+				func() error { completed++; return nil },
+				func() error {
+					attempts++
+					if attempts == 1 {
+						return cleanupErr
+					}
+					return nil
+				},
+			)
+			return startupErr
+		},
+	})
+	if env == nil {
+		t.Fatalf("failed cleanup lost its retry handle: %v", startErr)
+	}
+	t.Cleanup(func() {
+		if err := env.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !errors.Is(startErr, startupErr) || !errors.Is(startErr, cleanupErr) || attempts != 1 || completed != 1 {
+		t.Fatalf("startup error=%v cleanup attempts=%d completed=%d", startErr, attempts, completed)
+	}
+	if env.closed || env.Context().Err() != context.Canceled {
+		t.Fatal("failed constructor handle is not canceled and awaiting cleanup")
+	}
+	if err := env.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !env.closed || attempts != 2 || completed != 1 {
+		t.Fatalf("retry cleanup: closed=%v attempts=%d completed=%d", env.closed, attempts, completed)
+	}
+	if err := env.Close(); err != nil || attempts != 2 || completed != 1 {
+		t.Fatalf("repeated cleanup: error=%v attempts=%d completed=%d", err, attempts, completed)
 	}
 }

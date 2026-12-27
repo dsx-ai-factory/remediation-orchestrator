@@ -36,11 +36,13 @@ A NICo API parameter such as `siteId` filters the selected connection's request;
 it does not select a different connection or aggregate independent NICo instances.
 
 Agent-routed halls use the parent module's `agent_rest_url` or `agent_call_home`
-configuration instead of a direct REST endpoint. The Agent owns its local NICo
-credentials; scripts use the same generated functions and `data_hall` argument.
+configuration instead of a direct REST endpoint. In call-home mode, the Agent's
+`--site-id` flag and the final path component of its client certificate identity
+must match the configured `cluster`. The Agent owns its local NICo credentials;
+scripts use the same generated functions and `data_hall` argument.
 
 `nico.get_data_hall_contexts()` returns read-only `DataHallContext` objects with
-`name`, `site_id`, `rest_enabled`, `grpc_enabled`, and `preferred_api`. These reflect
+`name`, `rest_enabled`, `grpc_enabled`, and `preferred_api`. These reflect
 configured routes, not endpoint health, and are recorded for workflow replay.
 `preferred_api` is `"rest"` when REST is enabled and `"grpc"` otherwise. Discovery
 makes no network requests.

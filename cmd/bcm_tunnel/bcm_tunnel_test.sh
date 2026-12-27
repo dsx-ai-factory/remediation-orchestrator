@@ -53,6 +53,44 @@ EOF
 	assert_contains "$output" "BCM head node: bcm-head.example.com"
 }
 
+test_copied_certificates_are_private() {
+	local fake_bin="$TEST_ROOT/private-bin"
+	local cert_file="$TEST_ROOT/private-admin.pem"
+	local key_file="$TEST_ROOT/private-admin.key"
+	mkdir -p "$fake_bin"
+
+	cat >"$fake_bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "$*" in
+*"developer@jump.example.com"*"root@bcm-head.example.com cat /root/.cm/admin.pem"*)
+	printf '%s\n' "example certificate"
+	;;
+*"developer@jump.example.com"*"root@bcm-head.example.com cat /root/.cm/admin.key"*)
+	printf '%s\n' "example key"
+	;;
+*)
+	echo "unexpected ssh invocation: $*" >&2
+	exit 2
+	;;
+esac
+EOF
+	chmod +x "$fake_bin/ssh"
+
+	printf '%s\n' "old certificate" >"$cert_file"
+	printf '%s\n' "old key" >"$key_file"
+	chmod 0644 "$cert_file" "$key_file"
+
+	(umask 022 && PATH="$fake_bin:$PATH" USER=developer BCM_CERT_PATH="$cert_file" BCM_KEY_PATH="$key_file" \
+		"$SCRIPT" --jump-host jump.example.com --bcm-host bcm-head.example.com --no-tunnel >/dev/null)
+
+	[[ "$(<"$cert_file")" == "example certificate" ]] || fail "certificate was not replaced"
+	[[ "$(<"$key_file")" == "example key" ]] || fail "key was not replaced"
+	[[ -n "$(find "$cert_file" -perm 0600)" ]] || fail "certificate is readable by other users"
+	[[ -n "$(find "$key_file" -perm 0600)" ]] || fail "key is readable by other users"
+}
+
 test_explicit_hosts_start_two_hop_tunnel() {
 	local fake_bin="$TEST_ROOT/tunnel-bin"
 	local cert_file="$TEST_ROOT/tunnel-admin.pem"
@@ -144,6 +182,7 @@ EOF
 }
 
 test_explicit_hosts_copy_certificates_without_starting_tunnel
+test_copied_certificates_are_private
 test_explicit_hosts_start_two_hop_tunnel
 test_missing_bcm_host_fails_before_ssh
 test_help_describes_generic_inputs

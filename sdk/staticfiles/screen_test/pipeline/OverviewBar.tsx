@@ -116,7 +116,7 @@ export function OverviewBar({ stats, missingLogHref }: OverviewBarProps) {
             <StatCard
                 id="cycle-time"
                 label="AVG CYCLE TIME"
-                tooltip={`Average time from a node entering SNST to completing the pipeline (moved to healthy), over the last ${longLabel}. Baseline is the prior ${longLabel}.`}
+                tooltip={`Average time from a node entering the pipeline's first phase to completing the pipeline (moved to healthy), over the last ${longLabel}. Baseline is the prior ${longLabel}.`}
                 primary={cycleTime}
                 secondary={`last ${longLabel} · baseline ${prevCycleTime}`}
             />
@@ -148,7 +148,7 @@ export function OverviewBar({ stats, missingLogHref }: OverviewBarProps) {
             <StatCard
                 id="missing"
                 label="MISSING"
-                tooltip="Nodes that left their live slurm reservation without the pipeline observing the move (e.g. run manually, outside the pipeline). Excluded from ready/running/failed counts. Click to view them in the log."
+                tooltip="Nodes that left the placement the pipeline put them in without the pipeline observing the move (for example moved by hand, outside the pipeline). Excluded from ready/running/failed counts. Click to view them in the log."
                 primary={`${stats.missingCount} nodes`}
                 href={missingLogHref}
             />

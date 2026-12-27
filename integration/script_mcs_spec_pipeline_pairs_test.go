@@ -26,10 +26,7 @@ const specPairsEngineScript = "e2e_spec_pipeline_pairs_engine.star"
 
 // specPairsEngineStarlark is the spec-driven engine tick over the four-phase
 // NVL72-shaped spec, with MRST and WLST combining domains in twos. Pair
-// composition rotates on the pipeline run id, and every tick_expect dispatch mints a fresh
-// pipeline run (rows are unique by script workflow run), so successive ticks
-// in one scenario walk successive rotation rounds: tick one is round 1, tick
-// two round 2, and so on
+// composition rotates with each pipeline run.
 const specPairsEngineStarlark = `
 SPEC = {
     "name": "e2e_touchless_pipeline",
@@ -49,7 +46,7 @@ SPEC = {
         {
             "name": "SNST",
             "role": "screening",
-            "suites": ["snst"],
+            "suite": "snst",
             "grouping": {"unit": "node"},
             "launch": {"unit": "domain", "mode": "available"},
             "min_nodes": 1,
@@ -60,7 +57,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suite": "mnst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing"},
             "min_nodes": 4,
@@ -70,7 +67,7 @@ SPEC = {
         {
             "name": "MRST",
             "role": "multirack",
-            "suites": ["mrst"],
+            "suite": "mrst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 4,
@@ -80,7 +77,7 @@ SPEC = {
         {
             "name": "WLST",
             "role": "multirack",
-            "suites": ["wlst"],
+            "suite": "wlst",
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain", "mode": "all_or_nothing", "combine": 2},
             "min_nodes": 4,
@@ -132,7 +129,7 @@ def run_tick():
     touchless.flush_notifications(tick, condition_sets)
     return {"launched": launched, "withheld": withheld, "raised": raised, "errors": errors}
 
-def tick_expect(expected_launched, expected_withheld, expected_raised):
+def tick_expect(launch_options, expected_withheld, expected_raised):
     """
     Run one live tick under a fresh pipeline run and assert its summary.
 
@@ -140,12 +137,14 @@ def tick_expect(expected_launched, expected_withheld, expected_raised):
     the test; durable effects are asserted Go-side against the store.
 
     Args:
-        expected_launched: list[string], hostnames the tick must have launched a test for.
+        launch_options: list[list[string]], allowed sets of hostnames for this tick's launches.
         expected_withheld: list[string], phase:group labels the readiness gates must have withheld.
         expected_raised: list[string], condition keys the tick must have raised after netting.
     """
     summary = run_tick()
-    testing.assert(sorted(expected_launched), sorted(summary["launched"]))
+    launched = sorted(summary["launched"])
+    if launched not in [sorted(nodes) for nodes in launch_options]:
+        fail("launched %s, expected one of %s" % (launched, launch_options))
     testing.assert(sorted(expected_withheld), sorted(summary["withheld"]))
     testing.assert(sorted(expected_raised), sorted(summary["raised"]))
     testing.assert([], summary["errors"])
@@ -216,45 +215,6 @@ screentest.validator(register_workflow(multi_rack_screen_test))
 screentest.validator(register_workflow(workload_screen_test_nemo_only))
 `
 
-// specPairsUnionEngineStarlark is the pair engine with MRST running two
-// suites: the union scenario needs partners due different MRST tests
-var specPairsUnionEngineStarlark = strings.NewReplacer(
-	`"mrst": {"script_name": "group_suite.star", "workflow_name": "multi_rack_screen_test"},`,
-	`"mrst": {"script_name": "group_suite.star", "workflow_name": "multi_rack_screen_test"},
-        "mrst_stress": {"script_name": "group_suite.star", "workflow_name": "multi_rack_stress_test"},`,
-	`"suites": ["mrst"],`,
-	`"suites": ["mrst", "mrst_stress"],`,
-).Replace(specPairsEngineStarlark)
-
-// specPairsUnionGroupSuiteExtra adds the second MRST validator beside the
-// stubs above; it fails under the cap like its sibling so the launched
-// evidence never races the scenario's post-tick assertions
-const specPairsUnionGroupSuiteExtra = `
-def multi_rack_stress_test(node_group):
-    """
-    Validate a group of nodes for the MRST stress lane; always fails under the cap.
-
-    Args:
-        node_group: screentest.NodeGroup, the group of nodes to validate.
-
-    Returns:
-        dict: containing the result of the validation
-    """
-    bad = {}
-    for node in node_group.nodes:
-        bad[node] = "synthetic failure keeping pair candidates due"
-    return {
-        "result": False,
-        "failure_reason": "synthetic failure keeping pair candidates due",
-        "failed_test": "mrst_stress_synthetic",
-        "repro_cmd": "",
-        "log_path": "",
-        "known_bad_nodes": bad,
-    }
-
-screentest.validator(register_workflow(multi_rack_stress_test))
-`
-
 func specPairsUnion(sets ...[]string) []string {
 	out := make([]string, 0)
 	for _, set := range sets {
@@ -288,6 +248,11 @@ func specPairsRunTick(t *testing.T, env *TestEnvironment, launched, withheld, ra
 	if launched == nil {
 		launched = []string{}
 	}
+	specPairsRunTickWithLaunchOptions(t, env, [][]string{launched}, withheld, raised)
+}
+
+func specPairsRunTickWithLaunchOptions(t *testing.T, env *TestEnvironment, launchOptions [][]string, withheld, raised []string) {
+	t.Helper()
 	if withheld == nil {
 		withheld = []string{}
 	}
@@ -295,7 +260,7 @@ func specPairsRunTick(t *testing.T, env *TestEnvironment, launched, withheld, ra
 		raised = []string{}
 	}
 	run := runSpecSimEntry(env, "tick_expect", map[string]any{
-		"expected_launched": launched,
+		"launch_options":    launchOptions,
 		"expected_withheld": withheld,
 		"expected_raised":   raised,
 	})
@@ -347,24 +312,29 @@ func requireSpecPairsDispatchSets(t *testing.T, got, want [][]string) {
 // TestMCSSpecPipelinePairsLoneDomainWaitsForPartner pins the lone-domain
 // wait: a single MRST-ready domain has no partner to pair with, launches
 // nothing, and the wait is visible as PHASE_SKIPPED on its members naming the
-// missing partner, recorded once across ticks.
+// missing partner, recorded once across ticks. No other domain is on its way,
+// so the wait raises no_launch_partner; once an operator hands in a second
+// passed domain the pair launches and the notice is gone.
 func TestMCSSpecPipelinePairsLoneDomainWaitsForPartner(t *testing.T) {
 	t.Parallel()
 
 	sim := newSpecPairsSim(t)
 	nodes := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	// the partner domain sits in no reservation and has no evidence until it
+	// is handed in, so the pipeline cannot see it coming
+	partner := addSpecSimDomain(t, sim, "nvl72rack2", "", specSimMinNodes)
 	env := setupSpecPairsEnv(t, sim)
-	SeedRegistryNodes(t, env, nodes...)
+	SeedRegistryNodes(t, env, specPairsUnion(nodes, partner)...)
 	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
 	passedAt := time.Now().Add(-time.Hour)
 	for _, node := range nodes {
 		seedSpecPassedThrough(t, env, []string{node}, "nvl72rack1", passedAt, specSimSNST, specSimMNST)
 	}
 
-	// WLST waits silently on the domain's own due MRST work: a partnerless
-	// wait asks no human decision
+	// WLST waits silently on the domain's own due MRST work; MRST's wait has
+	// no exit without an operator, so it raises the partner notice
 	withheld := []string{"WLST:nvl72rack1"}
-	specPairsRunTick(t, env, nil, withheld, nil)
+	specPairsRunTick(t, env, nil, withheld, []string{"no_launch_partner/MRST/nvl72rack1"})
 	specPairsRunLooseTick(t, env)
 
 	if sets := specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}); len(sets) != 0 {
@@ -375,6 +345,79 @@ func TestMCSSpecPipelinePairsLoneDomainWaitsForPartner(t *testing.T) {
 		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseStarted, "MRST"); got != 0 {
 			t.Errorf("lone domain node %s: MRST PHASE_STARTED rows = %d, want 0", node, got)
 		}
+	}
+
+	// the operator hands in a domain that passed MNST: the pair launches and
+	// the notice is not raised again
+	for _, node := range partner {
+		seedSpecPassedThrough(t, env, []string{node}, "nvl72rack2", passedAt, specSimSNST, specSimMNST)
+		sim.moveNode(t, node, specSimResMultirack)
+	}
+	all := specPairsUnion(nodes, partner)
+	specPairsRunTick(t, env, all, []string{"WLST:nvl72rack1", "WLST:nvl72rack2"}, nil)
+	// the dispatch row lands asynchronously with the tick, so wait for the
+	// launched pair's run to settle before reading it; this harness fails
+	// every MRST launch
+	awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
+	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}), [][]string{all})
+}
+
+// TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerUpstream pins that the
+// partner check looks before the combining phase: a second domain that has
+// never run sits in the entry phase's role, outside MRST's members, and is
+// still a partner on its way
+func TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerUpstream(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	waiting := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	upstream := addSpecSimDomain(t, sim, "nvl72rack2", specSimResScreening, specSimMinNodes)
+	env := setupSpecPairsEnv(t, sim)
+	SeedRegistryNodes(t, env, specPairsUnion(waiting, upstream)...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range waiting {
+		seedSpecPassedThrough(t, env, []string{node}, "nvl72rack1", passedAt, specSimSNST, specSimMNST)
+	}
+
+	// the upstream domain launches SNST this tick and MNST waits on it; MRST's
+	// lone domain waits for it without a notice
+	withheld := []string{"MNST:nvl72rack2", "WLST:nvl72rack1"}
+	specPairsRunTick(t, env, upstream, withheld, nil)
+
+	for _, node := range waiting {
+		expectSpecSimSkippedOnce(t, env, node, "MRST", "partner")
+	}
+}
+
+// TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerRuns pins the other
+// side of the partner notice: a lone due domain whose would-be partner has a
+// member running MRST waits silently, since the partner arrives by itself
+func TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerRuns(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	waiting := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	partner := addSpecSimDomain(t, sim, "nvl72rack2", specSimResMultirack, specSimMinNodes)
+	all := specPairsUnion(waiting, partner)
+	running := partner[0]
+	env := setupSpecPairsEnv(t, sim)
+	SeedRegistryNodes(t, env, all...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range all {
+		seedSpecPassedThrough(t, env, []string{node}, specSimDomainOf(node), passedAt, specSimSNST, specSimMNST)
+	}
+	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMRST, []string{running}, "nvl72rack2", screentesthistory.EventTypeRunning, passedAt.Add(time.Minute), 1)
+	sim.setSlurmState(t, running, "ALLOCATED")
+
+	// the running member holds its domain at MRST, so nvl72rack1 waits alone
+	// for a partner that is on its way and nothing is raised
+	withheld := []string{"MRST:nvl72rack2", "WLST:nvl72rack1", "WLST:nvl72rack2"}
+	specPairsRunTick(t, env, nil, withheld, nil)
+
+	for _, node := range waiting {
+		expectSpecSimSkippedOnce(t, env, node, "MRST", "partner")
 	}
 }
 
@@ -422,15 +465,8 @@ func TestMCSSpecPipelinePairsUnderCapRerunUsesWholeDomainPair(t *testing.T) {
 	}
 }
 
-// TestMCSSpecPipelinePairsRoundRobinByPipelineRun pins the candidate
-// round-robin: pair composition rotates on the pipeline run id (circle method,
-// one fixed seat and the rest rotate). Tick one runs at round 1 and pairs
-// (rack1,rack3)/(rack4,rack2); tick two at round 2 pairs adjacently
-// (rack1,rack2)/(rack3,rack4), so successive ticks pair different partners.
-//
-// Round 0 is unreachable through a live tick, because the engine refuses a
-// pipeline run id below 1 and the store mints ids from 1, so the touchless
-// package's unit tests pin it; this scenario pins rounds 1 and 2.
+// TestMCSSpecPipelinePairsRoundRobinByPipelineRun checks that four domains
+// each meet every other domain once across three consecutive eligible ticks.
 func TestMCSSpecPipelinePairsRoundRobinByPipelineRun(t *testing.T) {
 	t.Parallel()
 
@@ -451,23 +487,28 @@ func TestMCSSpecPipelinePairsRoundRobinByPipelineRun(t *testing.T) {
 	withheld := []string{"WLST:nvl72rack1", "WLST:nvl72rack2", "WLST:nvl72rack3", "WLST:nvl72rack4"}
 	seen := map[string]bool{}
 
-	// tick 1 = round 1: rotation pairs (rack1,rack3) and (rack4,rack2).
-	// Every WLST shortfall is its own members' MRST dispatch this tick:
-	// pending work raises nothing
-	specPairsRunTick(t, env, all, withheld, nil)
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, seen), [][]string{
-		specPairsUnion(domain1, domain3),
-		specPairsUnion(domain2, domain4),
-	})
-	awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
-
-	// tick 2 = round 2: everyone is due again (the MRST validator fails under
-	// the cap) and the rotation now pairs adjacently — different partners
-	// than round 1 for every group; nothing is raised over the rerun
-	specPairsRunTick(t, env, all, withheld, nil)
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, seen), [][]string{
-		specPairsUnion(domain1, domain2),
-		specPairsUnion(domain3, domain4),
+	var cycle [][]string
+	for tick := range 3 {
+		specPairsRunTick(t, env, all, withheld, nil)
+		dispatches := specSimNewDispatches(t, env, specSimMRST, specSeedRunPrefix, seen)
+		if len(dispatches) != 2 {
+			t.Fatalf("tick %d dispatched %d pairs, want 2", tick+1, len(dispatches))
+		}
+		cycle = append(cycle, specSimDispatchSets(dispatches)...)
+		if tick < 2 {
+			// The previous tick's failures remain visible until the new runs publish theirs.
+			for _, dispatch := range dispatches {
+				run := env.TemporalService.GetClient().GetWorkflow(env.Context(), dispatch.WorkflowID, dispatch.RunID)
+				if err := run.Get(env.Context(), nil); err != nil {
+					t.Fatalf("tick %d dispatch %s: %v", tick+1, dispatch.RunID, err)
+				}
+			}
+			awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
+		}
+	}
+	requireSpecPairsDispatchSets(t, cycle, [][]string{
+		specPairsUnion(domain1, domain2), specPairsUnion(domain1, domain3), specPairsUnion(domain1, domain4),
+		specPairsUnion(domain2, domain3), specPairsUnion(domain2, domain4), specPairsUnion(domain3, domain4),
 	})
 }
 
@@ -475,8 +516,7 @@ func TestMCSSpecPipelinePairsRoundRobinByPipelineRun(t *testing.T) {
 // candidate count the empty seat takes the fixed chair, so the unpaired wait
 // rotates through every real group. Fixing the first-sorted domain in a seat
 // that never waits would skew its test history to about twice its peers'.
-// Three ticks walk rounds 1..3; the waiter is rack2, then rack1, then rack3,
-// and each wait is recorded once as a waiting-for-partner PHASE_SKIPPED.
+// Each rack waits once across three ticks and records a waiting-for-partner PHASE_SKIPPED.
 func TestMCSSpecPipelinePairsOddLeftoverWaitRotates(t *testing.T) {
 	t.Parallel()
 
@@ -496,27 +536,24 @@ func TestMCSSpecPipelinePairsOddLeftoverWaitRotates(t *testing.T) {
 	withheld := []string{"WLST:nvl72rack1", "WLST:nvl72rack2", "WLST:nvl72rack3"}
 	seen := map[string]bool{}
 
-	// round 1: (rack1,rack3) launch, rack2 waits. Nothing is raised: every
-	// rack's WLST shortfall is its own due or dispatched MRST work
-	specPairsRunTick(t, env, specPairsUnion(domain1, domain3), withheld,
-		nil)
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, seen),
-		[][]string{specPairsUnion(domain1, domain3)})
-	awaitSpecSimVerdicts(t, env, specSimMRST, specPairsUnion(domain1, domain3), screentesthistory.EventTypeFailed)
-
-	// round 2: (rack2,rack3) launch, rack1 waits. Nothing is raised: the
-	// waiter's MRST is an under-cap failure due a rerun, pending work like the
-	// launched pairs' own dispatches
-	specPairsRunTick(t, env, specPairsUnion(domain2, domain3), withheld, nil)
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, seen),
-		[][]string{specPairsUnion(domain2, domain3)})
-	awaitSpecSimVerdicts(t, env, specSimMRST, specPairsUnion(domain2, domain3), screentesthistory.EventTypeFailed)
-
-	// round 3: (rack1,rack2) launch, rack3 waits — every group has now
-	// waited exactly once
-	specPairsRunTick(t, env, specPairsUnion(domain1, domain2), withheld, nil)
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, seen),
-		[][]string{specPairsUnion(domain1, domain2)})
+	wantPairs := [][]string{
+		specPairsUnion(domain1, domain2),
+		specPairsUnion(domain1, domain3),
+		specPairsUnion(domain2, domain3),
+	}
+	var cycle [][]string
+	for tick := range 3 {
+		specPairsRunTickWithLaunchOptions(t, env, wantPairs, withheld, nil)
+		pairs := specPairsNewDispatchSets(t, env, specSimMRST, seen)
+		if len(pairs) != 1 {
+			t.Fatalf("tick %d dispatched %d pairs, want 1", tick+1, len(pairs))
+		}
+		cycle = append(cycle, pairs[0])
+		if tick < 2 {
+			awaitSpecSimVerdicts(t, env, specSimMRST, pairs[0], screentesthistory.EventTypeFailed)
+		}
+	}
+	requireSpecPairsDispatchSets(t, cycle, wantPairs)
 
 	for _, node := range all {
 		expectSpecSimSkippedOnce(t, env, node, "MRST", "partner")
@@ -553,10 +590,11 @@ func TestMCSSpecPipelinePairsPassedDomainNeverBorrowed(t *testing.T) {
 	// the passed domains launch WLST this tick (their MRST is settled); the
 	// candidate's WLST stays withheld behind its unsettled MRST, silently: an
 	// under-cap failure due a rerun is pending work, and the pipeline's own
-	// retries raise nothing
+	// retries raise nothing. A settled domain is no partner on its way, so
+	// the candidate's MRST wait raises the partner notice
 	launched := specPairsUnion(passed1, passed2)
 	withheld := []string{"WLST:nvl72rack3"}
-	specPairsRunTick(t, env, launched, withheld, nil)
+	specPairsRunTick(t, env, launched, withheld, []string{"no_launch_partner/MRST/nvl72rack3"})
 
 	if sets := specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}); len(sets) != 0 {
 		t.Errorf("MRST dispatched despite only one candidate domain: %v, want none", sets)
@@ -1172,50 +1210,4 @@ func TestMCSSpecPipelinePairsExhaustedMrstPeerBlocksWlst(t *testing.T) {
 	for _, node := range domain2 {
 		expectSpecSimSkippedOnce(t, env, node, "WLST", "partner")
 	}
-}
-
-// TestMCSSpecPipelinePairsSuiteUnionLaunchesBothTests pins that pairing is
-// per phase: two domains due different MRST suites seat one pair and the pair
-// runs the due union, so both tests dispatch, each over the combined cohort.
-// Pairing per suite would instead leave each domain a partnerless waiter at
-// its own test.
-func TestMCSSpecPipelinePairsSuiteUnionLaunchesBothTests(t *testing.T) {
-	t.Parallel()
-
-	sim := newSpecPairsSim(t)
-	domain1 := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
-	domain2 := addSpecSimDomain(t, sim, "nvl72rack2", specSimResMultirack, specSimMinNodes)
-	all := specPairsUnion(domain1, domain2)
-	env := setupSpecSimEnv(t, sim, specSimHarness{
-		config: specSimPipelineConfig(t, "screening", "multirack", "breakfix", "healthy"),
-		scripts: []specSimScript{
-			{name: specPairsEngineScript, source: specPairsUnionEngineStarlark},
-			{name: specSimNodeSuiteScript, source: specSimNodeSuiteStarlark},
-			{name: specSimGroupSuiteScript, source: specPairsGroupSuiteStarlark + specPairsUnionGroupSuiteExtra},
-		},
-	})
-	SeedRegistryNodes(t, env, all...)
-	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
-	stress := specSimTest{script: specSimGroupSuiteScript, workflow: "multi_rack_stress_test"}
-	passedAt := time.Now().Add(-time.Hour)
-	for _, node := range all {
-		seedSpecPassedThrough(t, env, []string{node}, specSimDomainOf(node), passedAt, specSimSNST, specSimMNST)
-	}
-	// partners due different suites: rack1 owes the screen test only,
-	// rack2 owes the stress test only — both under the cap
-	for _, node := range domain1 {
-		seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMRST, []string{node}, "nvl72rack1", screentesthistory.EventTypeFailed, passedAt, 1)
-		seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, stress, []string{node}, "nvl72rack1", screentesthistory.EventTypePassed, passedAt, 1)
-	}
-	for _, node := range domain2 {
-		seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMRST, []string{node}, "nvl72rack2", screentesthistory.EventTypePassed, passedAt, 1)
-		seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, stress, []string{node}, "nvl72rack2", screentesthistory.EventTypeFailed, passedAt, 1)
-	}
-
-	// one pair, both tests: every node launches once per dispatched test.
-	// The WLST shortfalls are that very dispatch — pending work, silent
-	withheld := []string{"WLST:nvl72rack1", "WLST:nvl72rack2"}
-	specPairsRunTick(t, env, specPairsUnion(all, all), withheld, nil)
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}), [][]string{all})
-	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, stress, map[string]bool{}), [][]string{all})
 }

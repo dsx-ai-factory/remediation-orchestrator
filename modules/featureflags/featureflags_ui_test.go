@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/api/workflowservice/v1"
 	"golang.org/x/net/html"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
@@ -20,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func TestFeatureFlagsPageMutationPermissions(t *testing.T) {
@@ -157,6 +159,41 @@ func TestFeatureFlagUpdatePermissions(t *testing.T) {
 				if err != nil || exists {
 					t.Errorf("update created missing flag: exists = %t, err = %v", exists, err)
 				}
+			}
+		})
+	}
+}
+
+func TestFeatureFlagUpdateUsesServerNamespace(t *testing.T) {
+	const namespace = "runtime-namespace"
+	for _, tt := range []struct{ name, body string }{
+		{"ordinary", `{"enabled":true}`},
+		{"legacy namespace", `{"enabled":true,"temporal_namespace":"client-namespace"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+			if err := ms.SetFeatureFlag(t.Context(), "test.flag", false); err != nil {
+				t.Fatal(err)
+			}
+			module := newTestModule(t, ms)
+			module.config.UseAmbientFeatureFlags = true
+			var batch *workflowservice.StartBatchOperationRequest
+			tc := &mockTemporalClient{
+				StartBatchOperationFunc: func(_ context.Context, req *workflowservice.StartBatchOperationRequest) (*workflowservice.StartBatchOperationResponse, error) {
+					batch = req
+					return &workflowservice.StartBatchOperationResponse{}, nil
+				},
+			}
+			mux := http.NewServeMux()
+			module.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(mux, authz.NewAllowAllAuthorizer()))
+			handler := temporalutil.WithTemporalRuntimeMiddleware(tc, "test-queue", namespace, mux)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodPut, "/api/v1/feature-flags/test.flag", strings.NewReader(tt.body)))
+			if response.Code != http.StatusOK {
+				t.Fatalf("PUT status = %d, body = %s", response.Code, response.Body.String())
+			}
+			if got := batch.GetNamespace(); got != namespace {
+				t.Errorf("batch namespace = %q, want %q", got, namespace)
 			}
 		})
 	}

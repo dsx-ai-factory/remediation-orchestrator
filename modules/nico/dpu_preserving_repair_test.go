@@ -53,6 +53,7 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 		dispatchError                                                                 error
 		preflightDelay                                                                time.Duration
 		changedTenantID, changedTenantOrg, missingTenant, embeddedTenantChanged       bool
+		wrongSite                                                                     bool
 		want                                                                          string
 		dispatches                                                                    int
 	}{
@@ -64,6 +65,7 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 		{name: "approval expires during preflight", preflightDelay: time.Hour + time.Nanosecond, want: "expire"},
 		{name: "missing deletion guard", noGuard: true, want: "deletion protection"},
 		{name: "changed owner", ownerChanged: true, want: "ownership changed"},
+		{name: "wrong REST host site", wrongSite: true, want: "host or site mismatch"},
 		{name: "changed REST tenant UUID", changedTenantID: true, want: "expected REST/Core"},
 		{name: "changed REST tenant organization", changedTenantOrg: true, want: "expected REST/Core"},
 		{name: "missing REST tenant mapping", missingTenant: true, want: "expected REST/Core"},
@@ -127,6 +129,9 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 					classifications = []string{"PreventAllocations"}
 				}
 				host := &Machine{ID: "host-1", SiteID: "site-1", InstanceID: "instance-1", TenantID: "11111111-1111-4111-8111-111111111111", Tenant: &TenantSummary{Org: "tenant-org-1"}, Health: &Health{Alerts: []*Alert{{ID: "HostUpdateInProgress", Classifications: classifications}}}}
+				if scenario.wrongSite {
+					host.SiteID = "other-site"
+				}
 				if scenario.changedTenantID {
 					host.TenantID = "22222222-2222-4222-8222-222222222222"
 				}
@@ -147,7 +152,7 @@ func TestPreservingRepairUsesOnlyExistingRestartAndRejectsUnsafePreconditions(t 
 			if scenario.expired {
 				c.ExpiresAt = now.Add(-time.Second)
 			}
-			a := &activities{dpuRemediationEnabled: !scenario.disabled, halls: []dataHallEntry{{cluster: "dh1", siteID: "site-1", admin: admin, client: rest}}}
+			a := &activities{dpuRemediationEnabled: !scenario.disabled, halls: []dataHallEntry{{cluster: "dh1", admin: admin, client: rest}}}
 			result, err := a.dpuPreservingRepair(t.Context(), dpuPreservingRepairArgs{DataHall: "dh1", SiteID: "site-1", HostMachineID: "host-1", DpuMachineID: "dpu-1", IncidentKey: "incident-1", HostStateVersion: "failed-version", Contract: c}, func() time.Time { return clockNow })
 			if scenario.want != "" {
 				if err == nil || !strings.Contains(err.Error(), scenario.want) {

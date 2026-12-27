@@ -487,7 +487,27 @@ func TestListNodesWithPagination(t *testing.T) {
 	nodes[1].Tags = []string{"cpu", "development"}
 	nodes[2].Tags = []string{"gpu", "staging"}
 
+	// Give one node a nico identifier that is then rewritten, so the old
+	// value survives only as a superseded version row.
+	nodes[3].Identifiers = map[string]*SystemNodeIdentifier{
+		"nico": {
+			DatacenterNodeID: "node4",
+			SystemName:       "nico",
+			SystemNodeID:     "nico-old",
+		},
+	}
+
 	_, err := store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: nodes})
+	require.NoError(t, err)
+
+	nodes[3].Identifiers = map[string]*SystemNodeIdentifier{
+		"nico": {
+			DatacenterNodeID: "node4",
+			SystemName:       "nico",
+			SystemNodeID:     "nico-new",
+		},
+	}
+	_, err = store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: nodes[3:4]})
 	require.NoError(t, err)
 
 	type expectedResult struct {
@@ -543,6 +563,63 @@ func TestListNodesWithPagination(t *testing.T) {
 				PartialSystemNodeIDFilter: "slurm-node1",
 			},
 			expected: expectedResult{total: 1, nodes: []*DatacenterNode{nodes[0]}},
+		},
+		{
+			name: "System identifier filter - exact match",
+			args: listNodesWithPaginationArgs{
+				Page:     1,
+				PageSize: 10,
+				SystemIdentifierFilter: SystemIdentifierFilter{
+					SystemName:         "slurm",
+					ExactSystemNodeIDs: []string{"slurm-node1", "slurm-node9"},
+				},
+			},
+			expected: expectedResult{total: 1, nodes: []*DatacenterNode{nodes[0]}},
+		},
+		{
+			name: "System identifier filter - other system matches nothing",
+			args: listNodesWithPaginationArgs{
+				Page:     1,
+				PageSize: 10,
+				SystemIdentifierFilter: SystemIdentifierFilter{
+					SystemName:         "nico",
+					ExactSystemNodeIDs: []string{"slurm-node1"},
+				},
+			},
+			expected: expectedResult{total: 0},
+		},
+		{
+			name: "System identifier filter - no IDs is a no-op",
+			args: listNodesWithPaginationArgs{
+				Page:                   1,
+				PageSize:               20,
+				SystemIdentifierFilter: SystemIdentifierFilter{SystemName: "slurm"},
+			},
+			expected: expectedResult{total: 10},
+		},
+		{
+			name: "System identifier filter - superseded identifier version matches nothing",
+			args: listNodesWithPaginationArgs{
+				Page:     1,
+				PageSize: 10,
+				SystemIdentifierFilter: SystemIdentifierFilter{
+					SystemName:         "nico",
+					ExactSystemNodeIDs: []string{"nico-old"},
+				},
+			},
+			expected: expectedResult{total: 0},
+		},
+		{
+			name: "System identifier filter - latest identifier version matches",
+			args: listNodesWithPaginationArgs{
+				Page:     1,
+				PageSize: 10,
+				SystemIdentifierFilter: SystemIdentifierFilter{
+					SystemName:         "nico",
+					ExactSystemNodeIDs: []string{"nico-old", "nico-new"},
+				},
+			},
+			expected: expectedResult{total: 1},
 		},
 		{
 			name: "Basic pagination - page 1",

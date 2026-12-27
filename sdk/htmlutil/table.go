@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	_ "embed"
 
@@ -1469,7 +1470,7 @@ func (t *Table) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	// Write header row
 	headers := make([]string, len(t.options.Columns))
 	for i, col := range t.options.Columns {
-		headers[i] = col.Header
+		headers[i] = CSVText(col.Header)
 	}
 	if err := csvWriter.Write(headers); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to write CSV header: %v", err), http.StatusInternalServerError)
@@ -1508,6 +1509,17 @@ func (t *Table) ExportCSV(w http.ResponseWriter, r *http.Request) {
 
 var htmlTagRegex = regexp.MustCompile(`<[^>]*>`)
 
+// CSVText prefixes formula-like text so spreadsheets import the cell as text.
+// Pass the result to encoding/csv for ordinary CSV quoting.
+func CSVText(s string) string {
+	first, _ := utf8.DecodeRuneInString(s)
+	switch first {
+	case '=', '+', '-', '@', '\t', '\r', '\n', '＝', '＋', '－', '＠':
+		return "'" + s
+	}
+	return s
+}
+
 // formatValueForCSV formats a value for CSV export, removing HTML tags and formatting
 func (t *Table) formatValueForCSV(value any, col Column) string {
 	if value == nil {
@@ -1515,7 +1527,7 @@ func (t *Table) formatValueForCSV(value any, col Column) string {
 	}
 
 	if col.CopyValue != nil {
-		return col.CopyValue(value)
+		return CSVText(col.CopyValue(value))
 	}
 
 	// For simple types that can be directly converted, use raw value
@@ -1523,9 +1535,9 @@ func (t *Table) formatValueForCSV(value any, col Column) string {
 	// which would become empty after stripping HTML tags
 	switch v := value.(type) {
 	case string:
-		return v
+		return CSVText(v)
 	case []string:
-		return strings.Join(v, ", ")
+		return CSVText(strings.Join(v, ", "))
 	case time.Time:
 		if v.IsZero() {
 			return ""
@@ -1557,9 +1569,19 @@ func (t *Table) formatValueForCSV(value any, col Column) string {
 
 	// Fallback for any other types
 	if stringer, ok := value.(fmt.Stringer); ok {
-		return stringer.String()
+		return CSVText(stringer.String())
 	}
-	return fmt.Sprintf("%v", value)
+	switch value.(type) {
+	case fmt.Formatter, error:
+		return CSVText(fmt.Sprint(value))
+	}
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(rv.Int(), 10)
+	case reflect.Float32, reflect.Float64:
+		return strconv.FormatFloat(rv.Float(), 'g', -1, rv.Type().Bits())
+	}
+	return CSVText(fmt.Sprintf("%v", value))
 }
 
 // containsValue reports whether a comma-separated string contains the given value.

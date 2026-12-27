@@ -11,8 +11,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -20,6 +18,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
@@ -36,7 +35,7 @@ type filePoster interface {
 }
 
 // Each wire format owns both its request body and its acceptance contract.
-// Authentication, destination selection, and retries stay in the publisher.
+// Transports own delivery and authentication; the publisher owns retries.
 type publicationAdapter interface {
 	Prepare(context.Context, *scriptrt.File, publicationMetadata) (context.Context, *scriptrt.File)
 	Accepted(*httpmodule.Response) bool
@@ -53,80 +52,56 @@ func publicationAdapterForFormat(format string) (publicationAdapter, error) {
 	}
 }
 
-// Config identifies the destination and an existing HTTP OAuth2 profile.
-// Omitting this configuration disables publishing.
-type Config struct {
-	// Posting endpoints use destination-specific paths and query parameters,
-	// so appending shared-store API routes could target the wrong endpoint.
-	BaseURL string `toml:"base_url" json:"base_url"`
-	// Reuse HTTP-module profiles to keep credentials in one place.
-	// Some posting endpoints accept anonymous requests, so a profile is optional.
-	AuthProfile string `toml:"auth_profile" json:"auth_profile"`
-	// Wrapping is destination-specific, so raw JSON remains the default.
-	// Explicit formats are recorded with the execution configuration.
-	Format string `toml:"format,omitempty" json:"format,omitempty"`
-}
-
-func (c Config) publicationFormat() string {
-	if c.Format == "" {
-		return "raw"
-	}
-	return c.Format
-}
-
-// Validate checks the publisher configuration without making a network request.
-func (c Config) Validate() error {
-	endpoint, err := url.Parse(c.BaseURL)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" || endpoint.Opaque != "" {
-		return fmt.Errorf("shared result-store base_url must be an HTTPS URL without credentials or fragment")
-	}
-	if _, err = url.ParseQuery(endpoint.RawQuery); err != nil {
-		return fmt.Errorf("publisher base_url query: %w", err)
-	}
-	if strings.TrimSpace(c.AuthProfile) != c.AuthProfile {
-		return fmt.Errorf("publisher auth_profile must have no surrounding whitespace")
-	}
-	_, err = publicationAdapterForFormat(c.Format)
-	return err
-}
-
 // A blocked result path should be reported before tests run, without making
 // publication policy a prerequisite for module loading or workflow replay.
-func (p *Publisher) validateDestinations(config Config) error {
+func (p *Publisher) validateDestinations(config ResolvedConfig) error {
 	if err := config.Validate(); err != nil {
 		return err
 	}
-	if p.client == nil {
-		return fmt.Errorf("shared result-store publishing requires the HTTP module")
+	transport, err := p.transport(config.TransportType(), config.ObjectstoreModule)
+	if err != nil {
+		return err
 	}
-	if config.AuthProfile != "" {
-		if err := p.client.ValidateAuthProfileURL(config.AuthProfile, config.BaseURL); err != nil {
-			return fmt.Errorf("publication destination: %w", err)
-		}
-	}
-	return nil
+	return transport.Validate(config)
 }
 
-// Publisher owns a result-store activity and its delivery policy while reusing
-// the HTTP module's file streaming and authentication.
+// Publisher owns the publication activity and delivery policy. Transports
+// delegate credentials and network operations to the configured modules.
 type Publisher struct {
-	config    *Config
-	client    filePoster
-	publishFn temporalutil.ExecuteActivityFunc[publishActivityArgs, struct{}]
+	config       *ResolvedConfig
+	client       filePoster
+	objectstores map[string]ObjectStore
+	publishFn    temporalutil.ExecuteActivityFunc[publishActivityArgs, struct{}]
 }
 
 type publishActivityArgs struct {
-	URL         string            `json:"url"`
-	Kind        string            `json:"kind"`
-	IDField     string            `json:"id_field,omitempty"`
-	AuthProfile string            `json:"auth_profile"`
-	Document    *scriptrt.File    `json:"document"`
-	Identity    *DocumentIdentity `json:"identity,omitempty"`
-	Format      string            `json:"format,omitempty"`
+	Type                   TransportType            `json:"type,omitempty"`
+	ObjectstoreModule      string                   `json:"objectstore_module,omitempty"`
+	KeyPrefix              string                   `json:"key_prefix,omitempty"`
+	URL                    string                   `json:"url"`
+	Kind                   string                   `json:"kind"`
+	IDField                string                   `json:"id_field,omitempty"`
+	AuthProfile            string                   `json:"auth_profile"`
+	Document               *scriptrt.File           `json:"document"`
+	Identity               *DocumentIdentity        `json:"identity,omitempty"`
+	Format                 string                   `json:"format,omitempty"`
+	ObjectstoreDestination *objectstore.Destination `json:"objectstore_destination,omitempty"`
 }
 
-func publicationArgs(config Config, kind, idField string, document *scriptrt.File, identity *DocumentIdentity) publishActivityArgs {
-	return publishActivityArgs{URL: config.BaseURL, Kind: kind, IDField: idField, Document: document, Identity: identity, AuthProfile: config.AuthProfile, Format: config.publicationFormat()}
+func publicationArgs(config ResolvedConfig, kind, idField string, document *scriptrt.File, identity *DocumentIdentity) publishActivityArgs {
+	return publishActivityArgs{
+		Type:                   config.Type,
+		ObjectstoreModule:      config.ObjectstoreModule,
+		KeyPrefix:              config.KeyPrefix,
+		URL:                    config.BaseURL,
+		Kind:                   kind,
+		IDField:                idField,
+		Document:               document,
+		Identity:               identity,
+		AuthProfile:            config.AuthProfile,
+		Format:                 config.publicationFormat(),
+		ObjectstoreDestination: config.ObjectstoreDestination,
+	}
 }
 
 // The publishing entry point chooses identity; formats do not depend on API routes.
@@ -154,35 +129,38 @@ func (m publicationMetadata) documentID(body []byte) (string, error) {
 
 type workflowConfig struct {
 	Enabled bool
-	Config  Config
+	Config  ResolvedConfig
 }
 
-// New constructs a publisher using the configured HTTP module. A nil
-// configuration disables publication and does not require an HTTP module.
-// Pending uploads enforce the current HTTP authentication and destination policy
-// inside the activity, independently of recorded workflow configuration.
-func New(config *Config, client filePoster, w worker.Worker) (*Publisher, error) {
+// New constructs a publisher using module-owned transports. A nil config
+// disables publication. Pending uploads use their recorded transport and
+// destination while enforcing the current module authentication policy.
+func New(config *Config, client filePoster, w worker.Worker, options ...Option) (*Publisher, error) {
 	// A disabled module can still replay an enabled recorded configuration;
 	// preserve a missing HTTP dependency as nil rather than a nil receiver.
 	if module, ok := client.(*httpmodule.Module); ok && module == nil {
 		client = nil
 	}
+	p := &Publisher{client: client, objectstores: make(map[string]ObjectStore)}
+	for _, option := range options {
+		option(p)
+	}
 	if config != nil {
-		if err := config.Validate(); err != nil {
+		resolved, err := config.Resolve()
+		if err != nil {
 			return nil, err
 		}
-		if client == nil {
-			return nil, fmt.Errorf("shared result-store publishing requires the HTTP module")
+		transport, err := p.transport(resolved.TransportType(), resolved.ObjectstoreModule)
+		if err != nil {
+			return nil, err
 		}
-		if config.AuthProfile != "" && !client.HasAuthProfile(config.AuthProfile) {
-			return nil, fmt.Errorf("shared result-store auth_profile %q is not configured in the HTTP module", config.AuthProfile)
+		if err := transport.Configured(resolved); err != nil {
+			return nil, err
 		}
-		copied := *config
 		// Persist the effective default so future default changes cannot reinterpret new snapshots.
-		copied.Format = config.publicationFormat()
-		config = &copied
+		resolved.Format = resolved.publicationFormat()
+		p.config = &resolved
 	}
-	p := &Publisher{config: config, client: client}
 	// Disabled publishers must still register the activity for histories whose
 	// recorded configuration enabled delivery.
 	p.publishFn = temporalutil.RegisterActivity(w, "screentest", "publish_shared_result_store", p.publishActivity,
@@ -204,7 +182,7 @@ func (p *Publisher) PublishRecord(ctx workflow.Context, document *scriptrt.File)
 
 // ConfigForExecution records the destination so activities before and after a
 // test use the same configuration, even across worker configuration changes.
-func (p *Publisher) ConfigForExecution(ctx workflow.Context) (*Config, error) {
+func (p *Publisher) ConfigForExecution(ctx workflow.Context) (*ResolvedConfig, error) {
 	config, err := p.configuration(ctx)
 	if err != nil || !config.Enabled {
 		return nil, err
@@ -218,7 +196,7 @@ func (p *Publisher) ConfigForExecution(ctx workflow.Context) (*Config, error) {
 // PublishVerifiedDispatchInActivity posts a validated dispatch without persisting
 // an intermediate file. The caller owns retries, and the temporary file
 // reference is never returned in a workflow payload.
-func (p *Publisher) PublishVerifiedDispatchInActivity(ctx context.Context, config Config, contract string, identity DocumentIdentity) error {
+func (p *Publisher) PublishVerifiedDispatchInActivity(ctx context.Context, config ResolvedConfig, contract string, identity DocumentIdentity) error {
 	if !ValidDocumentID(identity.ID) || !ValidContentHash(identity.ContentHash) {
 		return temporal.NewNonRetryableApplicationError("result-store document identity is invalid", "InvalidInput", nil)
 	}
@@ -243,7 +221,7 @@ func (s dispatchFileSource) OpenFile(context.Context, string, string) (io.ReadCl
 
 // PublishVerifiedRecordTo uses the destination recorded before test execution,
 // so a rollout cannot send the result to a different store from its dispatch.
-func (p *Publisher) PublishVerifiedRecordTo(ctx workflow.Context, config Config, document *scriptrt.File, identity DocumentIdentity) error {
+func (p *Publisher) PublishVerifiedRecordTo(ctx workflow.Context, config ResolvedConfig, document *scriptrt.File, identity DocumentIdentity) error {
 	if err := config.Validate(); err != nil {
 		return err
 	}
@@ -297,11 +275,28 @@ func (p *Publisher) publishActivity(ctx context.Context, args publishActivityArg
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if p.client == nil {
-		return nil, temporal.NewNonRetryableApplicationError("shared result-store publishing requires the HTTP module", "ResultStoreInvalidConfiguration", nil)
+	config := ResolvedConfig{
+		Type:                   args.Type,
+		ObjectstoreModule:      args.ObjectstoreModule,
+		KeyPrefix:              args.KeyPrefix,
+		BaseURL:                args.URL,
+		AuthProfile:            args.AuthProfile,
+		Format:                 args.Format,
+		ObjectstoreDestination: args.ObjectstoreDestination,
 	}
-	if args.AuthProfile != "" && !p.client.HasAuthProfile(args.AuthProfile) {
-		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("shared result-store auth_profile %q is not configured in the HTTP module", args.AuthProfile), "ResultStoreInvalidConfiguration", nil)
+	// Keep objectstore payload validation at the activity boundary while the
+	// transport's checks focus on its recorded destination.
+	if config.TransportType() == TransportObjectstore {
+		if err := config.Validate(); err != nil {
+			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "ResultStoreInvalidConfiguration", nil)
+		}
+	}
+	transport, err := p.transport(config.TransportType(), config.ObjectstoreModule)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "ResultStoreInvalidConfiguration", nil)
+	}
+	if err = transport.Configured(config); err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "ResultStoreInvalidConfiguration", nil)
 	}
 	if args.Document == nil {
 		return nil, temporal.NewNonRetryableApplicationError("result-store document is required", "InvalidInput", nil)
@@ -314,26 +309,10 @@ func (p *Publisher) publishActivity(ctx context.Context, args publishActivityArg
 	if args.Identity != nil {
 		metadata.DocumentID = args.Identity.ID
 	}
-	ctx, args.Document = adapter.Prepare(ctx, args.Document, metadata)
-	response, err := p.client.PostFile(ctx, args.URL, args.Document, nil, args.AuthProfile, "application/json")
-	if err != nil {
+	if err := transport.Publish(ctx, config, args.Document, adapter, metadata); err != nil {
 		return nil, err
 	}
-	if response == nil {
-		return nil, fmt.Errorf("HTTP module returned no response")
-	}
-	if adapter.Accepted(response) {
-		return &struct{}{}, nil
-	}
-	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return nil, temporal.NewNonRetryableApplicationError("response did not confirm HTTP export acceptance", "ResultStoreInvalidReceipt", nil)
-	}
-	message := fmt.Sprintf("publish result-store document: HTTP status %d", response.StatusCode)
-	if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500 && response.StatusCode <= 599 {
-		return nil, temporal.NewApplicationErrorWithOptions(message, "ResultStoreRetryableStatus",
-			temporal.ApplicationErrorOptions{NextRetryDelay: response.RetryAfter})
-	}
-	return nil, temporal.NewNonRetryableApplicationError(message, "ResultStoreRejectedDocument", nil)
+	return &struct{}{}, nil
 }
 
 func publishRetryPolicy() *temporal.RetryPolicy {

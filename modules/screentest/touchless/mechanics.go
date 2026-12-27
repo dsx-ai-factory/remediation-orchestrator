@@ -13,6 +13,7 @@
 package touchless
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -86,10 +87,6 @@ type placementFreshness int
 const (
 	placementRecent placementFreshness = iota
 	placementFresh
-	// placementFreshEveryRead only replays ticks recorded before change-driven
-	// sync, which waited on every read; delete it with the sync change's version
-	// gate once no such tick can replay
-	placementFreshEveryRead
 )
 
 // placementRead is one synced read of where nodes live: each requested role's
@@ -161,8 +158,9 @@ type LaunchRequest struct {
 	Nodes            []NodeRef
 	TestScriptName   string
 	TestWorkflowName string
-	SuiteName        string
 	Invocations      []specInvocation
+	FrameworkConfig  json.RawMessage
+	FrameworkName    string `json:",omitempty"`
 	Phase            pipeline.PhaseType
 	Group            string
 	// RunTags are the plan-stated tags plus whatever the tick composed above;
@@ -170,6 +168,11 @@ type LaunchRequest struct {
 	RunTags []string
 	// MinLaunchable is the plan's launch floor, relayed verbatim
 	MinLaunchable int
+}
+
+// suite is the declared suite the request launches
+func (r LaunchRequest) suite() suite {
+	return suite{ScriptName: r.TestScriptName, WorkflowName: r.TestWorkflowName, Invocations: r.Invocations}
 }
 
 // LaunchOutcome reports what one dispatch did: the started run and the
@@ -197,17 +200,14 @@ type LaunchAnswer struct {
 
 // ScreenTestCapability dispatches and resets planned tests
 type ScreenTestCapability interface {
-	// ResolveTests resolves a phase's tests before any node work, so a test
+	// ResolveTest resolves a phase's test before any node work, so a test
 	// the spec names but no script registers refuses the tick up front.
-	// Launch dispatches only tests resolved this way
-	ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suite) error
-
-	Launch(ctx workflow.Context, scope pipeline.ResolvedScope, req LaunchRequest) (*LaunchOutcome, error)
+	// LaunchAll dispatches only tests resolved this way
+	ResolveTest(ctx workflow.Context, phase pipeline.PhaseType, test suite) error
 
 	// LaunchAll sends a phase's launches as one call, answering one LaunchAnswer
-	// per request in request order. startedEarlier says a test already started
-	// this phase, so the first start waits out the stagger too
-	LaunchAll(ctx workflow.Context, scope pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int, startedEarlier bool) []LaunchAnswer
+	// per request in request order
+	LaunchAll(ctx workflow.Context, scope pipeline.ResolvedScope, reqs []LaunchRequest, staggerSeconds int) []LaunchAnswer
 
 	// RegisterPipeline records the tick's pipeline and the spec it ticks with,
 	// so readers without the spec in hand learn them
@@ -217,14 +217,14 @@ type ScreenTestCapability interface {
 	// record and notify under
 	GetOrCreatePipelineRun(ctx workflow.Context, scope pipeline.ResolvedScope) (int64, error)
 
-	// ResetPhaseTest clears a phase's tests for a grouping unit; the wrapper owns attribution and the clock
+	// ResetPhaseTest clears a phase's test for a grouping unit; the wrapper owns attribution and the clock
 	ResetPhaseTest(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error
 }
 
 // ResetPhaseTestRequest is one unit-wide test reset
 type ResetPhaseTestRequest struct {
 	Phase      pipeline.PhaseType
-	Tests      []suite
+	Test       suite
 	Nodes      []NodeRef
 	DomainName string
 	RackName   string
@@ -309,7 +309,7 @@ type EvidenceCapability interface {
 	// ReadTestStatuses takes node identities, never bare hostnames: the
 	// engine already resolved each one's datacenter_node_id, and a status
 	// read must not make its own registry call to re-resolve it
-	ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error)
+	ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, phase pipeline.PhaseType, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error)
 	RecordedStories(ctx workflow.Context, scope pipeline.ResolvedScope, datacenterNodeIDs []string) (map[string]RecordedStory, error)
 	// RoutedNodes returns which of the nodes our own record last handed to
 	// breakfix, ignoring the holds written since; no story payload crosses
@@ -318,7 +318,7 @@ type EvidenceCapability interface {
 	// fleet-shaped evidence that can nominate a node no placement still
 	// holds, e.g. one that ran last week and left the cluster since.
 	// Reset epochs apply: a reset node's old runs never nominate it
-	RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suite) ([]runParticipant, error)
+	RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, phase pipeline.PhaseType, test suite) ([]runParticipant, error)
 	// RemediationEvents reads the newest breakfix-entry and breakfix-exit
 	// attestation per hostname: the one history read the on_return fold takes
 	// per tick
@@ -675,22 +675,15 @@ func validatePlan(actions []PlannedAction) error {
 			if action.Kind == ActionMove && action.ToRole == "" {
 				return fmt.Errorf("move action for phase %s names no role; a placement action always names the role it targets", action.Phase)
 			}
-			if action.Kind == ActionResetPhaseTest {
-				if len(action.ResetTests) == 0 {
-					return fmt.Errorf("reset action for phase %s names no tests; refusing a producer bug", action.Phase)
-				}
-				for _, test := range action.ResetTests {
-					if test.ScriptName == "" || test.WorkflowName == "" {
-						return fmt.Errorf("reset action for phase %s does not name the test to reset; refusing a producer bug", action.Phase)
-					}
-				}
+			if action.Kind == ActionResetPhaseTest && (action.ResetTest.ScriptName == "" || action.ResetTest.WorkflowName == "") {
+				return fmt.Errorf("reset action for phase %s does not name the test to reset; refusing a producer bug", action.Phase)
 			}
 			if action.Kind == ActionLaunch {
 				if action.TestScriptName == "" || action.TestWorkflowName == "" {
 					return fmt.Errorf("launch action for phase %s does not name the test to dispatch; a launch is exactly one script/workflow", action.Phase)
 				}
-				if action.SuiteName == "" {
-					return fmt.Errorf("launch action for phase %s names no suite; messages group launches by it", action.Phase)
+				if action.Phase == "" {
+					return fmt.Errorf("launch action of %s/%s names no phase; refusing a producer bug", action.TestScriptName, action.TestWorkflowName)
 				}
 				if len(action.RunTags) == 0 {
 					return fmt.Errorf("launch action for phase %s carries no run tags; an untagged run is attributable to nothing", action.Phase)
@@ -736,13 +729,13 @@ func (e *executor) moveGroups(ctx workflow.Context, requests []moveRequest) []mo
 // It books each action's report to the batch owners names for it. An answer
 // that cannot be paired with its requests may still have started any of them,
 // so each reads unknown
-func (e *executor) launchAll(ctx workflow.Context, scope pipeline.ResolvedScope, actions []PlannedAction, owners []int, reports []*runReport, errs []error, startedEarlier bool) {
+func (e *executor) launchAll(ctx workflow.Context, scope pipeline.ResolvedScope, actions []PlannedAction, owners []int, reports []*runReport, errs []error) {
 	e.effected = true
 	requests := make([]LaunchRequest, len(actions))
 	for i, action := range actions {
 		requests[i] = launchRequestOf(action)
 	}
-	answers := e.deps.ScreenTest.LaunchAll(ctx, scope, requests, actions[0].StaggerSeconds, startedEarlier)
+	answers := e.deps.ScreenTest.LaunchAll(ctx, scope, requests, actions[0].StaggerSeconds)
 	launches := make([]launchReport, len(actions))
 	for i, action := range actions {
 		launches[i].Action = action
@@ -760,9 +753,7 @@ func (e *executor) launchAll(ctx workflow.Context, scope pipeline.ResolvedScope,
 
 // bookLaunches books each launch to its own batch: a start performed, a
 // refusal skipped, and an error or a start that may have happened failed. A
-// batch's error stays plain, so its failure names every failed launch's nodes.
-// It stays apart from run's per-launch booking: there a failure stops the
-// batch and is its error, and the per-launch call never answers unknown
+// batch's error stays plain, so its failure names every failed launch's nodes
 func bookLaunches(launches []launchReport, owners []int, reports []*runReport, errs []error) {
 	failed := make([]int, len(reports))
 	for k, launch := range launches {
@@ -800,8 +791,9 @@ func launchRequestOf(action PlannedAction) LaunchRequest {
 		Nodes:            action.Nodes,
 		TestScriptName:   action.TestScriptName,
 		TestWorkflowName: action.TestWorkflowName,
-		SuiteName:        action.SuiteName,
 		Invocations:      action.Invocations,
+		FrameworkConfig:  action.FrameworkConfig,
+		FrameworkName:    action.FrameworkName,
 		Phase:            action.Phase,
 		Group:            action.Group,
 		RunTags:          action.RunTags,
@@ -810,7 +802,7 @@ func launchRequestOf(action PlannedAction) LaunchRequest {
 }
 
 func launchFailure(action PlannedAction, err error) error {
-	return fmt.Errorf("launch %s (%s/%s) for group %s: %w", action.SuiteName, action.TestScriptName, action.TestWorkflowName, action.Group, err)
+	return fmt.Errorf("launch %s (%s/%s) for group %s: %w", action.Phase, action.TestScriptName, action.TestWorkflowName, action.Group, err)
 }
 
 func (e *executor) takeEffected() bool {
@@ -828,24 +820,9 @@ type executor struct {
 
 // Change IDs for workflow.GetVersion
 const (
-	// records ride together in one batched write
-	batchedTransitionRecordsChangeID = "touchless_batched_transition_records"
-	// a population read waits for a new Slurm snapshot only after an effect
-	changeDrivenSlurmSyncChangeID = "touchless_change_driven_slurm_sync"
-	// population reads carry only the node fields the engine judges, and the
-	// registry is asked once per hostname per tick
-	compactReadsChangeID = "touchless_compact_reads"
-	// a member under repair holds its group wherever it sits and is never routed
-	repairingHoldsChangeID = "touchless_repairing_holds"
-	// a live tick registers its pipeline and spec before any other effect,
-	// and every tick's runs carry the spec's name as their tag
-	pipelineRegistrationChangeID = "touchless_pipeline_registration"
-	// a phase's observation records and its receipts each ride one write
-	// across all groups instead of one write per group
-	phaseWideRecordsChangeID = "touchless_phase_wide_records"
-	// a phase's launches go out as one batch call, and every run's workflow ID
-	// names the pipeline
-	touchlessBatchLaunchChangeID = "touchless_batch_launch"
+	// a launch unit left waiting with no partner on its way raises
+	// no_launch_partner, a send a tick recorded before it never made
+	noLaunchPartnerChangeID = "touchless_no_launch_partner"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
@@ -861,24 +838,13 @@ func newExecutor(deps Deps) *executor {
 	return &executor{deps: deps}
 }
 
-// launchPacing carries launch spacing across executor passes: pass-local
-// state would give every batch's first launch a free ride past the stagger
-type launchPacing struct {
-	launched bool
-}
-
 // run performs each action in planner list order. Order encodes
 // dependencies, which is why a failure stops the batch: executing past it
 // would run a plan nobody made. The report is meaningful alongside a
-// returned error — it says what already happened; pacing is the caller's
-// launch-spacing state, shared across passes that pace against each other
-func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipelineRunID int64, actions []PlannedAction, pacing *launchPacing) (*runReport, error) {
+// returned error — it says what already happened. Launches never come here:
+// the phase sends them in one call through launchAll
+func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipelineRunID int64, actions []PlannedAction) (*runReport, error) {
 	report := &runReport{Performed: make([]PlannedAction, 0, len(actions))}
-	if pacing == nil {
-		// a nil means the caller never decided whose pacing this pass shares
-		report.Skipped = slices.Clone(actions)
-		return report, fmt.Errorf("executor pass carries no launch pacing state; refusing a producer bug")
-	}
 	// the whole batch validates before any effect: executing the well-formed
 	// prefix of a corrupt plan would run a plan nobody made. The executor
 	// validates its own input even when the engine already pre-flighted it —
@@ -915,7 +881,6 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 		// even if the effect then fails; one planned after is a receipt that
 		// must not land unless it succeeded. Flushing before each effect keeps
 		// both truthful
-		// error exits append: a refusal skipped earlier must survive the partition
 		if err := flush(); err != nil {
 			report.Skipped = append(report.Skipped, actions[i:]...)
 			return report, err
@@ -946,48 +911,14 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 			effectErr = moveEffectError(request, e.moveGroups(ctx, []moveRequest{request})[0])
 		case ActionResetPhaseTest:
 			if err := e.deps.ScreenTest.ResetPhaseTest(ctx, scope, ResetPhaseTestRequest{
-				Phase: action.Phase, Tests: action.ResetTests, Nodes: action.Nodes,
+				Phase: action.Phase, Test: action.ResetTest, Nodes: action.Nodes,
 				DomainName: action.DomainName, RackName: action.RackName,
 			}); err != nil {
-				effectErr = fmt.Errorf("reset %d test(s) for phase %s: %w", len(action.ResetTests), action.Phase, err)
-			}
-		case ActionLaunch:
-			// stagger paces successive launches; only the tick's first launch
-			// never waits — the shared pacing state is what keeps one group's
-			// batch from restarting the spacing for the next group
-			// TODO: revisit when the screentest launch queue lands; queue-side
-			// pacing would make stagger redundant
-			if pacing.launched && action.StaggerSeconds > 0 {
-				if err := workflow.Sleep(ctx, time.Duration(action.StaggerSeconds)*time.Second); err != nil {
-					report.Skipped = append(report.Skipped, actions[i:]...)
-					return report, fmt.Errorf("stagger before launching %s: %w", action.Group, err)
-				}
-			}
-			outcome, err := e.deps.ScreenTest.Launch(ctx, scope, launchRequestOf(action))
-			if err == nil && outcome == nil {
-				// world mutations are never performed on trust: a wrapper
-				// answering neither an outcome nor an error is a bug, and
-				// dereferencing it would kill the workflow instead of the tick
-				err = fmt.Errorf("launch of %s returned neither an outcome nor an error; refusing a producer bug", action.SuiteName)
-			}
-			if err != nil {
-				effectErr = launchFailure(action, err)
-				report.Launches = append(report.Launches, launchReport{Action: action, Failure: effectErr})
-			} else {
-				report.Launches = append(report.Launches, launchReport{Action: action, Outcome: *outcome})
-				if outcome.IsRefused {
-					// a refusal is an outcome, not an effect: nothing started,
-					// and later launches still get their turn. Nothing
-					// happened to the nodes either, so the accounting view
-					// calls the action skipped — the receipt view keeps the
-					// refusal's reason
-					report.Skipped = append(report.Skipped, action)
-					continue
-				}
-				pacing.launched = true
+				// worded as when a reset could carry several tests, so action-failed text stays stable
+				effectErr = fmt.Errorf("reset 1 test(s) for phase %s: %w", action.Phase, err)
 			}
 		default:
-			// unreachable behind validatePlan; kept because the kind contract
+			// a launch, or a kind validatePlan let through; the kind contract
 			// says executors fail closed on their own, never on trust that
 			// validation and execution grew together. The refused action was
 			// never attempted, so it is skipped with its successors

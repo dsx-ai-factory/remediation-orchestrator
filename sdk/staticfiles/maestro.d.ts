@@ -38,6 +38,7 @@ declare global {
             refreshSharedTooltips: () => void
             refreshSharedDropdowns: () => void
             fetch: typeof fetch
+            apiErrorMessage: (resp: Response) => Promise<string>
             navigate: (url: string) => string
             escapeHtml: (value: string) => string
             platform: {

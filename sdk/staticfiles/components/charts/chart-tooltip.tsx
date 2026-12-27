@@ -94,8 +94,8 @@ function getTooltipOptions<TType extends ChartType>({
     }
 }
 
-type UseChartTooltipReturn = {
-    plugin: { tooltip: ReturnType<typeof getTooltipOptions> }
+type UseChartTooltipReturn<TType extends ChartType> = {
+    plugin: { tooltip: ReturnType<typeof getTooltipOptions<TType>> }
     node: ReactNode
 }
 
@@ -110,13 +110,13 @@ export function useChartTooltip<TType extends CartesianChartType>(args: {
     formatTitle?: (rawX: unknown) => string
     /** Caption rows appended under the series items on every tooltip. */
     extraLines?: string[]
-}): UseChartTooltipReturn
+}): UseChartTooltipReturn<TType>
 export function useChartTooltip<TType extends ChartType>(args: {
     theme: ChartTheme
     valueFormatter?: (v: number) => string
     formatTitle?: (rawX: unknown) => string
     render: (tooltip: TooltipModel<TType>) => ReactNode
-}): UseChartTooltipReturn
+}): UseChartTooltipReturn<TType>
 export function useChartTooltip<TType extends ChartType>({
     theme,
     valueFormatter,
@@ -129,7 +129,7 @@ export function useChartTooltip<TType extends ChartType>({
     formatTitle?: (rawX: unknown) => string
     render?: (tooltip: TooltipModel<TType>) => ReactNode
     extraLines?: string[]
-}): UseChartTooltipReturn {
+}): UseChartTooltipReturn<TType> {
     const [hoverState, setHoverState] = useState<HoverState>(null)
     const [content, setContent] = useState<ReactNode>(null)
 

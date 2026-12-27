@@ -109,8 +109,8 @@ func (a *activities) ReadDpuRecoveryActivity(ctx context.Context, args DpuRecove
 	if err != nil {
 		return nil, nonRetryableNICoError(err)
 	}
-	if !a.dpuRemediationEnabled || entry.siteID == "" || entry.siteID != args.SiteID {
-		return nil, dpuSafetyError("DPU recovery is disabled or configured site does not match")
+	if !a.dpuRemediationEnabled {
+		return nil, dpuSafetyError("DPU remediation is disabled")
 	}
 	admin, err := entry.grpcClient()
 	if err != nil {

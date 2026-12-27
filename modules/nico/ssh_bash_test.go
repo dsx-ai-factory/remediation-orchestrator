@@ -192,7 +192,7 @@ func TestSSHClientThroughTunnelTransportDeathIsRetryable(t *testing.T) {
 	// from the error chain alone — the errSSHTransport stamp — and retry
 	// instead of failing permanently.
 	acts := &activities{
-		halls:              []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:              []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		callHomeDispatcher: &recordingCallHomeDispatcher{tunnelConn: &faultyConn{readErr: errors.New("stream reset by peer")}},
 		sshSigner:          newSigningCAKeySource(t),
 		sshConfig:          &SSHConfig{ConnectTimeout: time.Second},
@@ -213,7 +213,7 @@ func TestSSHClientThroughTunnelTransportDeathIsRetryable(t *testing.T) {
 }
 
 func TestSSHBashActivityRequiresConfiguration(t *testing.T) {
-	acts := &activities{halls: []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}}}
+	acts := &activities{halls: []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}}}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 	env.RegisterActivity(acts.SSHBashActivity)
 	_, err := env.ExecuteActivity(acts.SSHBashActivity, SSHBashArgs{DataHall: "dh-agent", Host: "node1", Script: "true"})
@@ -228,7 +228,7 @@ func TestSSHBashActivityRejectsUnresolvedSecret(t *testing.T) {
 	// resolve; passing it through literally would export the reference text
 	// onto the node.
 	acts := &activities{
-		halls:     []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:     []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		sshSigner: newSigningCAKeySource(t),
 		sshConfig: &SSHConfig{},
 	}
@@ -250,7 +250,7 @@ func TestSSHBashActivityRefusesMissingHeartbeat(t *testing.T) {
 	// attempt deadline lands in the past and the activity retries for the full
 	// schedule-to-close without ever reaching the node.
 	acts := &activities{
-		halls:     []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:     []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		sshSigner: newSigningCAKeySource(t),
 		sshConfig: &SSHConfig{},
 	}
@@ -268,7 +268,7 @@ func TestSSHBashActivityRefusesMissingHeartbeat(t *testing.T) {
 
 func TestCancelSSHBashActivityRequiresExecutionHandle(t *testing.T) {
 	acts := &activities{
-		halls:     []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:     []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		sshSigner: newSigningCAKeySource(t),
 		sshConfig: &SSHConfig{},
 	}
@@ -475,7 +475,7 @@ func TestSSHBashActivityUnreachableNodeExhaustsContactBudget(t *testing.T) {
 	t.Cleanup(func() { sshContactBudget = restoreBudget })
 
 	acts := &activities{
-		halls:              []dataHallEntry{{cluster: "dh-agent", siteID: "site-agent", agentCallHome: true}},
+		halls:              []dataHallEntry{{cluster: "dh-agent", agentCallHome: true}},
 		callHomeDispatcher: failingDispatcher{},
 		sshSigner:          newSigningCAKeySource(t),
 		sshConfig:          &SSHConfig{ConnectTimeout: time.Second, CommandRetryWait: 50 * time.Millisecond},

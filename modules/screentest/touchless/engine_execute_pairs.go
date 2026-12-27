@@ -39,16 +39,81 @@ func (t *tickRun) composeLaunches() error {
 	if err != nil {
 		return err
 	}
+	partnerless, err := t.partnerlessReason(waiting, batches)
+	if err != nil {
+		return err
+	}
 	for _, waiter := range waiting {
 		// the wait rides each waiting group's own batch, not another group's fate
 		reason := fmt.Sprintf("%s launches groups %d at a time and %s has too few partner groups ready; waiting for them", t.phase.Name, t.phase.LaunchCombine, waiter.label)
 		for _, group := range waiter.groups {
 			index := t.group(group).batchIndex
 			t.batches[index].actions = append(t.batches[index].actions, waitRecords(t.phase, due[group].waiting, pipeline.ReasonCodeNone, reason)...)
+			if partnerless != "" {
+				hostnames := slices.Sorted(slices.Values(hostnamesOf(due[group].waiting)))
+				t.conditions = append(t.conditions, raiseCondition(conditionNoLaunchPartner, t.phase.Name, group, hostnames, partnerless))
+			}
 		}
 	}
 	t.batches = append(t.batches, batches...)
 	return nil
+}
+
+// partnerlessReason is the no_launch_partner reason when units wait and no
+// partner is on its way, else empty. A formed set means the waiter is the
+// rotation's leftover, which pairs on a later round by itself
+func (t *tickRun) partnerlessReason(waiting []launchUnit, batches []groupBatch) (string, error) {
+	if len(waiting) == 0 || len(batches) > 0 || !t.tick.noLaunchPartnerChange {
+		return "", nil
+	}
+	labels := make([]string, 0, len(waiting))
+	for _, waiter := range waiting {
+		labels = append(labels, waiter.label)
+	}
+	partners, err := t.unitMembers(nil, t.members)
+	if err != nil {
+		return "", err
+	}
+	// a unit that never ran here is not this phase's member, so its partners
+	// may still be working through the phases before this one, judged there
+	// earlier this tick
+	for _, earlier := range t.tick.spec.Phases {
+		if !t.tick.spec.phaseAdvancesTo(earlier.Name, t.phase.Name) {
+			continue
+		}
+		members, judged := t.tick.memo.membersByPhase[membersKey{judged: earlier.Name, at: earlier.Name}]
+		if !judged {
+			// an unjudged earlier phase could hold the partner, and a false
+			// notice asks an operator to pull a passed unit back
+			return "", nil
+		}
+		if partners, err = t.unitMembers(partners, members); err != nil {
+			return "", err
+		}
+	}
+	expected, err := partnerExpected(labels, partners)
+	if err != nil || expected {
+		return "", err
+	}
+	return noLaunchPartnerReason(t.phase, labels), nil
+}
+
+// unitMembers appends a phase's members to into, each in the state its own
+// phase gave it and labelled at this phase's launch unit, the label
+// launchLabel derives
+func (t *tickRun) unitMembers(into []unitMember, members *phaseMembers) ([]unitMember, error) {
+	for _, hostname := range members.hostnames() {
+		verdict, err := members.verdict(t.tick.spec, hostname)
+		if err != nil {
+			return nil, err
+		}
+		into = append(into, unitMember{
+			hostname: hostname,
+			label:    groupOf(members.refs[hostname], t.phase.LaunchUnit),
+			verdict:  verdict,
+		})
+	}
+	return into, nil
 }
 
 // launchLabel names the launch unit a due group dispatches under
@@ -92,7 +157,7 @@ func planDispatches(phase phaseSpec, dueGroups []string, labelOf map[string]stri
 	switch {
 	case phase.LaunchCombine == 1:
 		for _, label := range labels {
-			batch, batchErr := planDispatch(phase, phase.Suites, []string{label}, groupsByLabel[label], due, stagger)
+			batch, batchErr := planDispatch(phase, []string{label}, groupsByLabel[label], due, stagger)
 			if batchErr != nil {
 				return nil, nil, batchErr
 			}
@@ -111,7 +176,7 @@ func planDispatches(phase phaseSpec, dueGroups []string, labelOf map[string]stri
 			for _, label := range set {
 				groups = append(groups, groupsByLabel[label]...)
 			}
-			batch, batchErr := planDispatch(phase, phase.Suites, set, groups, due, stagger)
+			batch, batchErr := planDispatch(phase, set, groups, due, stagger)
 			if batchErr != nil {
 				return nil, nil, batchErr
 			}
@@ -123,47 +188,35 @@ func planDispatches(phase phaseSpec, dueGroups []string, labelOf map[string]stri
 	return batches, waiting, nil
 }
 
-// planDispatch decides one dispatch over the due groups of its launch units;
-// the launch reasons merge from the groups' disjoint maps. Pure — no
-// workflow.Context, no capability calls
-func planDispatch(phase phaseSpec, tests []suite, labels, groups []string, due map[string]*dueLaunches, stagger int) (groupBatch, error) {
+// planDispatch decides one dispatch of the phase's test over the due groups
+// of its launch units: every due group owes the test, so the dispatch runs
+// over all of them, and the launch reasons merge from the groups' disjoint
+// maps. Pure — no workflow.Context, no capability calls
+func planDispatch(phase phaseSpec, labels, groups []string, due map[string]*dueLaunches, stagger int) (groupBatch, error) {
 	// the dispatch launches whole and fails whole — one batch, one flat
 	// node list (the platform re-derives groups from hostnames)
 	label := strings.Join(labels, engineLabelMarker)
-	combining := phase.LaunchCombine > 1
 	// a run carries at most MaxTagsPerRun tags, which one rack tag per
 	// combined launch unit would overflow; the dispatch label names the racks
 	tagUnit := phase.LaunchUnit
-	if combining {
+	if phase.LaunchCombine > 1 {
 		tagUnit = groupingUnitDomain
 	}
-	var actions []PlannedAction
-	for _, test := range tests {
-		owed := false
-		var cohort []NodeRef
-		reasons := map[string]string{}
-		for _, group := range groups {
-			plan := due[group]
-			owes := plan.testNames[test.name()]
-			owed = owed || owes
-			// a combined test certifies the set, so it runs over every group in
-			// it; a batched test runs only where owed, so batching never
-			// reruns a member's settled test
-			if !owes && !combining {
-				continue
-			}
-			cohort = append(cohort, plan.cohort...)
-			maps.Copy(reasons, plan.launchReasons)
-		}
-		if !owed {
-			continue
-		}
-		floor, floorErr := launchFloor(phase.LaunchMode, len(cohort))
-		if floorErr != nil {
-			return groupBatch{}, floorErr
-		}
-		actions = append(actions, newLaunchAction(phase.Name, tagUnit, cohort,
-			test.ScriptName, test.WorkflowName, test.SuiteName, label, floor, stagger, reasons, test.Tags, test.Invocations))
+	var cohort []NodeRef
+	reasons := map[string]string{}
+	for _, group := range groups {
+		plan := due[group]
+		cohort = append(cohort, plan.cohort...)
+		maps.Copy(reasons, plan.launchReasons)
 	}
-	return newGroupBatch(label, actions, groups)
+	floor, err := launchFloor(phase.LaunchMode, len(cohort))
+	if err != nil {
+		return groupBatch{}, err
+	}
+	test := phase.Suite
+	launch := newLaunchAction(phase.Name, tagUnit, cohort,
+		test.ScriptName, test.WorkflowName, label, floor, stagger, reasons, test.Tags, test.Invocations)
+	launch.FrameworkConfig = slices.Clone(test.FrameworkConfig)
+	launch.FrameworkName = test.FrameworkName
+	return newGroupBatch(label, []PlannedAction{launch}, groups)
 }

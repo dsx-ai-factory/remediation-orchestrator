@@ -297,13 +297,17 @@ type DurationStatsResponse struct {
 	TotalRuns          int     `json:"total_runs"`
 }
 
+// maxTimeSeriesBuckets bounds the zero-filled buckets a time-series response may allocate.
+// It retains every dashboard preset, including 180 days of hourly buckets.
+const maxTimeSeriesBuckets = 5000
+
 // generateTimeBuckets returns a sorted slice of truncated UTC timestamps from start to end at the given interval.
 func generateTimeBuckets(start, end time.Time, interval string) []time.Time {
 	start = truncateTime(start.UTC(), interval)
 	end = end.UTC()
 
 	var buckets []time.Time
-	for t := start; !t.After(end); t = advanceTime(t, interval) {
+	for t := start; !t.After(end); t = advanceTime(t, interval, 1) {
 		buckets = append(buckets, t)
 	}
 	return buckets
@@ -332,19 +336,19 @@ func truncateTime(t time.Time, interval string) time.Time {
 	}
 }
 
-// advanceTime advances a time by one interval step.
-func advanceTime(t time.Time, interval string) time.Time {
+// advanceTime advances a time by n interval steps.
+func advanceTime(t time.Time, interval string, n int) time.Time {
 	switch interval {
 	case "hour":
-		return t.Add(time.Hour)
+		return t.Add(time.Duration(n) * time.Hour)
 	case "day":
-		return t.AddDate(0, 0, 1)
+		return t.AddDate(0, 0, n)
 	case "week":
-		return t.AddDate(0, 0, 7)
+		return t.AddDate(0, 0, 7*n)
 	case "month":
-		return t.AddDate(0, 1, 0)
+		return t.AddDate(0, n, 0)
 	default:
-		return t.AddDate(0, 0, 1)
+		return t.AddDate(0, 0, n)
 	}
 }
 
@@ -374,11 +378,13 @@ func periodToInterval(_ string) string {
 // parseTimeRangeParams extracts time range and interval from query parameters.
 // Supports a "period" shorthand (1d, 7d, 30d, 90d) or explicit start/end (RFC3339).
 // The interval is automatically derived from the period unless explicitly overridden.
-func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval string) {
-	explicitInterval := r.URL.Query().Get("interval")
+// defaultRange reports whether both bounds fell back to their defaults.
+func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval string, defaultRange bool, err error) {
+	query := r.URL.Query()
+	explicitInterval := query.Get("interval")
 
 	// Check for period shorthand first
-	if period := r.URL.Query().Get("period"); period != "" {
+	if period := query.Get("period"); period != "" {
 		start, end = periodToTimeRange(period)
 		interval = periodToInterval(period)
 		// Allow explicit override
@@ -386,7 +392,7 @@ func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval strin
 		case "hour", "day", "week", "month":
 			interval = explicitInterval
 		}
-		return start, end, interval
+		return start, end, interval, false, nil
 	}
 
 	// Fall back to explicit start/end
@@ -396,25 +402,55 @@ func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval strin
 		interval = explicitInterval
 	}
 
-	if s := r.URL.Query().Get("start"); s != "" {
-		if t, err := time.Parse(time.RFC3339, s); err == nil {
-			start = t
+	// Only omitted and zero timestamps should select the default range.
+	parseBound := func(name string) (time.Time, error) {
+		value := query.Get(name)
+		if value == "" {
+			return time.Time{}, nil
 		}
+		t, parseErr := time.Parse(time.RFC3339, value)
+		if parseErr != nil {
+			return time.Time{}, fmt.Errorf("invalid %s: must be RFC3339", name)
+		}
+		return t, nil
 	}
+	start, err = parseBound("start")
+	if err != nil {
+		return time.Time{}, time.Time{}, "", false, err
+	}
+	end, err = parseBound("end")
+	if err != nil {
+		return time.Time{}, time.Time{}, "", false, err
+	}
+	defaultRange = start.IsZero() && end.IsZero()
 	if start.IsZero() {
 		start = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	}
-
-	if e := r.URL.Query().Get("end"); e != "" {
-		if t, err := time.Parse(time.RFC3339, e); err == nil {
-			end = t
-		}
 	}
 	if end.IsZero() {
 		end = time.Now().Add(24 * time.Hour)
 	}
 
-	return start, end, interval
+	return start, end, interval, defaultRange, nil
+}
+
+func parseTimeSeriesParams(r *http.Request) (start, end time.Time, interval string, err error) {
+	start, end, interval, defaultRange, err := parseTimeRangeParams(r)
+	if err != nil {
+		return time.Time{}, time.Time{}, "", err
+	}
+	// The 2020 default exceeds the hourly cap. Never shorten an explicit range.
+	if interval == "hour" && defaultRange {
+		start, end = periodToTimeRange("180d")
+	}
+	if end.Before(start) {
+		return time.Time{}, time.Time{}, "", fmt.Errorf("end must not be before start")
+	}
+	// Both endpoints count, so the first excluded bucket starts exactly n steps after alignment.
+	limit := advanceTime(truncateTime(start, interval), interval, maxTimeSeriesBuckets)
+	if !end.Before(limit) {
+		return time.Time{}, time.Time{}, "", fmt.Errorf("time range exceeds %d %s buckets", maxTimeSeriesBuckets, interval)
+	}
+	return start, end, interval, nil
 }
 
 // getDurationStatsHandler returns agent run duration statistics as JSON for chart rendering.
@@ -425,7 +461,11 @@ func (mod *Module) getDurationStatsHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	start, end, interval := parseTimeRangeParams(r)
+	start, end, interval, err := parseTimeSeriesParams(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	stats, err := mod.indexStore.GetDurationStats(r.Context(), start, end, interval)
 	if err != nil {
@@ -523,7 +563,11 @@ func (mod *Module) getChoiceStatsHandler(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	start, end, _ := parseTimeRangeParams(r)
+	start, end, _, _, err := parseTimeRangeParams(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	stats, err := mod.indexStore.GetChoiceStats(r.Context(), start, end)
 	if err != nil {
@@ -576,7 +620,11 @@ func (mod *Module) getChoiceOverTimeStatsHandler(w http.ResponseWriter, r *http.
 		return
 	}
 
-	start, end, interval := parseTimeRangeParams(r)
+	start, end, interval, err := parseTimeSeriesParams(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	stats, err := mod.indexStore.GetChoiceOverTimeStats(r.Context(), start, end, interval)
 	if err != nil {
