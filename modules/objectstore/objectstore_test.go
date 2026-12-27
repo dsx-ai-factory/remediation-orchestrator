@@ -117,6 +117,54 @@ func TestNewModuleValidatesStaticConfigAndBuildsProviderLazily(t *testing.T) {
 	}
 }
 
+func TestModuleDestination(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config ModuleConfig
+		want   Destination
+	}{
+		{
+			name: "default S3 backend",
+			config: ModuleConfig{
+				BucketName:      "results",
+				AccessKeyID:     "key",
+				SecretAccessKey: "secret",
+				BaseEndpoint:    "https://objects.example.com/storage",
+			},
+			want: Destination{Backend: backendS3, Bucket: "results"},
+		},
+		{
+			name: "GCS backend",
+			config: ModuleConfig{
+				Backend:      backendGCS,
+				BucketName:   "results",
+				BaseEndpoint: "https://unused.example.com",
+			},
+			want: Destination{Backend: backendGCS, Bucket: "results"},
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m, err := NewModule("objectstore", &tc.config, worker.NewMockWorker())
+			if err != nil {
+				t.Fatalf("NewModule: %v", err)
+			}
+			tc.config.BucketName = "changed"
+
+			got := m.Destination()
+			if got != tc.want {
+				t.Fatalf("Destination = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestModuleConfigValidate(t *testing.T) {
 	t.Parallel()
 

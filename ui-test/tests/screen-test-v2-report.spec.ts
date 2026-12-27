@@ -401,12 +401,12 @@ test('v2 report shows the execution header and preserves section navigation', as
     await test.step('shows the server message and retries a failed request', async () => {
         for (const [status, contentType, body, message] of [
             [404, 'text/plain', 'Run not found\n', 'Run not found'],
-            [500, 'text/plain', '', 'Report request failed (500).'],
+            [500, 'text/plain', '', 'Internal Server Error'],
             [
                 401,
                 'application/json',
                 '{"error":"unauthorized"}',
-                'Report request failed (401).',
+                'unauthorized',
             ],
         ] as const) {
             await page.route(isOverview(mixed), async (route) => {

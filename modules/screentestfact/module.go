@@ -76,16 +76,16 @@ func NewModule(infra modules.Infra, w worker.Worker) (*Module, error) {
 			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
 		},
 	}
-	var controllerConfig orchestration.ControllerConfig
+	var runtime *orchestration.ControllerRuntime
 	if infra.Pool != nil {
-		controllerConfig.Runtime = &orchestration.ControllerRuntime{
+		runtime = &orchestration.ControllerRuntime{
 			Graph: m.kg, Store: infra.Store, Runs: orchestration.NewRunStore(infra.Pool),
 			WorkflowExecutor: infra.TenantWorkflowExecutor,
 			ExecuteWorkflow:  m.executeWorkflow,
 		}
 	}
 	var err error
-	m.Controller, err = orchestration.NewController(ModuleName, m, w, controllerConfig)
+	m.Controller, err = orchestration.NewController(ModuleName, m, w, orchestration.ControllerConfig{}, runtime)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,40 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	return dict
 }
 
-func (m *Module) StarTypes() []scriptrt.StarType { return m.Controller.StarTypes() }
+func (m *Module) StarTypes() []scriptrt.StarType { return knowledgestar.StarTypes() }
+
+// ValidateRegistration rejects callbacks that cannot receive the supplied fact.
+func (*Module) ValidateRegistration(s *scriptrt.Session, wf *scriptrt.Workflow) error {
+	fn := wf.MainFn
+	count := fn.NumParams()
+	if fn.HasVarargs() {
+		count--
+	}
+	if fn.HasKwargs() {
+		count--
+	}
+	first := ""
+	if count-fn.NumKwonlyParams() > 0 {
+		first, _ = fn.Param(0)
+	}
+	if first != "fact" {
+		return fmt.Errorf("workflow %q must declare fact as its first positional parameter", fn.Name())
+	}
+	for i := 1; i < count; i++ {
+		if name, _ := fn.Param(i); fn.ParamDefault(i) == nil {
+			return fmt.Errorf("workflow %q requires parameter %q, but screentestfact supplies only fact", fn.Name(), name)
+		}
+	}
+	argTypes, err := scriptrt.NewArgTypes(s.Runtime(), fn)
+	if err != nil {
+		return err
+	}
+	if len(argTypes.PositionalArgsOrder) != 1 || argTypes.PositionalArgsOrder[0] != "fact" || !argTypes.Args["fact"].Positional {
+		return fmt.Errorf("workflow %q must document fact exactly once under Args", fn.Name())
+	}
+	_, err = argTypes.NewArgsFromMap(s.Runtime(), map[string]any{"fact": map[string]any{}})
+	return err
+}
 
 // DefaultTenantScheduleFallback keeps fact polling enabled for the default tenant
 // while its dynamic schedules require an explicit opt-in from the module.

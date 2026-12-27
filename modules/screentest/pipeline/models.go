@@ -301,11 +301,6 @@ type NodeState struct {
 	UpdatedAt                        time.Time       `db:"updated_at" json:"updated_at"`
 }
 
-// PhaseReservations names the slurm reservation backing each pipeline phase. Phases sharing
-// one reservation (e.g. SNST and MNST) map to the same name; a phase absent or mapped to ""
-// is skipped.
-type PhaseReservations map[PhaseType]string
-
 // GetPipelineTestStatusesArgs asks for one test's latest per-node statuses,
 // read for a registered pipeline scope. Tags select runs carrying any of
 // them, and PhaseName selects an exact phase when supplied. Lookback zero means no

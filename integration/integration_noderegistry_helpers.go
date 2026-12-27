@@ -5,7 +5,11 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -56,8 +60,98 @@ func seedRegistryNodeIDs(t *testing.T, ctx context.Context, env *TestEnvironment
 	nrStore := noderegistry.NewNodeRegistryStore(env.Pool, nil)
 	if _, err := nrStore.SetNodeIdentifiers(ctx, noderegistry.SetNodeIdentifiersArgs{
 		Nodes:      nodes,
-		SyncSource: "integration-test-seed",
+		SyncSource: registrySeedSource,
 	}); err != nil {
 		t.Fatalf("Failed to seed node registry: %v", err)
+	}
+}
+
+const registrySeedSource = "integration-test-seed"
+
+// requireSeededRegistryRecord fails the test unless body is an MCP tool result
+// whose only content is the registry record that seedRegistryNodeIDs wrote for
+// the tenant.
+func requireSeededRegistryRecord(t *testing.T, body string, tenantUUID uuid.UUID, hostname, datacenterNodeID string) {
+	t.Helper()
+	var got noderegistry.DatacenterNode
+	text := decodeRegistryToolText(t, body, &got)
+	requireSeededRegistryNode(t, got, text, tenantUUID, hostname, datacenterNodeID)
+}
+
+// requireSeededRegistryPage fails the test unless body is an MCP tool result
+// whose only content is one complete page that holds exactly the registry
+// records, keyed by datacenter node ID to hostname, that seedRegistryNodeIDs
+// wrote for the tenant.
+func requireSeededRegistryPage(t *testing.T, body string, tenantUUID uuid.UUID, want map[string]string) {
+	t.Helper()
+	var page noderegistry.NodesPage
+	text := decodeRegistryToolText(t, body, &page)
+	if page.TotalCount != len(want) || len(page.Data) != len(want) || page.HasMore {
+		t.Fatalf("registry page has %d of %d records, has_more %t, want %d records: %s", len(page.Data), page.TotalCount, page.HasMore, len(want), text)
+	}
+	for _, node := range page.Data {
+		hostname, ok := want[node.DatacenterNodeID]
+		if !ok {
+			t.Fatalf("registry page has unexpected record %q: %s", node.DatacenterNodeID, text)
+		}
+		requireSeededRegistryNode(t, *node, text, tenantUUID, hostname, node.DatacenterNodeID)
+	}
+}
+
+// decodeRegistryToolText decodes the only text content of the MCP tool result
+// in body into v, rejecting fields that v does not have, and returns the text.
+func decodeRegistryToolText(t *testing.T, body string, v any) string {
+	t.Helper()
+	// The JSON-RPC message arrives alone or as the data of one SSE event.
+	start := strings.Index(body, "{")
+	if start < 0 {
+		t.Fatalf("no JSON-RPC message in body %s", body)
+	}
+	var rpc struct {
+		Error  json.RawMessage `json:"error"`
+		Result struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(strings.NewReader(body[start:])).Decode(&rpc); err != nil {
+		t.Fatalf("decode JSON-RPC message: %v, body %s", err, body)
+	}
+	content := rpc.Result.Content
+	if rpc.Error != nil || rpc.Result.IsError || len(content) != 1 || content[0].Type != "text" {
+		t.Fatalf("want one text result, got body %s", body)
+	}
+
+	decoder := json.NewDecoder(strings.NewReader(content[0].Text))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil {
+		t.Fatalf("decode registry tool result: %v, text %s", err, content[0].Text)
+	}
+	return content[0].Text
+}
+
+// requireSeededRegistryNode fails the test unless got is the record that
+// seedRegistryNodeIDs wrote. The database sets the two times, so they only
+// have to be set.
+func requireSeededRegistryNode(t *testing.T, got noderegistry.DatacenterNode, text string, tenantUUID uuid.UUID, hostname, datacenterNodeID string) {
+	t.Helper()
+	if got.UpdatedAt.IsZero() || got.Sync.LastSyncedAt == nil || got.Sync.LastSyncedAt.IsZero() {
+		t.Fatalf("registry record has unset times: %s", text)
+	}
+	got.UpdatedAt, got.Sync.LastSyncedAt = time.Time{}, nil
+	want := noderegistry.DatacenterNode{
+		TenantUUID:       tenantUUID,
+		DatacenterNodeID: datacenterNodeID,
+		Hostname:         hostname,
+		Identifiers:      map[string]*noderegistry.SystemNodeIdentifier{},
+		Tags:             []string{},
+		Categories:       []string{},
+		Sync:             noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent, SyncedBy: registrySeedSource},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("registry record = %+v, want %+v, text %s", got, want, text)
 	}
 }

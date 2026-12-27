@@ -22,6 +22,13 @@ basis.
 - NVIDIA product support: through your NVIDIA account team or an applicable
   NVIDIA support agreement.
 
+## Requests for more information
+
+When maintainers need more information to act on an issue, they add the
+`waiting on author` label. If the reporter has not commented within 30 days,
+the issue is closed automatically. A comment from the reporter removes the
+label and reopens an issue that was closed this way.
+
 ## Security vulnerabilities
 
 Do not report security vulnerabilities through public issues, discussions, or pull requests. Follow [SECURITY.md](SECURITY.md) to report them privately.

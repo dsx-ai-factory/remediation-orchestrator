@@ -53,6 +53,38 @@ func TestScreenTestRequestPollSchedule(t *testing.T) {
 	}
 }
 
+func TestValidateRegistration(t *testing.T) {
+	rt := scriptrt.NewRuntime(slogt.New(t))
+	const factDoc = "Args:\n        fact: dict[string:any], Provider observation."
+	for _, tc := range []struct {
+		name, params, docs string
+		valid              bool
+	}{
+		{name: "fact", params: "fact", docs: factDoc, valid: true},
+		{name: "optional parameter", params: `fact, region="local"`, docs: factDoc, valid: true},
+		{name: "wrong name", params: "node", docs: factDoc},
+		{name: "optional prefix", params: `region="local", fact=None`, docs: factDoc},
+		{name: "required extra parameter", params: "fact, region", docs: factDoc},
+		{name: "duplicate documentation", params: `fact, region=None`, docs: factDoc + "\n        fact: dict[string:any], Duplicate observation."},
+		{name: "wrong documented type", params: "fact", docs: "Args:\n        fact: string, Invalid observation."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, err := rt.LoadScript(&scriptrt.Script{Name: "callback.star", Contents: fmt.Sprintf("def callback(%s):\n    \"\"\"Process an observation.\n\n    %s\n    \"\"\"\n    pass\n", tc.params, tc.docs)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			value, err := session.GetGlobal("callback")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = (&Module{}).ValidateRegistration(session, &scriptrt.Workflow{MainFn: value.(*starlark.Function)})
+			if (err == nil) != tc.valid {
+				t.Fatalf("registration error = %v, want valid=%t", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestPrepareFactLaunchPassesFactToCallback(t *testing.T) {
 	m := &Module{}
 	rt := scriptrt.NewRuntime(slogt.New(t))

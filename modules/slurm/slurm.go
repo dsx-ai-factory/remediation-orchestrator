@@ -40,6 +40,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nodeprobe"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ratelimiter"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -109,6 +110,7 @@ type drainNodeCallbackSpecOpts struct {
 }
 
 type Module struct {
+	factCatalog       *knowledgestar.FactCatalog
 	history           *history.Module
 	metrics           *metrics.Module
 	command           command.CommandExecutor
@@ -370,6 +372,11 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		return nil, fmt.Errorf("required modules cannot be nil: %s", strings.Join(missingModules, ", "))
 	}
 
+	factCatalog, catalogErr := newSlurmFactCatalog()
+	if catalogErr != nil {
+		return nil, fmt.Errorf("create Slurm fact catalog: %w", catalogErr)
+	}
+
 	// error is already handled in ModuleConfig.Validate()
 	syncInterval, _ := time.ParseDuration(slurmCfg.SyncInterval)
 
@@ -388,6 +395,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		multipleReservationMetricConfig: slurmCfg.MultipleReservationMetric,
 	}
 	sm := &Module{
+		factCatalog:                          factCatalog,
 		history:                              history,
 		metrics:                              metrics,
 		command:                              command,
@@ -715,7 +723,7 @@ func (sm *Module) GetLastUpdateTime(ctx context.Context) (time.Time, error) {
 }
 
 func (sm *Module) StarTypes() []scriptrt.StarType {
-	return []scriptrt.StarType{
+	return append(knowledgestar.StarTypes(), []scriptrt.StarType{
 		scriptrt.MakeStarType("A slurm node object.", &Node{}),
 		scriptrt.MakeStarType("Observations from the target's Slurm cgroups.", &LocalWorkload{}),
 		scriptrt.MakeStarType("Process membership in a Slurm step on the target.", &WorkloadStep{}),
@@ -724,11 +732,12 @@ func (sm *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Bulk Slurm state update result.", &BulkSetSlurmStateResult{}),
 		scriptrt.MakeStarType("A parsed drain reason object containing tags and cleaned reason.", &ParsedDrainReason{}),
 		scriptrt.MakeStarType("Breakfix policy snapshot.", &BreakfixPoliciesConfig{}),
-	}
+	}...)
 }
 
 func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"facts": scriptrt.MakeStarValue("Use `slurm.facts.node_state` to select Slurm node-state observations with system `slurm` and property `fact_type=node_state`. Add property conditions such as `state=DRAIN` through `on_fact()`'s match argument.", sm.factCatalog),
 		"inspect_local_workload": scriptrt.MakeStarFn(
 			"Check one compute node's Slurm step cgroups over SSH. This read-only check never queries the scheduler. "+
 				"BUSY means a non-extern step contains processes, even if the scan was incomplete. "+

@@ -34,6 +34,7 @@ go_test(
         "//sdk/temporaltest",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//interceptor",
+        "@io_temporal_go_sdk//worker",
         "@io_temporal_go_sdk//workflow",
     ],
 )

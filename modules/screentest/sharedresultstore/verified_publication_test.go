@@ -34,7 +34,7 @@ func TestPublishVerifiedDispatchInActivity_Envelope(t *testing.T) {
 	publisher, _ := newTestPublisher(t, &config, client)
 	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 	env.RegisterActivity(publisher.PublishVerifiedDispatchInActivity)
-	_, err := env.ExecuteActivity(publisher.PublishVerifiedDispatchInActivity, config, contract,
+	_, err := env.ExecuteActivity(publisher.PublishVerifiedDispatchInActivity, resolveTestConfig(t, config), contract,
 		DocumentIdentity{ID: "arbitrary-message-id", ContentHash: receiptContentHash})
 	if err != nil {
 		t.Fatalf("export verified dispatch through nested file registries: %v", err)
@@ -107,11 +107,12 @@ func runVerifiedPublication(t *testing.T, client *fakeFilePoster, record bool, i
 	config := validConfig()
 	publisher, env := newTestPublisher(t, &config, client)
 	document := scriptrt.NewFile("document.json", "results", "document.json")
+	resolved := resolveTestConfig(t, config)
 	if !record {
-		return publisher.PublishVerifiedDispatchInActivity(t.Context(), config, `{}`, identity)
+		return publisher.PublishVerifiedDispatchInActivity(t.Context(), resolved, `{}`, identity)
 	}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		return publisher.PublishVerifiedRecordTo(ctx, config, document, identity)
+		return publisher.PublishVerifiedRecordTo(ctx, resolved, document, identity)
 	})
 	return env.GetWorkflowError()
 }

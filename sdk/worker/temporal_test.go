@@ -5,11 +5,13 @@ package worker
 
 import (
 	"context"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
@@ -72,4 +74,63 @@ func TestRunInterrupt(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWithTaskPollerAutoscaling(t *testing.T) {
+	pollerRange := worker.PollerBehaviorAutoscalingOptions{
+		MinimumNumberOfPollers: 1,
+		InitialNumberOfPollers: 2,
+		MaximumNumberOfPollers: 5,
+	}
+
+	t.Run("workflow and activity pollers share the range", func(t *testing.T) {
+		var options worker.Options
+		WithTaskPollerAutoscaling(pollerRange)(&options)
+
+		want := worker.NewPollerBehaviorAutoscaling(pollerRange)
+		if !reflect.DeepEqual(options.WorkflowTaskPollerBehavior, want) {
+			t.Errorf("WorkflowTaskPollerBehavior = %#v, want %#v", options.WorkflowTaskPollerBehavior, want)
+		}
+		if !reflect.DeepEqual(options.ActivityTaskPollerBehavior, want) {
+			t.Errorf("ActivityTaskPollerBehavior = %#v, want %#v", options.ActivityTaskPollerBehavior, want)
+		}
+		// The SDK panics when a fixed poller count is set alongside a poller behavior.
+		if options.MaxConcurrentWorkflowTaskPollers != 0 || options.MaxConcurrentActivityTaskPollers != 0 {
+			t.Errorf("fixed poller counts = (%d, %d), want unset",
+				options.MaxConcurrentWorkflowTaskPollers, options.MaxConcurrentActivityTaskPollers)
+		}
+	})
+
+	t.Run("worker runs workflow and activity tasks", func(t *testing.T) {
+		server := temporaltest.SetupInProcessTestTemporal(t)
+		t.Cleanup(server.Shutdown)
+
+		w := NewTemporalWorker(server.GetClient(), t.Name(), WithTaskPollerAutoscaling(pollerRange))
+		w.RegisterActivity("greet", func(context.Context) (string, error) { return "hello", nil })
+		w.RegisterWorkflow("greeter", func(ctx workflow.Context) (string, error) {
+			ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 10 * time.Second})
+			var greeting string
+			err := workflow.ExecuteActivity(ctx, "greet").Get(ctx, &greeting)
+			return greeting, err
+		})
+		stop, err := w.Start()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(stop)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		run, err := server.GetClient().ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: w.TaskQueue()}, "greeter")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var greeting string
+		if err := run.Get(ctx, &greeting); err != nil {
+			t.Fatal(err)
+		}
+		if greeting != "hello" {
+			t.Fatalf("workflow result = %q, want %q", greeting, "hello")
+		}
+	})
 }

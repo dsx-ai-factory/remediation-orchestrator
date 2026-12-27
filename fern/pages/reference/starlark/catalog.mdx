@@ -27,6 +27,7 @@ Modules and named families inherit the Experimental project default unless they 
 | [`archive`](#archive) | Experimental |
 | [`bcm`](#bcm) | Experimental |
 | [`bcm_<name> (named family)`](#bcm_-named-instances) | Experimental |
+| [`breakfix`](#breakfix) | Experimental |
 | [`builtins`](#builtins) | Experimental |
 | [`causalgraph`](#causalgraph) | Experimental |
 | [`childworkflow`](#childworkflow) | Experimental |
@@ -48,6 +49,7 @@ Modules and named families inherit the Experimental project default unless they 
 | [`kubernetes`](#kubernetes) | Experimental |
 | [`kv`](#kv) | Experimental |
 | [`lakehouse`](#lakehouse) | Experimental |
+| [`launchlayer`](#launchlayer) | Experimental |
 | [`llm`](#llm) | Experimental |
 | [`llm<name> (named family)`](#llm-named-instances) | Experimental |
 | [`logging`](#logging) | Experimental |
@@ -210,6 +212,28 @@ Provides independent BCM connections for deployments that use multiple BCM servi
 [modules.bcm_example]
 url = "{env:BCM_URL}"
 ```
+
+### breakfix
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Registers fact-triggered repair workflows and records their accept or skip decisions. Workflows supply repair policy and operations. History integration and prevention of overlapping repairs remain the workflow author's responsibility.
+
+#### Prerequisites
+
+- A Maestro worker with access to PostgreSQL and Temporal.
+- A configured provider that publishes Knowledge Graph observations and exposes a fact catalog, such as Slurm.
+
+#### Setup
+
+- Enable the module in tenant TOML:
+
+```toml
+[modules.breakfix]
+```
+
+- Register a workflow with `breakfix.on_fact()` and record an ingestion decision with `breakfix.accept()` or `breakfix.skip()`.
+- See the [Break-Fix module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/breakfix/README.md) for configuration and a Slurm example.
 
 ### builtins
 
@@ -598,6 +622,21 @@ Replicates PostgreSQL tables into Databricks for reporting. Source preparation c
 
 - For CDC, configure source DSNs, Databricks credentials, bucket settings and source-host allowlists using the [configuration fields](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/lakehouse/cdc/config.go). Set `cdc_enabled = true` and apply the updated tenant configuration.
 - POST `/lakehouse/cdc/prepare-source` and wait for the preparation workflow to succeed. Then POST `/lakehouse/cdc/start`.
+
+### launchlayer
+
+**Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
+
+Inspects compute instances and submits and tracks lifecycle operations. Check the terminal outcome and instance health before treating a node as recovered.
+
+#### Prerequisites
+
+- Access to the LaunchLayer Compute API and an authorized SSA client.
+- Operator-managed worker environment settings keyed by NRO tenant UUID.
+
+#### Setup
+
+- Enable `[modules.launchlayer]` and configure the worker environment. See the [LaunchLayer guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/launchlayer/README.md).
 
 ### llm
 

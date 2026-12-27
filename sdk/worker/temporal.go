@@ -54,12 +54,15 @@ func WithTuner(tuner worker.WorkerTuner) TemporalWorkerOption {
 	}
 }
 
-// WithMaxConcurrentTaskPollers sets workflow and activity task poller counts so
-// task intake can be tuned independently from execution concurrency.
-func WithMaxConcurrentTaskPollers(maxConcurrentTaskPollers int) TemporalWorkerOption {
+// WithTaskPollerAutoscaling scales workflow and activity task pollers within one
+// shared range so task intake follows load independently from execution
+// concurrency. The SDK scales the normal and sticky workflow task pollers
+// separately within the range.
+func WithTaskPollerAutoscaling(pollerRange worker.PollerBehaviorAutoscalingOptions) TemporalWorkerOption {
 	return func(o *worker.Options) {
-		o.MaxConcurrentActivityTaskPollers = maxConcurrentTaskPollers
-		o.MaxConcurrentWorkflowTaskPollers = maxConcurrentTaskPollers
+		behavior := worker.NewPollerBehaviorAutoscaling(pollerRange)
+		o.WorkflowTaskPollerBehavior = behavior
+		o.ActivityTaskPollerBehavior = behavior
 	}
 }
 

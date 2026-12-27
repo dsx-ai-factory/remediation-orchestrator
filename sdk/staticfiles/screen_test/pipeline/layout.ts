@@ -49,10 +49,12 @@ export type EdgeLayout = {
     labelAnchor: Point
 }
 
-// a testing role's box around the phases that run in it
+// a testing role's box around the phases that run in it. roleLabel is drawn in
+// the frame; label is the full "<role> · <binding>" text for the tooltip
 export type BucketLayout = {
     roleId: string
     label: string
+    roleLabel: string
     x: number
     y: number
     width: number
@@ -89,8 +91,9 @@ export type GraphLayout = {
 export type LayoutConfig = {
     tankWidth: number
     tankHeight: number
-    // pipe length encodes latency: minTankGap when avgRunningSeconds=0,
-    // maxTankGap when avgRunningSeconds >= latencyCap
+    // pipe length encodes latency: an idle pipe is minTankGap long, or longer
+    // when its label needs the room, and avgRunningSeconds >= latencyCap adds
+    // maxTankGap - minTankGap to that
     minTankGap: number
     maxTankGap: number
     latencyCap: number
@@ -126,6 +129,75 @@ export const defaultLayoutConfig: LayoutConfig = {
     runningCap: 100,
 }
 
+// the font size and weight a label renders with. The family is the page's
+export type TextStyle = {
+    fontSize: number
+    fontWeight: number
+}
+
+// MeasureText returns the rendered width of text in the page font at style
+export type MeasureText = (text: string, style: TextStyle) => number
+
+// where Bucket draws its label. The layout fits the role name with the same
+// offset and font that Bucket draws it with
+export const bucketLabelStyle = {
+    offsetX: 16,
+    offsetY: 22,
+    fontSize: 12,
+    fontWeight: 400,
+}
+
+// the fonts PipeLabel draws its two lines in. The layout sizes the gap
+// between tanks from the same strings and fonts
+export const pipeLabelStyle: { count: TextStyle; annotation: TextStyle } = {
+    count: { fontSize: 16, fontWeight: 600 },
+    annotation: { fontSize: 11, fontWeight: 400 },
+}
+
+export function pipeLabelLines(
+    runningCount: number,
+    phaseLabel: string
+): [string, string] {
+    return [`${runningCount} running`, `nodes in ${phaseLabel}`]
+}
+
+// fitRoleName guards the frame label against a role name too long for its
+// frame, keeping the longest prefix that fits with the ellipsis
+function fitRoleName(
+    roleId: string,
+    maxWidth: number,
+    measure: MeasureText
+): string {
+    if (measure(roleId, bucketLabelStyle) <= maxWidth) {
+        return roleId
+    }
+    let end = roleId.length - 1
+    while (
+        end > 0 &&
+        measure(`${roleId.slice(0, end)}…`, bucketLabelStyle) > maxWidth
+    ) {
+        end--
+    }
+    return `${roleId.slice(0, end)}…`
+}
+
+// the space a pipe label needs between its two ends: its wider line, a margin
+// on each side, and when the pipe leaves its source's frame the frame padding
+// on both sides, since the label is centered and has to clear that border
+function pipeLabelClearance(
+    lines: [string, string],
+    leavesFrame: boolean,
+    c: LayoutConfig,
+    measure: MeasureText
+): number {
+    const margin = 8
+    const labelWidth = Math.max(
+        measure(lines[0], pipeLabelStyle.count),
+        measure(lines[1], pipeLabelStyle.annotation)
+    )
+    return labelWidth + margin * 2 + (leavesFrame ? c.bucketPaddingX * 2 : 0)
+}
+
 type FailureRole = HandoffNode & { class: RoutingArrowKind }
 
 function isFailureRole(handoff: HandoffNode): handoff is FailureRole {
@@ -141,9 +213,10 @@ function isGraduationRole(handoff: HandoffNode): boolean {
 
 export function computeLayout(
     graph: PipelineGraphView,
+    measure: MeasureText,
     config: LayoutConfig = defaultLayoutConfig
 ): GraphLayout {
-    const d = derive(graph, config)
+    const d = derive(graph, config, measure)
     const orderedPhases = [...graph.phases].sort(
         function comparePhaseOrder(a, b) {
             return a.order - b.order
@@ -156,7 +229,13 @@ export function computeLayout(
             return [p.phaseId, p]
         })
     )
-    const buckets = layoutBuckets(orderedPhases, phases, graph.handoffs, config)
+    const buckets = layoutBuckets(
+        orderedPhases,
+        phases,
+        graph.handoffs,
+        config,
+        measure
+    )
     const failureRoles = graph.handoffs.filter(isFailureRole)
     const failureLayouts = layoutFailureRoles(failureRoles, d, config)
     const graduationLayouts = layoutGraduationRoles(
@@ -263,12 +342,26 @@ type derived = {
     graduationY: number
 }
 
-function phaseGap(avgRunningSeconds: number, c: LayoutConfig): number {
+// the idle gap is minTankGap, or the room the pipe label needs when that is
+// wider, and latency adds up to maxTankGap - minTankGap on top, so a slow
+// phase stands out by the same amount whatever its label
+function phaseGap(
+    avgRunningSeconds: number,
+    labelClearance: number,
+    c: LayoutConfig
+): number {
     const weight = Math.min(avgRunningSeconds / c.latencyCap, 1)
-    return c.minTankGap + weight * (c.maxTankGap - c.minTankGap)
+    return (
+        Math.max(c.minTankGap, labelClearance) +
+        weight * (c.maxTankGap - c.minTankGap)
+    )
 }
 
-function derive(graph: PipelineGraphView, c: LayoutConfig): derived {
+function derive(
+    graph: PipelineGraphView,
+    c: LayoutConfig,
+    measure: MeasureText
+): derived {
     const orderedPhases = [...graph.phases].sort(function compareOrder(a, b) {
         return a.order - b.order
     })
@@ -282,20 +375,52 @@ function derive(graph: PipelineGraphView, c: LayoutConfig): derived {
         })
     )
 
+    const phaseById = new Map(
+        graph.phases.map(function indexPhase(phase) {
+            return [phase.id, phase]
+        })
+    )
+
     // per inter-phase edge gap keyed by fromPhaseId
     const gapByFromPhaseId = new Map<string, number>()
     for (const edge of graph.edges) {
-        const avg =
-            metricByPhaseId.get(edge.fromPhaseId)?.avgRunningSeconds ?? 0
-        gapByFromPhaseId.set(edge.fromPhaseId, phaseGap(avg, c))
+        const metric = metricByPhaseId.get(edge.fromPhaseId)
+        const from = phaseById.get(edge.fromPhaseId)
+        const lines = pipeLabelLines(
+            metric?.runningNodeIds.length ?? 0,
+            from?.label ?? edge.fromPhaseId
+        )
+        const crossesFrames = from?.role !== phaseById.get(edge.toPhaseId)?.role
+        gapByFromPhaseId.set(
+            edge.fromPhaseId,
+            phaseGap(
+                metric?.avgRunningSeconds ?? 0,
+                pipeLabelClearance(lines, crossesFrames, c, measure),
+                c
+            )
+        )
     }
 
     // the gap before the graduation targets encodes the last phase's latency
+    // and holds that phase's pipe label, which leaves the phase's frame
     const lastPhase = orderedPhases[orderedPhases.length - 1]
-    const lastAvg = lastPhase
-        ? (metricByPhaseId.get(lastPhase.id)?.avgRunningSeconds ?? 0)
+    const lastMetric = lastPhase ? metricByPhaseId.get(lastPhase.id) : undefined
+    const graduationLabelClearance = lastPhase
+        ? pipeLabelClearance(
+              pipeLabelLines(
+                  lastMetric?.runningNodeIds.length ?? 0,
+                  lastPhase.label
+              ),
+              true,
+              c,
+              measure
+          )
         : 0
-    const graduationGap = phaseGap(lastAvg, c)
+    const graduationGap = phaseGap(
+        lastMetric?.avgRunningSeconds ?? 0,
+        graduationLabelClearance,
+        c
+    )
 
     let interPhaseGapSum = 0
     for (const gap of gapByFromPhaseId.values()) {
@@ -448,7 +573,8 @@ function layoutBuckets(
     orderedPhases: PhaseNode[],
     phaseLayouts: PhaseLayout[],
     handoffs: HandoffNode[],
-    c: LayoutConfig
+    c: LayoutConfig,
+    measure: MeasureText
 ): BucketLayout[] {
     const groups = new Map<string, PhaseLayout[]>()
     orderedPhases.forEach(function groupByRole(phase, index) {
@@ -486,9 +612,18 @@ function layoutBuckets(
         const binding = handoffs.find(function matchRole(h) {
             return h.id === roleId
         })?.binding
+        // a frame is only as wide as its phases and a binding is usually longer
+        // than a one-phase frame, while a shortened binding reads as a
+        // different placement, so the frame names the role and the tooltip
+        // carries the binding
         buckets.push({
             roleId,
             label: binding ? `${roleId} · ${binding}` : roleId,
+            roleLabel: fitRoleName(
+                roleId,
+                width - bucketLabelStyle.offsetX * 2,
+                measure
+            ),
             x,
             y,
             width,

@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -159,7 +160,7 @@ func main() {
 	flags := flag.NewFlagSet("agent", flag.ExitOnError)
 	flags.StringVar(&cfg.listeners.restAddress, "listen-address", ":8443", "TLS listen address")
 	flags.StringVar(&cfg.listeners.grpcAddress, "grpc-listen-address", ":9443", "gRPC TLS listen address")
-	flags.StringVar(&cfg.listeners.metricsAddress, "metrics-listen-address", ":9090", "Prometheus metrics listen address")
+	flags.StringVar(&cfg.listeners.metricsAddress, "metrics-listen-address", ":9090", "Metrics and health listen address")
 	flags.StringVar(&cfg.nicoREST.baseURL, "nico-rest-base-url", "", "Local NICo REST base URL")
 	flags.StringVar(&cfg.nicoGRPC.address, "nico-grpc-address", "", "Local NICo gRPC address")
 	flags.StringVar(&cfg.nicoGRPC.authority, "nico-grpc-authority", "", "TLS server name for local NICo gRPC")
@@ -257,6 +258,8 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	}
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.HandlerFor(metricsRegistry, promhttp.HandlerOpts{}))
+	status := &serviceStatus{}
+	metricsMux.Handle("GET /status/", status)
 	metricsServer := &http.Server{
 		Addr:              cfg.listeners.metricsAddress,
 		Handler:           metricsMux,
@@ -311,6 +314,11 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 		return fmt.Errorf("listen for agent gRPC at %s: %w", cfg.listeners.grpcAddress, err)
 	}
 	defer grpcListener.Close()
+	restListener, err := net.Listen("tcp", cfg.listeners.restAddress)
+	if err != nil {
+		return fmt.Errorf("listen for agent REST at %s: %w", cfg.listeners.restAddress, err)
+	}
+	defer restListener.Close()
 
 	stopSignals := make(chan os.Signal, 1)
 	signal.Notify(stopSignals, syscall.SIGINT, syscall.SIGTERM)
@@ -319,11 +327,12 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 	callHomeCtx, stopCallHome := context.WithCancel(ctx)
 	defer stopCallHome()
 	go func() {
-		serveErrors <- restServer.ListenAndServeTLS("", "")
+		serveErrors <- restServer.ServeTLS(restListener, "", "")
 	}()
 	go func() {
 		serveErrors <- grpcServer.Serve(grpcListener)
 	}()
+	status.setReady(true)
 	go func() {
 		serveErrors <- metricsServer.ListenAndServe()
 	}()
@@ -355,6 +364,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 			serveErr = nil
 		}
 	}
+	status.setReady(false)
 	stopCallHome()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -369,6 +379,29 @@ func run(ctx context.Context, cfg config, logger *slog.Logger) (runErr error) {
 		return fmt.Errorf("shut down agent HTTP servers: %w", shutdownErr)
 	}
 	return nil
+}
+
+type serviceStatus struct {
+	ready atomic.Bool
+}
+
+func (s *serviceStatus) setReady(ready bool) {
+	s.ready.Store(ready)
+}
+
+func (s *serviceStatus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/status/livez":
+		w.WriteHeader(http.StatusOK)
+	case "/status/readyz":
+		if !s.ready.Load() {
+			http.Error(w, "agent is not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func gracefulStopGRPC(ctx context.Context, server *grpc.Server) {

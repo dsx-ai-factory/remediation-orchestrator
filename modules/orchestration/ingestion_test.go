@@ -27,7 +27,7 @@ import (
 func newAdmission(t *testing.T) (*Controller, *pgxpool.Pool, context.Context, *Run) {
 	t.Helper()
 	pool := dbtest.NewMaestroTestDB(t)
-	m := &Controller{orchestrationType: "qualification", config: ControllerConfig{Runtime: &ControllerRuntime{Runs: NewRunStore(pool)}}}
+	m := &Controller{orchestrationType: "qualification", runtime: &ControllerRuntime{Runs: NewRunStore(pool)}}
 	ctx := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString()), "repair-tenant")
 	run, _, err := NewRunStore(pool).Insert(ctx, Run{
 		OrchestrationType: "qualification", ScriptID: uuid.New(), ScriptName: "repair.star", CallbackName: "repair_candidate", WorkflowName: "repair_asset",
@@ -192,7 +192,7 @@ func TestAdmissionScopeAndValidation(t *testing.T) {
 	})
 	t.Run("execution identity", func(t *testing.T) {
 		c, _, ctx, run := newAdmission(t)
-		if _, err := c.config.Runtime.Runs.SetTemporalRunID(ctx, c.orchestrationType, run.WorkflowID, "confirmed-run"); err != nil {
+		if _, err := c.runtime.Runs.SetTemporalRunID(ctx, c.orchestrationType, run.WorkflowID, "confirmed-run"); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := c.activitySetIngestionDecision(ctx, ingestionDecisionArgs{
@@ -200,7 +200,7 @@ func TestAdmissionScopeAndValidation(t *testing.T) {
 		}); !errors.Is(err, ErrRunConflict) {
 			t.Fatalf("different execution admission error = %v", err)
 		}
-		stored, err := c.config.Runtime.Runs.Get(ctx, c.orchestrationType, run.WorkflowID)
+		stored, err := c.runtime.Runs.Get(ctx, c.orchestrationType, run.WorkflowID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestAdmissionScopeAndValidation(t *testing.T) {
 				t.Fatalf("invalid decision error = %v, want non-retryable application error", err)
 			}
 		}
-		stored, err := c.config.Runtime.Runs.Get(ctx, c.orchestrationType, run.WorkflowID)
+		stored, err := c.runtime.Runs.Get(ctx, c.orchestrationType, run.WorkflowID)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1493,7 +1493,10 @@ go_test(
         "manual",
         "stable-integration-bucketed",
     ],
-    deps = ["@com_github_google_uuid//:uuid"],
+    deps = [
+        "//sdk/tenantcontext",
+        "@com_github_google_uuid//:uuid",
+    ],
 )
 
 go_test(

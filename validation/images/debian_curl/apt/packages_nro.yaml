@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Match the runtime base's gcc-14-base and perl-base. Refresh alongside the image:
+# bazel run @nro_runtime_apt//:lock
+version: 1
+sources:
+  - channel: noble-updates main
+    url: https://snapshot.ubuntu.com/ubuntu/20261208T000000Z/
+archs:
+  - amd64
+  - arm64
+packages:
+  - libgomp1
+  - libperl5.38t64
+  - perl
+  - perl-modules-5.38

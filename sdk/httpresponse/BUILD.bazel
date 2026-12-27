@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "httpresponse",
+    srcs = ["httpresponse.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/httpresponse",
+    visibility = ["//visibility:public"],
+    deps = ["@io_opentelemetry_go_otel_trace//:trace"],
+)
+
+go_test(
+    name = "httpresponse_test",
+    srcs = [
+        "example_test.go",
+        "httpresponse_test.go",
+    ],
+    embed = [":httpresponse"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_opentelemetry_go_otel_trace//:trace",
+    ],
+)

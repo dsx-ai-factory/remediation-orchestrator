@@ -67,6 +67,7 @@ type LaunchScreenTestDispatch struct {
 	// cross history once per call rather than once per group
 	InvocationsKey  string
 	FrameworkConfig json.RawMessage `json:",omitempty"`
+	FrameworkName   string          `json:",omitempty"`
 }
 
 // LaunchScreenTestsCall is one phase's batch of launches

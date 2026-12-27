@@ -312,24 +312,29 @@ func requireSpecPairsDispatchSets(t *testing.T, got, want [][]string) {
 // TestMCSSpecPipelinePairsLoneDomainWaitsForPartner pins the lone-domain
 // wait: a single MRST-ready domain has no partner to pair with, launches
 // nothing, and the wait is visible as PHASE_SKIPPED on its members naming the
-// missing partner, recorded once across ticks.
+// missing partner, recorded once across ticks. No other domain is on its way,
+// so the wait raises no_launch_partner; once an operator hands in a second
+// passed domain the pair launches and the notice is gone.
 func TestMCSSpecPipelinePairsLoneDomainWaitsForPartner(t *testing.T) {
 	t.Parallel()
 
 	sim := newSpecPairsSim(t)
 	nodes := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	// the partner domain sits in no reservation and has no evidence until it
+	// is handed in, so the pipeline cannot see it coming
+	partner := addSpecSimDomain(t, sim, "nvl72rack2", "", specSimMinNodes)
 	env := setupSpecPairsEnv(t, sim)
-	SeedRegistryNodes(t, env, nodes...)
+	SeedRegistryNodes(t, env, specPairsUnion(nodes, partner)...)
 	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
 	passedAt := time.Now().Add(-time.Hour)
 	for _, node := range nodes {
 		seedSpecPassedThrough(t, env, []string{node}, "nvl72rack1", passedAt, specSimSNST, specSimMNST)
 	}
 
-	// WLST waits silently on the domain's own due MRST work: a partnerless
-	// wait asks no human decision
+	// WLST waits silently on the domain's own due MRST work; MRST's wait has
+	// no exit without an operator, so it raises the partner notice
 	withheld := []string{"WLST:nvl72rack1"}
-	specPairsRunTick(t, env, nil, withheld, nil)
+	specPairsRunTick(t, env, nil, withheld, []string{"no_launch_partner/MRST/nvl72rack1"})
 	specPairsRunLooseTick(t, env)
 
 	if sets := specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}); len(sets) != 0 {
@@ -340,6 +345,79 @@ func TestMCSSpecPipelinePairsLoneDomainWaitsForPartner(t *testing.T) {
 		if got := specSimTransitionCount(t, env, node, pipeline.NodeTransitionPhaseStarted, "MRST"); got != 0 {
 			t.Errorf("lone domain node %s: MRST PHASE_STARTED rows = %d, want 0", node, got)
 		}
+	}
+
+	// the operator hands in a domain that passed MNST: the pair launches and
+	// the notice is not raised again
+	for _, node := range partner {
+		seedSpecPassedThrough(t, env, []string{node}, "nvl72rack2", passedAt, specSimSNST, specSimMNST)
+		sim.moveNode(t, node, specSimResMultirack)
+	}
+	all := specPairsUnion(nodes, partner)
+	specPairsRunTick(t, env, all, []string{"WLST:nvl72rack1", "WLST:nvl72rack2"}, nil)
+	// the dispatch row lands asynchronously with the tick, so wait for the
+	// launched pair's run to settle before reading it; this harness fails
+	// every MRST launch
+	awaitSpecSimVerdicts(t, env, specSimMRST, all, screentesthistory.EventTypeFailed)
+	requireSpecPairsDispatchSets(t, specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}), [][]string{all})
+}
+
+// TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerUpstream pins that the
+// partner check looks before the combining phase: a second domain that has
+// never run sits in the entry phase's role, outside MRST's members, and is
+// still a partner on its way
+func TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerUpstream(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	waiting := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	upstream := addSpecSimDomain(t, sim, "nvl72rack2", specSimResScreening, specSimMinNodes)
+	env := setupSpecPairsEnv(t, sim)
+	SeedRegistryNodes(t, env, specPairsUnion(waiting, upstream)...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range waiting {
+		seedSpecPassedThrough(t, env, []string{node}, "nvl72rack1", passedAt, specSimSNST, specSimMNST)
+	}
+
+	// the upstream domain launches SNST this tick and MNST waits on it; MRST's
+	// lone domain waits for it without a notice
+	withheld := []string{"MNST:nvl72rack2", "WLST:nvl72rack1"}
+	specPairsRunTick(t, env, upstream, withheld, nil)
+
+	for _, node := range waiting {
+		expectSpecSimSkippedOnce(t, env, node, "MRST", "partner")
+	}
+}
+
+// TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerRuns pins the other
+// side of the partner notice: a lone due domain whose would-be partner has a
+// member running MRST waits silently, since the partner arrives by itself
+func TestMCSSpecPipelinePairsLoneDomainSilentWhilePartnerRuns(t *testing.T) {
+	t.Parallel()
+
+	sim := newSpecPairsSim(t)
+	waiting := addSpecSimDomain(t, sim, "nvl72rack1", specSimResMultirack, specSimMinNodes)
+	partner := addSpecSimDomain(t, sim, "nvl72rack2", specSimResMultirack, specSimMinNodes)
+	all := specPairsUnion(waiting, partner)
+	running := partner[0]
+	env := setupSpecPairsEnv(t, sim)
+	SeedRegistryNodes(t, env, all...)
+	scopeSpecSimPipeline(t, env, pipeline.PipelineEligibleNodesFilterAllObserved)
+	passedAt := time.Now().Add(-time.Hour)
+	for _, node := range all {
+		seedSpecPassedThrough(t, env, []string{node}, specSimDomainOf(node), passedAt, specSimSNST, specSimMNST)
+	}
+	seedSpecEvidence(t, env, screentest.E2ETouchlessPipelineTag, specSimMRST, []string{running}, "nvl72rack2", screentesthistory.EventTypeRunning, passedAt.Add(time.Minute), 1)
+	sim.setSlurmState(t, running, "ALLOCATED")
+
+	// the running member holds its domain at MRST, so nvl72rack1 waits alone
+	// for a partner that is on its way and nothing is raised
+	withheld := []string{"MRST:nvl72rack2", "WLST:nvl72rack1", "WLST:nvl72rack2"}
+	specPairsRunTick(t, env, nil, withheld, nil)
+
+	for _, node := range waiting {
+		expectSpecSimSkippedOnce(t, env, node, "MRST", "partner")
 	}
 }
 
@@ -512,10 +590,11 @@ func TestMCSSpecPipelinePairsPassedDomainNeverBorrowed(t *testing.T) {
 	// the passed domains launch WLST this tick (their MRST is settled); the
 	// candidate's WLST stays withheld behind its unsettled MRST, silently: an
 	// under-cap failure due a rerun is pending work, and the pipeline's own
-	// retries raise nothing
+	// retries raise nothing. A settled domain is no partner on its way, so
+	// the candidate's MRST wait raises the partner notice
 	launched := specPairsUnion(passed1, passed2)
 	withheld := []string{"WLST:nvl72rack3"}
-	specPairsRunTick(t, env, launched, withheld, nil)
+	specPairsRunTick(t, env, launched, withheld, []string{"no_launch_partner/MRST/nvl72rack3"})
 
 	if sets := specPairsNewDispatchSets(t, env, specSimMRST, map[string]bool{}); len(sets) != 0 {
 		t.Errorf("MRST dispatched despite only one candidate domain: %v, want none", sets)

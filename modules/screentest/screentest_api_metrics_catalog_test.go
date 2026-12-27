@@ -197,7 +197,7 @@ func TestAPIMetricsCatalog_TenantScoped(t *testing.T) {
 func TestMetricsCatalogRouteRequiresViewScope(t *testing.T) {
 	mux := http.NewServeMux()
 	authorizer := &thresholdOverrideRecordingAuthorizer{}
-	module := &Module{}
+	module := &Module{logger: slogt.New(t)}
 	module.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authorizer))
 
 	rec := httptest.NewRecorder()

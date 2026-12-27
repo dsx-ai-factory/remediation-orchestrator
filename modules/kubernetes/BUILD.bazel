@@ -127,6 +127,7 @@ go_test(
     size = "large",
     srcs = [
         "activities_test.go",
+        "annotation_write_guard_test.go",
         "bulk_node_mutations_test.go",
         "cr_mutations_test.go",
         "cr_requests_test.go",
