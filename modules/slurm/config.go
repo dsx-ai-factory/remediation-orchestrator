@@ -22,6 +22,11 @@ const (
 )
 
 type ModuleConfig struct {
+	// PublishFactType enables the experimental fact_type=node_state property for
+	// fact-driven Break-Fix workflows. Defaults to false. Changing this setting creates
+	// new versions of existing facts on the next successful sync.
+	PublishFactType bool `toml:"publish_fact_type" json:"publish_fact_type,omitempty"`
+
 	SyncInterval      string   `toml:"sync_interval" json:"sync_interval,omitempty"`
 	SyncEnabled       bool     `toml:"sync_enabled" json:"sync_enabled,omitempty"`
 	TopologyEnabled   bool     `toml:"topology_enabled" json:"topology_enabled,omitempty"`       // If true, the module will sync the topology of the cluster.
@@ -390,6 +395,13 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							Label:    "Sync Enabled",
 							Type:     "checkbox",
 							HelpText: "Enable the periodic Slurm node-state sync workflow",
+						},
+						{
+							ID:       "slurm-publish-fact-type",
+							JSONPath: "publish_fact_type",
+							Label:    "Publish Fact Type (Experimental)",
+							Type:     "checkbox",
+							HelpText: "Experiment for fact-driven Break-Fix workflows. Publishes fact_type=node_state; disabled by default. Changing this setting creates new fact versions.",
 						},
 						{
 							ID:          "slurm-exclude-from-sync-regex",

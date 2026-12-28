@@ -86,7 +86,7 @@ func TestSlurmNodeStateFactProperties(t *testing.T) {
 	fact := slurmKnowledgeGraphFact(slurmKnowledgeGraphNode{
 		nodeID: "node-001", states: []string{"DOWN", "DRAIN"}, reason: "health check failed",
 		reasonSetByUser: "healthcheck", reservations: []string{"repair", "diagnostics"},
-	})
+	}, false)
 	want := []knowledge.Property{
 		{Type: "hostname", Value: "node-001"},
 		{Type: "state", Value: "DOWN"},
@@ -98,6 +98,37 @@ func TestSlurmNodeStateFactProperties(t *testing.T) {
 	}
 	if fact.System != "slurm" || fact.SystemKey != "node-001" || !slices.Equal(fact.Properties, want) {
 		t.Fatalf("unexpected published fact: %+v", fact)
+	}
+}
+
+func TestSlurmPublishFactTypeSync(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	graph := knowledge.New(pool)
+	for _, enabled := range []bool{false, true} {
+		ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
+		writer := &slurmSyncWriter{kg: graph, publishFactType: enabled}
+		rows := SlurmDBRowsContent{NodeRows: []NodeRowContent{{NodeID: "node-001", ScontrolState: []string{"DRAIN"}}}}
+		if err := writer.syncToKnowledgeGraph(ctx, rows); err != nil {
+			t.Fatal(err)
+		}
+		facts, _, err := graph.Query(ctx, &knowledge.Query{System: slurmKnowledgeGraphSystem})
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for fact, err := range facts {
+			if err != nil {
+				t.Fatal(err)
+			}
+			present := slices.Contains(fact.Properties, knowledge.Property{Type: "fact_type", Value: slurmNodeStateFactType})
+			if present != enabled {
+				t.Fatalf("fact_type present=%t, want %t", present, enabled)
+			}
+			count++
+		}
+		if count != 1 {
+			t.Fatalf("published %d facts, want 1", count)
+		}
 	}
 }
 
@@ -157,6 +188,22 @@ func TestSlurmKnowledgeGraphPrepopulatePublishesNonDefaultTenant(t *testing.T) {
 	// The catalog remains available while fact_type publication is disabled.
 	if count != 0 {
 		t.Fatalf("node_state query returned %d facts with publication disabled, want 0", count)
+	}
+	if err := syncPopulatedDataToKnowledgeGraph(ctxA, pool, knowledge.New(pool), tenantA, true); err != nil {
+		t.Fatal(err)
+	}
+	seq, _, err := knowledge.New(pool).Query(ctxA, &knowledge.Query{System: factSelector.System, Properties: factSelector.Properties})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range seq {
+		if err != nil {
+			t.Fatal(err)
+		}
+		count++
+	}
+	if count != 5 {
+		t.Fatalf("node_state query returned %d facts with publication enabled, want 5", count)
 	}
 }
 

@@ -43,6 +43,7 @@ sync_interval = "1m"
 
 - Register the execution host in noderegistry with the matching cluster ID and tag.
 - See [configuration and inventory examples](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml).
+- For experimental fact-driven Break-Fix workflows, set `publish_fact_type = true` under `[modules.slurm]` in the tenant configuration. It defaults to false. Changing the setting creates new fact versions; enable tenants gradually.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
@@ -85,7 +86,7 @@ This module provides functionality for interacting with slurm.
 ## facts
 
 <StarlarkMember signature="slurm.facts" type="slurm.FactCatalog">
-Use `slurm.facts.node_state` to select Slurm node-state observations with system `slurm` and property `fact_type=node_state`. Add property conditions such as `state=DRAIN` through `on_fact()`'s match argument.
+Use `slurm.facts.node_state` to select Slurm node-state observations with system `slurm` and property `fact_type=node_state`. Publication requires Slurm configuration `publish_fact_type=true` (disabled by default). Add property conditions such as `state=DRAIN` through `on_fact()`'s match argument.
 </StarlarkMember>
 
 ## add_node_to_reservation

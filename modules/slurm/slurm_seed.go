@@ -805,7 +805,8 @@ func PrepopulateDB(ctx context.Context, pool *pgxpool.Pool, nodeCount int, parti
 
 	if nvl72Racks {
 		kg := knowledge.New(pool)
-		if err := syncPopulatedDataToKnowledgeGraph(ctx, pool, kg, tenantUUID); err != nil {
+		// Seeding bypasses tenant module configuration; keep experimental publication off.
+		if err := syncPopulatedDataToKnowledgeGraph(ctx, pool, kg, tenantUUID, false); err != nil {
 			return nodeCount, fmt.Errorf("failed to sync to knowledge graph: %w", err)
 		}
 	}
@@ -813,7 +814,7 @@ func PrepopulateDB(ctx context.Context, pool *pgxpool.Pool, nodeCount int, parti
 	return nodeCount, nil
 }
 
-func syncPopulatedDataToKnowledgeGraph(ctx context.Context, pool *pgxpool.Pool, kg knowledge.Graph, tenantUUID uuid.UUID) error {
+func syncPopulatedDataToKnowledgeGraph(ctx context.Context, pool *pgxpool.Pool, kg knowledge.Graph, tenantUUID uuid.UUID, publishFactType bool) error {
 	if kg == nil {
 		return nil
 	}
@@ -850,7 +851,7 @@ func syncPopulatedDataToKnowledgeGraph(ctx context.Context, pool *pgxpool.Pool, 
 			nodeID:       nodeID,
 			states:       states,
 			reservations: reservations,
-		}))
+		}, publishFactType))
 	}
 
 	if rowsErr := rows.Err(); rowsErr != nil {

@@ -30,11 +30,13 @@ type slurmKnowledgeGraphNode struct {
 	reservations    []string
 }
 
-func slurmKnowledgeGraphFact(node slurmKnowledgeGraphNode) *knowledge.Fact {
+func slurmKnowledgeGraphFact(node slurmKnowledgeGraphNode, publishFactType bool) *knowledge.Fact {
 	properties := []knowledge.Property{
-		// Enable publication separately to control the initial fact-version rollout.
-		// {Type: "fact_type", Value: slurmNodeStateFactType},
 		{Type: "hostname", Value: node.nodeID},
+	}
+
+	if publishFactType {
+		properties = append(properties, knowledge.Property{Type: "fact_type", Value: slurmNodeStateFactType})
 	}
 
 	for _, state := range node.states {
