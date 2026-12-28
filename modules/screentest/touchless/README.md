@@ -391,8 +391,12 @@ A separate check, scheduled every minute on each tenant with this module,
 judges each registered pipeline's ticks as `OK`, `FAILED` or `PAUSED` and
 stores that on its `screentest_pipelines` row (`JudgeTicks`,
 tick_judge.go). It posts to the spec's `notification_channel`
-when a pipeline turns `FAILED` or goes from `FAILED` to `OK`, and never ends a
-tick. A pipeline with no schedule in Temporal is not watched.
+when a pipeline turns `FAILED` or goes from `FAILED` to `OK`. It ends a tick
+stuck on a replay error, which cannot heal on the same run, and judges the
+pipeline as if that tick were gone. Two in a row make the pipeline `FAILED`
+until a tick closes some other way; short of `FAILED`, it posts that no action
+is required. Any other stuck tick is only reported. A pipeline with no schedule in Temporal is
+not watched.
 
 All schedules running the same script version of a pipeline must agree on the
 phase chain and each phase's validator. Settings such as `min_nodes` can vary.

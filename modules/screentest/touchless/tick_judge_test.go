@@ -4,6 +4,7 @@
 package touchless
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,22 +23,49 @@ func TestJudgeTicks(t *testing.T) {
 	terminated.Reason, terminated.Identity = "cleanup", "operator"
 	live, paused := TickSchedule{Name: "live"}, TickSchedule{Name: "weekend", Paused: true}
 	stuck := func(cause enums.WorkflowTaskFailedCause) []RunningTick {
-		return []RunningTick{{WorkflowID: "tick-2", Attempt: 1}, {WorkflowID: "tick-3", Attempt: 2, FailedCause: cause}}
+		return []RunningTick{{WorkflowID: "tick-2", Attempt: 1}, {WorkflowID: "tick-3", RunID: "run-3", Attempt: 2, FailedCause: cause}}
 	}
+
+	replayStuck := stuck(enums.WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR)
+	endTick3 := []TickToEnd{{WorkflowID: "tick-3", RunID: "run-3", Condition: "replay error", TerminationReason: tickEndings[0].reason}}
+	endedByCheck := closed(enums.WORKFLOW_EXECUTION_STATUS_TERMINATED)
+	endedByCheck.Reason = tickEndings[0].reason
 
 	for name, tc := range map[string]struct {
 		facts  TickFacts
 		state  pipeline.TickState
 		reason []string
+		end    []TickToEnd
 	}{
 		"nothing schedules it": {},
-		"replay error outranks a pause": {
+		"ended tick with a clean history": {
 			facts: TickFacts{
-				Schedules: []TickSchedule{paused},
-				Running:   stuck(enums.WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR),
+				Schedules: []TickSchedule{live}, Running: replayStuck,
+				LastClosed: closed(enums.WORKFLOW_EXECUTION_STATUS_COMPLETED),
 			},
+			state: pipeline.TickStateOK,
+			end:   endTick3,
+		},
+		"ended tick while every schedule is paused": {
+			facts:  TickFacts{Schedules: []TickSchedule{paused}, Running: replayStuck},
+			state:  pipeline.TickStatePaused,
+			reason: []string{"paused"},
+			end:    endTick3,
+		},
+		"ended tick right after another": {
+			facts:  TickFacts{Schedules: []TickSchedule{live}, Running: replayStuck, LastClosed: endedByCheck},
 			state:  pipeline.TickStateFailed,
-			reason: []string{"tick-3", "replay error"},
+			reason: []string{"no tick has completed", "stuck on a replay error"},
+			end:    endTick3,
+		},
+		"no tick closed since a repeated replay error": {
+			facts:  TickFacts{Schedules: []TickSchedule{live}, LastClosed: endedByCheck, StoredState: pipeline.TickStateFailed},
+			state:  pipeline.TickStateFailed,
+			reason: []string{"no tick has completed", "stuck on a replay error"},
+		},
+		"no tick closed since a single replay error": {
+			facts: TickFacts{Schedules: []TickSchedule{live}, LastClosed: endedByCheck, StoredState: pipeline.TickStateOK},
+			state: pipeline.TickStateOK,
 		},
 		"other stuck tick names its cause": {
 			facts: TickFacts{
@@ -66,13 +94,16 @@ func TestJudgeTicks(t *testing.T) {
 		name, tc := name, tc
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			state, reason := JudgeTicks(tc.facts)
-			if state != tc.state {
-				t.Fatalf("state = %q (%s), want %q", state, reason, tc.state)
+			got := JudgeTicks(tc.facts)
+			if got.State != tc.state {
+				t.Fatalf("state = %q (%s), want %q", got.State, got.Reason, tc.state)
+			}
+			if !slices.Equal(got.End, tc.end) {
+				t.Errorf("end = %+v, want %+v", got.End, tc.end)
 			}
 			for _, want := range tc.reason {
-				if !strings.Contains(reason, want) {
-					t.Errorf("reason = %q, want it to name %q", reason, want)
+				if !strings.Contains(got.Reason, want) {
+					t.Errorf("reason = %q, want it to name %q", got.Reason, want)
 				}
 			}
 		})

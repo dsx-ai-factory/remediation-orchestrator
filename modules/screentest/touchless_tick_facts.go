@@ -68,29 +68,33 @@ func readTickSchedules(ctx context.Context, tc client.Client, scope pipeline.Pip
 		if !owned {
 			continue
 		}
-		exists, paused, err := describeTickSchedule(ctx, tc, listed.ID)
+		description, err := describeTickSchedule(ctx, tc, listed.ID)
 		if err != nil {
 			return nil, nil, err
 		}
-		if !exists {
+		if description == nil {
 			continue
 		}
-		schedules = append(schedules, touchless.TickSchedule{Name: name, Paused: paused})
+		schedule := touchless.TickSchedule{Name: name, Paused: description.Schedule.State.Paused}
+		if upcoming := description.Info.NextActionTimes; len(upcoming) > 0 {
+			schedule.NextTickAt = upcoming[0]
+		}
+		schedules = append(schedules, schedule)
 		ids = append(ids, listed.ID)
 	}
 	return schedules, ids, nil
 }
 
-func describeTickSchedule(ctx context.Context, tc client.Client, id string) (exists, paused bool, err error) {
+func describeTickSchedule(ctx context.Context, tc client.Client, id string) (*client.ScheduleDescription, error) {
 	description, err := tc.ScheduleClient().GetHandle(ctx, id).Describe(ctx)
 	var notFound *serviceerror.NotFound
 	if errors.As(err, &notFound) {
-		return false, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("describe schedule %s: %w", id, err)
+		return nil, fmt.Errorf("describe schedule %s: %w", id, err)
 	}
-	return true, description.Schedule.State.Paused, nil
+	return description, nil
 }
 
 func readRunningTicks(ctx context.Context, tc client.Client, startedBy string) ([]touchless.RunningTick, error) {
@@ -109,8 +113,12 @@ func readRunningTicks(ctx context.Context, tc client.Client, startedBy string) (
 			return nil, fmt.Errorf("describe tick %s: %w", run.GetWorkflowId(), err)
 		}
 		// a tick that closed since the listing has no pending task and reads as attempt 0
-		tick := touchless.RunningTick{WorkflowID: run.GetWorkflowId(), Attempt: description.GetPendingWorkflowTask().GetAttempt()}
-		if tick.Attempt >= 2 {
+		tick := touchless.RunningTick{
+			WorkflowID: run.GetWorkflowId(),
+			RunID:      run.GetRunId(),
+			Attempt:    description.GetPendingWorkflowTask().GetAttempt(),
+		}
+		if tick.Stuck() {
 			cause, recovered, err := readFailedCause(ctx, tc, run)
 			if err != nil {
 				return nil, err

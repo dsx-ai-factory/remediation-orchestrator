@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -47,18 +49,37 @@ func (m *Module) checkTicks(ctx context.Context, _ struct{}) (*struct{}, error) 
 }
 
 func (m *Module) checkPipelineTicks(ctx context.Context, stored pipeline.TickStatus) error {
-	facts, err := readTickFacts(ctx, activity.GetClient(ctx), stored.Scope)
+	tc := activity.GetClient(ctx)
+	facts, err := readTickFacts(ctx, tc, stored.Scope)
 	if err != nil {
 		return err
 	}
-	state, reason := touchless.JudgeTicks(facts)
-	if state == "" {
+	facts.StoredState = stored.State
+	verdict := touchless.JudgeTicks(facts)
+	if verdict.State == "" {
 		return pipeline.ClearTickState(ctx, m.pool, stored.Scope)
+	}
+	state, reason := verdict.State, verdict.Reason
+	ended, err := endTicks(ctx, tc, verdict.End)
+	for _, tick := range ended {
+		reason += fmt.Sprintf("; ended tick %s, stuck on a %s", tick.WorkflowID, tick.Condition)
+	}
+	if err != nil {
+		state = pipeline.TickStateFailed
+		reason += "; " + err.Error()
+	}
+	// a failed pipeline does need someone to act, so it must not also be told otherwise
+	if m.slackDirectSender != nil && state != pipeline.TickStateFailed {
+		for _, tick := range ended {
+			if err := m.postEndedTick(ctx, stored, tick, facts.NextTickAt()); err != nil {
+				m.logger.ErrorContext(ctx, "failed to post ended pipeline tick", "pipeline", stored.Name, "workflow_id", tick.WorkflowID, "error", err)
+			}
+		}
 	}
 	turnedFailed := state == pipeline.TickStateFailed && stored.State != pipeline.TickStateFailed
 	recovered := state == pipeline.TickStateOK && stored.State == pipeline.TickStateFailed
 	if m.slackDirectSender != nil && (turnedFailed || recovered) {
-		if err := m.postTickState(ctx, stored, state, reason); err != nil {
+		if err := m.postTickNotice(ctx, stored, string(state), reason, ""); err != nil {
 			// storing the new state would lose the notice, so the next run must still see the old one
 			m.logger.ErrorContext(ctx, "failed to post pipeline tick state", "pipeline", stored.Name, "state", state, "error", err)
 			return nil
@@ -67,7 +88,34 @@ func (m *Module) checkPipelineTicks(ctx context.Context, stored pipeline.TickSta
 	return pipeline.RecordTickState(ctx, m.pool, stored.Scope, state, reason)
 }
 
-func (m *Module) postTickState(ctx context.Context, stored pipeline.TickStatus, state pipeline.TickState, reason string) error {
+func endTicks(ctx context.Context, tc client.Client, ticks []touchless.TickToEnd) ([]touchless.TickToEnd, error) {
+	var ended []touchless.TickToEnd
+	var errs []error
+	for _, tick := range ticks {
+		err := tc.TerminateWorkflow(ctx, tick.WorkflowID, tick.RunID, tick.TerminationReason)
+		var notFound *serviceerror.NotFound
+		if errors.As(err, &notFound) {
+			// the tick closed on its own since it was read
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("could not end tick %s, stuck on a %s: %w", tick.WorkflowID, tick.Condition, err))
+			continue
+		}
+		ended = append(ended, tick)
+	}
+	return ended, errors.Join(errs...)
+}
+
+func (m *Module) postEndedTick(ctx context.Context, stored pipeline.TickStatus, tick touchless.TickToEnd, nextTickAt time.Time) error {
+	reason := fmt.Sprintf("tick %s was stuck on a %s", tick.WorkflowID, tick.Condition)
+	if !nextTickAt.IsZero() {
+		reason += "; next tick due " + nextTickAt.UTC().Format(time.RFC3339)
+	}
+	return m.postTickNotice(ctx, stored, "TICK ENDED", reason, "No action required")
+}
+
+func (m *Module) postTickNotice(ctx context.Context, stored pipeline.TickStatus, status, reason, action string) error {
 	encoded, err := pipeline.ReadRegisteredSpec(ctx, m.pool, stored.Scope)
 	if err != nil {
 		return err
@@ -86,10 +134,11 @@ func (m *Module) postTickState(ctx context.Context, stored pipeline.TickStatus, 
 	}
 	return m.postPipelineNotification(ctx, sendPipelineNotificationArgs{
 		Channel:        channel,
-		Status:         string(state),
+		Status:         status,
 		ScriptName:     stored.Scope.ScriptName,
 		EntrypointName: stored.Scope.EntrypointName,
 		Condition:      "scheduled ticks",
 		Reason:         reason,
+		Action:         action,
 	}, stored.Name)
 }

@@ -5,6 +5,7 @@ package touchless
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,19 +14,59 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
+// endedTickReasonPrefix is matched against reasons in recorded histories, so changing it
+// makes earlier endings look like someone else's
+const endedTickReasonPrefix = "touchless tick check: "
+
+type tickEnding struct {
+	name    string
+	matches func(RunningTick) bool
+	reason  string
+}
+
+// tickEndings lists only conditions a fresh tick is expected to clear; ending any other
+// stuck tick would only make the next one fail the same way
+var tickEndings = []tickEnding{
+	{
+		name: "replay error",
+		matches: func(tick RunningTick) bool {
+			return tick.Stuck() && tick.FailedCause == enums.WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR
+		},
+		reason: endedTickReasonPrefix + "stuck on a replay error",
+	},
+}
+
+type TickVerdict struct {
+	State  pipeline.TickState
+	Reason string
+	End    []TickToEnd
+}
+
+type TickToEnd struct {
+	WorkflowID        string
+	RunID             string
+	Condition         string
+	TerminationReason string
+}
+
 type TickFacts struct {
 	Schedules  []TickSchedule
 	Running    []RunningTick
 	LastClosed *ClosedTick
+	// StoredState is what the previous check recorded
+	StoredState pipeline.TickState
 }
 
 type TickSchedule struct {
 	Name   string
 	Paused bool
+	// NextTickAt is zero when Temporal lists no upcoming action
+	NextTickAt time.Time
 }
 
 type RunningTick struct {
 	WorkflowID string
+	RunID      string
 	Attempt    int32
 	// FailedCause is unspecified when the workflow task timed out, which records no cause
 	FailedCause enums.WorkflowTaskFailedCause
@@ -40,8 +81,17 @@ type ClosedTick struct {
 	Identity string
 }
 
+// Stuck starts at the second attempt because a first attempt has not failed yet
+func (t RunningTick) Stuck() bool {
+	return t.Attempt >= 2
+}
+
 func (t *ClosedTick) failed() bool {
 	return t != nil && (t.Status == enums.WORKFLOW_EXECUTION_STATUS_FAILED || t.Status == enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT)
+}
+
+func (t *ClosedTick) endedByCheck() bool {
+	return t != nil && strings.HasPrefix(t.Reason, endedTickReasonPrefix)
 }
 
 func (t *ClosedTick) describe() string {
@@ -58,9 +108,37 @@ func (t *ClosedTick) describe() string {
 	return text
 }
 
-func JudgeTicks(facts TickFacts) (pipeline.TickState, string) {
+// NextTickAt is zero when no unpaused schedule has a known next tick
+func (f TickFacts) NextTickAt() time.Time {
+	var next time.Time
+	for _, schedule := range f.Schedules {
+		if schedule.Paused || schedule.NextTickAt.IsZero() {
+			continue
+		}
+		if next.IsZero() || schedule.NextTickAt.Before(next) {
+			next = schedule.NextTickAt
+		}
+	}
+	return next
+}
+
+func JudgeTicks(facts TickFacts) TickVerdict {
 	if len(facts.Schedules) == 0 {
-		return "", ""
+		return TickVerdict{}
+	}
+	var end []TickToEnd
+	var stuck []string
+	for _, tick := range facts.Running {
+		if !tick.Stuck() {
+			continue
+		}
+		i := slices.IndexFunc(tickEndings, func(ending tickEnding) bool { return ending.matches(tick) })
+		if i < 0 {
+			stuck = append(stuck, describeStuckTick(tick))
+			continue
+		}
+		ending := tickEndings[i]
+		end = append(end, TickToEnd{WorkflowID: tick.WorkflowID, RunID: tick.RunID, Condition: ending.name, TerminationReason: ending.reason})
 	}
 	var paused []string
 	for _, schedule := range facts.Schedules {
@@ -68,32 +146,30 @@ func JudgeTicks(facts TickFacts) (pipeline.TickState, string) {
 			paused = append(paused, schedule.Name)
 		}
 	}
-	for _, tick := range facts.Running {
-		if tick.Attempt < 2 {
-			continue
-		}
-		switch tick.FailedCause {
-		case enums.WORKFLOW_TASK_FAILED_CAUSE_NON_DETERMINISTIC_ERROR:
-			return pipeline.TickStateFailed, fmt.Sprintf("tick %s is stuck on a replay error (%s)", tick.WorkflowID, tick.FailedCause)
-		case enums.WORKFLOW_TASK_FAILED_CAUSE_UNSPECIFIED:
-			return pipeline.TickStateFailed, fmt.Sprintf("tick %s is stuck: its workflow task timed out", tick.WorkflowID)
-		default:
-			return pipeline.TickStateFailed, fmt.Sprintf("tick %s is stuck: its workflow task failed with %s", tick.WorkflowID, tick.FailedCause)
-		}
-	}
-	if len(paused) == len(facts.Schedules) {
-		reason := "every schedule is paused"
+
+	verdict := TickVerdict{State: pipeline.TickStateOK, Reason: facts.LastClosed.describe(), End: end}
+	switch {
+	case len(stuck) > 0:
+		verdict.State, verdict.Reason = pipeline.TickStateFailed, strings.Join(stuck, "; ")
+	case len(paused) == len(facts.Schedules):
+		verdict.State, verdict.Reason = pipeline.TickStatePaused, "every schedule is paused"
 		if facts.LastClosed.failed() {
-			reason += "; " + facts.LastClosed.describe()
+			verdict.Reason += "; " + facts.LastClosed.describe()
 		}
-		return pipeline.TickStatePaused, reason
+	case facts.LastClosed.endedByCheck() && (len(end) > 0 || facts.StoredState == pipeline.TickStateFailed):
+		verdict.State = pipeline.TickStateFailed
+		verdict.Reason = "no tick has completed since the check ended one " + strings.TrimPrefix(facts.LastClosed.Reason, endedTickReasonPrefix)
+	case facts.LastClosed.failed():
+		verdict.State = pipeline.TickStateFailed
+	case len(paused) > 0:
+		verdict.Reason += "; paused schedules: " + strings.Join(paused, ", ")
 	}
-	if facts.LastClosed.failed() {
-		return pipeline.TickStateFailed, facts.LastClosed.describe()
+	return verdict
+}
+
+func describeStuckTick(tick RunningTick) string {
+	if tick.FailedCause == enums.WORKFLOW_TASK_FAILED_CAUSE_UNSPECIFIED {
+		return fmt.Sprintf("tick %s is stuck: its workflow task timed out", tick.WorkflowID)
 	}
-	reason := facts.LastClosed.describe()
-	if len(paused) > 0 {
-		reason += "; paused schedules: " + strings.Join(paused, ", ")
-	}
-	return pipeline.TickStateOK, reason
+	return fmt.Sprintf("tick %s is stuck: its workflow task failed with %s", tick.WorkflowID, tick.FailedCause)
 }
