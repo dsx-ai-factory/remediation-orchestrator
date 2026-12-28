@@ -4,8 +4,8 @@
 package scriptrt
 
 // coreBuiltinModuleDocs returns structured documentation for the core Starlark
-// built-in modules (time, json, math). These are hand-written because the
-// upstream starlark-go library's types don't carry doc/param metadata.
+// built-in modules. These are hand-written because the upstream starlark-go
+// library's types don't carry doc/param metadata.
 // If the library adds/removes members, these definitions must be updated manually.
 func coreBuiltinModuleDocs() map[string]*StarModule {
 	return map[string]*StarModule{
@@ -168,6 +168,55 @@ func coreBuiltinModuleDocs() map[string]*StarModule {
 			Constants: map[string]StarValue{
 				"e":  &docStarValue{doc: "The mathematical constant e (approximately 2.71828).", starType: "float"},
 				"pi": &docStarValue{doc: "The mathematical constant pi (approximately 3.14159).", starType: "float"},
+			},
+			Types: make(map[string]StarType),
+		},
+		"typed": {
+			Name: "typed",
+			Doc:  "Contract helpers for declaring Starlark value and struct shapes.",
+			Functions: map[string]StarFn{
+				"dict": &docStarFn{
+					doc: "Creates a contract for a dict with typed keys and values.",
+					params: []ArgType{
+						{Name: "key", Type: "typed.contract", Doc: "Positional contract for dictionary keys."},
+						{Name: "value", Type: "typed.contract", Doc: "Positional contract for dictionary values."},
+					},
+					returns: []ArgType{
+						{Name: "contract", Type: "typed.dict", Doc: "Dictionary contract."},
+					},
+				},
+				"list": &docStarFn{
+					doc: "Creates a contract for a list whose elements match the given contract.",
+					params: []ArgType{
+						{Name: "inner", Type: "typed.contract", Doc: "Positional element contract."},
+					},
+					returns: []ArgType{
+						{Name: "contract", Type: "typed.list", Doc: "List contract."},
+					},
+				},
+				"optional": &docStarFn{
+					doc: "Creates a contract that allows None or a value matching the inner contract. An optional default can be supplied.",
+					params: []ArgType{
+						{Name: "inner", Type: "typed.contract", Doc: "Positional inner value contract."},
+						{Name: "default", Type: "any", Doc: "Default value to use when omitted.", Optional: true},
+					},
+					returns: []ArgType{
+						{Name: "contract", Type: "typed.optional", Doc: "Optional value contract."},
+					},
+				},
+				"struct": &docStarFn{
+					doc: "Creates a callable struct contract. Each keyword argument defines a field and its contract.",
+					returns: []ArgType{
+						{Name: "contract", Type: "typed.struct", Doc: "Callable struct contract."},
+					},
+				},
+			},
+			Constants: map[string]StarValue{
+				"any":   &docStarValue{doc: "Matches any Starlark value.", starType: "typed.contract"},
+				"bool":  &docStarValue{doc: "Matches boolean values.", starType: "typed.contract"},
+				"float": &docStarValue{doc: "Matches floating-point values.", starType: "typed.contract"},
+				"int":   &docStarValue{doc: "Matches integer values.", starType: "typed.contract"},
+				"str":   &docStarValue{doc: "Matches string values.", starType: "typed.contract"},
 			},
 			Types: make(map[string]StarType),
 		},

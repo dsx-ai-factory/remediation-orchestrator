@@ -1,0 +1,114 @@
+---
+title: "typed"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+import { StarlarkParams } from "../../../../components/StarlarkParams";
+import { StarlarkParam } from "../../../../components/StarlarkParam";
+
+Contract helpers for declaring Starlark value and struct shapes.
+
+## Members
+
+- [any](#any)
+- [bool](#bool)
+- [float](#float)
+- [int](#int)
+- [str](#str)
+- [dict](#dict)
+- [list](#list)
+- [optional](#optional)
+- [struct](#struct)
+
+## any
+
+<StarlarkMember signature="typed.any" type="typed.contract">
+Matches any Starlark value.
+</StarlarkMember>
+
+## bool
+
+<StarlarkMember signature="typed.bool" type="typed.contract">
+Matches boolean values.
+</StarlarkMember>
+
+## float
+
+<StarlarkMember signature="typed.float" type="typed.contract">
+Matches floating-point values.
+</StarlarkMember>
+
+## int
+
+<StarlarkMember signature="typed.int" type="typed.contract">
+Matches integer values.
+</StarlarkMember>
+
+## str
+
+<StarlarkMember signature="typed.str" type="typed.contract">
+Matches string values.
+</StarlarkMember>
+
+## dict
+
+<StarlarkMember signature="typed.dict(key, value)">
+Creates a contract for a dict with typed keys and values.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="key" type="typed.contract">Positional contract for dictionary keys.</StarlarkParam>
+<StarlarkParam name="value" type="typed.contract">Positional contract for dictionary values.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="contract" type="typed.dict">Dictionary contract.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list
+
+<StarlarkMember signature="typed.list(inner)">
+Creates a contract for a list whose elements match the given contract.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="inner" type="typed.contract">Positional element contract.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="contract" type="typed.list">List contract.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## optional
+
+<StarlarkMember signature="typed.optional(inner, default?)">
+Creates a contract that allows None or a value matching the inner contract. An optional default can be supplied.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="inner" type="typed.contract">Positional inner value contract.</StarlarkParam>
+<StarlarkParam name="default" type="any" optional>Default value to use when omitted.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="contract" type="typed.optional">Optional value contract.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## struct
+
+<StarlarkMember signature="typed.struct()">
+Creates a callable struct contract. Each keyword argument defines a field and its contract.
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="contract" type="typed.struct">Callable struct contract.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>

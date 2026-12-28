@@ -164,6 +164,9 @@ navigation:
               - page: "time"
                 slug: "time"
                 path: ./pages/reference/starlark/modules/time.mdx
+              - page: "typed"
+                slug: "typed"
+                path: ./pages/reference/starlark/modules/typed.mdx
               - page: "agent"
                 slug: "agent"
                 path: ./pages/reference/starlark/modules/agent.mdx

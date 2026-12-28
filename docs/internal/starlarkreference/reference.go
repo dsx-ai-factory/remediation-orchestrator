@@ -91,7 +91,7 @@ func Generate(specDocs SpecDocs, moduleConfigTOML ...string) (*Reference, error)
 
 	sortModuleDocs(docs)
 
-	coreModules := make([]scriptrt.StarModuleDoc, 0, 3)
+	coreModules := make([]scriptrt.StarModuleDoc, 0, 4)
 	maestroModules := make([]scriptrt.StarModuleDoc, 0, len(docs))
 	var maestroGlobals *scriptrt.StarModuleDoc
 	for i := range docs {
@@ -99,7 +99,7 @@ func Generate(specDocs SpecDocs, moduleConfigTOML ...string) (*Reference, error)
 			docs[i].AutoLoaded = f.AutoLoaded
 		}
 		switch docs[i].Name {
-		case "json", "math", "time":
+		case "json", "math", "time", "typed":
 			coreModules = append(coreModules, docs[i])
 		case "":
 			maestroGlobals = &docs[i]

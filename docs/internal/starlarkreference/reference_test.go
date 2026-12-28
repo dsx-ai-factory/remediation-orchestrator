@@ -33,8 +33,14 @@ func TestGenerateIncludesExpectedSections(t *testing.T) {
 	if len(ref.Language.Functions) == 0 {
 		t.Fatal("expected language functions")
 	}
-	if len(ref.CoreModules) != 3 {
-		t.Fatalf("CoreModules length = %d, want 3", len(ref.CoreModules))
+	if len(ref.CoreModules) != 4 {
+		t.Fatalf("CoreModules length = %d, want 4", len(ref.CoreModules))
+	}
+	assertModule(t, ref.CoreModules, "typed")
+	for _, module := range ref.MaestroModules {
+		if module.Name == "typed" {
+			t.Fatal("typed was classified as a product module")
+		}
 	}
 	if ref.MaestroGlobals.Name != "" {
 		t.Fatalf("MaestroGlobals.Name = %q, want empty builtin module name", ref.MaestroGlobals.Name)
@@ -129,6 +135,7 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 		"globals/maestro.mdx",
 		"modules/overview.mdx",
 		"modules/math.mdx",
+		"modules/typed.mdx",
 		"types/overview.mdx",
 		"types/dict.mdx",
 		"types/result.mdx",
@@ -143,6 +150,7 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 		"globals/constants.mdx": pageGeneratorSourcePath,
 		"globals/maestro.mdx":   referenceGeneratorSourcePath,
 		"modules/math.mdx":      coreBuiltinDocsSourcePath,
+		"modules/typed.mdx":     coreBuiltinDocsSourcePath,
 		"types/workflow.mdx":    "modules/workflows/workflows.go",
 	}
 	for generatedFile, sourcePath := range expectedEditSources {

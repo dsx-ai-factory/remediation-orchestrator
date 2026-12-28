@@ -8,6 +8,10 @@ import { WorkflowTimelineApp } from './script_workflow_timeline'
 import '@nvidia-elements/monaco/editor/define.js'
 import { get } from './object_utils'
 import { getCallContext } from './repl_call_context'
+import {
+    isCompatibleCompletionType,
+    resolveCompletionObject,
+} from './repl_completions'
 
 // --- Constants ---
 const POLLING_INTERVAL_MS = 3000
@@ -27,6 +31,11 @@ let scriptNamesCacheTimestamp = 0
 const scriptExportsCache = {}
 let completionProviderRegistered = false
 let completionErrors = []
+
+function invalidateVariablesCache() {
+    variablesCache = null
+    variablesCacheTimestamp = 0
+}
 
 // --- Helper Functions ---
 const parseJWT = (token) => {
@@ -453,9 +462,10 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
             // Dot completion: module.member or a nested member.
             const dotMatch = textUntilPosition.match(/(\w+(?:\.\w+)*)\.(\w*)$/)
             if (dotMatch) {
-                const objectDoc = await resolveDocumentedObject(
-                    workflowID,
-                    modules,
+                const objectDoc = await resolveCompletionObject(
+                    (path) =>
+                        resolveDocumentedObject(workflowID, modules, path),
+                    variablesCache,
                     dotMatch[1]
                 )
                 if (!objectDoc) return { suggestions: [] }
@@ -544,7 +554,9 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
                 // the expected parameter type at the current position.
                 if (variablesCache) {
                     for (const [name, info] of Object.entries(variablesCache)) {
-                        if (!expectedType || info.type === expectedType) {
+                        if (
+                            isCompatibleCompletionType(expectedType, info.type)
+                        ) {
                             callSuggestions.push({
                                 label: name,
                                 kind: monaco.languages.CompletionItemKind
@@ -1758,6 +1770,10 @@ function ReplApp({ temporalUIBasePath }) {
             scrollToBottom()
         }
     }, [messages, scrollToBottom, isLoading])
+
+    useEffect(() => {
+        invalidateVariablesCache()
+    }, [messages])
 
     // Mark component as mounted, initialize shared tooltip, track hash
     useEffect(() => {

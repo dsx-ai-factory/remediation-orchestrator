@@ -247,6 +247,15 @@ func TestCoreBuiltinModulesInJSONDocs(t *testing.T) {
 		return m
 	}
 
+	findFn := func(mod *StarModuleDoc, name string) *StarFnDoc {
+		for i := range mod.Functions {
+			if mod.Functions[i].Name == name {
+				return &mod.Functions[i]
+			}
+		}
+		return nil
+	}
+
 	constNames := func(mod *StarModuleDoc) map[string]bool {
 		m := make(map[string]bool)
 		for _, c := range mod.Constants {
@@ -309,6 +318,48 @@ func TestCoreBuiltinModulesInJSONDocs(t *testing.T) {
 		if !mathConsts[expected] {
 			t.Errorf("expected math module to have constant %q", expected)
 		}
+	}
+
+	// Verify typed module
+	typedMod := findModule("typed")
+	if typedMod == nil {
+		t.Fatal("expected to find typed module in docs")
+	}
+	typedFns := fnNames(typedMod)
+	for _, expected := range []string{"dict", "list", "optional", "struct"} {
+		if !typedFns[expected] {
+			t.Errorf("expected typed module to have function %q", expected)
+		}
+	}
+	if len(typedFns) != 4 {
+		t.Errorf("expected typed module to expose exactly 4 functions, got %v", typedFns)
+	}
+	for _, fnName := range []string{"dict", "list", "optional"} {
+		fn := findFn(typedMod, fnName)
+		if fn == nil {
+			t.Fatalf("expected typed module to have %s function", fnName)
+		}
+		for _, param := range fn.Params {
+			if param.Name != "default" && param.Type != "typed.contract" {
+				t.Errorf("typed.%s param %s type = %q, want typed.contract", fnName, param.Name, param.Type)
+			}
+		}
+	}
+	typedStruct := findFn(typedMod, "struct")
+	if typedStruct == nil {
+		t.Fatal("expected typed module to have struct function")
+	}
+	if len(typedStruct.Params) != 0 {
+		t.Errorf("expected typed.struct to avoid synthetic params, got %+v", typedStruct.Params)
+	}
+	typedConsts := constNames(typedMod)
+	for _, expected := range []string{"any", "bool", "float", "int", "str"} {
+		if !typedConsts[expected] {
+			t.Errorf("expected typed module to have constant %q", expected)
+		}
+	}
+	if len(typedConsts) != 5 {
+		t.Errorf("expected typed module to expose exactly 5 constants, got %v", typedConsts)
 	}
 
 	// Verify struct is in builtins

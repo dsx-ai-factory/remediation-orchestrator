@@ -11,11 +11,9 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt/typed"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/starlarkutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
-	starlarkjson "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
-	starlarkmath "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math"
-	starlarktime "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
@@ -237,10 +235,9 @@ func (s *REPLSession) constructBuiltIns() (starlark.StringDict, error) {
 		}
 	}
 
-	builtIns["struct"] = starlark.NewBuiltin("struct", starlarkstruct.Make)
-	builtIns["json"] = starlarkjson.Module
-	builtIns["math"] = starlarkmath.Module
-	builtIns["time"] = starlarktime.Module
+	for name, module := range wfutil.Iterate(CoreStarlarkBuiltins()) {
+		builtIns[name] = module
+	}
 
 	// Add Result type constructors
 	builtIns["result"] = starlark.NewBuiltin("result", makeResult)
@@ -354,7 +351,7 @@ func (s *REPLSession) GetSessionVariables() (string, error) {
 		}
 	}
 
-	variables := make(map[string]interface{})
+	variables := make(map[string]replSessionVariable)
 
 	initialBuiltins, err := s.constructBuiltIns()
 	if err != nil {
@@ -378,9 +375,10 @@ func (s *REPLSession) GetSessionVariables() (string, error) {
 		}
 
 		// This is a user-defined variable
-		variables[name] = map[string]interface{}{
-			"type":  value.Type(),
-			"value": value.String(),
+		variables[name] = replSessionVariable{
+			Type:       value.Type(),
+			Value:      value.String(),
+			Attributes: typed.ValueAttributes(value),
 		}
 	}
 
@@ -390,6 +388,12 @@ func (s *REPLSession) GetSessionVariables() (string, error) {
 	}
 
 	return string(jsonBytes), nil
+}
+
+type replSessionVariable struct {
+	Type       string            `json:"type"`
+	Value      string            `json:"value"`
+	Attributes []typed.Attribute `json:"attributes,omitempty"`
 }
 
 // replPrint simulates the behavior of the REPL's print function.

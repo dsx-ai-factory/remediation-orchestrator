@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "typed",
+    srcs = [
+        "attributes.go",
+        "dict.go",
+        "list.go",
+        "optional.go",
+        "primitive.go",
+        "struct.go",
+        "typed.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt/typed",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//third_party/starlark-go/starlark",
+        "//third_party/starlark-go/starlarkstruct",
+    ],
+)
+
+go_test(
+    name = "typed_test",
+    size = "small",
+    srcs = [
+        "dict_test.go",
+        "list_test.go",
+        "optional_test.go",
+        "primitive_test.go",
+        "struct_test.go",
+        "test_helpers_test.go",
+    ],
+    embed = [":typed"],
+    deps = [
+        "//third_party/starlark-go/starlark",
+        "//third_party/starlark-go/starlarkstruct",
+        "//third_party/starlark-go/syntax",
+    ],
+)

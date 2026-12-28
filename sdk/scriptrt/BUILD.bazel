@@ -38,6 +38,7 @@ go_library(
     deps = [
         "//sdk/md",
         "//sdk/scriptrt/docstring",
+        "//sdk/scriptrt/typed",
         "//sdk/starlarkutil",
         "//sdk/telemetry",
         "//sdk/wfutil",

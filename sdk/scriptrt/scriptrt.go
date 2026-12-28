@@ -21,6 +21,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt/typed"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 	starlarkjson "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
 	starlarkmath "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math"
@@ -286,6 +287,7 @@ func CoreStarlarkBuiltins() map[string]starlark.Value {
 		"json":   starlarkjson.Module,
 		"math":   starlarkmath.Module,
 		"time":   starlarktime.Module,
+		"typed":  typed.Module,
 	}
 }
 
