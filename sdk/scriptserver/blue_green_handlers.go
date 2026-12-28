@@ -24,6 +24,7 @@ import (
 // @Param designation formData string true "Designation (stable or latest)"
 // @Success 303 {string} string "See Other"
 // @Failure 400 {string} string "Bad Request"
+// @Failure 409 {string} string "Conflict"
 // @Router /api/v1/script/version/{id}/update-percentage [post]
 func (ss *ScriptServer) updateVersionPercentage(w http.ResponseWriter, r *http.Request) {
 	var err error
@@ -43,6 +44,10 @@ func (ss *ScriptServer) updateVersionPercentage(w http.ResponseWriter, r *http.R
 	percentageInt, err := strconv.Atoi(percentage)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("invalid percentage: %v", err), http.StatusBadRequest)
+		return
+	}
+	if percentageInt < 0 || percentageInt > 100 {
+		http.Error(w, "invalid percentage: must be 0-100", http.StatusBadRequest)
 		return
 	}
 

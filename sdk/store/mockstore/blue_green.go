@@ -120,7 +120,7 @@ func (ms *MockStore) UpdateVersionTrafficPercentage(ctx context.Context, scriptI
 	}
 
 	if (complementVersion == nil || complementVersion.Script == nil) && designation == store.ScriptVersionDesignationLatest && percentage < 100 {
-		return fmt.Errorf("complement version not found and percentage (%d%%) is less than 100", percentage)
+		return fmt.Errorf("%w: complement version not found and percentage (%d%%) is less than 100", store.ErrTrafficPolicyConflict, percentage)
 	}
 
 	// Delete existing configs for this script name

@@ -249,7 +249,7 @@ func (p *PGXStore) updateVersionTrafficPercentageWithTx(
 	if errors.Is(activeErr, pgx.ErrNoRows) {
 		if designation == store.ScriptVersionDesignationLatest {
 			if percentage < 100 {
-				return fmt.Errorf("complement version not found and percentage (%d%%) is less than 100", percentage)
+				return fmt.Errorf("%w: complement version not found and percentage (%d%%) is less than 100", store.ErrTrafficPolicyConflict, percentage)
 			}
 			return fmt.Errorf(
 				"%w: script %s is not the active latest version",
@@ -274,7 +274,7 @@ func (p *PGXStore) updateVersionTrafficPercentageWithTx(
 			complementID = *stableID
 		}
 		if complementID == uuid.Nil && percentage < 100 {
-			return fmt.Errorf("complement version not found and percentage (%d%%) is less than 100", percentage)
+			return fmt.Errorf("%w: complement version not found and percentage (%d%%) is less than 100", store.ErrTrafficPolicyConflict, percentage)
 		}
 	}
 

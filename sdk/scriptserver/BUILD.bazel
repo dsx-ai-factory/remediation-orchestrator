@@ -32,6 +32,7 @@ go_library(
         "//sdk/core",
         "//sdk/highlight",
         "//sdk/htmlutil",
+        "//sdk/httpresponse",
         "//sdk/router",
         "//sdk/scriptrt",
         "//sdk/scriptworkflow",
@@ -42,6 +43,7 @@ go_library(
         "//sdk/workflowexec",
         "@com_github_google_uuid//:uuid",
         "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
         "@io_temporal_go_api//workflow/v1:workflow",
         "@io_temporal_go_sdk//activity",
         "@io_temporal_go_sdk//client",
@@ -58,6 +60,7 @@ copy_to_bin(
 go_test(
     name = "scriptserver_test",
     srcs = [
+        "blue_green_handlers_test.go",
         "bulk_activity_tenant_test.go",
         "script_analysis_test.go",
         "script_server_test.go",
@@ -78,6 +81,7 @@ go_test(
         "//sdk/auth/token",
         "//sdk/core",
         "//sdk/dbtest",
+        "//sdk/httpresponse/httpresponsetest",
         "//sdk/scriptrt",
         "//sdk/store",
         "//sdk/store/mockstore",
