@@ -247,11 +247,12 @@ func (s *AgentIndexStore) UpsertRunReflection(ctx context.Context, workflowID, r
 	query := `
 INSERT INTO agent_run_reflections (agent_run_id, kind, payload, created_at)
 VALUES (
-    (SELECT id FROM agent_runs WHERE workflow_id = @workflow_id AND run_id = @run_id),
+    (SELECT id FROM agent_runs WHERE tenant_uuid = @tenant_uuid AND workflow_id = @workflow_id AND run_id = @run_id),
     @kind, @payload, NOW()
 ) ON CONFLICT (agent_run_id, kind) DO UPDATE SET payload = EXCLUDED.payload, created_at = NOW()`
 
 	_, err := s.pool.Exec(ctx, query, pgx.NamedArgs{
+		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
 		"workflow_id": workflowID,
 		"run_id":      runID,
 		"kind":        kind,
@@ -270,9 +271,13 @@ func (s *AgentIndexStore) GetRunReflections(ctx context.Context, workflowID, run
 SELECT ref.kind, ref.payload
 FROM agent_run_reflections ref
 JOIN agent_runs r ON r.id = ref.agent_run_id
-WHERE r.workflow_id = @workflow_id AND r.run_id = @run_id`
+WHERE r.tenant_uuid = @tenant_uuid AND r.workflow_id = @workflow_id AND r.run_id = @run_id`
 
-	rows, err := s.pool.Query(ctx, query, pgx.NamedArgs{"workflow_id": workflowID, "run_id": runID})
+	rows, err := s.pool.Query(ctx, query, pgx.NamedArgs{
+		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
+		"workflow_id": workflowID,
+		"run_id":      runID,
+	})
 	if err != nil {
 		return nil, err
 	}
