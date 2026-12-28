@@ -219,7 +219,7 @@ func TestComputeLifecycleContractWithSSA(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	getInstance := w.Activities["launchlayer/get_instance"].(func(context.Context, instanceArgs) (*Instance, error))
-	submitOperation := w.Activities["launchlayer/submit_operation"].(func(context.Context, submitArgs) (*Operation, error))
+	submitOperation := w.Activities["launchlayer/submit_instance_action"].(func(context.Context, submitArgs) (*Operation, error))
 	getOperation := w.Activities["launchlayer/get_operation"].(func(context.Context, operationArgs) (*Operation, error))
 	ctx := t.Context()
 

@@ -134,7 +134,6 @@ func TestInvalidConfig(t *testing.T) {
 		name   string
 		change func(*ModuleConfig)
 	}{
-		{"empty configuration", func(c *ModuleConfig) { *c = ModuleConfig{} }},
 		{"insecure compute endpoint", func(c *ModuleConfig) { c.BaseURL = "http://compute.example.com" }},
 		{"credentials in token URL", func(c *ModuleConfig) { c.SSATokenURL = "https://user@identity.example.com/token" }},
 		{"missing organization", func(c *ModuleConfig) { c.OrgID = " " }},

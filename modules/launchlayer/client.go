@@ -244,6 +244,9 @@ func isRetryableHTTPStatus(status int) bool {
 }
 
 func (c *client) request(ctx context.Context, method, path string, query url.Values, body []byte, result any) error {
+	if c.tokens == nil {
+		return invalidRequest(errors.New("configure [modules.launchlayer] before calling LaunchLayer"))
+	}
 	endpoint := strings.TrimRight(c.config.BaseURL, "/") + path
 	if encoded := query.Encode(); encoded != "" {
 		endpoint += "?" + encoded

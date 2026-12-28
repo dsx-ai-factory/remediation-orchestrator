@@ -37,6 +37,7 @@ Inspect LaunchLayer instances and submit or track Compute API lifecycle operatio
 - [power_cycle_instance](#power_cycle_instance)
 - [resolve_instance](#resolve_instance)
 - [restart_instance](#restart_instance)
+- [submit_operation](#submit_operation)
 - [wait_for_operation](#wait_for_operation)
 
 ## get_instance
@@ -112,6 +113,24 @@ Request an asynchronous restart of a VM or bare-metal instance. Use get\_operati
 <StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
 <StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
 <StarlarkParam name="reason" type="string" optional>Reason for the restart.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="operation" type="launchlayer.Operation">Current lifecycle operation state.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## submit_operation
+
+<StarlarkMember signature="launchlayer.submit_operation(instance_id, operation_id, action, reason?)">
+Retired. Only recorded workflows can replay this call. Use restart\_instance or power\_cycle\_instance.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="instance_id" type="string">LaunchLayer Compute instance ID.</StarlarkParam>
+<StarlarkParam name="operation_id" type="string">Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason.</StarlarkParam>
+<StarlarkParam name="action" type="string">Recorded lifecycle action.</StarlarkParam>
+<StarlarkParam name="reason" type="string" optional>Recorded reason.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

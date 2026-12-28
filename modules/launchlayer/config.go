@@ -34,6 +34,11 @@ type ModuleConfig struct {
 }
 
 func (config ModuleConfig) Validate() error {
+	// Recorded workflows must rebuild the original empty table before replay
+	// can consume their activity results. It grants no access to Compute.
+	if config == (ModuleConfig{}) {
+		return nil
+	}
 	if err := validateEndpoint("base_url", config.BaseURL); err != nil {
 		return err
 	}
@@ -76,6 +81,9 @@ func (config ModuleConfig) ssaConfig() ssaauth.Config {
 func newConfiguredClient(config ModuleConfig) (*client, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
+	}
+	if config == (ModuleConfig{}) {
+		return &client{}, nil
 	}
 	tokens, err := ssaauth.NewTokenSource(config.ssaConfig())
 	if err != nil {

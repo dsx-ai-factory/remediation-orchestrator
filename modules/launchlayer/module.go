@@ -4,6 +4,7 @@
 package launchlayer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,7 +20,10 @@ import (
 // ModuleName keeps tenant registration and Temporal activity names aligned.
 const ModuleName = "launchlayer"
 
+var errRetiredSubmit = errors.New("launchlayer.submit_operation is retired. Use restart_instance or power_cycle_instance")
+
 type module struct {
+	legacySubmit    temporalutil.ExecuteActivityFunc[submitArgs, Operation]
 	getInstance     temporalutil.ExecuteActivityFunc[instanceArgs, Instance]
 	resolveInstance temporalutil.ExecuteActivityFunc[resolveInstanceArgs, Instance]
 	submitOperation temporalutil.ExecuteActivityFunc[submitArgs, Operation]
@@ -35,8 +39,13 @@ func newModule(w worker.Worker, api *client) *module {
 	return &module{
 		getInstance:     temporalutil.RegisterActivity(w, ModuleName, "get_instance", api.getInstance, timeouts),
 		resolveInstance: temporalutil.RegisterActivity(w, ModuleName, "resolve_instance", api.resolveInstance, timeouts),
-		submitOperation: temporalutil.RegisterActivity(w, ModuleName, "submit_operation", api.submitOperation, timeouts),
-		getOperation:    temporalutil.RegisterActivity(w, ModuleName, "get_operation", api.getOperation, timeouts),
+		submitOperation: temporalutil.RegisterActivity(w, ModuleName, "submit_instance_action", api.submitOperation, timeouts),
+		// An old workflow can keep its default version after replay catches up.
+		// Never let a newly dispatched legacy command reach Compute.
+		legacySubmit: temporalutil.RegisterActivity(w, ModuleName, "submit_operation", func(context.Context, submitArgs) (*Operation, error) {
+			return nil, invalidRequest(errRetiredSubmit)
+		}, timeouts),
+		getOperation: temporalutil.RegisterActivity(w, ModuleName, "get_operation", api.getOperation, timeouts),
 	}
 }
 
@@ -110,6 +119,24 @@ func (m *module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Return{{Name: "instance", Doc: "The uniquely matched Compute instance."}},
 			func(ctx workflow.Context, serial, machineID string) (*Instance, error) {
 				return m.resolveInstance(ctx, resolveInstanceArgs{Serial: serial, MachineID: machineID}).Get(ctx)
+			},
+		),
+		"submit_operation": scriptrt.MakeStarFn(
+			"Retired. Only recorded workflows can replay this call. Use restart_instance or power_cycle_instance.",
+			[]scriptrt.Param{
+				instanceID, operationID,
+				{Name: "action", Doc: "Recorded lifecycle action."},
+				{Name: "reason", Doc: "Recorded reason.", Optional: true, Default: ""},
+			},
+			operation,
+			func(ctx workflow.Context, id, key, action, reason string) (*Operation, error) {
+				if workflow.GetVersion(ctx, "launchlayer-retire-submit-operation", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+					return nil, errRetiredSubmit
+				}
+				return m.legacySubmit(ctx, submitArgs{
+					Operation: operationArgs{InstanceID: id, OperationID: key},
+					Request:   operationRequest{Action: action, Reason: reason},
+				}).Get(ctx)
 			},
 		),
 		"restart_instance": scriptrt.MakeStarFn(
