@@ -60,7 +60,7 @@ func TestHistory_Query(t *testing.T) {
 			Hostname:   "node-001",
 			WorkflowID: "workflow-001",
 			EventType:  DIAGNOSED,
-			Tags:       map[string]string{"reason": "disk_failure"},
+			Tags:       map[string]string{"reason": "disk_failure", "reason.code": "disk"},
 		},
 		{
 			CreatedAt:  baseTime.Add(2 * time.Hour),
@@ -184,12 +184,13 @@ func TestHistory_Query(t *testing.T) {
 			},
 		},
 		{
-			name: "filter by tag with invalid key",
+			name: "filter by dotted tag key",
 			filter: QueryConditions{
 				Limit: 10,
-				Tags:  map[string]string{"reason-invalid": "disk_failure"},
+				Tags:  map[string]string{"reason.code": "disk"},
 			},
-			expectErr: true,
+			wantTotalItems: 1,
+			wantRowCount:   1,
 		},
 	}
 

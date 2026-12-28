@@ -178,7 +178,7 @@ func nodeHistoryToTableRow(entry *NodeHistory) map[string]any {
 		"tags": entry.Tags,
 	}
 	for k, v := range entry.Tags {
-		row["tag_"+strings.ReplaceAll(k, "-", "_")] = v
+		row["tag_"+k] = v
 	}
 	return row
 }
@@ -438,7 +438,7 @@ func (mod *Module) createNodeHistoryTable(ctx context.Context) (*htmlutil.Table,
 			continue
 		}
 		column := htmlutil.Column{
-			ID:                                   "tag_" + strings.ReplaceAll(key, "-", "_"),
+			ID:                                   "tag_" + key,
 			Header:                               "Tag: " + strings.Title(strings.ReplaceAll(key, "_", " ")),
 			Field:                                "tag_" + key,
 			Width:                                "160px",

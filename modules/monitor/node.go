@@ -245,34 +245,42 @@ func (dp *nodeHistoryTableProvider) GetData(ctx context.Context, req htmlutil.Ta
 	if dp.history == nil || dp.nodeID == "" {
 		return htmlutil.TableData{}, fmt.Errorf("history module or nodeID not set")
 	}
-	_, events, err := dp.history.Query(ctx, history.QueryConditions{
+	conditions := history.QueryConditions{
 		Hostname:  dp.nodeID,
 		SortBy:    "occurred_at",
 		SortOrder: "desc",
-		Limit:     nodeHistoryLimit,
-	})
+		Limit:     req.PageSize,
+		Offset:    (max(req.Page, 1) - 1) * req.PageSize,
+		Tags:      make(map[string]string),
+	}
+	if (req.SortColumn == "timestamp" || req.SortColumn == "occurred_at") && req.SortDir == htmlutil.SortAsc {
+		conditions.SortOrder = "asc"
+	}
+	if eventType := req.Filters["event_type"]; eventType != "" {
+		if history.ValidateEventType(eventType) != nil {
+			return htmlutil.TableData{}, nil
+		}
+		conditions.EventTypes = []string{eventType}
+	}
+	if ticket := strings.TrimSpace(req.Filters["ticket_key"]); ticket != "" {
+		conditions.Tags["ticket"] = ticket
+	}
+	if status := req.Filters["ticket_status"]; status != "" {
+		conditions.Tags["status"] = status
+	}
+	for column, value := range req.Filters {
+		if key, ok := strings.CutPrefix(column, "tag_"); ok && value != "" {
+			conditions.Tags[key] = value
+		}
+	}
+
+	total, events, err := dp.history.Query(ctx, conditions)
 	if err != nil {
 		return htmlutil.TableData{}, err
 	}
 
-	// Filtering (by event type, etc)
-	filtered, err := filterTableRows(events, req.Filters)
-	if err != nil {
-		return htmlutil.TableData{}, err
-	}
-
-	// The query already returns newest first when no sort column is requested.
-	if req.SortColumn != "" {
-		filtered = sortTableRows(filtered, req.SortColumn, req.SortDir)
-	}
-
-	total := len(filtered)
-	// Pagination
-	paged := paginateTableRows(filtered, req.Page, req.PageSize)
-
-	// Format for table
-	rows := make([]any, len(paged))
-	for i, e := range paged {
+	rows := make([]any, len(events))
+	for i, e := range events {
 		details := e.Tags["reason"]
 		if details == "" {
 			details = e.Tags["message"]
@@ -294,7 +302,7 @@ func (dp *nodeHistoryTableProvider) GetData(ctx context.Context, req htmlutil.Ta
 			"tags": e.Tags,
 		}
 		for k, v := range e.Tags {
-			row["tag_"+strings.ReplaceAll(k, "-", "_")] = v
+			row["tag_"+k] = v
 		}
 		rows[i] = row
 	}
@@ -359,10 +367,11 @@ func getNodeHistoryTable(r *http.Request, cfg NodeHistoryTableConfig) (*htmlutil
 	tagColumns := make([]htmlutil.Column, 0)
 	for _, key := range distinctTagKeys {
 		if !slices.Contains(excludedTagKeys, key) {
+			columnID := "tag_" + key
 			tagColumns = append(tagColumns, htmlutil.Column{
-				ID:     "tag_" + strings.ReplaceAll(key, "-", "_"),
+				ID:     columnID,
 				Header: "Tag: " + strings.Title(strings.ReplaceAll(key, "_", " ")),
-				Field:  "tag_" + key,
+				Field:  columnID,
 				// Definite width avoids NVE minmax(auto, ...) which sizes header vs
 				// cells differently when values are longer than the header label.
 				Width:           "160px",

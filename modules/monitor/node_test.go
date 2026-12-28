@@ -5,9 +5,11 @@ package monitor
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -489,6 +491,109 @@ func TestNodeHistoryTableProvider_SortsSameTimestampByEventID(t *testing.T) {
 	}
 }
 
+func TestNodeHistoryTableProvider_FullHistory(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = pool.Exec(t.Context(), `
+		INSERT INTO node_history (hostname, workflow_id, occurred_at, tenant_uuid, event_type, tags)
+		SELECT 'node', 'workflow', now() - n * interval '1 second', @tenant, @state,
+		       jsonb_build_object('ticket', 'OPS-' || n)
+		FROM generate_series(1, 1001) AS n
+	`, pgx.NamedArgs{"tenant": tenant.DefaultTenantUUID, "state": history.DIAGNOSED})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	provider := nodeHistoryTableProvider{history: hm, nodeID: "node"}
+	for _, tt := range []struct {
+		name      string
+		page      int
+		direction htmlutil.SortDirection
+		ticket    string
+		wantTotal int
+		wantRows  int
+		wantFirst string
+	}{
+		{"newest by default", 1, "", "", 1001, 100, "OPS-1"},
+		{"last page", 11, htmlutil.SortDesc, "", 1001, 1, "OPS-1001"},
+		{"oldest first", 1, htmlutil.SortAsc, "", 1001, 100, "OPS-1001"},
+		{"past end", 12, htmlutil.SortAsc, "", 1001, 0, ""},
+		{"filter before paging", 1, htmlutil.SortDesc, " ops-1001 ", 1, 1, "OPS-1001"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := htmlutil.TableRequest{
+				Page: tt.page, PageSize: 100,
+				Filters: map[string]string{"ticket_key": tt.ticket},
+			}
+			if tt.direction != "" {
+				req.SortColumn = "timestamp"
+				req.SortDir = tt.direction
+			}
+			data, queryErr := provider.GetData(t.Context(), req)
+			if queryErr != nil {
+				t.Fatal(queryErr)
+			}
+			if data.TotalItems != tt.wantTotal || len(data.Rows) != tt.wantRows {
+				t.Fatalf("got %d total, %d rows, want %d total, %d rows", data.TotalItems, len(data.Rows), tt.wantTotal, tt.wantRows)
+			}
+			if tt.wantRows > 0 {
+				if got := data.Rows[0].(map[string]any)["ticket_key"]; got != tt.wantFirst {
+					t.Errorf("first ticket = %v, want %s", got, tt.wantFirst)
+				}
+			}
+		})
+	}
+}
+
+func TestNodeHistoryTableProvider_EventTypeFilter(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	err = hm.BatchInsert(t.Context(), []*history.NodeHistory{
+		{Hostname: "node", WorkflowID: "first", OccurredAt: now, EventType: history.ENTERED_BREAKFIX},
+		{Hostname: "node", WorkflowID: "second", OccurredAt: now, EventType: history.DIAGNOSED, Tags: map[string]string{"ticket": "OPS-1"}},
+		{Hostname: "other", WorkflowID: "third", OccurredAt: now, EventType: history.DIAGNOSED, Tags: map[string]string{"ticket": "OPS-2"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	provider := nodeHistoryTableProvider{history: hm, nodeID: "node"}
+	for _, tt := range []struct {
+		filter string
+		want   int
+	}{
+		{"", 2},
+		{history.DIAGNOSED, 1},
+		{"UNKNOWN_EVENT", 0},
+		{" DIAGNOSED ", 0},
+		{" ", 0},
+	} {
+		data, queryErr := provider.GetData(t.Context(), htmlutil.TableRequest{
+			Page: 1, PageSize: 10, Filters: map[string]string{"event_type": tt.filter},
+		})
+		if queryErr != nil {
+			t.Errorf("filter %q: %v", tt.filter, queryErr)
+			continue
+		}
+		if data.TotalItems != tt.want || len(data.Rows) != tt.want {
+			t.Errorf("filter %q: got %d total, %d rows, want %d", tt.filter, data.TotalItems, len(data.Rows), tt.want)
+			continue
+		}
+		if tt.filter == history.DIAGNOSED && data.Rows[0].(map[string]any)["ticket_key"] != "OPS-1" {
+			t.Errorf("wrong node or event for %q: %v", tt.filter, data.Rows)
+		}
+	}
+}
+
 func TestNodeHistoryTable_CSVExport(t *testing.T) {
 	ctx := context.Background()
 
@@ -515,7 +620,14 @@ func TestNodeHistoryTable_CSVExport(t *testing.T) {
 			OccurredAt: baseTime.Add(1 * time.Hour),
 			EventType:  history.ASSIGNED_TO_ENGINEER,
 			WorkflowID: "test-workflow",
-			Tags:       map[string]string{"ticket": "OPS-101", "status": "OPEN"},
+			Tags:       map[string]string{"ticket": "OPS-101", "status": "OPEN", "repair-code": "GPU_1%", "repair_code": "board", "reason.code": "disk"},
+		},
+		{
+			Hostname:   "test-node",
+			OccurredAt: baseTime.Add(2 * time.Hour),
+			EventType:  history.ASSIGNED_TO_ENGINEER,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"ticket": "OPS-102", "status": "CLOSED", "repair-code": "GPUX12", "repair_code": "GPU_1%"},
 		},
 	})
 	if err != nil {
@@ -547,5 +659,44 @@ func TestNodeHistoryTable_CSVExport(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Content-Type"), "text/csv") {
 		t.Errorf("expected CSV Content-Type, got %s", rec.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(rec.Body.String(), "OPS-101") || !strings.Contains(rec.Body.String(), "OPS-102") {
+		t.Fatalf("missing tickets in CSV: %s", rec.Body)
+	}
+	records, err := csv.NewReader(rec.Body).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for header, want := range map[string]string{"Tag: Repair-Code": "GPUX12", "Tag: Repair Code": "GPU_1%"} {
+		index := slices.Index(records[0], header)
+		if index < 0 || records[1][index] != want {
+			t.Errorf("expected %q in newest row under %q, got %v", want, header, records[:2])
+		}
+	}
+
+	for _, tt := range []struct {
+		filter           string
+		want101, want102 bool
+	}{
+		{"ticket_key=+ops-10%25+&filter_tag_repair-code=GPU_1%25", true, true},
+		{"tag_repair-code=gpux12", false, true},
+		{"tag_repair_code=board", true, false},
+		{"tag_reason.code=disk", true, false},
+		{"tag_repair_code=boar", false, false},
+		{"ticket_key=OPS-10_", true, true},
+		{"ticket_status=OPEN&filter_ticket_key=%25101", true, false},
+		{"ticket_status=open", true, false},
+		{"ticket_status=CL_S%25", false, true},
+		{"ticket_status=OP", false, false},
+		{"ticket_status=OPEN&filter_ticket_key=OPS-102", false, false},
+		{"event_type=DIAGNOSED", false, false},
+	} {
+		filteredReq := httptest.NewRequestWithContext(req.Context(), http.MethodGet, "/monitor/node?nodeId=test-node&format=csv&filter_"+tt.filter, nil)
+		result := httptest.NewRecorder()
+		m.monitorNode(result, filteredReq)
+		body := result.Body.String()
+		if result.Code != http.StatusOK || strings.Contains(body, "OPS-101") != tt.want101 || strings.Contains(body, "OPS-102") != tt.want102 || strings.Contains(body, "disk_failure") {
+			t.Errorf("unexpected CSV for %s: %d %s", tt.filter, result.Code, body)
+		}
 	}
 }
