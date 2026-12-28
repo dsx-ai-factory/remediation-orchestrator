@@ -111,6 +111,7 @@
         "nebius",
         "nexus",
         "nico",
+        "nicoadmin",
         "noderegistry",
         "objectstore",
         "objectstore_<name> (named family)",

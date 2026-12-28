@@ -29,6 +29,14 @@ func WithServiceMetadata(serviceName, sourceRevision string, skippedStreamingMet
 	}
 }
 
+// WithTopLevelNamespace exposes the catalog directly in a module namespace.
+// Generated message types keep their canonical nico.grpc names and Go identities.
+func WithTopLevelNamespace(name string) ModuleOption {
+	return func(module *Module) {
+		module.namespace = name
+	}
+}
+
 // WithRequestTimeout sets the maximum time spent on one NICo gRPC request.
 func WithRequestTimeout(timeout time.Duration) ModuleOption {
 	return func(module *Module) {
