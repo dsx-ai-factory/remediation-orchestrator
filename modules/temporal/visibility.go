@@ -269,21 +269,24 @@ func currentWorkflowInfo(ctx workflow.Context) (map[string]any, error) {
 		root = *info.RootWorkflowExecution
 	}
 	return map[string]any{
-		"workflow_id":                info.WorkflowExecution.ID,
-		"run_id":                     info.WorkflowExecution.RunID,
-		"workflow_type":              info.WorkflowType.Name,
-		"first_run_id":               info.FirstRunID,
-		"original_run_id":            info.OriginalRunID,
-		"continued_execution_run_id": info.ContinuedExecutionRunID,
-		"parent_workflow_id":         parent.ID,
-		"parent_run_id":              parent.RunID,
-		"root_workflow_id":           root.ID,
-		"root_run_id":                root.RunID,
-		"start_time":                 info.WorkflowStartTime,
 		"attempt":                    info.Attempt,
-		"task_queue":                 info.TaskQueueName,
+		"continue_as_new_suggested":  info.GetContinueAsNewSuggested(),
+		"continued_execution_run_id": info.ContinuedExecutionRunID,
 		"execution_timeout":          info.WorkflowExecutionTimeout.String(),
+		"first_run_id":               info.FirstRunID,
+		"history_length":             info.GetCurrentHistoryLength(),
+		"history_size_bytes":         info.GetCurrentHistorySize(),
+		"original_run_id":            info.OriginalRunID,
+		"parent_run_id":              parent.RunID,
+		"parent_workflow_id":         parent.ID,
+		"root_run_id":                root.RunID,
+		"root_workflow_id":           root.ID,
+		"run_id":                     info.WorkflowExecution.RunID,
 		"run_timeout":                info.WorkflowRunTimeout.String(),
+		"start_time":                 info.WorkflowStartTime,
+		"task_queue":                 info.TaskQueueName,
+		"workflow_id":                info.WorkflowExecution.ID,
+		"workflow_type":              info.WorkflowType.Name,
 	}, nil
 }
 

@@ -151,9 +151,17 @@ func (tm *Module) StarTypes() []scriptrt.StarType {
 func (tm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"workflow_info": scriptrt.MakeStarFn(
-			"Returns the current run's identity, lineage, start time, attempt, task queue and timeouts without a service call.",
+			"Returns the current run's identity, lineage, start time, attempt, task queue, timeouts and history statistics without a service call.",
 			nil,
-			[]scriptrt.Return{{Name: "info", Doc: "Dictionary with workflow_id, run_id, workflow_type, first_run_id, original_run_id, continued_execution_run_id, parent_workflow_id, parent_run_id, root_workflow_id, root_run_id, start_time, attempt, task_queue, execution_timeout and run_timeout. Missing parent and root IDs are empty strings. Timeouts are duration strings."}},
+			[]scriptrt.Return{{
+				Name: "info",
+				Doc: "Dictionary with workflow_id, run_id, workflow_type, first_run_id, original_run_id, continued_execution_run_id, " +
+					"parent_workflow_id, parent_run_id, root_workflow_id, root_run_id, start_time, attempt, task_queue, execution_timeout and run_timeout. " +
+					"Missing parent and root IDs are empty strings. Timeouts are duration strings. " +
+					"history_length counts events in the current run and history_size_bytes gives their size in bytes. " +
+					"continue_as_new_suggested is true when Temporal recommends continuing as a new run. " +
+					"These values can change between workflow tasks. Reading them does not start a new run.",
+			}},
 			currentWorkflowInfo,
 		),
 		"describe_workflow": scriptrt.MakeStarFn(

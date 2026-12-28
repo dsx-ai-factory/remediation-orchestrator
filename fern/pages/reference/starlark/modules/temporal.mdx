@@ -195,10 +195,10 @@ Gets the ID of the current workflow. Can only be called from within a Temporal w
 ## workflow_info
 
 <StarlarkMember signature="temporal.workflow_info()">
-Returns the current run's identity, lineage, start time, attempt, task queue and timeouts without a service call.
+Returns the current run's identity, lineage, start time, attempt, task queue, timeouts and history statistics without a service call.
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="info" type="dict[string:any]">Dictionary with workflow\_id, run\_id, workflow\_type, first\_run\_id, original\_run\_id, continued\_execution\_run\_id, parent\_workflow\_id, parent\_run\_id, root\_workflow\_id, root\_run\_id, start\_time, attempt, task\_queue, execution\_timeout and run\_timeout. Missing parent and root IDs are empty strings. Timeouts are duration strings.</StarlarkParam>
+<StarlarkParam name="info" type="dict[string:any]">Dictionary with workflow\_id, run\_id, workflow\_type, first\_run\_id, original\_run\_id, continued\_execution\_run\_id, parent\_workflow\_id, parent\_run\_id, root\_workflow\_id, root\_run\_id, start\_time, attempt, task\_queue, execution\_timeout and run\_timeout. Missing parent and root IDs are empty strings. Timeouts are duration strings. history\_length counts events in the current run and history\_size\_bytes gives their size in bytes. continue\_as\_new\_suggested is true when Temporal recommends continuing as a new run. These values can change between workflow tasks. Reading them does not start a new run.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

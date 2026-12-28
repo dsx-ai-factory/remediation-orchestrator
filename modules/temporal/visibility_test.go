@@ -20,6 +20,7 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -300,6 +301,27 @@ func TestDefaultTenantVisibility(t *testing.T) {
 	}
 }
 
+func TestCurrentWorkflowInfoHistory(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetCurrentHistoryLength(37)
+	env.SetCurrentHistorySize(8192)
+	env.SetContinueAsNewSuggested(true)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		info, err := currentWorkflowInfo(ctx)
+		if err != nil {
+			return err
+		}
+		if info["history_length"] != 37 || info["history_size_bytes"] != 8192 || info["continue_as_new_suggested"] != true {
+			return fmt.Errorf("unexpected workflow history metadata: %v", info)
+		}
+		return nil
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStarlarkWorkflowVisibility(t *testing.T) {
 	tc := temporaltest.GetSharedTemporal(t, temporaltest.WithContextPropagators(tenantcontext.NewPropagator())).GetClient()
 	w := worker.NewTemporalWorker(tc, "visibility-test")
@@ -317,6 +339,8 @@ def main():
     info = temporal.workflow_info()
     if info["workflow_id"] != temporal.workflow_id() or info["run_id"] != temporal.run_id():
         fail("wrong workflow identity")
+    if info["history_length"] <= 0 or info["history_size_bytes"] < 0 or info["continue_as_new_suggested"] != False:
+        fail("unexpected history metadata for a new run")
     run = temporal.describe_workflow(info["workflow_id"], info["run_id"])
     if run.status != "Running" or run.close_time != None or run.run_id != info["run_id"]:
         fail("wrong run")
