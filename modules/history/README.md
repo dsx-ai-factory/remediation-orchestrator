@@ -40,6 +40,26 @@ Use either the RFC3339 "2006-01-02T15:04:05Z07:00" or the RFC3339Nano "2006-01-0
 Each event type expects certain tags as outlined below.
 Tags only support a string value. Passing any non-string value will fail.
 
+## List history events
+
+`history.list_events()` reads one page for the current tenant. Supply a positive
+`breakfix_id` for an open or closed record, a pair of RFC3339 timestamps, or both.
+The interval includes `from_time` and excludes `to_time`. An exact `hostname` and
+a list of allowed `event_types` can narrow either query.
+
+```python
+events, token = history.list_events(breakfix_id = 42, page_size = 50)
+```
+
+Events are ordered by occurrence time, then event ID, both ascending. Pass the
+same filters and `page_token = token` until the token is empty. Pages contain
+up to 100 events by default. Large tags can shorten a page to keep the response
+under 1 MiB. A single event that cannot fit raises an error.
+
+Each page reads the current data. Late events inserted before the cursor can be
+missed. For periodic scans, overlap time windows and deduplicate by tenant and
+event ID.
+
 ## Read the current breakfix record
 
 `history.current_breakfix_events(hostname)` returns a list of `NodeHistory` values

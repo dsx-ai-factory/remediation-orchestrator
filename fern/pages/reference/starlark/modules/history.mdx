@@ -33,7 +33,7 @@ Records and queries node events and breakfix timelines supplied by workflows and
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>
 
-This module is used to record node history.
+This module is used to read and record node history.
 
 ## Members
 
@@ -69,6 +69,7 @@ This module is used to record node history.
 - [fix_exited_breakfix_open_tickets](#fix_exited_breakfix_open_tickets)
 - [is_broken](#is_broken)
 - [last_event](#last_event)
+- [list_events](#list_events)
 - [record_v2](#record_v2)
 - [set_breakfix_id](#set_breakfix_id)
 - [set_cluster_id](#set_cluster_id)
@@ -336,6 +337,28 @@ Gets the last event for a host from its history.
 
 <StarlarkParams label="Returns">
 <StarlarkParam name="result" type="history.NodeHistory">The last event for the node, or None if no history exists.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
+## list_events
+
+<StarlarkMember signature="history.list_events(hostname?, breakfix_id?, event_types?, from_time?, to_time?, page_size?, page_token?)">
+Reads one page of node history for the current tenant, oldest first by occurred\_at then id. Supply a breakfix ID, both time bounds, or both. Each page is a separate read.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="hostname" type="string" optional>Exact hostname, or empty for all nodes.</StarlarkParam>
+<StarlarkParam name="breakfix_id" type="any" optional>Positive integer identifying an open or closed breakfix record, or None.</StarlarkParam>
+<StarlarkParam name="event_types" type="any" optional>List of history event type strings. Match any listed type. An empty list includes all types.</StarlarkParam>
+<StarlarkParam name="from_time" type="string" optional>Inclusive RFC3339 occurrence time with up to nine fractional digits.</StarlarkParam>
+<StarlarkParam name="to_time" type="string" optional>Exclusive RFC3339 occurrence time with up to nine fractional digits.</StarlarkParam>
+<StarlarkParam name="page_size" type="any" optional>Integer maximum from 1 to 100, default 100. Large events can shorten a page.</StarlarkParam>
+<StarlarkParam name="page_token" type="string" optional>Token from the preceding page with the same filters, or empty to start.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="events" type="list[history.NodeHistory]">A list of NodeHistory values, empty if no events match.</StarlarkParam>
+<StarlarkParam name="next_page_token" type="string">Opaque string, empty on the last page.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

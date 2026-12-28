@@ -65,7 +65,7 @@ func NewModule(mc *ModuleConfig, temporalUIBasePath string, pool *pgxpool.Pool, 
 }
 
 func (mod *Module) Doc() string {
-	return "This module is used to record node history."
+	return "This module is used to read and record node history."
 }
 
 // RegisterUI implements the tenant.UIRegistrar interface.
@@ -394,6 +394,23 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 				}
 				return result.Events, nil
 			},
+		),
+		"list_events": scriptrt.MakeStarFn(
+			"Reads one page of node history for the current tenant, oldest first by occurred_at then id. Supply a breakfix ID, both time bounds, or both. Each page is a separate read.",
+			[]scriptrt.Param{
+				{Name: "hostname", Optional: true, Default: "", Doc: "Exact hostname, or empty for all nodes."},
+				{Name: "breakfix_id", Optional: true, Default: starlark.None, Doc: "Positive integer identifying an open or closed breakfix record, or None."},
+				{Name: "event_types", Optional: true, Default: starlark.NewList(nil), Doc: "List of history event type strings. Match any listed type. An empty list includes all types."},
+				{Name: "from_time", Optional: true, Default: "", Doc: "Inclusive RFC3339 occurrence time with up to nine fractional digits."},
+				{Name: "to_time", Optional: true, Default: "", Doc: "Exclusive RFC3339 occurrence time with up to nine fractional digits."},
+				{Name: "page_size", Optional: true, Default: starlark.MakeInt(maxEventPageSize), Doc: "Integer maximum from 1 to 100, default 100. Large events can shorten a page."},
+				{Name: "page_token", Optional: true, Default: "", Doc: "Token from the preceding page with the same filters, or empty to start."},
+			},
+			[]scriptrt.Return{
+				{Name: "events", Doc: "A list of NodeHistory values, empty if no events match."},
+				{Name: "next_page_token", Doc: "Opaque string, empty on the last page."},
+			},
+			mod.listEvents,
 		),
 		"last_event": scriptrt.MakeStarFn(
 			"Gets the last event for a host from its history.",
