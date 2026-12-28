@@ -48,10 +48,13 @@ type e2eScopeRun struct {
 
 // runE2EFilterRead reads the e2e eligible-node filter of entrypoint through
 // the real binding, for a tenant that registered the given scopes
-func runE2EFilterRead(t *testing.T, entrypoint string, registered ...pipeline.PipelineScope) e2eScopeRun {
+func runE2EFilterRead(t *testing.T, entrypoint string, preGate bool, registered ...pipeline.PipelineScope) e2eScopeRun {
 	t.Helper()
 	var run e2eScopeRun
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	if preGate {
+		env.OnGetVersion(e2eEntrypointRegistryReadChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	}
 	get := func(_ context.Context, args pipeline.GetPipelineEligibleNodesFilterArgs) (*pipeline.GetPipelineEligibleNodesFilterResult, error) {
 		run.scopes = append(run.scopes, args.Scope)
 		return &pipeline.GetPipelineEligibleNodesFilterResult{}, nil
@@ -101,23 +104,29 @@ func TestE2ETouchlessBindingsAskTheRegistryForTheEntrypoint(t *testing.T) {
 	cases := []struct {
 		name       string
 		entrypoint string
+		preGate    bool
 		want       pipeline.PipelineScope
 		wantErr    string
 		wantReads  int
 	}{
-		{"registered", canary.EntrypointName, canary, "", 1},
+		{"registered", canary.EntrypointName, false, canary, "", 1},
 		{
-			"unregistered", pipeline.TouchlessPipelineSpecEntrypointName,
+			"unregistered", pipeline.TouchlessPipelineSpecEntrypointName, false,
 			pipeline.PipelineScope{},
 			`unknown pipeline entrypoint "pipeline_spec_main"; registered entrypoints: pipeline_main_live, pipeline_canary`, 1,
 		},
-		{"production", "", live, "", 0},
+		{
+			"unregistered before the gate", pipeline.TouchlessPipelineSpecEntrypointName, true,
+			pipeline.PipelineScope{ScriptName: pipeline.TouchlessPipelineScriptName, EntrypointName: pipeline.TouchlessPipelineSpecEntrypointName},
+			"", 0,
+		},
+		{"production", "", false, live, "", 0},
 	}
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			run := runE2EFilterRead(t, tc.entrypoint, live, elsewhere, canary)
+			run := runE2EFilterRead(t, tc.entrypoint, tc.preGate, live, elsewhere, canary)
 			if run.registryReads != tc.wantReads {
 				t.Errorf("registry reads = %d, want %d", run.registryReads, tc.wantReads)
 			}

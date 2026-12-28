@@ -1316,6 +1316,8 @@ func e2eDomainThresholdOverridePhases(phases []string) []pipeline.PhaseType {
 	return result
 }
 
+const e2eEntrypointRegistryReadChangeID = "screentest_e2e_entrypoint_registry_read"
+
 // e2eTouchlessPipelineScope resolves an e2e touchless pipeline entrypoint name
 // to a scope the tenant registered; an empty name targets the production
 // entrypoint without a read
@@ -1326,6 +1328,11 @@ func (m *Module) e2eTouchlessPipelineScope(ctx workflow.Context, entrypointName 
 	scope := pipeline.PipelineScope{
 		ScriptName:     pipeline.TouchlessPipelineScriptName,
 		EntrypointName: entrypointName,
+	}
+	// older histories recorded no registry read here, and their entrypoint was
+	// already validated when they ran
+	if workflow.GetVersion(ctx, e2eEntrypointRegistryReadChangeID, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return scope, nil
 	}
 	res, err := m.listPipelinesFn(ctx, pipeline.ListPipelinesArgs{}).Get(ctx)
 	if err != nil {
