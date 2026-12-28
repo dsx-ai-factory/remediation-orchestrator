@@ -37,12 +37,12 @@ type tokenSource interface {
 }
 
 type client struct {
-	config profileConfig
+	config ModuleConfig
 	http   *http.Client
 	tokens tokenSource
 }
 
-func newClient(config profileConfig, tokens tokenSource) *client {
+func newClient(config ModuleConfig, tokens tokenSource) *client {
 	return &client{
 		config: config,
 		tokens: tokens,
@@ -100,7 +100,7 @@ func (c *client) getInstance(ctx context.Context, args instanceArgs) (*Instance,
 		return nil, errors.New("LaunchLayer returned an invalid instance response")
 	}
 	if result.Owner.OrgID != c.config.OrgID {
-		return nil, invalidRequest(errors.New("LaunchLayer instance organization does not match the worker profile"))
+		return nil, invalidRequest(errors.New("LaunchLayer instance organization does not match the configured organization"))
 	}
 	return &result.Instance, nil
 }
@@ -131,7 +131,7 @@ func (c *client) resolveInstance(ctx context.Context, args resolveInstanceArgs) 
 			return nil, invalidRequest(errors.New("multiple LaunchLayer instances match the hardware identifier"))
 		}
 		if instance.Owner.OrgID != c.config.OrgID {
-			return nil, invalidRequest(errors.New("LaunchLayer instance organization does not match the worker profile"))
+			return nil, invalidRequest(errors.New("LaunchLayer instance organization does not match the configured organization"))
 		}
 		match = &instance.Instance
 	}

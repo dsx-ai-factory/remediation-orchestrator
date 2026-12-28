@@ -26,17 +26,17 @@ type module struct {
 	getOperation    temporalutil.ExecuteActivityFunc[operationArgs, Operation]
 }
 
-func newModule(w worker.Worker, resolve resolveClient) *module {
+func newModule(w worker.Worker, api *client) *module {
 	// A cold activity needs time for both the SSA exchange and the Compute request.
 	timeouts := temporalutil.DefaultFastTimeout
 	timeouts.StartToClose = 2*httpRequestTimeout + 5*time.Second
 	// Compute deduplicates the same operation ID and body, so retrying after an
 	// uncertain response is safe.
 	return &module{
-		getInstance:     temporalutil.RegisterActivity(w, ModuleName, "get_instance", withClient(resolve, (*client).getInstance), timeouts),
-		resolveInstance: temporalutil.RegisterActivity(w, ModuleName, "resolve_instance", withClient(resolve, (*client).resolveInstance), timeouts),
-		submitOperation: temporalutil.RegisterActivity(w, ModuleName, "submit_operation", withClient(resolve, (*client).submitOperation), timeouts),
-		getOperation:    temporalutil.RegisterActivity(w, ModuleName, "get_operation", withClient(resolve, (*client).getOperation), timeouts),
+		getInstance:     temporalutil.RegisterActivity(w, ModuleName, "get_instance", api.getInstance, timeouts),
+		resolveInstance: temporalutil.RegisterActivity(w, ModuleName, "resolve_instance", api.resolveInstance, timeouts),
+		submitOperation: temporalutil.RegisterActivity(w, ModuleName, "submit_operation", api.submitOperation, timeouts),
+		getOperation:    temporalutil.RegisterActivity(w, ModuleName, "get_operation", api.getOperation, timeouts),
 	}
 }
 
@@ -83,6 +83,15 @@ func (m *module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 	operationID := scriptrt.Param{Name: "operation_id", Doc: "Caller-chosen operation ID. Use a new ID for each new operation. Retry a submission with the same instance ID, operation ID, action, and reason."}
 	operation := []scriptrt.Return{{Name: "operation", Doc: "Current lifecycle operation state."}}
 
+	submit := func(action string) func(workflow.Context, string, string, string) (*Operation, error) {
+		return func(ctx workflow.Context, id, key, reason string) (*Operation, error) {
+			return m.submitOperation(ctx, submitArgs{
+				Operation: operationArgs{InstanceID: id, OperationID: key},
+				Request:   operationRequest{Action: action, Reason: reason},
+			}).Get(ctx)
+		}
+	}
+
 	return scriptrt.StarDict{
 		"get_instance": scriptrt.MakeStarFn(
 			"Read a LaunchLayer instance and its last health observation.",
@@ -103,21 +112,23 @@ func (m *module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				return m.resolveInstance(ctx, resolveInstanceArgs{Serial: serial, MachineID: machineID}).Get(ctx)
 			},
 		),
-		"submit_operation": scriptrt.MakeStarFn(
-			"Submit a lifecycle action. Acceptance starts an asynchronous operation. Use get_operation to check its outcome.",
+		"restart_instance": scriptrt.MakeStarFn(
+			"Request an asynchronous restart of a VM or bare-metal instance. Use get_operation to check the outcome.",
 			[]scriptrt.Param{
-				instanceID,
-				operationID,
-				{Name: "action", Doc: "RESTART or POWER_CYCLE. VMs support RESTART only."},
-				{Name: "reason", Doc: "Required for POWER_CYCLE.", Optional: true, Default: ""},
+				instanceID, operationID,
+				{Name: "reason", Doc: "Reason for the restart.", Optional: true, Default: ""},
 			},
 			operation,
-			func(ctx workflow.Context, id, key, action, reason string) (*Operation, error) {
-				return m.submitOperation(ctx, submitArgs{
-					Operation: operationArgs{InstanceID: id, OperationID: key},
-					Request:   operationRequest{Action: action, Reason: reason},
-				}).Get(ctx)
+			submit("RESTART"),
+		),
+		"power_cycle_instance": scriptrt.MakeStarFn(
+			"Request an asynchronous power cycle on supported bare-metal instances. Check instance health after the operation succeeds.",
+			[]scriptrt.Param{
+				instanceID, operationID,
+				{Name: "reason", Doc: "Non-empty reason for the power cycle."},
 			},
+			operation,
+			submit("POWER_CYCLE"),
 		),
 		"get_operation": scriptrt.MakeStarFn(
 			"Read an operation by its retry key. NEEDS_ATTENTION means the provider outcome is unknown.",
