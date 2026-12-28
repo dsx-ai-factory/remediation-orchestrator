@@ -155,3 +155,38 @@ func TestInvalidQueryFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreQueryUnicodeTagKeys(t *testing.T) {
+	store := NewStore(dbtest.NewMaestroTestDB(t))
+	ctx := t.Context()
+	tags := map[string]string{"reason": "fault", "état": "open", "状態": "drain", "rack٢": "r1"}
+	record, err := store.Append(ctx, &Record{Hostname: "node-001", EventType: SEEN, Tags: tags})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		tags  map[string]string
+		count int
+	}{
+		{"ASCII", map[string]string{"reason": "FAU%"}, 1},
+		{"accented letters", map[string]string{"état": "OPEN"}, 1},
+		{"non-Latin letters", map[string]string{"状態": "drain"}, 1},
+		{"Unicode digits", map[string]string{"rack٢": "r1"}, 1},
+		{"multiple keys", tags, 1},
+		{"mismatched value", map[string]string{"état": "open", "状態": "idle"}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			count, records, err := store.Query(ctx, QueryConditions{Tags: tt.tags})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if count != tt.count || len(records) != tt.count {
+				t.Fatalf("count=%d records=%v, want %d matches", count, records, tt.count)
+			}
+			if len(records) != 0 && records[0].ID != record.ID {
+				t.Fatalf("matched event %d, want %d", records[0].ID, record.ID)
+			}
+		})
+	}
+}

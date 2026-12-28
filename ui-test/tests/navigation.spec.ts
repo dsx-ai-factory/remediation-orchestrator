@@ -93,13 +93,13 @@ test('UIRegistry navigation renders, orders, and navigates correctly', async ({
         await expect.soft(third).toHaveText('History Events')
         await expect
             .soft(third)
-            .toHaveAttribute('href', '/history?tenant=default')
+            .toHaveAttribute('href', '/breakfix/history?tenant=default')
 
         const fourth = items.nth(3)
         await expect.soft(fourth).toHaveText('History Analytics')
         await expect
             .soft(fourth)
-            .toHaveAttribute('href', '/history/analytics?tenant=default')
+            .toHaveAttribute('href', '/breakfix/analytics?tenant=default')
 
         const fifth = items.nth(4)
         await expect.soft(fifth).toHaveText('Maintenance')
@@ -223,7 +223,7 @@ test('UIRegistry navigation renders, orders, and navigates correctly', async ({
             .getByRole('link', { name: 'History Events' })
             .click()
 
-        await expect(page).toHaveURL(/\/history/)
+        await expect(page).toHaveURL(/\/breakfix\/history/)
         await expectPageHeader(page)
         const lastUpdated = page.getByText(/^Last updated:/)
         await expect(lastUpdated).toHaveCount(1)

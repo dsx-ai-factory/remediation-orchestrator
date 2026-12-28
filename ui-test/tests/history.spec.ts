@@ -30,13 +30,38 @@ test.beforeEach(async ({ page }, testInfo) => {
 })
 
 test('screenshot test', async ({ page }, testInfo) => {
-    await page.goto('/history')
+    await page.goto('/breakfix/history')
     await expectPageHeader(page)
     await takeScreenshot(page, testInfo)
 })
 
+test('legacy history URLs redirect while preserving tenant and filters', async ({
+    page,
+    testData,
+}) => {
+    const hostname = testData['HISTORY_HOSTNAME']
+    expect(hostname).toBeTruthy()
+    const query = new URLSearchParams({
+        tenant: 'default',
+        filter_hostname: hostname,
+        group_by: 'event_type',
+    })
+    for (const [legacy, canonical] of [
+        ['/history', '/breakfix/history'],
+        ['/history/analytics', '/breakfix/analytics'],
+    ]) {
+        await test.step(legacy, async () => {
+            await page.goto(`${legacy}?${query}`)
+            await expect(page).toHaveURL(
+                new URL(`${canonical}?${query}`, page.url()).toString()
+            )
+            await expectPageHeader(page)
+        })
+    }
+})
+
 test('history events table loads with expected structure', async ({ page }) => {
-    await page.goto('/history')
+    await page.goto('/breakfix/history')
     await expectPageHeader(page)
 
     const table = await expectTable(page)
@@ -152,7 +177,7 @@ test('filtering by tag column via URL shows only matching rows', async ({
 }) => {
     // Both seeded events have model=test-model; scoping by cluster_id avoids interference from other data
     await page.goto(
-        '/history?filter_cluster_id=test-cluster&filter_tag_model=test-model'
+        '/breakfix/history?filter_cluster_id=test-cluster&filter_tag_model=test-model'
     )
     await expectPageHeader(page)
     await expectTable(page)
@@ -166,7 +191,7 @@ test('filtering by tag column via URL shows only matching rows', async ({
 test('enabling hidden tag column shows tag values in cells', async ({
     page,
 }) => {
-    await page.goto('/history?filter_cluster_id=test-cluster')
+    await page.goto('/breakfix/history?filter_cluster_id=test-cluster')
     await expectPageHeader(page)
     const table = await expectTable(page)
 
@@ -186,7 +211,7 @@ test('filtering by tag column interactively works', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 900 })
 
     // Only the ENTERED_BREAKFIX event has a reason tag
-    await page.goto('/history?filter_cluster_id=test-cluster')
+    await page.goto('/breakfix/history?filter_cluster_id=test-cluster')
     await expectPageHeader(page)
     const table = await expectTable(page)
 
@@ -220,7 +245,7 @@ test('history table keeps subrow expanded across pagination', async ({
     page,
 }) => {
     await page.goto(
-        '/history?filter_cluster_id=test-cluster&page_size=1&page=1'
+        '/breakfix/history?filter_cluster_id=test-cluster&page_size=1&page=1'
     )
     await expectPageHeader(page)
     const table = await expectTable(page)
@@ -257,7 +282,7 @@ test('history table keeps subrow expanded across pagination', async ({
 test('history table expand_subrow query expands row on load and survives sort reversal', async ({
     page,
 }) => {
-    await page.goto('/history?filter_cluster_id=test-cluster')
+    await page.goto('/breakfix/history?filter_cluster_id=test-cluster')
     await expectPageHeader(page)
     const table = await expectTable(page)
     const rowId = await table
@@ -268,7 +293,7 @@ test('history table expand_subrow query expands row on load and survives sort re
 
     const expandParam = encodeURIComponent(JSON.stringify([rowId]))
     await page.goto(
-        `/history?filter_cluster_id=test-cluster&expand_subrow=${expandParam}`
+        `/breakfix/history?filter_cluster_id=test-cluster&expand_subrow=${expandParam}`
     )
     await expectPageHeader(page)
     const tableLoaded = await expectTable(page)
@@ -321,7 +346,7 @@ test('history table expand_subrow query expands row on load and survives sort re
 test('history table expand_subrow in URL overwrites stale accordion sessionStorage', async ({
     page,
 }) => {
-    await page.goto('/history?filter_cluster_id=test-cluster')
+    await page.goto('/breakfix/history?filter_cluster_id=test-cluster')
     await expectPageHeader(page)
     const table = await expectTable(page)
     const rowId = await table
@@ -343,7 +368,7 @@ test('history table expand_subrow in URL overwrites stale accordion sessionStora
 
     const expandParam = encodeURIComponent(JSON.stringify([rowId]))
     await page.goto(
-        `/history?filter_cluster_id=test-cluster&expand_subrow=${expandParam}`
+        `/breakfix/history?filter_cluster_id=test-cluster&expand_subrow=${expandParam}`
     )
     await expectPageHeader(page)
     const tableAfter = await expectTable(page)
@@ -381,7 +406,7 @@ for (const groupBy of ['', 'event_type']) {
             groupBy ? 'grouped events' : 'flat events',
             async () => {
                 await page.goto(
-                    `/history?filter_hostname=${hostname}&group_by=${groupBy}`
+                    `/breakfix/history?filter_hostname=${hostname}&group_by=${groupBy}`
                 )
                 const table = await expectTable(page)
                 await expectTableFooterCount(page, { count: 2 })
@@ -609,7 +634,7 @@ for (const groupBy of ['', 'event_type']) {
         await test.step(
             groupBy ? 'grouped events' : 'flat events',
             async () => {
-                await page.goto(`/history?group_by=${groupBy}`)
+                await page.goto(`/breakfix/history?group_by=${groupBy}`)
                 const table = await expectTable(page)
                 const regions = table
                     .getByTestId('table-cell-text')
@@ -787,7 +812,7 @@ test('history uses fixed columns with a single filler and horizontal scrolling',
     for (const groupBy of ['', 'event_type']) {
         await page.setViewportSize({ width: 2000, height: 1000 })
         await page.goto(
-            `/history?filter_hostname=${testData['HISTORY_HOSTNAME']}&group_by=${groupBy}`
+            `/breakfix/history?filter_hostname=${testData['HISTORY_HOSTNAME']}&group_by=${groupBy}`
         )
         await expectTable(page)
         await expectHistoryLayout(page, false)
@@ -867,7 +892,9 @@ test('history resizing preserves chosen widths across sorting, hidden tags, relo
     testData,
 }) => {
     await page.setViewportSize({ width: 2000, height: 1000 })
-    await page.goto(`/history?filter_hostname=${testData['HISTORY_HOSTNAME']}`)
+    await page.goto(
+        `/breakfix/history?filter_hostname=${testData['HISTORY_HOSTNAME']}`
+    )
     const table = await expectTable(page)
     const idColumn = historyColumn(page, 'ID')
     const idWidth = await resizeHistoryColumn(page, 'ID', 90)
@@ -899,7 +926,7 @@ test('history resizing preserves chosen widths across sorting, hidden tags, relo
     await expect(idColumn).toHaveAttribute('width', `${idWidth}px`)
     await expect(reasonColumn).toHaveAttribute('width', `${reasonWidth}px`)
     await page.goto(
-        `/history?filter_hostname=${testData['HISTORY_HOSTNAME']}&group_by=event_type`
+        `/breakfix/history?filter_hostname=${testData['HISTORY_HOSTNAME']}&group_by=event_type`
     )
     await expectTable(page)
     await expect(idColumn).toHaveAttribute('width', `${idWidth}px`)
@@ -913,7 +940,7 @@ test('history resizing preserves chosen widths across sorting, hidden tags, relo
     await expect(reasonColumn).toHaveAttribute('width', `${reasonWidth}px`)
     await page.goto('/monitor')
     await expectTable(page)
-    await page.goto('/history')
+    await page.goto('/breakfix/history')
     await expectTable(page)
     await expect(clusterColumn).toHaveAttribute('width', `${clusterWidth}px`)
     await expect(reasonColumn).toHaveAttribute('width', `${reasonWidth}px`)
@@ -954,7 +981,7 @@ for (const groupBy of ['', 'event_type']) {
         await page.route(
             function isHistoryRequest(url) {
                 return (
-                    url.pathname === '/history' &&
+                    url.pathname === '/breakfix/history' &&
                     url.searchParams.get('filter_hostname') === hostname
                 )
             },
@@ -979,7 +1006,7 @@ for (const groupBy of ['', 'event_type']) {
             }
         )
         await page.goto(
-            `/history?filter_hostname=${hostname}&group_by=${groupBy}`
+            `/breakfix/history?filter_hostname=${hostname}&group_by=${groupBy}`
         )
         const table = await expectTable(page)
         const header = table.getByTestId('table-header')

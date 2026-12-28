@@ -130,14 +130,15 @@ func (f *QueryConditions) PrepareSQL(tenantUUID uuid.UUID) (selectClause string,
 		queryArgs["id"] = f.ID
 	}
 	// Add filter based on tags (ILIKE so values can be patterns e.g. "%foo%" for substring match)
-	for k, v := range f.Tags {
+	for i, k := range slices.Sorted(maps.Keys(f.Tags)) {
 		if err := validateTagKey(k); err != nil {
 			// Skip invalid tag keys
 			continue
 		}
-		qarg := "tags_" + k
+		// pgx placeholders require ASCII names even when tag keys contain Unicode.
+		qarg := "tags_" + strconv.Itoa(i)
 		whereClause += fmt.Sprintf(" AND tags->>'%s' ILIKE @%s", strings.ReplaceAll(k, "'", "''"), qarg)
-		queryArgs[qarg] = v
+		queryArgs[qarg] = f.Tags[k]
 	}
 	orderByClause = " ORDER BY (occurred_at, id)"
 	if f.SortBy == "id" {
