@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -28,6 +29,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/theme"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/version"
 
 	"github.com/Masterminds/sprig/v3"
@@ -61,6 +63,16 @@ var logoSVGTemplate string
 //go:embed templates/nvidia-favicon.ico
 var faviconICO []byte
 
+//go:embed templates/nvidia-logo-vertical.svg
+var verticalLogoSVG []byte
+
+var verticalLogoDataURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(verticalLogoSVG))
+
+//go:embed templates/nvidia-logo-vertical-light.svg
+var verticalLogoLightSVG []byte
+
+var verticalLogoLightDataURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(verticalLogoLightSVG))
+
 // PageData is implemented by all template data passed to RenderTemplate* functions.
 // The compiler enforces that every page provides a title.
 type PageData interface {
@@ -92,49 +104,28 @@ func (m MapPage) PageDescription() string {
 	return ""
 }
 
-// RenderTemplate renders an individual template with a shared layout.
-func RenderTemplate(ctx context.Context, individualFS embed.FS, individualTemplate string, w http.ResponseWriter, data PageData) {
-	templates, err := template.New("maestro_htmlutil").Funcs(Funcs(ctx)).ParseFS(layoutFS, "layout/layout.html")
-	if err != nil {
-		http.Error(w, "failed to parse template: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	templates, err = templates.ParseFS(individualFS, individualTemplate)
-	if err != nil {
-		http.Error(w, "failed to parse template: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	err = templates.ExecuteTemplate(w, "base", data)
-	if err != nil {
-		http.Error(w, "unable to render template: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
+// Buffer complete pages so a failing preference lookup cannot commit a partial
+// successful response or expose a template error in the page body.
+func RenderTemplate(r *http.Request, individualFS embed.FS, individualTemplate string, w http.ResponseWriter, data PageData) {
+	page, err := RenderTemplateBytes(r.Context(), individualFS, individualTemplate, data)
+	writeRenderedPage(r, w, page, err)
 }
 
-func RenderTemplateWithFuncs(ctx context.Context, individualFS embed.FS, individualTemplate string, w http.ResponseWriter, data PageData, funcs template.FuncMap) {
-	mergedFuncs := Funcs(ctx)
-	for k, v := range funcs {
-		mergedFuncs[k] = v
-	}
+func RenderTemplateWithFuncs(r *http.Request, individualFS embed.FS, individualTemplate string, w http.ResponseWriter, data PageData, funcs template.FuncMap) {
+	page, err := RenderTemplateBytesWithFuncs(r.Context(), individualFS, individualTemplate, data, funcs)
+	writeRenderedPage(r, w, page, err)
+}
 
-	templates, err := template.New("maestro_htmlutil").Funcs(mergedFuncs).ParseFS(layoutFS, "layout/layout.html")
+func writeRenderedPage(r *http.Request, w http.ResponseWriter, page []byte, err error) {
 	if err != nil {
-		http.Error(w, "failed to parse template: "+err.Error(), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to render page", "error", err)
+		// The original request lets the shared renderer preserve background and
+		// HTMX error responses instead of treating every template as a navigation.
+		WriteInternalServerError(w, r, "Unable to render page")
 		return
 	}
-
-	templates, err = templates.ParseFS(individualFS, individualTemplate)
-	if err != nil {
-		http.Error(w, "failed to parse template: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	err = templates.ExecuteTemplate(w, "base", data)
-	if err != nil {
-		http.Error(w, "unable to render template: "+err.Error(), http.StatusInternalServerError)
-		return
+	if _, err := w.Write(page); err != nil {
+		slog.ErrorContext(r.Context(), "failed to write page", "error", err)
 	}
 }
 
@@ -227,6 +218,14 @@ func Funcs(ctx context.Context) template.FuncMap {
 			return string(theme.ColorSchemeDark)
 		}
 		return string(themeCtx.ColorScheme)
+	}
+
+	funcs["navigationLayoutPreferences"] = func() (userpreference.Document, error) {
+		return userpreference.NavigationLayoutForContext(ctx)
+	}
+
+	funcs["navigationPreferences"] = func() (*userpreference.Document, error) {
+		return userpreference.NavigationForContext(ctx)
 	}
 
 	// tenantUUID returns the UUID of the primary selected tenant (stable across renames).
@@ -423,6 +422,14 @@ func Funcs(ctx context.Context) template.FuncMap {
 
 	funcs["logo"] = func() template.HTML {
 		return template.HTML(logoSVGTemplate)
+	}
+
+	funcs["verticalLogoDataURL"] = func() template.URL {
+		return verticalLogoDataURL
+	}
+
+	funcs["verticalLogoLightDataURL"] = func() template.URL {
+		return verticalLogoLightDataURL
 	}
 
 	funcs["logoDataURL"] = func() template.URL {

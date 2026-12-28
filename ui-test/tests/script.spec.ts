@@ -747,7 +747,7 @@ test.describe('Script Explorer', () => {
         )
         const rootFillsPage = await analysisRoot.evaluate(
             function rootMatchesPageWidth(element) {
-                const parent = element.parentElement
+                const parent = element.assignedSlot ?? element.parentElement
                 if (!parent) return false
                 return (
                     Math.abs(
@@ -757,7 +757,7 @@ test.describe('Script Explorer', () => {
                 )
             }
         )
-        expect(rootFillsPage).toBe(true)
+        expect.soft(rootFillsPage).toBe(true)
         await expect
             .soft(paneResizeHandle)
             .toHaveAttribute(

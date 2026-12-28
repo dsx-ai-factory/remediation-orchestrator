@@ -214,7 +214,7 @@ func (rs *REPLServer) sessionDetailHandler(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Render the HTML template shell. React will handle fetching data.
-	htmlutil.RenderTemplateWithFuncs(r.Context(), templateFS, "templates/repl_detail.html", w, data, REPLTemplateHelpers())
+	htmlutil.RenderTemplateWithFuncs(r, templateFS, "templates/repl_detail.html", w, data, REPLTemplateHelpers())
 }
 
 func (rs *REPLServer) describeRunForTenant(w http.ResponseWriter, r *http.Request, workflowID string) (*workflowpb.WorkflowExecutionInfo, bool) {

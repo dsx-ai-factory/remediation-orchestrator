@@ -3,14 +3,6 @@
 
 package tenant
 
-import (
-	"fmt"
-	"html/template"
-	"time"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/version"
-)
-
 const coreModuleName = "__core__"
 
 const (
@@ -38,91 +30,41 @@ func CoreUI() *ModuleUI {
 			{
 				ID:    NavGroupBreakFix,
 				Label: NavGroupBreakFixLabel,
+				Icon:  "wrench",
 				Order: NavGroupBreakFixOrder,
 				Children: []NavItem{
-					{ID: "workflowserver-maintenance", Label: "Maintenance", Path: "/workflows/maintenance", Order: 50},
+					{ID: "workflowserver-maintenance", Label: "Maintenance", Icon: "wrench", Path: "/workflows/maintenance", Order: 50},
 				},
 			},
 			{
 				ID:    NavGroupAutomation,
 				Label: NavGroupAutomationLabel,
+				Icon:  "lightning-bolt",
 				Order: NavGroupAutomationOrder,
 				Children: []NavItem{
-					{ID: "automation-scripts", Label: "Scripts", Path: "/script", Order: 10},
-					{ID: "automation-workflows", Label: "Workflow Management", Path: "/workflows", Order: 20},
-					{ID: "automation-workflow-runs", Label: "Workflow Runs", Path: "/indexer/workflow_runs", Order: 30},
-					{ID: "automation-schedules", Label: "Schedules", Path: "/workflows/schedules", Order: 40},
-					{ID: "automation-repl", Label: "REPL Console", Path: "/debug/repl", Order: 50},
+					{ID: "automation-scripts", Label: "Scripts", Icon: "code", Path: "/script", Order: 10},
+					{ID: "automation-workflows", Label: "Workflow Management", Icon: "list-ordered", Path: "/workflows", Order: 20},
+					{ID: "automation-workflow-runs", Label: "Workflow Runs", Icon: "play", Path: "/indexer/workflow_runs", Order: 30},
+					{ID: "automation-schedules", Label: "Schedules", Icon: "calendar", Path: "/workflows/schedules", Order: 40},
+					{ID: "automation-repl", Label: "REPL Console", Icon: "terminal", Path: "/debug/repl", Order: 50},
 				},
 			},
 			{
 				ID:    "docs",
 				Label: "Docs",
+				Icon:  "book",
 				Order: 810,
 				Children: []NavItem{
-					{ID: "docs-modules", Label: "Module Docs", Path: "/docs", Order: 10},
-					{ID: "docs-api", Label: "API Docs", Path: "/swagger/index.html", Order: 20},
+					{ID: "docs-modules", Label: "Module Docs", Icon: "book", Path: "/docs", Order: 10},
+					{ID: "docs-api", Label: "API Docs", Icon: "code", Path: "/swagger/index.html", Order: 20},
 				},
 			},
 			{
 				ID:    NavGroupSystem,
 				Label: NavGroupSystemLabel,
+				Icon:  "gear",
 				Order: NavGroupSystemOrder,
-				Children: []NavItem{
-					{ID: "system-build-info", Order: 1000, Formatter: buildInfoNavItem},
-				},
 			},
 		},
 	}
-}
-
-func buildInfoNavItem(NavItem) template.HTML {
-	committed := renderTimeHTML(parseVersionTimestamp(version.CommitTimestamp))
-	built := renderTimeHTML(parseVersionTimestamp(version.Date))
-	displayRevision := version.Revision
-	if len(displayRevision) > 12 {
-		displayRevision = displayRevision[:12]
-	}
-	return template.HTML(fmt.Sprintf(`<nve-divider></nve-divider>
-<nve-menu-item readonly>
-    <div class="flex flex-col pointer-events-none">
-        <div nve-text="muted uppercase bold" class="tracking-wide select-none">Build Info</div>
-        <div class="mt-density-sm space-y-density-sm">
-            <div nve-text="muted" class="flex items-center justify-between whitespace-nowrap">
-                <span class="select-none">Version:</span>
-                <span class="ml-2 select-none">%s</span>
-            </div>
-            <div nve-text="muted" class="flex items-center justify-between whitespace-nowrap">
-                <span class="select-none">Commit:</span>
-                <a href="https://%s/-/tree/%s" nve-text="link" target="_blank" rel="noopener noreferrer" class="ml-2 pointer-events-auto">%s</a>
-            </div>
-            <div nve-text="muted" class="flex justify-between select-none whitespace-nowrap">
-                <span>Committed:</span>
-                <span class="ml-2">%s</span>
-            </div>
-            <div nve-text="muted" class="flex justify-between select-none whitespace-nowrap">
-                <span>Built:</span>
-                <span class="ml-2">%s</span>
-            </div>
-        </div>
-    </div>
-</nve-menu-item>`,
-		template.HTMLEscapeString(version.Version),
-		template.HTMLEscapeString(version.Module),
-		template.HTMLEscapeString(version.Revision),
-		template.HTMLEscapeString(displayRevision),
-		committed,
-		built,
-	))
-}
-
-func renderTimeHTML(t time.Time) template.HTML {
-	return template.HTML(fmt.Sprintf(`<time-renderer timestamp="%s"></time-renderer>`, t.Format(time.RFC3339Nano)))
-}
-
-func parseVersionTimestamp(timestamp string) time.Time {
-	if t, err := time.Parse(time.RFC3339, timestamp); err == nil {
-		return t
-	}
-	return time.Time{}
 }

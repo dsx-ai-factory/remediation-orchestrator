@@ -52,5 +52,5 @@ func (m *Module) renderScreenTestReportV2(w http.ResponseWriter, r *http.Request
 	if run.CompletedAt != nil {
 		page["EndTime"] = run.CompletedAt.UnixMilli()
 	}
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/screen_test_report_v2.html", w, page)
+	htmlutil.RenderTemplate(r, templateFS, "templates/screen_test_report_v2.html", w, page)
 }

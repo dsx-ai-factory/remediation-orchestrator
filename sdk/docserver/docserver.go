@@ -72,7 +72,7 @@ const swaggerTenantInterceptor = `function (request) {
 }`
 
 func (ds *DocServer) serveAPIDocs(w http.ResponseWriter, r *http.Request) {
-	htmlutil.RenderTemplate(r.Context(), docsFS, "templates/api_docs.html", w, htmlutil.MapPage{
+	htmlutil.RenderTemplate(r, docsFS, "templates/api_docs.html", w, htmlutil.MapPage{
 		"Title":             "API Docs",
 		"ContentLayoutType": "None",
 	})
@@ -119,7 +119,7 @@ func (ds *DocServer) serveDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	htmlutil.RenderTemplate(r.Context(), docsFS, "templates/docs.html", w, htmlutil.MapPage{
+	htmlutil.RenderTemplate(r, docsFS, "templates/docs.html", w, htmlutil.MapPage{
 		"Title":             "Remediation Orchestrator Module Docs",
 		"ContentLayoutType": "None",
 		"NavHTML":           template.HTML(navHTML),

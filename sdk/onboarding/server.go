@@ -330,7 +330,7 @@ func (s *Server) renderOnboardingPage(w http.ResponseWriter, r *http.Request, re
 		}
 	}
 
-	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/onboarding.html", w, htmlutil.MapPage{
+	htmlutil.RenderTemplate(r, templateFS, "templates/onboarding.html", w, htmlutil.MapPage{
 		"Title":                "Tenant Onboarding",
 		"ContentLayoutType":    "None",
 		"CreatedBy":            auth.UserIDFromContext(r.Context()),

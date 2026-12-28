@@ -464,7 +464,7 @@ func (ui *kubernetesUI) createKubernetesDomainsTable() (*htmlutil.Table, error) 
 
 func (ui *kubernetesUI) kubernetesDomainsEndpoint(w http.ResponseWriter, r *http.Request) {
 	if ui.domainLabelKey == "" {
-		htmlutil.RenderTemplate(r.Context(), templateFS, "templates/kubernetes_domains.html", w, htmlutil.MapPage{
+		htmlutil.RenderTemplate(r, templateFS, "templates/kubernetes_domains.html", w, htmlutil.MapPage{
 			"Title":        "Kubernetes Domains",
 			"ConfigError":  true,
 			"ErrorMessage": "domain_label_key is not configured in [modules.kubernetes]. Set it to a node label that identifies NVSwitch domain membership (e.g. nvidia.com/gpu.clique).",

@@ -11,10 +11,11 @@ func (m *Module) RegisterUI() *tenant.ModuleUI {
 		NavItems: []tenant.NavItem{{
 			ID:    "kubernetes",
 			Label: "Kubernetes",
+			Icon:  "connected-blocks",
 			Order: 60,
 			Children: []tenant.NavItem{
-				{ID: "kubernetes-nodes", Label: "Nodes", Path: "/kubernetes/nodes", Order: 10},
-				{ID: "kubernetes-domains", Label: "Domains", Path: "/kubernetes/domains", Order: 20},
+				{ID: "kubernetes-nodes", Label: "Nodes", Icon: "server", Path: "/kubernetes/nodes", Order: 10},
+				{ID: "kubernetes-domains", Label: "Domains", Icon: "layers", Path: "/kubernetes/domains", Order: 20},
 			},
 		}},
 	}

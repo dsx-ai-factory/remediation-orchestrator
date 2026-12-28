@@ -11,9 +11,10 @@ func (m *Module) RegisterUI() *tenant.ModuleUI {
 		NavItems: []tenant.NavItem{{
 			ID:    tenant.NavGroupSystem,
 			Label: tenant.NavGroupSystemLabel,
+			Icon:  "gear",
 			Order: tenant.NavGroupSystemOrder,
 			Children: []tenant.NavItem{
-				{ID: "system-signalstore", Label: "Signal Store", Path: "/system/signals", Order: 110},
+				{ID: "system-signalstore", Label: "Signal Store", Icon: "signal", Path: "/system/signals", Order: 110},
 			},
 		}},
 	}

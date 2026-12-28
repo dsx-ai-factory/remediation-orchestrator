@@ -5,7 +5,9 @@ import { expect, test } from '@/utils/fixtures'
 import type { Locator, Page } from '@playwright/test'
 
 export async function expectPageHeader(page: Page): Promise<void> {
-    await expect(page.locator('nve-page-header')).toBeVisible()
+    await expect(
+        page.getByRole('button', { name: 'Profile and settings' })
+    ).toBeVisible()
 }
 
 export async function expectNodeActionsDropdown(

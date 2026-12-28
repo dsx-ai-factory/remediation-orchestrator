@@ -484,9 +484,25 @@ func TestHandlePrismRunDetail(t *testing.T) {
 				t.Errorf("body missing %q", want)
 			}
 		}
-		// Only the tested-at cell renders a time; NULL workflow bounds must not.
-		if got := strings.Count(body, "<time-renderer"); got != 1 {
-			t.Errorf("page renders %d timestamps, want 1 (tested-at only)", got)
+		// Shared navigation has its own timestamps; only run details can establish
+		// whether NULL workflow bounds rendered an invented time.
+		_, content, found := strings.Cut(body, "<main ")
+		if !found {
+			t.Fatal("page has no run detail content")
+		}
+		content, _, found = strings.Cut(content, "</main>")
+		if !found {
+			t.Fatal("run detail content has no closing main tag")
+		}
+		if got := strings.Count(content, "<time-renderer"); got != 1 {
+			t.Errorf("run details render %d timestamps, want 1 (tested-at only)", got)
+		}
+		content = strings.Join(strings.Fields(content), " ")
+		for _, label := range []string{"Started", "Completed"} {
+			want := `>` + label + `</div> <span nve-text="body muted">—</span>`
+			if !strings.Contains(content, want) {
+				t.Errorf("run details must render %s as an em dash for a NULL workflow bound", label)
+			}
 		}
 	})
 

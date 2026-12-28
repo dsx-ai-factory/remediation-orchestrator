@@ -672,9 +672,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
             'SCREEN_TEST_WORKFLOW_ID must be seeded by test setup'
         ).toBeTruthy()
         await page.goto(`/screen-test/report/${workflowId}`)
-        // The report page may render multiple nve-page-header elements (nested view);
-        // use .first() to avoid strict-mode violation.
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
 
         await test.step('artifact UI links to view + download endpoints', async () => {
             const artifactId = testData['SCREEN_TEST_ARTIFACT_ID']
@@ -757,7 +755,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
             )
 
         await page.goto(`/screen-test/report/${workflowId}`)
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
 
         const viewLink = page.getByLabel(`View ${artifactName}`)
         await viewLink.scrollIntoViewIfNeeded()
@@ -787,7 +785,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
             'SCREEN_TEST_WORKFLOW_ID must be seeded by test setup'
         ).toBeTruthy()
         await page.goto(`/screen-test/report/${workflowId}`)
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
         // Truncation banner should NOT appear when all summaries are fetched successfully.
         await expect
             .soft(
@@ -806,7 +804,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
             'SCREEN_TEST_WORKFLOW_ID must be seeded by test setup'
         ).toBeTruthy()
         await page.goto(`/screen-test/report/${workflowId}`)
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
 
         // The filter bar form should be visible when results data exists.
         const filterForm = page.locator('form[method="get"]')
@@ -851,7 +849,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
 
         // Load with testType=SNST filter.
         await page.goto(`/screen-test/report/${workflowId}?testType=SNST`)
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
 
         // The filter bar should still be visible.
         const filterForm = page.locator('form[method="get"]')
@@ -886,7 +884,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
         await page.goto(
             `/screen-test/report/${workflowId}?testName=zzzzz_no_match`
         )
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
 
         // The filter bar should still be visible so the user can clear or
         // change the filter. This validates the HasResultsData fix.
@@ -910,7 +908,7 @@ test.describe('Screen Test - Dynamic page screenshots', () => {
             'SCREEN_TEST_WORKFLOW_ID must be seeded by test setup'
         ).toBeTruthy()
         await page.goto(`/screen-test/report/${workflowId}?testType=SNST`)
-        await expect(page.locator('nve-page-header').first()).toBeVisible()
+        await expectPageHeader(page)
         await takeScreenshot(page, testInfo)
     })
 

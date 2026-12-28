@@ -76,10 +76,11 @@ func (mod *Module) RegisterUI() *tenant.ModuleUI {
 			{
 				ID:    tenant.NavGroupBreakFix,
 				Label: tenant.NavGroupBreakFixLabel,
+				Icon:  "wrench",
 				Order: tenant.NavGroupBreakFixOrder,
 				Children: []tenant.NavItem{
-					{ID: "history-events", Label: "History Events", Path: "/history", Order: 30},
-					{ID: "history-analytics", Label: "History Analytics", Path: "/history/analytics", Order: 40},
+					{ID: "history-events", Label: "History Events", Icon: "clock", Path: "/history", Order: 30},
+					{ID: "history-analytics", Label: "History Analytics", Icon: "chart-bar", Path: "/history/analytics", Order: 40},
 				},
 			},
 		},
