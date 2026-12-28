@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
 
@@ -255,8 +255,7 @@ func TestTopologyErrorSentinelsAreDistinguishable(t *testing.T) {
 	}
 }
 
-// mockNodePresenceProvider stands in for the history module, which
-// handleNodesBurnup is the only page to depend on.
+// mockNodePresenceProvider supplies census data without a database.
 type mockNodePresenceProvider struct {
 	presences []nodehistory.NodePresence
 	err       error
@@ -320,9 +319,8 @@ func TestHandleNodesBurnupRendersPage(t *testing.T) {
 	}
 }
 
-func TestHandleNodesBurnupWithoutHistoryModule(t *testing.T) {
-	// The census lives in the history module, which a deployment need not
-	// configure; the page 404s rather than panicking on a nil provider.
+func TestHandleNodesBurnupWithoutPresenceStore(t *testing.T) {
+	// A build without a database must not dereference a nil presence store.
 	module := nodesBurnupModule(nil)
 	module.nodePresenceProvider = nil
 

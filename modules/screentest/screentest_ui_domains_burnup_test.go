@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )

@@ -8,6 +8,11 @@ delegate to [the Break-Fix episode package](../breakfix/episode/README.md).
 Existing scripts need no changes, and the Break-Fix workflow module need not be
 enabled to use history.
 
+Presence aggregation and snapshot reconciliation delegate to `sdk/history`.
+Consumers use `sdk/history.NodePresence` directly. Existing history activity and
+Starlark entry points retain their names and payloads. `EventStore` exposes the
+SDK store with the module's write-attempt metrics for internal consumers.
+
 ## Web UI
 
 History Events and History Analytics are served by

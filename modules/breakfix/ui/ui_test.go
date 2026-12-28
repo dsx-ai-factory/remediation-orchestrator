@@ -377,3 +377,35 @@ func TestHistoryTableTenantIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestEventTypeMetadataIncludesRepair(t *testing.T) {
+	found := false
+	for _, eventType := range AllEventTypes {
+		if eventType == episode.REPAIR {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected AllEventTypes to include %s", episode.REPAIR)
+	}
+
+	if color := GetEventTypeBadgeColor(episode.REPAIR); color != "yellow-nova" {
+		t.Fatalf("expected episode.REPAIR badge color to be yellow-nova, got %s", color)
+	}
+
+	infoList := GetEventTypeInfoList()
+	found = false
+	for _, info := range infoList {
+		if info.Name == episode.REPAIR {
+			found = true
+			if info.Color != "yellow-nova" {
+				t.Fatalf("expected episode.REPAIR info color yellow-nova, got %s", info.Color)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected GetEventTypeInfoList to include %s", episode.REPAIR)
+	}
+}

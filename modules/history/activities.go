@@ -234,7 +234,7 @@ type (
 
 // activityRecordSeenNodes adds SEEN history records for the indicated nodes, if they have not been seen recently.
 func (mod *Module) activityRecordSeenNodes(ctx context.Context, args activityRecordSeenInputArgs) (*activityRecordSeenOutputArgs, error) {
-	countSeen, countUnseen, err := mod.RecordSeenNodes(ctx, args.WorkflowID, args.RunID, args.ClusterID, args.Hostnames)
+	countSeen, countUnseen, err := mod.EventStore().RecordSeenNodes(ctx, args.WorkflowID, args.RunID, args.ClusterID, args.Hostnames)
 	if err != nil {
 		return nil, err
 	}

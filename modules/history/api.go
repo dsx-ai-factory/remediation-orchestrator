@@ -463,7 +463,7 @@ func (mod *Module) apiKnown(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	hostnames, err := mod.KnownHosts(r.Context(), args.ClusterID)
+	hostnames, err := mod.EventStore().KnownHosts(r.Context(), args.ClusterID)
 	if err != nil {
 		mod.logger.Error(err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)

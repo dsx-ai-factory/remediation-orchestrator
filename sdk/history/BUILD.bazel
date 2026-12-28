@@ -8,6 +8,7 @@ go_library(
     name = "history",
     srcs = [
         "data.go",
+        "presence.go",
         "queryconditions.go",
         "record.go",
         "store.go",
@@ -27,6 +28,7 @@ go_library(
 go_test(
     name = "history_test",
     srcs = [
+        "presence_test.go",
         "store_test.go",
         "testmain_test.go",
     ],

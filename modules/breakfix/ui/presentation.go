@@ -137,12 +137,6 @@ func makeTicketHrefFormatter(ticketMap map[string]TicketSettings) htmlutil.HrefF
 	}
 }
 
-// CreateTagsSubRowFormatter creates a sub-row formatter for displaying tags using nve-badge elements.
-// This is used by both the history events table and the node page history table.
-func CreateTagsSubRowFormatter() htmlutil.SubRowFormatter {
-	return CreateTagsSubRowFormatterWithExclusions(nil)
-}
-
 // CreateTagsSubRowFormatterWithExclusions creates a sub-row formatter that excludes specified tag keys.
 // Use this when certain tags are already displayed in table columns and would be redundant.
 func CreateTagsSubRowFormatterWithExclusions(excludeKeys []string) htmlutil.SubRowFormatter {

@@ -39,3 +39,33 @@ activities, and the `history.NodeHistory` type. It records metrics and delegates
 general reads, basic mutations, and non-repair event writes to this SDK. Repair
 episode association and lifecycle operations use
 [`modules/breakfix/episode`](../../modules/breakfix/episode/README.md).
+
+## Node presence
+
+`NodePresences` returns the first `SEEN`, latest `SEEN`, and latest `UNSEEN`
+timestamps for each host, ordered by hostname. `NodePresence.Departed` reports a
+departure only when `LastUnseen` is later than `LastSeen`, or no `SEEN` remains.
+Equal timestamps count as present. `KnownHosts` returns sorted hostnames that
+have a `SEEN` and are not departed. These reads use the context tenant; the
+legacy cluster argument on `KnownHosts` and `RecordSeenNodes` remains available
+for existing callers. Pass an empty string for tenant-wide presence.
+
+```go
+seen, unseen, err := store.RecordSeenNodes(ctx, workflowID, runID, "", hostnames)
+```
+
+`RecordSeenNodes` treats the input as a complete snapshot: new and returning
+hosts receive `SEEN`, missing known hosts receive `UNSEEN`, and unchanged hosts
+produce no event. An empty snapshot marks all known hosts in scope unseen.
+The input should contain unique hostnames, and callers must coordinate concurrent
+snapshot writers. This method does not serialize competing snapshots.
+
+All snapshot writes commit together. Failure returns zero counts and rolls back
+its writes. A transaction-backed store uses a nested transaction, leaving the
+outer commit or rollback to its caller. Events retain workflow/run provenance
+and have no repair episode association.
+
+`WithAppendObserver` lets an adapter preserve write-attempt metrics, including
+failed or rolled-back attempts. The observer must leave records unchanged and
+must not perform required business bookkeeping. The history module's
+`EventStore` supplies its existing metrics observer; direct SDK users can omit it.

@@ -31,6 +31,13 @@ type postgresOperator interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// EventStore lets SDK consumers retain the legacy module's write-attempt metrics.
+func (mod *Module) EventStore() *historysdk.Store {
+	return historysdk.NewStore(mod.pool, historysdk.WithAppendObserver(func(ctx context.Context, record *historysdk.Record) {
+		mod.countHistoryEvent(ctx, (*NodeHistory)(record))
+	}))
+}
+
 // Insert inserts a single node history record.
 func (mod *Module) Insert(ctx context.Context, rec *NodeHistory) (err error) {
 	return mod.insert(ctx, mod.pool, rec)
@@ -436,153 +443,9 @@ func (mod *Module) LastEventsByType(ctx context.Context, hostnames []string, eve
 	return result, nil
 }
 
-// NodePresence summarises one host's census record: when the fleet first
-// learned it existed, and whether its most recent event was an arrival or a
-// departure.
-type NodePresence struct {
-	Hostname   string     `db:"hostname"`
-	FirstSeen  *time.Time `db:"first_seen"`
-	LastSeen   *time.Time `db:"last_seen"`
-	LastUnseen *time.Time `db:"last_unseen"`
-}
-
-// Departed reports whether the host's last census event was a departure, and
-// when it left.
-//
-// SEEN and UNSEEN strictly alternate per host — RecordSeenNodes only emits SEEN
-// for a host it does not already know and UNSEEN for one it does — so comparing
-// the two latest events is enough to tell which state the host is in now.
-func (p NodePresence) Departed() (time.Time, bool) {
-	if p.LastUnseen == nil {
-		return time.Time{}, false
-	}
-	if p.LastSeen != nil && !p.LastUnseen.After(*p.LastSeen) {
-		return time.Time{}, false
-	}
-	return *p.LastUnseen, true
-}
-
-// NodePresences returns the census record for every host: first arrival, and
-// the latest arrival and departure.
-//
-// Hosts churn in and out constantly, because a node whose row is not refreshed
-// inside the sync window gets an UNSEEN and a SEEN on the next pass. Only the
-// first arrival and the latest pair carry meaning; every intermediate flap is
-// refresh noise.
-func (mod *Module) NodePresences(ctx context.Context) ([]NodePresence, error) {
-	return mod.nodePresences(ctx, "")
-}
-
-// nodePresences is the shared census read behind NodePresences and KnownHosts,
-// so the SEEN/UNSEEN alternation rule is expressed in exactly one place.
-func (mod *Module) nodePresences(ctx context.Context, clusterID string) ([]NodePresence, error) {
-	queryArgs := pgx.NamedArgs{
-		"tenant_uuid":       tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-		"event_type_seen":   SEEN,
-		"event_type_unseen": UNSEEN,
-	}
-	clusterIDCondition := ""
-	if clusterID != "" {
-		clusterIDCondition = " AND cluster_id = @cluster_id"
-		queryArgs["cluster_id"] = clusterID
-	}
-	query := `SELECT hostname,
-			MIN(occurred_at) FILTER (WHERE event_type = @event_type_seen) AS first_seen,
-			MAX(occurred_at) FILTER (WHERE event_type = @event_type_seen) AS last_seen,
-			MAX(occurred_at) FILTER (WHERE event_type = @event_type_unseen) AS last_unseen
-		FROM node_history
-		WHERE tenant_uuid = @tenant_uuid AND event_type IN ( @event_type_seen, @event_type_unseen )` + clusterIDCondition +
-		` GROUP BY hostname
-		ORDER BY hostname`
-
-	rows, queryErr := mod.pool.Query(ctx, query, queryArgs)
-	if queryErr != nil {
-		return nil, fmt.Errorf("failed to execute query: %w", queryErr)
-	}
-	defer rows.Close()
-
-	presences, collectErr := pgx.CollectRows(rows, pgx.RowToStructByName[NodePresence])
-	if collectErr != nil {
-		return nil, fmt.Errorf("failed to collect node presence rows: %w", collectErr)
-	}
-	return presences, nil
-}
-
-// KnownHosts returns the hostnames currently present in a cluster: those whose
-// latest census event is an arrival rather than a departure. If clusterID is
-// empty the result covers every hostname the history module knows about. The
-// result is sorted alphabetically.
-func (mod *Module) KnownHosts(ctx context.Context, clusterID string) (hostnames []string, err error) {
-	presences, err := mod.nodePresences(ctx, clusterID)
-	if err != nil {
-		return nil, err
-	}
-	result := []string{}
-	for _, presence := range presences {
-		if presence.FirstSeen == nil {
-			continue
-		}
-		if _, departed := presence.Departed(); departed {
-			continue
-		}
-		result = append(result, presence.Hostname)
-	}
-	sort.Strings(result)
-	return result, nil
-}
-
-// RecordSeenNodes adds SEEN history records for the indicated nodes, if they have not been seen recently.
-func (mod *Module) RecordSeenNodes(ctx context.Context, workflowID string, runID string, clusterID string, hostnames []string) (countSeen int, countUnseen int, err error) {
-	knownList, err := mod.KnownHosts(ctx, clusterID)
-	if err != nil {
-		return countSeen, countUnseen, fmt.Errorf("failed to get known hosts: %w", err)
-	}
-	isAlreadyKnown := make(map[string]bool, len(knownList))
-	for _, k := range knownList {
-		isAlreadyKnown[k] = true
-	}
-	records := []*NodeHistory{}
-
-	// Add SEEN events
-	isJustSeen := map[string]bool{}
-	for _, hostname := range hostnames {
-		isJustSeen[hostname] = true
-		if isAlreadyKnown[hostname] {
-			// Skip adding a new SEEN event if the node is already known to exist
-			continue
-		}
-		records = append(records, &NodeHistory{
-			ClusterID:  clusterID,
-			Hostname:   hostname,
-			WorkflowID: workflowID,
-			RunID:      runID,
-			EventType:  SEEN,
-		})
-		countSeen++
-	}
-
-	// Add UNSEEN events
-	for hostname := range isAlreadyKnown {
-		if isJustSeen[hostname] {
-			continue
-		}
-		// A known host is not seen now, so add an UNSEEN event
-		records = append(records, &NodeHistory{
-			ClusterID:  clusterID,
-			Hostname:   hostname,
-			WorkflowID: workflowID,
-			RunID:      runID,
-			EventType:  UNSEEN,
-		})
-		countUnseen++
-	}
-
-	err = mod.BatchInsert(ctx, records)
-	if err != nil {
-		return 0, 0, fmt.Errorf("failed to insert SEEN and UNSEEN event: %w", err)
-	}
-
-	return countSeen, countUnseen, nil
+// RecordSeenNodes preserves snapshot recording and its existing metrics.
+func (mod *Module) RecordSeenNodes(ctx context.Context, workflowID, runID, clusterID string, hostnames []string) (int, int, error) {
+	return mod.EventStore().RecordSeenNodes(ctx, workflowID, runID, clusterID, hostnames)
 }
 
 // TotalCount returns the total number of history records in the database.

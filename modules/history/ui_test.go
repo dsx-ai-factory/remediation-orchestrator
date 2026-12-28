@@ -512,39 +512,7 @@ func TestHistory_TableRendersSavedColumns(t *testing.T) {
 	}
 }
 
-func TestHistory_EventTypeMetadataIncludesRepair(t *testing.T) {
-	found := false
-	for _, eventType := range AllEventTypes {
-		if eventType == REPAIR {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected AllEventTypes to include %s", REPAIR)
-	}
-
-	if color := GetEventTypeBadgeColor(REPAIR); color != "yellow-nova" {
-		t.Fatalf("expected REPAIR badge color to be yellow-nova, got %s", color)
-	}
-
-	infoList := GetEventTypeInfoList()
-	found = false
-	for _, info := range infoList {
-		if info.Name == REPAIR {
-			found = true
-			if info.Color != "yellow-nova" {
-				t.Fatalf("expected REPAIR info color yellow-nova, got %s", info.Color)
-			}
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected GetEventTypeInfoList to include %s", REPAIR)
-	}
-}
-
-func TestHistory_KnownHosts(t *testing.T) {
+func TestHistoryPresenceVisibleToSDK(t *testing.T) {
 	ctx := t.Context()
 	mod, err := NewModuleForTest(t)
 	if err != nil {
@@ -567,7 +535,7 @@ func TestHistory_KnownHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hosts, err := mod.KnownHosts(ctx, "")
+	hosts, err := mod.EventStore().KnownHosts(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -318,3 +318,12 @@ Confirm that staged configuration and provider identity remain compatible with t
 ## Database Schema
 
 Screen test tables and migrations are defined in [`../../schema/`](../../schema/). Consult those definitions together with the stores in [`history/`](history/), [`pipeline/`](pipeline/), and [`results/`](results/) for current relationships and tenant scoping.
+
+## Node presence for burnup charts
+
+Node and domain burnup charts read the shared census through `sdk/history`.
+They do not require the history Starlark module to be enabled. A census writer,
+such as Slurm node synchronization, supplies the `SEEN` and `UNSEEN` events.
+Existing events remain readable when their original writer is disabled.
+Domain burnup still requires topology. Builds without a database have no
+presence provider and do not serve burnup pages.

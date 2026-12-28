@@ -13,7 +13,7 @@ import (
 	"slices"
 	"time"
 
-	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
@@ -134,8 +134,7 @@ func (m *Module) handleNodesBurnup(w http.ResponseWriter, r *http.Request) {
 	// filter available" rather than a failure, so the page still renders with
 	// every host included.
 	if m.nodePresenceProvider == nil {
-		// The census lives in the history module, which a deployment need not
-		// configure. Only this page depends on it.
+		// Builds without a database have no presence store. Only this page needs it.
 		htmlutil.WriteNotFound(w, r, "Node history not available")
 		return
 	}

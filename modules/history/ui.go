@@ -32,23 +32,8 @@ func (mod *Module) uiRegisterRoutes(mux *authz.AuthorizedMux) {
 	}
 }
 
-// EventTypeInfo preserves presentation metadata for existing history callers.
-type EventTypeInfo = breakfixui.EventTypeInfo
-
-var AllEventTypes = breakfixui.AllEventTypes
-
-func GetEventTypeBadgeColor(eventType string) string {
-	return breakfixui.GetEventTypeBadgeColor(eventType)
-}
-
-func GetEventTypeInfoList() []EventTypeInfo { return breakfixui.GetEventTypeInfoList() }
-
 func FormatEventTypeBadge(eventType string) template.HTML {
 	return breakfixui.FormatEventTypeBadge(eventType)
-}
-
-func CreateTagsSubRowFormatter() htmlutil.SubRowFormatter {
-	return breakfixui.CreateTagsSubRowFormatter()
 }
 
 func CreateTagsSubRowFormatterWithExclusions(excludeKeys []string) htmlutil.SubRowFormatter {

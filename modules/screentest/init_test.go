@@ -17,6 +17,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
@@ -588,9 +590,22 @@ func TestNewModuleFromConfigLoadsOnlyPublisherObjectstore(t *testing.T) {
 
 			cfg := &ModuleConfig{SharedResultStorePublisher: tc.publisher}
 			loader := modules.NewLoader(specs...)
-			if _, err := newModuleFromConfig(cfg, loader, modules.NoopInfra(), worker); err != nil {
+
+			infra := modules.NoopInfra()
+			infra.Pool = dbtest.NewMaestroTestDB(t)
+			constructed, err := newModuleFromConfig(cfg, loader, infra, worker)
+			if err != nil {
 				t.Fatalf("construct ScreenTest: %v", err)
 			}
+			// None of these configurations enables history; the census still works.
+			presence, ok := constructed.(*Module).nodePresenceProvider.(*historysdk.Store)
+			if !ok {
+				t.Fatal("Screen Test did not use the SDK presence store")
+			}
+			if _, err := presence.NodePresences(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
 			if selectedLoads != tc.selectedLoads || unrelatedLoads != 0 {
 				t.Fatalf("ScreenTest loaded selected store %d times and unrelated store %d times, want %d and 0", selectedLoads, unrelatedLoads, tc.selectedLoads)
 			}

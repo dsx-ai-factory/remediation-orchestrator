@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
@@ -67,44 +66,6 @@ func TestBurnupPageDerivesExpectedIDs(t *testing.T) {
 			}
 			if got := data["SiblingLabel"]; got != tt.wantSiblingLabel {
 				t.Errorf("SiblingLabel = %q, want %q", got, tt.wantSiblingLabel)
-			}
-		})
-	}
-}
-
-func TestNodePresenceDeparted(t *testing.T) {
-	seen, unseen := day(1), day(4)
-
-	tests := []struct {
-		name         string
-		presence     nodehistory.NodePresence
-		wantDeparted bool
-		wantAt       time.Time
-	}{
-		{
-			name:         "last event is a departure",
-			presence:     nodehistory.NodePresence{LastSeen: &seen, LastUnseen: &unseen},
-			wantDeparted: true,
-			wantAt:       unseen,
-		},
-		{
-			name:     "came back after leaving",
-			presence: nodehistory.NodePresence{LastSeen: &unseen, LastUnseen: &seen},
-		},
-		{
-			name:     "never left",
-			presence: nodehistory.NodePresence{LastSeen: &seen},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotAt, gotDeparted := tt.presence.Departed()
-			if gotDeparted != tt.wantDeparted {
-				t.Fatalf("departed = %v, want %v", gotDeparted, tt.wantDeparted)
-			}
-			if tt.wantDeparted && !gotAt.Equal(tt.wantAt) {
-				t.Errorf("departed at = %v, want %v", gotAt, tt.wantAt)
 			}
 		})
 	}
