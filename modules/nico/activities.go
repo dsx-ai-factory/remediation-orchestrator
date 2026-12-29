@@ -449,6 +449,18 @@ func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineAr
 	}, nil
 }
 
+// FindMachine finds the data hall whose NICo knows the machine and returns
+// the machine from that hall. Each data hall runs its own NICo, so a caller
+// that holds only a machine ID cannot know which hall to ask. A machine that
+// no hall knows comes back as a result with Success false, not an error.
+func (m *Module) FindMachine(ctx workflow.Context, machineID string) (*GetMachineResult, error) {
+	result, err := m.findMachineActFn(ctx, FindMachineArgs{MachineID: machineID}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("find_machine activity failed: %w", err)
+	}
+	return result, nil
+}
+
 // PowerActivity sends a Redfish power action via the NICo REST surface
 // (PATCH nico/machine/{id}/power) using the SSA bearer-token client, avoiding
 // the admin gRPC mTLS/CA trust path.

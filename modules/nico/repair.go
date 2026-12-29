@@ -14,6 +14,7 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -138,6 +139,22 @@ func (m *Module) registerRepairActivities(w worker.Worker) {
 		temporalutil.WithActivityScheduleToCloseTimeout(15*time.Minute))
 	m.setRepairOutcomeLabelsActFn = temporalutil.RegisterActivity(w, moduleName, "set_repair_outcome_labels", m.activities.SetRepairOutcomeLabelsActivity, temporalutil.DefaultFastTimeout)
 	m.releaseRepairInstanceActFn = temporalutil.RegisterActivity(w, moduleName, "release_repair_instance", m.activities.ReleaseRepairInstanceActivity, temporalutil.DefaultFastTimeout)
+}
+
+// CreateRepairInstance allocates an instance on a machine through the named
+// data hall; see CreateRepairInstanceActivity for the idempotent-adoption
+// contract.
+func (m *Module) CreateRepairInstance(ctx workflow.Context, args CreateRepairInstanceArgs) (*CreateRepairInstanceResult, error) {
+	dataHall, err := m.routeDataHall(ctx, args.DataHall)
+	if err != nil {
+		return nil, err
+	}
+	args.DataHall = dataHall
+	result, err := m.createRepairInstanceActFn(ctx, args).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("create_repair_instance activity failed: %w", err)
+	}
+	return result, nil
 }
 
 func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args CreateRepairInstanceArgs) (*CreateRepairInstanceResult, error) {

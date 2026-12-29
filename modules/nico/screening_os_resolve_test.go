@@ -125,12 +125,3 @@ func TestResolveScreeningOperatingSystemRequiresAConfiguredImage(t *testing.T) {
 		t.Fatalf("resolver error = %v, want the unconfigured-image refusal", err)
 	}
 }
-
-func TestRepairInstanceNameDefaultsAndOverrides(t *testing.T) {
-	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1"}); name != "maestro-repair-fm1" {
-		t.Fatalf("default name = %q, want maestro-repair-fm1", name)
-	}
-	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1", Name: "maestro-screening-fm1"}); name != "maestro-screening-fm1" {
-		t.Fatalf("override name = %q, want maestro-screening-fm1", name)
-	}
-}

@@ -1281,6 +1281,15 @@ func TestMatchingRepairInstanceChecksAddressFamilies(t *testing.T) {
 	}
 }
 
+func TestRepairInstanceNameDefaultsAndOverrides(t *testing.T) {
+	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1"}); name != "maestro-repair-fm1" {
+		t.Fatalf("default name = %q, want maestro-repair-fm1", name)
+	}
+	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1", Name: "maestro-screening-fm1"}); name != "maestro-screening-fm1" {
+		t.Fatalf("override name = %q, want maestro-screening-fm1", name)
+	}
+}
+
 func matchingRepairInstanceFixture() *Instance {
 	return &Instance{
 		ID:                "instance-1",
