@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
@@ -36,13 +35,21 @@ type RepairInstanceCreateRequest struct {
 	AllowUnhealthyMachine bool                      `json:"allowUnhealthyMachine"`
 }
 
+// IPFamily is an address family NICo can pick a prefix for.
+type IPFamily string
+
+const (
+	IPFamilyIPv4 IPFamily = "IPv4"
+	IPFamilyIPv6 IPFamily = "IPv6"
+)
+
 // RepairInstanceInterface selects the network attached to the repair instance.
 type RepairInstanceInterface struct {
 	SubnetID    string `json:"subnetId,omitempty"`
 	VPCPrefixID string `json:"vpcPrefixId,omitempty"`
 	// VPCID and IPFamilies together ask NICo to pick a prefix from the VPC.
-	VPCID      string   `json:"vpcId,omitempty"`
-	IPFamilies []string `json:"ipFamilies,omitempty"`
+	VPCID      string     `json:"vpcId,omitempty"`
+	IPFamilies []IPFamily `json:"ipFamilies,omitempty"`
 }
 
 // MachineLabelsUpdateRequest is the NICo REST payload for replacing machine labels.
@@ -68,8 +75,8 @@ type CreateRepairInstanceArgs struct {
 	SubnetID          string `json:"subnet_id,omitempty"`
 	VPCPrefixID       string `json:"vpc_prefix_id,omitempty"`
 	// IPFamilies asks NICo to pick a prefix from the VPC for these address
-	// families ("IPv4", "IPv6"). Set it in place of SubnetID and VPCPrefixID.
-	IPFamilies []string          `json:"ip_families,omitempty"`
+	// families. Set it in place of SubnetID and VPCPrefixID.
+	IPFamilies []IPFamily        `json:"ip_families,omitempty"`
 	Labels     map[string]string `json:"labels,omitempty"`
 	DataHall   string            `json:"data_hall,omitempty"`
 }
@@ -222,10 +229,11 @@ func repairInstanceInterface(args CreateRepairInstanceArgs) RepairInstanceInterf
 }
 
 // matchingRepairInstance returns the machine's current instance when it is the
-// one this request would create. A machine with a different instance is an
-// error, because NICo would refuse the create anyway. The machine reply
-// carries only a summary of its instance, so the instance is fetched by ID
-// before it is compared.
+// one this request would create. It returns nil with no error when the
+// machine has no instance, so the caller should create one. A machine with a
+// different instance is an error, because NICo would refuse the create
+// anyway. The machine reply carries only a summary of its instance, so the
+// instance is fetched by ID before it is compared.
 func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, request RepairInstanceCreateRequest) (*Instance, error) {
 	if machine == nil || machine.InstanceID == "" {
 		return nil, nil
@@ -264,11 +272,11 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 }
 
 // interfaceCoversIPFamilies reports whether the interface has an address in
-// every requested family ("IPv4", "IPv6"). A reported prefix counts as an
+// every requested family. A reported prefix counts as an
 // address of its family. An interface with no address yet
 // is still being set up and cannot be judged, so it passes. Without that, a
 // retried create that finds its own instance mid-setup would fail.
-func interfaceCoversIPFamilies(existing InstanceInterface, families []string) bool {
+func interfaceCoversIPFamilies(existing InstanceInterface, families []IPFamily) bool {
 	reported := slices.Concat(existing.IPAddresses, existing.IPPrefixes)
 	if len(reported) == 0 {
 		return true
@@ -290,12 +298,12 @@ func interfaceCoversIPFamilies(existing InstanceInterface, families []string) bo
 		}
 	}
 	for _, family := range families {
-		switch {
-		case strings.EqualFold(family, "IPv4"):
+		switch family {
+		case IPFamilyIPv4:
 			if !hasIPv4 {
 				return false
 			}
-		case strings.EqualFold(family, "IPv6"):
+		case IPFamilyIPv6:
 			if !hasIPv6 {
 				return false
 			}

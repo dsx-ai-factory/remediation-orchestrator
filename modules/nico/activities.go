@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
@@ -386,48 +385,59 @@ type FindMachineArgs struct {
 }
 
 // FindMachineActivity asks every data hall with a REST client for the
-// machine and returns the first hall, in config order, that has it. The halls
-// are asked at the same time, so a slow hall does not use up the time of the
-// others. A hall that answers "not found" is a miss. If a hall fails in any
-// other way and no hall has the machine, the activity returns an error,
-// because the failed hall may be the one that has it.
+// machine and returns the first hall that answers with it. The halls are
+// asked at the same time, and the first hit cancels the other requests, so a
+// slow hall does not hold up the answer. A hall that answers "not found" is a
+// miss. If a hall fails in any other way and no hall has the machine, the
+// activity returns an error, because the failed hall may be the one that has
+// it.
 func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineArgs) (*GetMachineResult, error) {
 	log := activity.GetLogger(ctx)
 	if args.MachineID == "" {
 		return nil, nonRetryableNICoError(errors.New("machine_id is required"))
 	}
-	machines := make([]*Machine, len(a.halls))
-	errs := make([]error, len(a.halls))
-	var wg sync.WaitGroup
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type hallReply struct {
+		hall    int
+		machine *Machine
+		err     error
+	}
+	// The buffer lets every request finish after an early return.
+	replies := make(chan hallReply, len(a.halls))
+	var asked []string
 	for i := range a.halls {
 		if a.halls[i].client == nil {
 			continue
 		}
-		wg.Go(func() {
-			machines[i], errs[i] = a.halls[i].client.GetMachine(ctx, args.MachineID)
-		})
+		asked = append(asked, a.halls[i].cluster)
+		go func(hall int) {
+			machine, err := a.halls[hall].client.GetMachine(ctx, args.MachineID)
+			replies <- hallReply{hall: hall, machine: machine, err: err}
+		}(i)
 	}
-	wg.Wait()
 
-	var asked []string
+	errs := make([]error, len(a.halls))
+	for range asked {
+		reply := <-replies
+		if reply.err == nil {
+			cluster := a.halls[reply.hall].cluster
+			reply.machine.DataHall = cluster
+			log.Info("nico.find_machine: ok", "cluster", cluster, "machine_id", args.MachineID)
+			return &GetMachineResult{Success: true, Cluster: cluster, Machine: reply.machine}, nil
+		}
+		errs[reply.hall] = reply.err
+	}
+
 	var failed error
 	forbiddenOnly := true
-	for i := range a.halls {
-		entry := &a.halls[i]
-		if entry.client == nil {
+	for i, hallErr := range errs {
+		if hallErr == nil || errors.As(hallErr, new(*notFoundError)) {
 			continue
 		}
-		asked = append(asked, entry.cluster)
-		if errs[i] == nil {
-			machines[i].DataHall = entry.cluster
-			log.Info("nico.find_machine: ok", "cluster", entry.cluster, "machine_id", args.MachineID)
-			return &GetMachineResult{Success: true, Cluster: entry.cluster, Machine: machines[i]}, nil
-		}
-		if errors.As(errs[i], new(*notFoundError)) {
-			continue
-		}
-		failed = errors.Join(failed, fmt.Errorf("data hall %q: %w", entry.cluster, errs[i]))
-		forbiddenOnly = forbiddenOnly && errors.As(errs[i], new(*forbiddenError))
+		failed = errors.Join(failed, fmt.Errorf("data hall %q: %w", a.halls[i].cluster, hallErr))
+		forbiddenOnly = forbiddenOnly && errors.As(hallErr, new(*forbiddenError))
 	}
 	if failed != nil {
 		err := fmt.Errorf("find machine %q: %w", args.MachineID, failed)

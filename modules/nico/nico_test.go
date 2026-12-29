@@ -641,7 +641,7 @@ func TestFindMachineReturnsTheHallThatHasTheMachine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindMachineActivity returned error: %v", err)
 	}
-	if !result.Success || result.Cluster != "dh2" || result.Machine == nil || result.Machine.ID != "fm-b" || result.Machine.DataHall != "dh2" {
+	if !result.Success || result.Error != "" || result.Cluster != "dh2" || result.Machine == nil || result.Machine.ID != "fm-b" || result.Machine.DataHall != "dh2" {
 		t.Fatalf("result = %+v, want fm-b found in dh2", result)
 	}
 }
@@ -672,7 +672,7 @@ func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.
 		t.Fatalf("error = %v, want the dh1 failure", err)
 	}
 	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-b"})
-	if err != nil || !result.Success || result.Cluster != "dh2" {
+	if err != nil || !result.Success || result.Error != "" || result.Cluster != "dh2" {
 		t.Fatalf("result = %+v, error = %v, want fm-b found in dh2 despite the dh1 failure", result, err)
 	}
 }
@@ -1004,12 +1004,12 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 		ipxeScript        string
 		subnetID          string
 		vpcPrefixID       string
-		ipFamilies        []string
+		ipFamilies        []IPFamily
 	}{
 		{name: "subnet", operatingSystemID: "os-1", subnetID: "subnet-1"},
 		{name: "VPC prefix", operatingSystemID: "os-1", vpcPrefixID: "prefix-1"},
 		{name: "iPXE script", ipxeScript: "#!ipxe\nboot", vpcPrefixID: "prefix-1"},
-		{name: "prefix picked by NICo from the VPC", operatingSystemID: "os-1", ipFamilies: []string{"IPv4"}},
+		{name: "prefix picked by NICo from the VPC", operatingSystemID: "os-1", ipFamilies: []IPFamily{IPFamilyIPv4}},
 	}
 
 	for _, tt := range tests {
@@ -1227,7 +1227,7 @@ func TestCreateRepairInstanceActivityReusesAnInstanceWhosePrefixNICoPicked(t *te
 		TenantID:          "tenant-1",
 		VPCID:             "vpc-1",
 		OperatingSystemID: "os-1",
-		IPFamilies:        []string{"IPv4"},
+		IPFamilies:        []IPFamily{IPFamilyIPv4},
 		DataHall:          "dh1",
 	})
 	if err != nil {
@@ -1243,7 +1243,7 @@ func TestCreateRepairInstanceActivityReusesAnInstanceWhosePrefixNICoPicked(t *te
 }
 
 func TestMatchingRepairInstanceChecksAddressFamilies(t *testing.T) {
-	request := func(families []string) RepairInstanceCreateRequest {
+	request := func(families []IPFamily) RepairInstanceCreateRequest {
 		return RepairInstanceCreateRequest{
 			Name:              "maestro-repair-machine-1",
 			TenantID:          "tenant-1",
@@ -1259,11 +1259,11 @@ func TestMatchingRepairInstanceChecksAddressFamilies(t *testing.T) {
 		request  RepairInstanceCreateRequest
 		reused   bool
 	}{
-		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4"}), true},
-		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4", "IPv6"}), false},
-		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]string{"IPv4", "IPv6"}), true},
-		{"IPv6 reported only as a prefix", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}, IPPrefixes: []string{"10.0.0.0/24", "fd00::/64"}}, request([]string{"IPv4", "IPv6"}), true},
-		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4", "IPv6"}), true},
+		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]IPFamily{IPFamilyIPv4}), true},
+		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), false},
+		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), true},
+		{"IPv6 reported only as a prefix", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}, IPPrefixes: []string{"10.0.0.0/24", "fd00::/64"}}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), true},
+		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1322,9 +1322,9 @@ func TestValidateCreateRepairInstanceArgs(t *testing.T) {
 		}},
 		{name: "valid address families", mutate: func(args *CreateRepairInstanceArgs) {
 			args.SubnetID = ""
-			args.IPFamilies = []string{"IPv4"}
+			args.IPFamilies = []IPFamily{IPFamilyIPv4}
 		}},
-		{name: "address families with a subnet", mutate: func(args *CreateRepairInstanceArgs) { args.IPFamilies = []string{"IPv4"} }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
+		{name: "address families with a subnet", mutate: func(args *CreateRepairInstanceArgs) { args.IPFamilies = []IPFamily{IPFamilyIPv4} }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
 		{name: "missing machine", mutate: func(args *CreateRepairInstanceArgs) { args.MachineID = "" }, wantErr: "machine_id is required"},
 		{name: "missing tenant", mutate: func(args *CreateRepairInstanceArgs) { args.TenantID = "" }, wantErr: "tenant_id is required"},
 		{name: "missing VPC", mutate: func(args *CreateRepairInstanceArgs) { args.VPCID = "" }, wantErr: "vpc_id is required"},
