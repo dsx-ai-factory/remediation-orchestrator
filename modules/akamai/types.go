@@ -231,6 +231,11 @@ type InstancePage page[Instance]
 
 func (v InstancePage) Attrs() scriptrt.StarDict { return page[Instance](v).Attrs() }
 
+// TicketPage is one page of support tickets, open tickets first.
+type TicketPage page[Ticket]
+
+func (v TicketPage) Attrs() scriptrt.StarDict { return page[Ticket](v).Attrs() }
+
 func validateInstance(v *Instance) error {
 	if v.ID <= 0 {
 		return contract("id must be positive")
