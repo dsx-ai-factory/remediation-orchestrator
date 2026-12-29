@@ -392,6 +392,7 @@ type FindMachineArgs struct {
 // other way and no hall has the machine, the activity returns an error,
 // because the failed hall may be the one that has it.
 func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineArgs) (*GetMachineResult, error) {
+	log := activity.GetLogger(ctx)
 	if args.MachineID == "" {
 		return nil, nonRetryableNICoError(errors.New("machine_id is required"))
 	}
@@ -410,8 +411,7 @@ func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineAr
 
 	var asked []string
 	var failed error
-	// retryable stays false when every failure is a 403.
-	retryable := false
+	forbiddenOnly := true
 	for i := range a.halls {
 		entry := &a.halls[i]
 		if entry.client == nil {
@@ -420,26 +420,30 @@ func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineAr
 		asked = append(asked, entry.cluster)
 		if errs[i] == nil {
 			machines[i].DataHall = entry.cluster
+			log.Info("nico.find_machine: ok", "cluster", entry.cluster, "machine_id", args.MachineID)
 			return &GetMachineResult{Success: true, Cluster: entry.cluster, Machine: machines[i]}, nil
 		}
 		if errors.As(errs[i], new(*notFoundError)) {
 			continue
 		}
 		failed = errors.Join(failed, fmt.Errorf("data hall %q: %w", entry.cluster, errs[i]))
-		if !errors.As(errs[i], new(*forbiddenError)) {
-			retryable = true
-		}
+		forbiddenOnly = forbiddenOnly && errors.As(errs[i], new(*forbiddenError))
 	}
 	if failed != nil {
 		err := fmt.Errorf("find machine %q: %w", args.MachineID, failed)
-		if retryable {
-			return nil, err
+		log.Info("nico.find_machine: error", "machine_id", args.MachineID, "error", err.Error())
+		// A 403 does not clear on a retry. Any other failure may.
+		if forbiddenOnly {
+			return nil, nonRetryableIfForbidden(err)
 		}
-		return nil, nonRetryableIfForbidden(err)
+		return nil, err
 	}
 	if len(asked) == 0 {
-		return nil, nonRetryableNICoError(errors.New("the nico module has no data hall with the REST API enabled"))
+		return nil, temporal.NewNonRetryableApplicationError(
+			"nico REST client not configured for any data hall", "nico_client_unavailable", nil,
+		)
 	}
+	log.Info("nico.find_machine: not found", "machine_id", args.MachineID, "asked", asked)
 	return &GetMachineResult{
 		Error: fmt.Sprintf("no configured data hall has machine %q (asked %s)", args.MachineID, strings.Join(asked, ", ")),
 	}, nil

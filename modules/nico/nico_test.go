@@ -637,7 +637,7 @@ func TestFindMachineReturnsTheHallThatHasTheMachine(t *testing.T) {
 		{cluster: "grpc-only"},
 		{cluster: "dh2", client: fakeClient(t, "fm-b")},
 	}}
-	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-b"})
+	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-b"})
 	if err != nil {
 		t.Fatalf("FindMachineActivity returned error: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestFindMachineReportsAMachineNoHallHas(t *testing.T) {
 		{cluster: "dh1", client: fakeClient(t, "fm-a")},
 		{cluster: "dh2", client: fakeClient(t, "fm-b")},
 	}}
-	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"})
+	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-c"})
 	if err != nil {
 		t.Fatalf("FindMachineActivity returned error: %v", err)
 	}
@@ -668,10 +668,10 @@ func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.
 		{cluster: "dh1", client: brokenClient},
 		{cluster: "dh2", client: fakeClient(t, "fm-b")},
 	}}
-	if _, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"}); err == nil || !strings.Contains(err.Error(), `data hall "dh1"`) {
+	if _, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-c"}); err == nil || !strings.Contains(err.Error(), `data hall "dh1"`) {
 		t.Fatalf("error = %v, want the dh1 failure", err)
 	}
-	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-b"})
+	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-b"})
 	if err != nil || !result.Success || result.Cluster != "dh2" {
 		t.Fatalf("result = %+v, error = %v, want fm-b found in dh2 despite the dh1 failure", result, err)
 	}
@@ -683,7 +683,7 @@ func TestFindMachineDoesNotRetryWhenEveryFailureIsForbidden(t *testing.T) {
 		{cluster: "dh1", client: failingClient(t, http.StatusForbidden)},
 		{cluster: "dh2", client: fakeClient(t, "fm-b")},
 	}}
-	_, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"})
+	_, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-c"})
 	var appErr interface{ NonRetryable() bool }
 	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
 		t.Fatalf("error = %v, want a non-retryable error", err)
