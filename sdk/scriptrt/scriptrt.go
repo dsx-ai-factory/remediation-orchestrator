@@ -132,6 +132,8 @@ type Session struct {
 
 	validation         bool
 	metadataValidation bool
+
+	print starlark.Value // the print of the REPL session that loads the file, if one does
 }
 
 func NewRuntime(logger *slog.Logger) *Runtime {
@@ -155,8 +157,7 @@ func NewRuntimeWithModules(logger *slog.Logger, modules *Modules) *Runtime {
 
 // LoadModules loads all modules of the runtime. It can only be called once. Nothing may use the
 // runtime while it loads them, or after it returned an error. Every script, REPL command and
-// generated doc then uses the functions that the modules return here. Only a module with ToStarDict
-// builds its functions again for each session.
+// generated doc then uses the functions that the modules return here.
 func (rt *Runtime) LoadModules(modules *Modules) error {
 	if rt.loading {
 		return errors.New("a runtime takes its modules once")
@@ -252,11 +253,11 @@ func (rt *Runtime) StarModules() map[string]*StarModule {
 	}
 
 	for name, module := range wfutil.Iterate(rt.namedModules) {
-		sd := module.starDict(nil, nil)
+		sd := module.bindings
 
 		modules[name] = &StarModule{
 			Name:      name,
-			Doc:       module.Doc(),
+			Doc:       module.module.Doc(),
 			Functions: sd.Functions(),
 			Constants: sd.Constants(),
 			Types:     make(map[string]StarType),
@@ -264,7 +265,7 @@ func (rt *Runtime) StarModules() map[string]*StarModule {
 	}
 
 	for _, module := range rt.builtinModules {
-		sd := module.starDict(nil, nil)
+		sd := module.bindings
 
 		for name, starFn := range wfutil.Iterate(sd.Functions()) {
 			modules[""].Functions[name] = starFn
@@ -519,13 +520,7 @@ func (s *Session) executeGlobal() error {
 	}()
 
 	recovered := panics.Try(func() {
-		var builtIns starlark.StringDict
-		builtIns, err = s.constructBuiltIns()
-		if err != nil {
-			err = fmt.Errorf("error loading builtins: %w", err)
-			return
-		}
-
+		builtIns := s.constructBuiltIns()
 		admit := !s.validation
 		var prog *starlark.Program
 		prog, err = s.rt.programs().getOrCompile(s.script.Name, s.script.Contents, builtIns, admit)
@@ -560,28 +555,24 @@ func (s *Session) executeGlobal() error {
 	return nil
 }
 
-func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
+func (s *Session) constructBuiltIns() starlark.StringDict {
 	builtIns := make(starlark.StringDict)
 
 	for _, module := range s.rt.builtinModules {
-		values, err := module.starValues(s.rt, s, s.logger)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(builtIns, values)
+		maps.Copy(builtIns, module.values)
 	}
 
 	for moduleName, module := range wfutil.Iterate(s.rt.namedModules) {
-		values, err := module.starValues(s.rt, s, s.logger)
-		if err != nil {
-			return nil, err
-		}
-		builtIns[moduleName] = starlarkstruct.FromStringDict(starlarkstruct.Default, values)
+		builtIns[moduleName] = starlarkstruct.FromStringDict(starlarkstruct.Default, module.values)
 	}
 
 	// Load core Starlark builtins using deterministic iteration
 	for name, module := range wfutil.Iterate(CoreStarlarkBuiltins()) {
 		builtIns[name] = module
+	}
+
+	if s.print != nil {
+		builtIns["print"] = s.print
 	}
 
 	// Add Result type constructors
@@ -592,7 +583,7 @@ func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
 	// Add param builtin for passing parameters to functions used in agent workflows
 	builtIns["param"] = MakeParamBuiltin()
 
-	return builtIns, nil
+	return builtIns
 }
 
 func (s *Session) Execute(fn starlark.Value, args *Args, threadModifiers ...ThreadModifier) (*ExecuteHandle, error) {
@@ -700,14 +691,13 @@ func (s *Session) GetWorkflow(name string) (*Workflow, error) {
 	return wf, nil
 }
 
-func (s *Session) RegisterWorkflow(
+func (s *Session) registerWorkflow(
 	fn *starlark.Function,
 	idFn *starlark.Function,
 	onErrorFn *starlark.Function,
 	onCancelFn *starlark.Function,
 	queryFn *starlark.Function,
 	maxConcurrency int,
-	cbConfig *CircuitBreaker,
 ) (*Workflow, error) {
 	s.wfLock.Lock()
 	defer s.wfLock.Unlock()
@@ -726,7 +716,6 @@ func (s *Session) RegisterWorkflow(
 		OnCancelFn:     onCancelFn,
 		QueryFn:        queryFn,
 		MaxConcurrency: maxConcurrency,
-		CircuitBreaker: cbConfig,
 	}
 
 	s.workflows[wf.Name] = wf
@@ -758,7 +747,7 @@ func (s *Session) GetEntrypoint(et EntrypointType, name string) (*Entrypoint, er
 	return e, nil
 }
 
-func (s *Session) RegisterEntrypoint(wf *Workflow, name string, et EntrypointType, args map[string]any, opts map[string]any) (*Entrypoint, error) {
+func (s *Session) registerEntrypoint(wf *Workflow, name string, et EntrypointType, args map[string]any, opts map[string]any) (*Entrypoint, error) {
 	s.etLock.Lock()
 	defer s.etLock.Unlock()
 
@@ -989,14 +978,14 @@ func (s *Session) cleanupAndError(inErr error) error {
 
 	errlist := []error{inErr}
 	for _, m := range s.rt.builtinModules {
-		if cleaner, ok := m.Module.(sessionCleaner); ok {
+		if cleaner, ok := m.module.(sessionCleaner); ok {
 			if err := cleanup(cleaner); err != nil {
 				errlist = append(errlist, err)
 			}
 		}
 	}
 	for _, module := range wfutil.Iterate(s.rt.namedModules) {
-		if cleaner, ok := module.Module.(sessionCleaner); ok {
+		if cleaner, ok := module.module.(sessionCleaner); ok {
 			if err := cleanup(cleaner); err != nil {
 				errlist = append(errlist, err)
 			}
@@ -1186,24 +1175,6 @@ func NewThreadLocalStorage(clusterID, datacenterID string) *ThreadLocalStorage {
 		workflowLockedFlags: make(map[string]struct{}),
 		anyVals:             make(map[string]any),
 	}
-}
-
-// ClusterID returns the cluster ID for the current thread
-func ClusterID(t *starlark.Thread) string {
-	vals, ok := GetThreadLocalStorage(t)
-	if !ok || vals.ClusterID == "" {
-		return ""
-	}
-	return vals.ClusterID
-}
-
-// DatacenterID returns the datacenter ID for the current thread
-func DatacenterID(t *starlark.Thread) string {
-	vals, ok := GetThreadLocalStorage(t)
-	if !ok || vals.DatacenterID == "" {
-		return ""
-	}
-	return vals.DatacenterID
 }
 
 func GetThreadLocalStorage(t *starlark.Thread) (*ThreadLocalStorage, bool) {

@@ -217,6 +217,14 @@ func TestFunctionInCoroutineRunsUnderTheHooks(t *testing.T) {
 	}
 }
 
+func TestREPLKnowsPrintBeforeACommand(t *testing.T) {
+	repl := NewREPLSession(NewRuntimeWithModules(slogt.New(t), NewModules()), nil)
+	repl.Reset()
+	if names := repl.GetGlobalNames(); !slices.Contains(names, "print") {
+		t.Errorf("names = %q, want print too", names)
+	}
+}
+
 type takesFunction struct{ fn any }
 
 func (takesFunction) Doc() string           { return "Takes a function." }
@@ -247,7 +255,7 @@ func TestScriptFunctionParamTypes(t *testing.T) {
 
 func TestScriptFunctionBelongsToOneWorkflowRun(t *testing.T) {
 	var kept Function
-	module := ModuleFunc("Keeps a function.", func(*Session, *slog.Logger) StarDict {
+	module := ModuleFunc("Keeps a function.", func() StarDict {
 		return StarDict{"keep": MakeStarFn("Keep a function.", []Param{{Name: "fn", Doc: "The function."}}, nil,
 			func(_ workflow.Context, fn Function) error {
 				kept = fn

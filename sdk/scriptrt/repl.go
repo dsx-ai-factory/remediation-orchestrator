@@ -29,27 +29,18 @@ var replFileOptions = &syntax.FileOptions{
 	LoadBindsGlobally: true,
 }
 
-const (
-	replPrintCaptureLocalKey = "repl-print-capture"
-	// replFilename stands for the code that is typed into the REPL.
-	replFilename = "repl.star"
-)
+// replFilename stands for the code that is typed into the REPL.
+const replFilename = "repl.star"
 
-// IsREPLPrintCaptureEnabled reports whether the thread routes print output to a REPL response.
-func IsREPLPrintCaptureEnabled(t *starlark.Thread) bool {
-	enabled, _ := t.Local(replPrintCaptureLocalKey).(bool)
-	return enabled && t.Print != nil
-}
-
-// REPLSession is a scriptrt session that is used for REPL environments
-// mostly the same as Session, but you cannot access a session from a REPL session
-// this means you cannot call things like temporal.schedule or register entrypoints
-// from a REPL.
+// REPLSession runs the commands of a REPL and keeps their variables. Commands can't
+// declare a workflow or an entrypoint, because only a script that loads can.
 type REPLSession struct {
 	rt     *Runtime
 	logger *slog.Logger
 
 	tms []ThreadModifier
+
+	output strings.Builder // everything that was printed since the last command started
 
 	depScriptLoader *dependencyScriptLoader
 
@@ -72,18 +63,9 @@ func NewREPLSession(rt *Runtime, scriptSource ScriptSource, tms ...ThreadModifie
 }
 
 // initialize sets up the REPL environment with builtins and modules
-func (s *REPLSession) initialize() error {
-	// Set up builtins and modules
-	builtIns, err := s.constructBuiltIns()
-	if err != nil {
-		return fmt.Errorf("error loading builtins: %w", err)
-	}
-
-	// Initialize globals with builtins
-	s.globals = builtIns
+func (s *REPLSession) initialize() {
+	s.globals = s.constructBuiltIns()
 	s.initialized = true
-
-	return nil
 }
 
 type REPLOptions struct {
@@ -108,7 +90,8 @@ func WithExtraBuiltin(name string, fn ArgsFn) REPLExecuteOption {
 	}
 }
 
-// Execute runs a command and returns the last expression's value and the output of the print statements.
+// Execute runs a command and returns the last expression's value and the output of the print statements,
+// also when the command fails.
 // A command that ends with a question mark asks for help.
 func (s *REPLSession) Execute(code string, reo ...REPLExecuteOption) (starlark.Value, string, error) {
 	return s.execute(preprocessREPLInput(code), reo...)
@@ -122,9 +105,7 @@ func (s *REPLSession) Define(source string, reo ...REPLExecuteOption) error {
 
 func (s *REPLSession) execute(code string, reo ...REPLExecuteOption) (starlark.Value, string, error) {
 	if !s.initialized {
-		if err := s.initialize(); err != nil {
-			return nil, "", fmt.Errorf("failed to initialize REPL session: %w", err)
-		}
+		s.initialize()
 	}
 
 	// Process REPL execute options
@@ -133,15 +114,8 @@ func (s *REPLSession) execute(code string, reo ...REPLExecuteOption) (starlark.V
 		option(opts)
 	}
 
-	var output strings.Builder
-
+	s.output.Reset()
 	thread := s.getThread()
-	// Local and imported functions print to the command that calls them.
-	thread.Print = func(_ *starlark.Thread, msg string) {
-		output.WriteString(msg)
-		output.WriteString("\n")
-	}
-	thread.SetLocal(replPrintCaptureLocalKey, true)
 
 	for _, tm := range s.tms {
 		tm(thread)
@@ -157,8 +131,6 @@ func (s *REPLSession) execute(code string, reo ...REPLExecuteOption) (starlark.V
 		logger := slog.New(NewWorkflowSlogHandler(workflow.GetLogger(ctx), "session", "repl"))
 		thread.SetLocal(loggerKey, scriptLogger{Logger: logger, script: replFilename})
 	}
-
-	s.globals["print"] = starlark.NewBuiltin("print", replPrint)
 
 	// Add extra builtins from options
 	for name, fn := range wfutil.Iterate(opts.extraBuiltins) {
@@ -176,25 +148,25 @@ func (s *REPLSession) execute(code string, reo ...REPLExecuteOption) (starlark.V
 		// Single expression case:  Evaluate directly.
 		resultVal, err = starlark.EvalExprOptions(replFileOptions, thread, expr, s.globals)
 		if err != nil {
-			return nil, "", fmt.Errorf("error evaluating code: %w", err)
-		}
-
-		if resultVal != starlark.None {
-			output.WriteString(formatStarlarkValue(resultVal, 0))
+			return nil, s.output.String(), fmt.Errorf("error evaluating code: %w", err)
 		}
 	} else {
 		// Multi-statement case: Use ExecREPLChunk.
 		err = starlark.ExecREPLChunk(file, thread, s.globals)
 		if err != nil {
-			return nil, "", fmt.Errorf("error evaluating code: %w", err)
+			return nil, s.output.String(), fmt.Errorf("error evaluating code: %w", err)
 		}
 	}
 
-	if output.Len() == 0 && resultVal == starlark.None {
-		output.WriteString("None")
+	output := s.output.String()
+	switch {
+	case resultVal == nil: // statements have no value
+	case resultVal != starlark.None:
+		output += formatStarlarkValue(resultVal, 0)
+	case output == "":
+		output = "None"
 	}
-
-	return resultVal, output.String(), nil
+	return resultVal, output, nil
 }
 
 func soleExpr(f *syntax.File) syntax.Expr {
@@ -223,26 +195,21 @@ func preprocessREPLInput(code string) string {
 }
 
 // constructBuiltIns creates the builtins dictionary for the REPL session
-func (s *REPLSession) constructBuiltIns() (starlark.StringDict, error) {
+func (s *REPLSession) constructBuiltIns() starlark.StringDict {
 	builtIns := make(starlark.StringDict)
 
 	// noop param builtin for repl sessions to work with agent
 	builtIns["param"] = MakeParamBuiltin()
 
 	for _, module := range s.rt.builtinModules {
-		values, err := module.starValues(s.rt, &Session{rt: s.rt}, s.logger)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(builtIns, values)
+		maps.Copy(builtIns, module.values)
 	}
 
 	for name, module := range wfutil.Iterate(s.rt.namedModules) {
-		if err := s.buildNamedModule(name, module, builtIns); err != nil {
-			return nil, err
-		}
+		builtIns[name] = starlarkstruct.FromStringDict(starlarkstruct.Default, module.values)
 	}
 
+	builtIns["print"] = starlark.NewBuiltin("print", s.print)
 	builtIns["struct"] = starlark.NewBuiltin("struct", starlarkstruct.Make)
 	builtIns["json"] = starlarkjson.Module
 	builtIns["math"] = starlarkmath.Module
@@ -256,16 +223,7 @@ func (s *REPLSession) constructBuiltIns() (starlark.StringDict, error) {
 	// Add help() builtin for documentation
 	builtIns["help"] = MakeHelpBuiltin(s.rt)
 
-	return builtIns, nil
-}
-
-func (s *REPLSession) buildNamedModule(name string, module *loadedModule, builtIns starlark.StringDict) error {
-	values, err := module.starValues(s.rt, &Session{rt: s.rt}, s.logger)
-	if err != nil {
-		return err
-	}
-	builtIns[name] = starlarkstruct.FromStringDict(starlarkstruct.Default, values)
-	return nil
+	return builtIns
 }
 
 // getThread creates a new thread for REPL execution
@@ -281,6 +239,7 @@ func (s *REPLSession) getThread() *starlark.Thread {
 			entrypoints:     make(map[string]*Entrypoint),
 			workflows:       make(map[string]*Workflow),
 			depScriptLoader: loader,
+			print:           starlark.NewBuiltin("print", s.print),
 		}
 		t.Load = func(thread *starlark.Thread, scriptName string) (starlark.StringDict, error) {
 			return loader.Load(stubSession, thread, scriptName)
@@ -290,10 +249,8 @@ func (s *REPLSession) getThread() *starlark.Thread {
 }
 
 // Reset clears the session state, keeping only the builtin modules
-func (s *REPLSession) Reset() error {
-	s.initialized = false
-	s.globals = make(starlark.StringDict)
-	return s.initialize()
+func (s *REPLSession) Reset() {
+	s.initialize()
 }
 
 // GetGlobalNames returns a list of all global names defined in the session
@@ -309,9 +266,7 @@ func (s *REPLSession) GetGlobalNames() []string {
 // Only the builtins carry members; use GetModuleCompletions for the rest.
 func (s *REPLSession) GetCompletions() (string, error) {
 	if !s.initialized {
-		if err := s.initialize(); err != nil {
-			return "", fmt.Errorf("failed to initialize REPL session: %w", err)
-		}
+		s.initialize()
 	}
 
 	docs, err := JSONDocIndexGenerator()(s.rt, s.rt.StarModules())
@@ -329,9 +284,7 @@ const moduleCompletionsPageBytes = 1_000_000
 // format, starting at the item index cursor.
 func (s *REPLSession) GetModuleCompletions(moduleName string, cursor int) (string, error) {
 	if !s.initialized {
-		if err := s.initialize(); err != nil {
-			return "", fmt.Errorf("failed to initialize REPL session: %w", err)
-		}
+		s.initialize()
 	}
 
 	doc, err := JSONModuleDocPageGenerator(moduleName, cursor, moduleCompletionsPageBytes)(s.rt, s.rt.StarModules())
@@ -344,17 +297,12 @@ func (s *REPLSession) GetModuleCompletions(moduleName string, cursor int) (strin
 // GetSessionVariables returns the current session's user-defined variables as JSON.
 func (s *REPLSession) GetSessionVariables() (string, error) {
 	if !s.initialized {
-		if err := s.initialize(); err != nil {
-			return "", fmt.Errorf("failed to initialize REPL session: %w", err)
-		}
+		s.initialize()
 	}
 
 	variables := make(map[string]interface{})
 
-	initialBuiltins, err := s.constructBuiltIns()
-	if err != nil {
-		return "", fmt.Errorf("failed to get initial builtins: %w", err)
-	}
+	initialBuiltins := s.constructBuiltIns()
 
 	// Find variables that are in current globals but not in initial builtins
 	for name, value := range s.globals {
@@ -387,11 +335,8 @@ func (s *REPLSession) GetSessionVariables() (string, error) {
 	return string(jsonBytes), nil
 }
 
-// A saved print can outlive its defining command. Use the calling thread's printer.
-func replPrint(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	if thread.Print == nil {
-		return nil, fmt.Errorf("print: no output configured for the current thread")
-	}
+// print writes to the output of the command that runs, also when the call is in a file that the REPL loaded.
+func (s *REPLSession) print(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var sb strings.Builder
 
 	// Process positional arguments
@@ -416,6 +361,6 @@ func replPrint(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple
 		sb.WriteString(formatStarlarkValue(val, 0)) // Use formatStarlarkValue, indent 0
 	}
 
-	thread.Print(thread, sb.String())
+	fmt.Fprintln(&s.output, sb.String())
 	return starlark.None, nil
 }
