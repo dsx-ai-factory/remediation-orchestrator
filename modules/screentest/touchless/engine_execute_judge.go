@@ -122,10 +122,11 @@ func (t *tickRun) settleLateReturn(node NodeRef, verdict memberVerdict) ([]Plann
 }
 
 // graduationWaits is the graduation rule: a settled pass is recorded where it
-// settles, and its move waits while the group still owes resolution or live
-// state holds the member
+// settles, and its move waits while the group still owes resolution, live
+// state holds the member, or this tick lends it, since the reset takes back
+// the phase a move would leave
 func (t *tickRun) graduationWaits(hostname string, groupOwesResolution bool) bool {
-	return groupOwesResolution || t.classificationByHostname[hostname].Launchability == Resolving
+	return groupOwesResolution || t.classificationByHostname[hostname].Launchability == Resolving || t.allocation.lentMembers[hostname]
 }
 
 // settleOutOfCohort plans the evidence of a member live state keeps out of
@@ -172,8 +173,6 @@ func bucketDisposition(outcome *PhaseOutcome, hostname string, disposition dispo
 // counts the two stages turn into their own group folds
 type groupJudgment struct {
 	actions []PlannedAction
-	// due is the members a pair's partner wait names
-	due []NodeRef
 	// allGraduated reports every counted member graduated out; an empty
 	// group never completes a campaign
 	allGraduated bool
@@ -212,39 +211,52 @@ func (t *tickRun) memberVerdicts(snapshots []nodePhaseSnapshot) (map[string]memb
 	return verdicts, nil
 }
 
-// judgeGroup is the one judgment a withheld and a ready group share: a hold
-// gates launches only, so a withheld group's evidence must settle alike
-func (t *tickRun) judgeGroup(ctx workflow.Context, group GroupReadiness) (groupJudgment, []PlannedAction, error) {
+// plannedGroup is one group's evidence and launch planning, read once a tick
+type plannedGroup struct {
+	read      testRead
+	snapshots []nodePhaseSnapshot
+	verdicts  map[string]memberVerdict
+	observed  []PlannedAction
+	launches  []PlannedAction
+}
+
+func (t *tickRun) planGroup(ctx workflow.Context, group GroupReadiness) (plannedGroup, error) {
 	_, read, snapshots, err := t.snapshotsFor(ctx, group.Members)
 	if err != nil {
-		return groupJudgment{}, nil, err
+		return plannedGroup{}, err
 	}
-	verdicts, verdictErr := t.memberVerdicts(snapshots)
-	if verdictErr != nil {
-		return groupJudgment{}, nil, verdictErr
+	verdicts, err := t.memberVerdicts(snapshots)
+	if err != nil {
+		return plannedGroup{}, err
 	}
-	owesRuns, owesErr := groupOwesResolution(snapshots, verdicts)
+	observed, launches, err := planPhaseLaunches(t.phase, group.Group, snapshots, read, group.EffectiveQuorum, verdicts)
+	if err != nil {
+		return plannedGroup{}, err
+	}
+	return plannedGroup{read: read, snapshots: snapshots, verdicts: verdicts, observed: observed, launches: launches}, nil
+}
+
+// judgeGroup is the one judgment a withheld and a ready group share: a hold
+// gates launches only, so a withheld group's evidence must settle alike
+func (t *tickRun) judgeGroup(group GroupReadiness, planned plannedGroup) (groupJudgment, error) {
+	owesRuns, owesErr := groupOwesResolution(planned.snapshots, planned.verdicts)
 	if owesErr != nil {
-		return groupJudgment{}, nil, owesErr
+		return groupJudgment{}, owesErr
 	}
 	// a held or absent peer's own owed work still lands here or at the
 	// prerequisite, per the walk — the same answer a stray's deferral reads
 	heldOwes, heldOwesErr := planGroupOwesPhase(t.tick.spec, t.members, slices.Sorted(maps.Keys(group.HoldReasons)), t.phase.PrerequisitePhase)
 	if heldOwesErr != nil {
-		return groupJudgment{}, nil, heldOwesErr
+		return groupJudgment{}, heldOwesErr
 	}
 	owesRuns = owesRuns || heldOwes
-	judgment := groupJudgment{allGraduated: len(snapshots) > 0}
-	for _, snapshot := range snapshots {
-		verdict := verdicts[snapshot.Hostname]
-		judged, judgeErr := t.judgeMember(snapshot, read, owesRuns, verdict)
+	judgment := groupJudgment{allGraduated: len(planned.snapshots) > 0}
+	for _, snapshot := range planned.snapshots {
+		judged, judgeErr := t.judgeMember(snapshot, planned.read, owesRuns, planned.verdicts[snapshot.Hostname])
 		if judgeErr != nil {
-			return groupJudgment{}, nil, judgeErr
+			return groupJudgment{}, judgeErr
 		}
 		judgment.actions = append(judgment.actions, judged.actions...)
-		if verdict.State == stateDue {
-			judgment.due = append(judgment.due, snapshot.NodeRef)
-		}
 		if !judged.graduated {
 			judgment.allGraduated = false
 		}
@@ -252,25 +264,21 @@ func (t *tickRun) judgeGroup(ctx workflow.Context, group GroupReadiness) (groupJ
 			t.group(group.Group).routedAtCap = append(t.group(group.Group).routedAtCap, hostnameWithDetail(snapshot.Hostname, judged.cappedTest))
 		}
 	}
-	// a park withholds launches only, so the planner's observation records still land here
-	observed, launches, launchErr := planPhaseLaunches(t.phase, group.Group, snapshots, read, group.EffectiveQuorum, verdicts)
-	if launchErr != nil {
-		return groupJudgment{}, nil, launchErr
-	}
-	judgment.actions = append(judgment.actions, observed...)
-	return judgment, launches, nil
+	// a park withholds launches only, so the planner's observation records still land
+	judgment.actions = append(judgment.actions, planned.observed...)
+	return judgment, nil
 }
 
 // retestResetFor plans the group's retest reset
 func (t *tickRun) retestResetFor(group GroupReadiness) ([]PlannedAction, error) {
 	hostnames := t.members.inGroup(group.Group)
-	unit := make([]retestCandidate, 0, len(hostnames))
+	unit := make([]judgedMember, 0, len(hostnames))
 	for _, hostname := range hostnames {
 		verdict, err := t.members.verdict(t.tick.spec, hostname)
 		if err != nil {
 			return nil, err
 		}
-		unit = append(unit, retestCandidate{ref: t.members.refs[hostname], verdict: verdict})
+		unit = append(unit, judgedMember{ref: t.members.refs[hostname], verdict: verdict})
 	}
 	return planRetestReset(t.phase, unit, group.Waiting)
 }
@@ -286,7 +294,11 @@ func (t *tickRun) judgeWithheldGroups(ctx workflow.Context, selected *SelectResu
 	for _, group := range selected.Withheld {
 		var actions []PlannedAction
 		if len(group.Members) > 0 {
-			judgment, _, judgeErr := t.judgeGroup(ctx, group)
+			planned, planErr := t.planGroup(ctx, group)
+			if planErr != nil {
+				return planErr
+			}
+			judgment, judgeErr := t.judgeGroup(group, planned)
 			if judgeErr != nil {
 				return judgeErr
 			}
@@ -407,13 +419,13 @@ func (t *tickRun) judgeUnlaunchablePass(ctx workflow.Context, discovered *Discov
 	return nil
 }
 
-// the launches lift out of the group's batch: composition decides who dispatches together
-func (t *tickRun) judgeReadyGroups(ctx workflow.Context, selected *SelectResult) error {
+// the launches stay out of the group's batch: the allocation decided who dispatches together
+func (t *tickRun) judgeReadyGroups(selected *SelectResult) error {
 	if err := t.enterStage(stageReadyGroups); err != nil {
 		return err
 	}
 	for _, group := range selected.Ready {
-		judgment, launches, judgeErr := t.judgeGroup(ctx, group)
+		judgment, judgeErr := t.judgeGroup(group, t.allocation.planned[group.Group])
 		if judgeErr != nil {
 			return judgeErr
 		}
@@ -423,11 +435,6 @@ func (t *tickRun) judgeReadyGroups(ctx workflow.Context, selected *SelectResult)
 			return retestErr
 		}
 		actions = append(actions, retest...)
-		// the group's one launch, if any, lifts out for composition
-		for _, action := range launches {
-			t.group(group.Group).due = &dueLaunches{cohort: action.Nodes, waiting: judgment.due, launchReasons: action.LaunchReasons}
-			t.dueGroups = append(t.dueGroups, group.Group)
-		}
 		// a group whose every counted member settled passed has completed the
 		// campaign its threshold override admitted; empty groups never
 		// complete one

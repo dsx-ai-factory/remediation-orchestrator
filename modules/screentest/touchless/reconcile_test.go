@@ -1356,17 +1356,25 @@ func TestReconcilePlacementEngineQuiescedNodesErrorFailsTick(t *testing.T) {
 	}
 }
 
-// a stray whose unit's rerun is pending is left alone: the reset owns its
-// story, so reconcile neither moves nor holds it
+// a stray whose unit's rerun is pending, or that this tick reset back to an
+// earlier phase, is left alone: the reset owns its story, so reconcile
+// neither moves nor holds it
 func TestPlanStrayActionsLeavesAStrayPendingARetest(t *testing.T) {
-	stray := strayFacts{
-		NodeRef: NodeRef{Hostname: "n9", DatacenterNodeID: "d-n9"},
-		Member:  memberFacts{Hostname: "n9", Located: &role{name: "multirack", class: roleClassTesting}},
-		Verdict: memberVerdict{State: stateComing, Coming: comingRetest, Owed: pipeline.PhaseSNST},
-	}
-	actions, conditions, verdict, err := planStrayActions(phaseSpec{Name: pipeline.PhaseSNST}, stray)
-	if err != nil || verdict != strayLeft || len(actions) != 0 || len(conditions) != 0 {
-		t.Errorf("planStrayActions = %+v %+v %s, %v, want the stray left untouched", actions, conditions, verdict, err)
+	t.Parallel()
+	for _, reason := range []comingReason{comingRetest, comingResetBack} {
+		reason := reason
+		t.Run(string(reason), func(t *testing.T) {
+			t.Parallel()
+			stray := strayFacts{
+				NodeRef: NodeRef{Hostname: "n9", DatacenterNodeID: "d-n9"},
+				Member:  memberFacts{Hostname: "n9", Located: &role{name: "multirack", class: roleClassTesting}},
+				Verdict: memberVerdict{State: stateComing, Coming: reason, Owed: pipeline.PhaseSNST},
+			}
+			actions, conditions, verdict, err := planStrayActions(phaseSpec{Name: pipeline.PhaseSNST}, stray)
+			if err != nil || verdict != strayLeft || len(actions) != 0 || len(conditions) != 0 {
+				t.Errorf("planStrayActions = %+v %+v %s, %v, want the stray left untouched", actions, conditions, verdict, err)
+			}
+		})
 	}
 }
 

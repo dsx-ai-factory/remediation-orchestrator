@@ -1548,7 +1548,7 @@ func TestExecuteTestRoundsNeverLaunchesOnAMemberDispatchedThisTick(t *testing.T)
 	selected := engineSelect(1, "n1", "n2")
 	selected.Phase = "MNST"
 	tick := mustTick(t, module, spec)
-	tick.noteLaunches([]string{"n2"})
+	tick.exec.remember(ActionLaunch, "SNST", []string{"n2"})
 	if _, _, err := module.executeTestRounds(nil, tick, mnst, discovered, selected); err != nil {
 		t.Fatalf("executeTestRounds: %v", err)
 	}

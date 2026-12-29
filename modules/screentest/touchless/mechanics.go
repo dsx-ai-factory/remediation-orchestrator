@@ -219,6 +219,10 @@ type ScreenTestCapability interface {
 
 	// ResetPhaseTest clears a phase's test for a grouping unit; the wrapper owns attribution and the clock
 	ResetPhaseTest(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetPhaseTestRequest) error
+
+	// ResetFromPhase cuts the nodes' evidence from the phase on; the wrapper
+	// owns attribution and the clock
+	ResetFromPhase(ctx workflow.Context, scope pipeline.ResolvedScope, req ResetFromPhaseRequest) error
 }
 
 // ResetPhaseTestRequest is one unit-wide test reset
@@ -228,6 +232,12 @@ type ResetPhaseTestRequest struct {
 	Nodes      []NodeRef
 	DomainName string
 	RackName   string
+}
+
+// ResetFromPhaseRequest names no test: the reset cuts every test from the phase on
+type ResetFromPhaseRequest struct {
+	Phase pipeline.PhaseType
+	Nodes []NodeRef
 }
 
 // launchReport pairs a dispatched launch with what became of it — an
@@ -653,7 +663,7 @@ func moveFailedCondition(phase pipeline.PhaseType, moves []strandedMove, standin
 func validatePlan(actions []PlannedAction) error {
 	for _, action := range actions {
 		switch action.Kind {
-		case ActionRecord, ActionQuiesce, ActionResume, ActionMove, ActionLaunch, ActionResetPhaseTest:
+		case ActionRecord, ActionQuiesce, ActionResume, ActionMove, ActionLaunch, ActionResetPhaseTest, ActionResetFromPhase:
 			if len(action.Nodes) == 0 {
 				return fmt.Errorf("%s action for phase %s names no nodes; refusing a producer bug", action.Kind, action.Phase)
 			}
@@ -666,7 +676,7 @@ func validatePlan(actions []PlannedAction) error {
 					return fmt.Errorf("%s action for phase %s names node %s twice; refusing a producer bug", action.Kind, action.Phase, node.Hostname)
 				}
 				seen[node.Hostname] = true
-				needsDurableNodeID := action.Kind == ActionRecord || action.Kind == ActionResetPhaseTest ||
+				needsDurableNodeID := action.Kind == ActionRecord || action.Kind == ActionResetPhaseTest || action.Kind == ActionResetFromPhase ||
 					(action.Kind == ActionLaunch && len(action.Invocations) > 0)
 				if needsDurableNodeID && node.DatacenterNodeID == "" {
 					return fmt.Errorf("%s action for phase %s carries node %s with no datacenter node id; this action requires durable node identity", action.Kind, action.Phase, node.Hostname)
@@ -713,10 +723,45 @@ func validatePlan(actions []PlannedAction) error {
 	return nil
 }
 
-// isEffect is a denylist of the record kinds, so a kind added later counts as
-// an effect: a wrong guess costs one extra fresh read
-func isEffect(kind ActionKind) bool {
-	return kind != ActionRecord && kind != ActionResetPhaseTest
+// actionEffect is what an action changes that a later phase of the same tick
+// must learn: placement it reads fresh, and test history, which the tick's
+// memoised evidence reads cannot show, the executor remembers
+type actionEffect struct {
+	placement bool
+	history   bool
+}
+
+// effectOf refuses an unknown kind, so a new kind must state its effect
+func effectOf(kind ActionKind) (actionEffect, error) {
+	switch kind {
+	case ActionMove, ActionQuiesce, ActionResume:
+		return actionEffect{placement: true}, nil
+	case ActionLaunch:
+		return actionEffect{placement: true, history: true}, nil
+	case ActionResetPhaseTest, ActionResetFromPhase:
+		return actionEffect{history: true}, nil
+	case ActionRecord:
+		// judgment reads no stories, and the write filter reads them fresh
+		return actionEffect{}, nil
+	}
+	return actionEffect{}, fmt.Errorf("planned action kind %q says nothing of how later phases learn of it; refusing a producer bug", kind)
+}
+
+type performedAction struct {
+	kind  ActionKind
+	phase pipeline.PhaseType
+}
+
+func (e *executor) remember(kind ActionKind, phase pipeline.PhaseType, hostnames []string) {
+	if len(hostnames) == 0 {
+		return
+	}
+	if e.performed == nil {
+		e.performed = map[string][]performedAction{}
+	}
+	for _, hostname := range hostnames {
+		e.performed[hostname] = append(e.performed[hostname], performedAction{kind: kind, phase: phase})
+	}
 }
 
 // moveGroups is the one move path, so the effect mark has one writer
@@ -747,6 +792,7 @@ func (e *executor) launchAll(ctx workflow.Context, scope pipeline.ResolvedScope,
 		default:
 			launches[i].Outcome = answers[i].Outcome
 		}
+		e.remember(ActionLaunch, action.Phase, launches[i].Outcome.Launched)
 	}
 	bookLaunches(launches, owners, reports, errs)
 }
@@ -815,7 +861,8 @@ type executor struct {
 	deps Deps
 	// effected is set once an effect was attempted, failed or not, and cleared
 	// by the next population read; records leave the world as the last read saw it
-	effected bool
+	effected  bool
+	performed map[string][]performedAction
 }
 
 // Change IDs for workflow.GetVersion
@@ -823,6 +870,9 @@ const (
 	// a launch unit left waiting with no partner on its way raises
 	// no_launch_partner, a send a tick recorded before it never made
 	noLaunchPartnerChangeID = "touchless_no_launch_partner"
+	// a later phase reads a node a test reset sent back this tick as coming,
+	// where a tick recorded before it judged the node by its old evidence
+	launchPartnerPullBackChangeID = "touchless_launch_partner_pull_back"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
@@ -887,10 +937,15 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 		}
 
 		hostnames := hostnamesOf(action.Nodes)
-		var effectErr error
-		if isEffect(action.Kind) {
+		effect, kindErr := effectOf(action.Kind)
+		if kindErr != nil {
+			report.Skipped = append(report.Skipped, actions[i:]...)
+			return report, kindErr
+		}
+		if effect.placement {
 			e.effected = true
 		}
+		var effectErr error
 		switch action.Kind {
 		case ActionQuiesce:
 			outcome, err := e.deps.Placement.QuiesceNodes(ctx, hostnames, action.Reason)
@@ -917,6 +972,10 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 				// worded as when a reset could carry several tests, so action-failed text stays stable
 				effectErr = fmt.Errorf("reset 1 test(s) for phase %s: %w", action.Phase, err)
 			}
+		case ActionResetFromPhase:
+			if err := e.deps.ScreenTest.ResetFromPhase(ctx, scope, ResetFromPhaseRequest{Phase: action.Phase, Nodes: action.Nodes}); err != nil {
+				effectErr = fmt.Errorf("reset %d nodes back to phase %s: %w", len(action.Nodes), action.Phase, err)
+			}
 		default:
 			// a launch, or a kind validatePlan let through; the kind contract
 			// says executors fail closed on their own, never on trust that
@@ -930,6 +989,9 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 			report.Failed = append(report.Failed, *failure)
 			report.Skipped = append(report.Skipped, actions[i+1:]...)
 			return report, failure
+		}
+		if effect.history {
+			e.remember(action.Kind, action.Phase, hostnames)
 		}
 		report.Performed = append(report.Performed, action)
 	}

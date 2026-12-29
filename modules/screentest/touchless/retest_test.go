@@ -5,6 +5,7 @@ package touchless
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -696,5 +697,60 @@ func TestRetestFactsStayOutOfCreditPipelines(t *testing.T) {
 	runRetestRound(t, cluster, engineCreditDict(), func(now time.Time) { retestFailedUnit(cluster, now) })
 	if len(cluster.retestMarkReads) != 0 || len(cluster.resetCalls) != 0 {
 		t.Errorf("retest marks reads = %+v resets = %+v, want credit untouched by the retest facts", cluster.retestMarkReads, cluster.resetCalls)
+	}
+}
+
+// a tick recorded before the replay gate keeps MNST's old writes for the swept mates
+func TestRetestResetLeavesTheNextPhaseSilentForSweptMates(t *testing.T) {
+	t.Parallel()
+	for _, gateOn := range []bool{true, false} {
+		gateOn := gateOn
+		t.Run(fmt.Sprintf("gate on %v", gateOn), func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster()
+			module := New(cluster.deps())
+			spec, err := module.resolveSpec(engineRetestDict())
+			if err != nil {
+				t.Fatalf("resolveSpec: %v", err)
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			if !gateOn {
+				env.OnGetVersion(launchPartnerPullBackChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+			wf := func(ctx workflow.Context) error {
+				retestUnit(cluster, workflow.Now(ctx))
+				tick, err := module.beginTick(ctx, spec, liveScope(t), false)
+				if err != nil {
+					return err
+				}
+				_, _, err = runPhases(ctx, module, tick, spec.Phases[:2])
+				return err
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow: %v", err)
+			}
+			if len(cluster.resetCalls) != 1 || !slices.Contains(hostnamesOf(cluster.resetCalls[0].Nodes), "n2") {
+				t.Fatalf("resets = %+v, want the SNST reset sweeping n2 and n3", cluster.resetCalls)
+			}
+			var written []string
+			for _, record := range cluster.recorded {
+				if record.Phase == "MNST" && slices.ContainsFunc(hostnamesOf(record.Nodes), func(h string) bool { return h == "n2" || h == "n3" }) {
+					written = append(written, fmt.Sprintf("%s %q", record.TransitionType, record.Reason))
+				}
+			}
+			for _, call := range callsWith(cluster, "launch:") {
+				if strings.Contains(call, "mnst") {
+					written = append(written, call)
+				}
+			}
+			if gateOn && len(written) != 0 {
+				t.Errorf("MNST wrote %v for the swept mates after the SNST reset, want nothing", written)
+			}
+			if !gateOn && len(written) == 0 {
+				t.Error("MNST wrote nothing for the swept mates, want the old tick's hold rows replayed")
+			}
+		})
 	}
 }
