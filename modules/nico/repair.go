@@ -76,9 +76,12 @@ type CreateRepairInstanceArgs struct {
 	VPCPrefixID       string `json:"vpc_prefix_id,omitempty"`
 	// IPFamilies asks NICo to pick a prefix from the VPC for these address
 	// families. Set it in place of SubnetID and VPCPrefixID.
-	IPFamilies []IPFamily        `json:"ip_families,omitempty"`
-	Labels     map[string]string `json:"labels,omitempty"`
-	DataHall   string            `json:"data_hall,omitempty"`
+	IPFamilies []IPFamily `json:"ip_families,omitempty"`
+	// RequireHealthyMachine asks NICo to refuse a machine that has a health
+	// alert that prevents allocation. False creates the instance anyway.
+	RequireHealthyMachine bool              `json:"require_healthy_machine,omitempty"`
+	Labels                map[string]string `json:"labels,omitempty"`
+	DataHall              string            `json:"data_hall,omitempty"`
 }
 
 type CreateRepairInstanceResult struct {
@@ -181,7 +184,7 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 		IPXEScript:            args.IPXEScript,
 		Interfaces:            []RepairInstanceInterface{repairInstanceInterface(args)},
 		Labels:                args.Labels,
-		AllowUnhealthyMachine: true,
+		AllowUnhealthyMachine: !args.RequireHealthyMachine,
 	}
 	existing, err := matchingRepairInstance(ctx, entry.client, machine, request)
 	if err != nil {

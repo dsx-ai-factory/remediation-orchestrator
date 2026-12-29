@@ -1088,6 +1088,47 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 	}
 }
 
+func TestCreateRepairInstanceActivityCanRequireAHealthyMachine(t *testing.T) {
+	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1" {
+			writeJSON(t, w, &Machine{ID: "machine-1"})
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v2/org/test/nico/instance" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var request RepairInstanceCreateRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode create body: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if request.AllowUnhealthyMachine {
+			t.Errorf("create request = %#v, want allowUnhealthyMachine false", request)
+		}
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(t, w, &Instance{ID: "instance-1", MachineID: "machine-1", VPCID: "vpc-1"})
+	})
+	a := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
+	result, err := executeTestActivity(t, a.CreateRepairInstanceActivity, CreateRepairInstanceArgs{
+		MachineID:             "machine-1",
+		TenantID:              "tenant-1",
+		VPCID:                 "vpc-1",
+		OperatingSystemID:     "os-1",
+		IPFamilies:            []IPFamily{IPFamilyIPv4},
+		RequireHealthyMachine: true,
+		DataHall:              "dh1",
+	})
+	if err != nil {
+		t.Fatalf("CreateRepairInstanceActivity returned error: %v", err)
+	}
+	if !result.Success || result.Instance == nil || result.Instance.ID != "instance-1" {
+		t.Fatalf("result = %#v, want the created instance", result)
+	}
+}
+
 func TestCreateRepairInstanceActivityReusesMatchingInstance(t *testing.T) {
 	existing := matchingRepairInstanceFixture()
 	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
