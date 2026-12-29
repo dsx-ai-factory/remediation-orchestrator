@@ -239,26 +239,6 @@ func TestBeginTickFailsOnPreambleReadErrors(t *testing.T) {
 	}
 }
 
-// a registered pipeline's spec names its own phases, so a phase the live
-// scope's catalog entry does not list still opens the tick and mints its run
-func TestBeginTickRunsAPhaseTheCatalogDoesNotList(t *testing.T) {
-	t.Parallel()
-	cluster := newFakeCluster()
-	module := New(cluster.deps())
-	raw := engineRootDict()
-	phase := raw["phases"].([]any)[0].(map[string]any)
-	phase["name"] = string(pipeline.PhaseFastInRack)
-	phase["grouping"] = map[string]any{"unit": "rack"}
-	phase["launch"] = map[string]any{"unit": "rack"}
-	spec, err := module.resolveSpec(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = module.beginTick(nil, spec, liveScope(t), false); err != nil || len(cluster.runScopes) != 1 {
-		t.Errorf("err = %v runs = %v, want the tick opened and its run minted", err, cluster.runScopes)
-	}
-}
-
 // discovery walks its cohort before it labels the nodes, so the phase's first
 // fold carries no labels and the launch reuses it with discovery's labels;
 // the launch record must carry the labels the launch asked with

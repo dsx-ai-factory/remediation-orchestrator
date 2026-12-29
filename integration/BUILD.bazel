@@ -1496,6 +1496,7 @@ go_test(
     deps = [
         "//sdk/tenantcontext",
         "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
     ],
 )
 
