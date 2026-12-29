@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "activities.go",
         "data_hall.go",
+        "redaction.go",
         "retry_policy.go",
         "secrets.go",
     ],
@@ -19,6 +20,7 @@ go_library(
         "//sdk/secrets",
         "//sdk/temporalutil",
         "//third_party/starlark-go/starlark",
+        "@com_github_iancoleman_strcase//:strcase",
         "@io_temporal_go_sdk//temporal",
         "@io_temporal_go_sdk//workflow",
     ],
@@ -29,11 +31,12 @@ go_test(
     srcs = [
         "activities_test.go",
         "data_hall_test.go",
+        "redaction_test.go",
         "retry_policy_test.go",
         "secrets_test.go",
     ],
+    embed = [":common"],
     deps = [
-        ":common",
         "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@com_github_neilotoole_slogt//:slogt",

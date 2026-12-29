@@ -12,6 +12,10 @@ org = "test-org"
 ssa_token_url = "{env:NICOREST_TEST_TOKEN_URL}"
 client_id = "test-client"
 client_secret_path = "{env:NICOREST_TEST_CLIENT_SECRET}"
+
+[modules.nico.redaction]
+fields = ["Machine.serial_number"]
+
 [[modules.nico.data_halls]]
 cluster = "test-hall"
 rest_base_url = "{env:NICOREST_TEST_BASE_URL}"

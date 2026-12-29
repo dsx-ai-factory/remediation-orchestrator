@@ -89,8 +89,9 @@ limit while retaining the overall activity timeout.
 
 Use `{secret:NAME}` in credential-bearing request strings, including nested bodies
 or lists. Temporal records the placeholder, and the activity resolves it through
-the secret manager before sending the HTTP request. Responses are recorded
-normally, including any credentials returned by NICo.
+the secret manager before sending the HTTP request. The activity removes
+matching response fields before returning the result to Temporal. See
+[NICo response redaction](../README.md#response-redaction).
 
 ## Retrieve paginated results
 

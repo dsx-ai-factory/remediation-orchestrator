@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	gen "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/gen"
 )
 
@@ -34,4 +35,9 @@ func WithRequestTimeout(timeout time.Duration) ModuleOption {
 	return func(module *Module) {
 		module.requestTimeout = timeout
 	}
+}
+
+// WithRedactor sets the response field policy for this module.
+func WithRedactor(redactor common.Redactor) ModuleOption {
+	return func(m *Module) { m.redactor = redactor }
 }

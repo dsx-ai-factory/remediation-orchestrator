@@ -4,6 +4,7 @@
 package nicorest_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,7 +68,7 @@ func newDataHallRESTFixture(t *testing.T, name string, machineCount int, message
 				fmt.Fprint(w, `[]`)
 				return
 			}
-			fmt.Fprintf(w, `[{"id":%q,"machineCapabilities":[{"type":"CPU","count":9007199254740993}]}]`, fmt.Sprintf("%s-machine-%d", name, number))
+			fmt.Fprintf(w, `[{"id":%q,"serialNumber":"synthetic-serial","machineCapabilities":[{"type":"CPU","count":9007199254740993}]}]`, fmt.Sprintf("%s-machine-%d", name, number))
 
 		case r.Method == http.MethodPatch && r.URL.Path == "/v2/org/test-org/nico/machine/"+name+"-machine-1":
 			var body map[string]any
@@ -167,6 +168,9 @@ func testModuleWorkflowAcrossDataHalls(t *testing.T, firstCount, secondCount int
 		t.Fatalf("workflow status=%s", observation.Status)
 	}
 
+	if bytes.Contains(observation.QueryResult, []byte("synthetic-serial")) {
+		t.Fatal("configured serial number reached the workflow result")
+	}
 	var result struct {
 		Machines []struct {
 			ID string `json:"id"`

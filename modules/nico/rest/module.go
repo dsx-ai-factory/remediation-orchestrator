@@ -46,11 +46,20 @@ type Module struct {
 	resolveClient func(string) (RESTClient, error)
 	routeDataHall common.DataHallRouter
 	bindings      []binding
+	redactor      common.Redactor
+}
+
+// ModuleOption configures the generated REST activities.
+type ModuleOption func(*Module)
+
+// WithRedactor sets the response field policy for this module.
+func WithRedactor(redactor common.Redactor) ModuleOption {
+	return func(m *Module) { m.redactor = redactor }
 }
 
 // NewModule registers one activity per REST operation. Construction does not
 // contact NICo or the OAuth token endpoint.
-func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), routeDataHall common.DataHallRouter) (*Module, error) {
+func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), routeDataHall common.DataHallRouter, opts ...ModuleOption) (*Module, error) {
 	if w == nil {
 		return nil, fmt.Errorf("nico.rest: nil worker")
 	}
@@ -71,6 +80,9 @@ func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), 
 		resolveClient: resolveClient,
 		routeDataHall: routeDataHall,
 	}
+	for _, opt := range opts {
+		opt(m)
+	}
 	for _, op := range catalog.Operations {
 		handler := func(ctx context.Context, args activityRequest) (*activityResponse, error) {
 			client, err := m.resolveClient(args.DataHall)
@@ -78,7 +90,7 @@ func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), 
 				return nil, err
 			}
 
-			return invoke(ctx, client, op, args)
+			return m.invoke(ctx, client, op, args)
 		}
 		m.bindings = append(m.bindings, binding{
 			operation: op,
