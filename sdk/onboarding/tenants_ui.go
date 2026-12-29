@@ -10,7 +10,6 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -239,30 +238,25 @@ func (s *Server) getTenantsTableData(ctx context.Context, req htmlutil.TableRequ
 	}
 
 	if req.SortColumn != "" {
-		sort.Slice(filtered, func(i, j int) bool {
-			var less bool
+		htmlutil.SortTableRows(filtered, req.SortDir, func(a, b *tenantstore.Tenant) bool {
 			switch req.SortColumn {
 			case "id":
-				less = derefStr(filtered[i].ID) < derefStr(filtered[j].ID)
+				return derefStr(a.ID) < derefStr(b.ID)
 			case "display_name":
-				less = derefStr(filtered[i].DisplayName) < derefStr(filtered[j].DisplayName)
+				return derefStr(a.DisplayName) < derefStr(b.DisplayName)
 			case "cluster_type":
-				less = derefStr(filtered[i].ClusterType) < derefStr(filtered[j].ClusterType)
+				return derefStr(a.ClusterType) < derefStr(b.ClusterType)
 			case "status":
-				less = string(filtered[i].Status) < string(filtered[j].Status)
+				return string(a.Status) < string(b.Status)
 			case "created_by":
-				less = derefStr(filtered[i].CreatedBy) < derefStr(filtered[j].CreatedBy)
+				return derefStr(a.CreatedBy) < derefStr(b.CreatedBy)
 			case "created_at":
-				less = filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
+				return a.CreatedAt.Before(b.CreatedAt)
 			case "updated_at":
-				less = filtered[i].UpdatedAt.Before(filtered[j].UpdatedAt)
+				return a.UpdatedAt.Before(b.UpdatedAt)
 			default:
-				less = filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
+				return a.CreatedAt.Before(b.CreatedAt)
 			}
-			if req.SortDir == htmlutil.SortDesc {
-				return !less
-			}
-			return less
 		})
 	}
 

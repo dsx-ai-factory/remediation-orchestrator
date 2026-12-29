@@ -138,22 +138,17 @@ func (p *schedulesTableProvider) GetData(ctx context.Context, req htmlutil.Table
 
 	// Apply sorting
 	if req.SortColumn != "" {
-		sort.Slice(filteredSchedules, func(i, j int) bool {
-			var less bool
+		htmlutil.SortTableRows(filteredSchedules, req.SortDir, func(a, b scheduleForUI) bool {
 			switch req.SortColumn {
 			case "schedule_id":
-				less = filteredSchedules[i].ID < filteredSchedules[j].ID
+				return a.ID < b.ID
 			case "workflow_name":
-				less = filteredSchedules[i].WorkflowName < filteredSchedules[j].WorkflowName
+				return a.WorkflowName < b.WorkflowName
 			case "status":
-				less = filteredSchedules[i].Status < filteredSchedules[j].Status
+				return a.Status < b.Status
 			default:
-				less = filteredSchedules[i].ID < filteredSchedules[j].ID
+				return a.ID < b.ID
 			}
-			if req.SortDir == htmlutil.SortDesc {
-				return !less
-			}
-			return less
 		})
 	}
 

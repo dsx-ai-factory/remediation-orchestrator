@@ -2321,3 +2321,14 @@ func buildInfiniteScrollNextURL(state *TableState) string {
 	}
 	return state.BasePath + "?" + values.Encode()
 }
+
+// SortTableRows sorts rows by direction and preserves the input order of ties.
+// less must be a strict ascending comparison.
+func SortTableRows[T any](rows []T, direction SortDirection, less func(a, b T) bool) {
+	sort.SliceStable(rows, func(i, j int) bool {
+		if direction == SortDesc {
+			i, j = j, i
+		}
+		return less(rows[i], rows[j])
+	})
+}

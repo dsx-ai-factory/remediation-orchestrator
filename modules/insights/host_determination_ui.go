@@ -645,21 +645,17 @@ func (p *hostDeterminationTableProvider) GetData(ctx context.Context, req htmlut
 
 	// apply sorting
 	if req.SortColumn != "" {
-		sort.Slice(nodes, func(i, j int) bool {
-			var less bool
+		htmlutil.SortTableRows(nodes, req.SortDir, func(a, b *HostDetermination) bool {
 			switch req.SortColumn {
-			default:
 			case "hostname":
-				less = nodes[i].Hostname < nodes[j].Hostname
+				return a.Hostname < b.Hostname
 			case "determination":
-				less = nodes[i].Determination < nodes[j].Determination
+				return a.Determination < b.Determination
 			case "sub_determination":
-				less = nodes[i].Subdetermination < nodes[j].Subdetermination
+				return a.Subdetermination < b.Subdetermination
+			default:
+				return false
 			}
-			if req.SortDir == htmlutil.SortDesc {
-				return !less
-			}
-			return less
 		})
 	}
 
