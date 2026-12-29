@@ -40,6 +40,7 @@ type DispatchInvocation struct {
 // the same input sends the same bytes
 type DispatchContractInput struct {
 	Metadata        *v3.Metadata
+	CorrelationID   string // Assigned by the launcher from the execution it starts.
 	RunID           string
 	LaunchSequence  uint64
 	SentAt          time.Time
@@ -60,6 +61,9 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 	}
 	if strings.TrimSpace(input.Sender) == "" {
 		return "", fmt.Errorf("dispatch launch for suite %s names no sender", input.SuiteName)
+	}
+	if !ValidDocumentID(input.CorrelationID) {
+		return "", fmt.Errorf("dispatch launch for suite %s carries an invalid correlation_id", input.SuiteName)
 	}
 	if len(input.Invocations) == 0 {
 		return "", fmt.Errorf("dispatch launch for suite %s carries no invocations", input.SuiteName)
@@ -100,7 +104,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 		Metadata:      input.Metadata,
 		SchemaVersion: v3.SchemaVersion300,
 		MessageID:     uuid.NewSHA1(launchNamespace, []byte("message")).String(),
-		CorrelationID: uuid.NewSHA1(launchNamespace, []byte("correlation")).String(),
+		CorrelationID: input.CorrelationID,
 		Kind:          v3.DispatchKindTestInvocation,
 		Sender:        input.Sender,
 		SentAt:        input.SentAt.UTC().Format(time.RFC3339Nano),
@@ -119,7 +123,7 @@ func BuildDispatchContract(input DispatchContractInput) (string, error) {
 	return string(messageJSON), nil
 }
 
-// Each run owns its dispatch identities, so a reset's new run gets new IDs.
+// Each run owns its message and invocation IDs, so a reset's new run gets new IDs.
 // The sequence and purpose labels distinguish launches and IDs within a run
 // without recording markers, while replay within that run keeps the same IDs.
 // The label keeps its original text because changing it would change the IDs

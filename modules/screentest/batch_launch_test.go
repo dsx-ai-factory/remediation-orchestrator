@@ -52,9 +52,10 @@ var launchTestEpoch = time.Unix(1700000000, 0)
 // dispatch builder, the stagger sleep and the launcher's clock. Starts are
 // keyed by their first node, which every test keeps distinct
 type launchHarness struct {
-	t       *testing.T
-	gate    func(script string, hostnames []string) ([]string, error)
-	loadErr map[string]error
+	t             *testing.T
+	frameworkName string
+	gate          func(script string, hostnames []string) ([]string, error)
+	loadErr       map[string]error
 	// hangLoad holds a load of these scripts until its context ends
 	hangLoad    map[string]bool
 	loadTimeout time.Duration
@@ -118,6 +119,7 @@ func (h *launchHarness) launcher(executor *workflowexec.TenantExecutor) *screenT
 		loadTimeout = launchStartBudget
 	}
 	return &screenTestBatchLauncher{
+		clusterName: "cluster-a",
 		loadTest: func(ctx context.Context, scriptName, entrypointName string) (*launchableScreenTest, error) {
 			h.mu.Lock()
 			h.loads[scriptName+"/"+entrypointName]++
@@ -143,7 +145,7 @@ func (h *launchHarness) launcher(executor *workflowexec.TenantExecutor) *screenT
 					h.mu.Unlock()
 					return h.gate(scriptName, hostnames)
 				},
-				options: launchTestOptions(),
+				options: launchTestOptions(), frameworkName: h.frameworkName,
 			}, nil
 		},
 		executor: executor,
@@ -895,7 +897,8 @@ func TestLaunchScreenTestsBuildsSerialOptions(t *testing.T) {
 		t.Fatalf("launch = (%+v, %v), want one partial launch", results, err)
 	}
 	contract, err := sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID: args.RunID, LaunchSequence: 3, SentAt: launchTestEpoch, SuiteName: "smoke", Sender: "maestro/touchless",
+		CorrelationID: "check:cluster-a:" + results[0].WorkflowID,
+		RunID:         args.RunID, LaunchSequence: 3, SentAt: launchTestEpoch, SuiteName: "smoke", Sender: "maestro/touchless",
 		Nodes:       []sharedresultstore.DispatchNode{{Hostname: "node-b", DatacenterNodeID: "id-b"}},
 		Invocations: launchTestInvocations(),
 	})
@@ -959,7 +962,8 @@ func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 		t.Fatalf("launch = (%+v, %v), want one launch", results, err)
 	}
 	want, err := sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-		RunID: args.RunID, LaunchSequence: 1, SentAt: sentAt, SuiteName: "snst", Sender: "maestro/touchless",
+		CorrelationID: "check:cluster-a:" + results[0].WorkflowID,
+		RunID:         args.RunID, LaunchSequence: 1, SentAt: sentAt, SuiteName: "snst", Sender: "maestro/touchless",
 		Nodes: []sharedresultstore.DispatchNode{
 			{Hostname: "node-b", DatacenterNodeID: "registry-b"},
 			{Hostname: "node-a", DatacenterNodeID: "registry-a"},
@@ -997,17 +1001,20 @@ func TestLaunchScreenTestsBuildsTheSerialDispatchContract(t *testing.T) {
 func TestLaunchScreenTestsDispatchContractFramework(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name      string
-		framework string
+		name       string
+		framework  string
+		registered string
+		wantPrefix string
 	}{
-		{name: "set", framework: "example-framework"},
-		{name: "empty"},
+		{name: "suite", framework: "example-framework", wantPrefix: "example-framework:cluster-a:"},
+		{name: "validator", registered: "registered-framework", wantPrefix: "registered-framework:cluster-a:"},
+		{name: "workflow", wantPrefix: "check:cluster-a:"},
 	} {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			h := newLaunchHarness(t)
-			h.gate = func(_ string, hostnames []string) ([]string, error) { return hostnames, nil }
+			h.frameworkName = tt.registered
 			request := launchTestRequest("snst", "node-a")
 			request.PhaseName = "snst"
 			request.Dispatch = &pipeline.LaunchScreenTestDispatch{
@@ -1026,6 +1033,9 @@ func TestLaunchScreenTestsDispatchContractFramework(t *testing.T) {
 			if decodeErr := json.Unmarshal([]byte(h.startArgs[0].LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)), &message); decodeErr != nil {
 				t.Fatalf("decode contract: %v", decodeErr)
 			}
+			if want := tt.wantPrefix + h.starts[0].ID; message.CorrelationID != want {
+				t.Errorf("correlation_id = %q, want %q", message.CorrelationID, want)
+			}
 			switch {
 			case tt.framework == "" && message.Framework != nil:
 				t.Errorf("framework = %+v, want none", message.Framework)
@@ -1033,6 +1043,73 @@ func TestLaunchScreenTestsDispatchContractFramework(t *testing.T) {
 				t.Errorf("framework = %+v, want name %s", message.Framework, tt.framework)
 			}
 		})
+	}
+}
+
+func TestDispatchCorrelationMatchesStartedWorkflowAndResult(t *testing.T) {
+	t.Parallel()
+	h := newLaunchHarness(t)
+	request := launchTestRequest("snst", "node-a")
+	// Force the launcher to shorten the workflow ID after tenant scoping.
+	request.WorkflowIDPipelineName = strings.Repeat("p", 120)
+	request.PhaseName = strings.Repeat("s", 100)
+	request.Dispatch = &pipeline.LaunchScreenTestDispatch{
+		LaunchSequence: 1, DatacenterNodeIDs: []string{"registry-a"}, InvocationsKey: "snst", FrameworkName: "example-framework",
+	}
+	args := launchScreenTestsArgs{
+		RunID: "99999999-9999-4999-8999-999999999999", DispatchSender: "maestro/touchless",
+		DispatchInvocations: map[string][]sharedresultstore.DispatchInvocation{"snst": launchTestInvocations()},
+		Requests:            []pipeline.LaunchScreenTestRequest{request},
+	}
+	background := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), launchTestTenantUUID), launchTestTenantID)
+	launcher := h.launcher(workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+	results, err := runLaunchActivity(t, launcher, background, args)
+	if err != nil || len(results) != 1 || results[0].Kind != pipeline.LaunchScreenTestLaunched {
+		t.Fatalf("launch = (%+v, %v), want one launch", results, err)
+	}
+	id := h.starts[0].ID
+	if !strings.HasPrefix(id, launchTestTenantID+":"+launchTestTenantUUID+":") || results[0].WorkflowID != id {
+		t.Fatalf("started workflow %q, reported %q", id, results[0].WorkflowID)
+	}
+	want := "example-framework:cluster-a:" + id
+	contract := h.startArgs[0].LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)
+	activities := dispatchValidationTestActivities(contract)
+	validated, err := activities.validateDispatchContract(t.Context(), dispatchValidationTestArgs(request.Hostnames))
+	if err != nil || validated == nil || validated.CorrelationID != want {
+		t.Fatalf("validated dispatch = %+v, %v, want correlation_id %q", validated, err, want)
+	}
+	source := &dispatchDocumentTestSource{data: strings.Replace(testDispatchRecord, "correlation-1", want, 1)}
+	record := scriptrt.NewFile("record.json", "records", "record-1")
+	prepared, err := activities.prepareDispatchRecord(dispatchDocumentTestContext(t, source), prepareDispatchRecordArgs{
+		Dispatch: *validated, ResultRecord: record,
+	})
+	if err != nil || prepared == nil || prepared.Record != record {
+		t.Fatalf("prepared result = %+v, %v, want the original record", prepared, err)
+	}
+}
+
+func TestDispatchCorrelationRejectsInvalidClusterBeforeStart(t *testing.T) {
+	t.Parallel()
+	background := tenantcontext.WithTenantIDInContext(tenantcontext.WithTenantUUIDInContext(t.Context(), launchTestTenantUUID), launchTestTenantID)
+	// A 170-byte cluster leaves room for the hash but not the tenant prefix.
+	for _, cluster := range []string{"", "a:b", strings.Repeat("a", 170), strings.Repeat("a", 240)} {
+		h := newLaunchHarness(t)
+		launcher := h.launcher(workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+		launcher.clusterName = cluster
+		request := launchTestRequest("snst", "node-a")
+		request.PhaseName = "snst"
+		request.Dispatch = &pipeline.LaunchScreenTestDispatch{
+			LaunchSequence: 1, DatacenterNodeIDs: []string{"registry-a"}, InvocationsKey: "snst",
+		}
+		results, err := runLaunchActivity(t, launcher, background, launchScreenTestsArgs{
+			RunID: "99999999-9999-4999-8999-999999999999", DispatchSender: "maestro/touchless",
+			DispatchInvocations: map[string][]sharedresultstore.DispatchInvocation{"snst": launchTestInvocations()},
+			Requests:            []pipeline.LaunchScreenTestRequest{request, launchTestRequest("plain", "node-b")},
+		})
+		if err != nil || len(results) != 2 || results[0].Kind != pipeline.LaunchScreenTestErrored ||
+			results[1].Kind != pipeline.LaunchScreenTestLaunched || len(h.starts) != 1 {
+			t.Errorf("cluster %q: launch = (%+v, %v), want only the plain request started", cluster, results, err)
+		}
 	}
 }
 
@@ -1158,8 +1235,7 @@ func TestLaunchScreenTestsRefusesADispatchNamingAHostnameTwice(t *testing.T) {
 	}
 }
 
-// The send time feeds no contract identity, so each start stamps its own from
-// the launcher's clock rather than sharing one stamp across a staggered call
+// Each staggered start has its own send time and workflow ID.
 func TestLaunchScreenTestsStampsEachContractAtItsStart(t *testing.T) {
 	t.Parallel()
 	h := newLaunchHarness(t)
@@ -1182,7 +1258,8 @@ func TestLaunchScreenTestsStampsEachContractAtItsStart(t *testing.T) {
 	for i, offset := range []time.Duration{0, time.Second} {
 		req := args.Requests[i]
 		want, err := sharedresultstore.BuildDispatchContract(sharedresultstore.DispatchContractInput{
-			RunID: args.RunID, LaunchSequence: req.Dispatch.LaunchSequence, SentAt: launchTestEpoch.Add(offset), SuiteName: "snst", Sender: "maestro/touchless",
+			CorrelationID: "check:cluster-a:" + h.starts[i].ID,
+			RunID:         args.RunID, LaunchSequence: req.Dispatch.LaunchSequence, SentAt: launchTestEpoch.Add(offset), SuiteName: "snst", Sender: "maestro/touchless",
 			Nodes:       []sharedresultstore.DispatchNode{{Hostname: req.Group, DatacenterNodeID: "id-" + req.Group}},
 			Invocations: launchTestInvocations(),
 		})
