@@ -547,10 +547,6 @@ func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 	)
 }
 
-// claimAlertRequestRepair is the NICo health alert that asks repair automation
-// to take the machine.
-const claimAlertRequestRepair = "RequestRepair"
-
 // refuseMachineUnderRepair fails the claim when the machine has the
 // RequestRepair alert in NICo. Screening and repair must not act on one
 // machine at the same time.
@@ -559,9 +555,9 @@ func refuseMachineUnderRepair(machine *nico.Machine) error {
 		return nil
 	}
 	for _, alert := range machine.Health.Alerts {
-		if alert != nil && alert.ID == claimAlertRequestRepair {
+		if alert != nil && alert.ID == nico.HealthAlertRequestRepair {
 			return fmt.Errorf("machine %q has the %s alert, so repair automation owns it and screening cannot claim it",
-				machine.ID, claimAlertRequestRepair)
+				machine.ID, nico.HealthAlertRequestRepair)
 		}
 	}
 	return nil
