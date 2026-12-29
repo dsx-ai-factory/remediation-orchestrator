@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,7 +23,7 @@ type RESTClient interface {
 	Do(context.Context, string, string, url.Values, any) (*http.Response, error)
 }
 
-func invoke(ctx context.Context, client RESTClient, op bindings.Operation, args activityRequest) (*activityResponse, error) {
+func (m *Module) invoke(ctx context.Context, client RESTClient, op bindings.Operation, args activityRequest) (*activityResponse, error) {
 	var requestFields map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(args.Request))
 	decoder.UseNumber()
@@ -49,11 +48,11 @@ func invoke(ctx context.Context, client RESTClient, op bindings.Operation, args 
 
 	response, err := client.Do(ctx, op.Method, path, query, body)
 	if err != nil {
-		return nil, fmt.Errorf("nico.rest.%s: %w", op.Name, err)
+		return nil, fmt.Errorf("nico.rest.%s: request failed", op.Name)
 	}
 	defer response.Body.Close()
 
-	return decodeActivityResponse(op, response)
+	return m.decodeActivityResponse(op, response)
 }
 
 func requestParameters(op bindings.Operation, fields map[string]any) (string, url.Values) {
@@ -76,25 +75,38 @@ func requestParameters(op bindings.Operation, fields map[string]any) (string, ur
 	return path, query
 }
 
-func decodeActivityResponse(op bindings.Operation, response *http.Response) (*activityResponse, error) {
+func (m *Module) decodeActivityResponse(op bindings.Operation, response *http.Response) (*activityResponse, error) {
 	responseSchema, ok := op.ResponseSchemas[strconv.Itoa(response.StatusCode)]
 	if !ok {
-		details, _ := io.ReadAll(io.LimitReader(response.Body, 512))
-		return nil, fmt.Errorf("nico.rest.%s: HTTP %d: %s", op.Name, response.StatusCode, strings.TrimSpace(string(details)))
+		return nil, fmt.Errorf("nico.rest.%s: HTTP %d", op.Name, response.StatusCode)
 	}
 
 	result := &activityResponse{StatusCode: response.StatusCode, Data: json.RawMessage("null")}
 	if responseSchema.Kind != "null" {
 		decoder := json.NewDecoder(response.Body)
-		if err := decoder.Decode(&result.Data); err != nil {
-			return nil, fmt.Errorf("nico.rest.%s: decode response: %w", op.Name, err)
+		if !m.redactor.Enabled() {
+			if err := decoder.Decode(&result.Data); err != nil {
+				return nil, fmt.Errorf("nico.rest.%s: invalid JSON response", op.Name)
+			}
+		} else {
+			decoder.UseNumber()
+			var data any
+			if err := decoder.Decode(&data); err != nil {
+				return nil, fmt.Errorf("nico.rest.%s: invalid JSON response", op.Name)
+			}
+			m.redactResponse(data, responseSchema)
+			encoded, err := json.Marshal(data)
+			if err != nil {
+				return nil, fmt.Errorf("nico.rest.%s: cannot encode response", op.Name)
+			}
+			result.Data = encoded
 		}
 	}
 
 	if op.Paginated {
 		pagination, err := NewPaginationMetadataFromHeader(response.Header.Get("X-Pagination"))
 		if err != nil {
-			return nil, fmt.Errorf("nico.rest.%s: %w", op.Name, err)
+			return nil, fmt.Errorf("nico.rest.%s: invalid X-Pagination", op.Name)
 		}
 		result.Pagination = pagination
 	}
@@ -115,5 +127,43 @@ func setQueryParameter(query url.Values, p bindings.Parameter, value any) {
 		}
 	} else {
 		query.Set(p.Name, fmt.Sprint(value))
+	}
+}
+
+// Walk the payload itself so unmodeled properties still receive global rules.
+func (m *Module) redactResponse(data any, schema *bindings.Schema) {
+	owner := ""
+	if schema != nil && schema.Ref != "" {
+		owner = schema.Ref
+		schema = m.catalog.Schemas[owner]
+	}
+	if schema == nil {
+		schema = &bindings.Schema{}
+	}
+	// A nullable object may name its declaring type only inside a union.
+	for _, group := range [][]*bindings.Schema{schema.AllOf, schema.OneOf, schema.AnyOf} {
+		for _, branch := range group {
+			if branch.Kind != "null" {
+				m.redactResponse(data, branch)
+			}
+		}
+	}
+	switch value := data.(type) {
+	case []any:
+		for _, item := range value {
+			m.redactResponse(item, schema.Items)
+		}
+	case map[string]any:
+		for key, child := range value {
+			if m.redactor.Matches(owner, key) {
+				delete(value, key)
+				continue
+			}
+			field := schema.Properties[key]
+			if field == nil {
+				field = schema.Additional
+			}
+			m.redactResponse(child, field)
+		}
 	}
 }

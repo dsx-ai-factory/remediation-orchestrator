@@ -162,7 +162,10 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	for _, option := range opts {
 		option(&options)
 	}
-	var err error
+	redactor, err := common.NewRedactor(cfg.Redaction.effectiveFields())
+	if err != nil {
+		return nil, err
+	}
 	m := &Module{
 		config:                 cfg,
 		tenantWorkflowExecutor: options.tenantWorkflowExecutor,
@@ -180,14 +183,23 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 
 	for _, dh := range cfg.DataHalls {
 		if dh.restEnabled() && m.rest == nil {
-			m.rest, err = nicorest.NewModule(w, m.activities.resolveRESTClient, m.routeDataHall)
+			m.rest, err = nicorest.NewModule(
+				w,
+				m.activities.resolveRESTClient,
+				m.routeDataHall,
+				nicorest.WithRedactor(redactor),
+			)
 			if err != nil {
 				return nil, fmt.Errorf("nico module: rest: %w", err)
 			}
 		}
 		if dh.grpcEnabled() && m.grpc == nil {
 			m.grpc, err = nicogrpc.NewModule(
-				w, m.activities.resolveGRPCClient, m.routeDataHall, nicogrpc.WithRequestTimeout(cfg.requestTimeout()),
+				w,
+				m.activities.resolveGRPCClient,
+				m.routeDataHall,
+				nicogrpc.WithRequestTimeout(cfg.requestTimeout()),
+				nicogrpc.WithRedactor(redactor),
 			)
 			if err != nil {
 				return nil, fmt.Errorf("nico module: grpc: %w", err)

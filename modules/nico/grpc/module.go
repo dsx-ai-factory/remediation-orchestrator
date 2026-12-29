@@ -46,6 +46,7 @@ type Module struct {
 	resolveClient           func(string) (RPCClient, error)
 	routeDataHall           common.DataHallRouter
 	requestTimeout          time.Duration
+	redactor                common.Redactor
 }
 
 // NewModule registers every one-request, one-response RPC from the schema used
@@ -88,7 +89,7 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), r
 				return nil, err
 			}
 
-			return invoke(ctx, client, spec, m.requestTimeout, args)
+			return invoke(ctx, client, spec, m.requestTimeout, args, m.redactor)
 		}
 		m.bindings = append(m.bindings, methodBinding{
 			spec: spec,

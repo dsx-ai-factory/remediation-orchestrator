@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
@@ -192,6 +193,36 @@ func TestPowerREPLUsesRegisteredActivity(t *testing.T) {
 			}
 			if got := requests.Load(); got != 1 {
 				t.Errorf("REST requests = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestEffectiveRedactionFields(t *testing.T) {
+	for _, tt := range []struct {
+		name             string
+		fields           []string
+		defaults, custom bool
+	}{
+		{"defaults", nil, true, false},
+		{"replacement", []string{"Machine.serial_number", "bmc_username", "default_bmc_username"}, false, true},
+		{"disabled", []string{}, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := RedactionConfig{Fields: tt.fields}
+			r, err := common.NewRedactor(cfg.effectiveFields())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"password", "bmcPassword", "defaultBmcPassword", "privateKey", "sshPrivateKey", "accessToken", "session_token", "registrationToken", "imageAuthToken", "apiKey", "clientSecret", "refreshToken", "authToken"} {
+				if r.Matches("Machine", field) != tt.defaults {
+					t.Errorf("%s: expected default match %t", field, tt.defaults)
+				}
+			}
+			for _, field := range []string{"serialNumber", "bmc_username", "bmcUsername", "default_bmc_username", "defaultBmcUsername"} {
+				if r.Matches("Machine", field) != tt.custom {
+					t.Errorf("%s: expected custom match %t", field, tt.custom)
+				}
 			}
 		})
 	}

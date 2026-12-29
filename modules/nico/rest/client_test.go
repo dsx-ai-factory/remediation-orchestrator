@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest/bindings"
 )
 
@@ -46,14 +47,15 @@ func TestClientSerializationAndResponseErrors(t *testing.T) {
 	}}
 	op := bindings.Operation{Name: "create", Method: "POST", Path: "/v2/org/{org}/nico/resource/{id}", Parameters: []bindings.Parameter{{Name: "id", In: "path"}, {Name: "tags", In: "query", Explode: true}, {Name: "flag", In: "query"}}, ResponseSchemas: map[string]*bindings.Schema{"201": {Kind: "object"}}}
 	args := activityRequest{DataHall: "selected-hall", Request: json.RawMessage(`{"id":"name/with?special","tags":["first","second"],"flag":false,"body":{"count":9007199254740993}}`)}
-	result, err := invoke(t.Context(), c, op, args)
+	m := Module{catalog: &bindings.Catalog{}}
+	result, err := m.invoke(t.Context(), c, op, args)
 	if err != nil || result.StatusCode != 201 {
 		t.Fatalf("create=%v, %v", result, err)
 	}
 
 	op.Method = "DELETE"
 	op.ResponseSchemas = map[string]*bindings.Schema{"204": {Kind: "null"}}
-	result, err = invoke(t.Context(), c, op, args)
+	result, err = m.invoke(t.Context(), c, op, args)
 	if err != nil || result.StatusCode != 204 || string(result.Data) != "null" {
 		t.Fatalf("delete=%v, %v", result, err)
 	}
@@ -61,7 +63,7 @@ func TestClientSerializationAndResponseErrors(t *testing.T) {
 	op.Method = "GET"
 	op.Paginated = true
 	op.ResponseSchemas = map[string]*bindings.Schema{"200": {Kind: "array"}}
-	if _, err := invoke(t.Context(), c, op, args); err == nil || !strings.Contains(err.Error(), "X-Pagination") {
+	if _, err := m.invoke(t.Context(), c, op, args); err == nil || !strings.Contains(err.Error(), "X-Pagination") {
 		t.Fatalf("missing pagination header error=%v", err)
 	}
 }
@@ -111,5 +113,74 @@ func TestClientUsesNativePaginationParameters(t *testing.T) {
 				t.Errorf("request fields changed from %s to %s", before, after)
 			}
 		})
+	}
+}
+
+func TestRESTActivityRedaction(t *testing.T) {
+	catalog, err := bindings.NewCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := common.NewRedactor([]string{"ExpectedMachine.chassis_serial_number", "*_credential"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Module{catalog: catalog, redactor: r}
+	for _, op := range catalog.Operations {
+		if op.Name != "get_all_expected_machine" {
+			continue
+		}
+		const body = `[{"chassisSerialNumber":"synthetic-serial","bmcPassword":"synthetic-password","name":"node-01","extra":[{"customCredential":"synthetic-key","id":9007199254740993}]}]`
+		response := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}
+		response.Header.Set("X-Pagination", `{"pageNumber":1,"pageSize":10,"total":1}`)
+		result, decodeErr := m.decodeActivityResponse(op, response)
+		if decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		data := string(result.Data)
+		if strings.Contains(data, "synthetic-serial") || strings.Contains(data, "synthetic-key") || !strings.Contains(data, "synthetic-password") || !strings.Contains(data, "node-01") || !strings.Contains(data, "9007199254740993") {
+			t.Errorf("unexpected activity result: %s", data)
+		}
+		disabled, disableErr := common.NewRedactor([]string{})
+		if disableErr != nil {
+			t.Fatal(disableErr)
+		}
+		m.redactor = disabled
+		response.Body = io.NopCloser(strings.NewReader(body))
+		unfiltered, decodeErr := m.decodeActivityResponse(op, response)
+		if decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		for _, value := range []string{"synthetic-password", "synthetic-serial", "synthetic-key"} {
+			if !strings.Contains(string(unfiltered.Data), value) {
+				t.Errorf("missing %s with redaction disabled", value)
+			}
+		}
+		response.StatusCode = 503
+		response.Body = io.NopCloser(strings.NewReader("synthetic-secret"))
+		if _, statusErr := m.decodeActivityResponse(op, response); statusErr == nil || strings.Contains(statusErr.Error(), "synthetic-secret") || !strings.Contains(statusErr.Error(), "HTTP 503") {
+			t.Errorf("unexpected error: %v", statusErr)
+		}
+		return
+	}
+	t.Fatal("missing generated operation")
+}
+
+func TestRESTTokenRedaction(t *testing.T) {
+	r, ruleErr := common.NewRedactor([]string{"registration_token", "image_auth_token"})
+	if ruleErr != nil {
+		t.Fatal(ruleErr)
+	}
+	m := Module{catalog: &bindings.Catalog{}, redactor: r}
+	for _, tt := range []struct{ schema, field string }{{"Site", "registrationToken"}, {"OperatingSystem", "imageAuthToken"}} {
+		op := bindings.Operation{ResponseSchemas: map[string]*bindings.Schema{"200": {Ref: tt.schema}}}
+		body := `{"` + tt.field + `":"synthetic-token","nextPageToken":"continue"}`
+		result, err := m.decodeActivityResponse(op, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(result.Data) != `{"nextPageToken":"continue"}` {
+			t.Errorf("%s: unexpected response %s", tt.schema, result.Data)
+		}
 	}
 }

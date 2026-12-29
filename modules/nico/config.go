@@ -71,6 +71,11 @@ type ModuleConfig struct {
 
 	// DataHalls is the list of per-data-hall endpoints.
 	DataHalls []DataHallConfig `toml:"data_halls"`
+
+	// Redaction controls which response fields the generated REST and gRPC
+	// activities omit before Temporal records their results. All data halls
+	// share the same rules. Leaving fields unset uses the built-in defaults.
+	Redaction RedactionConfig `toml:"redaction"`
 }
 
 // Defaults for [modules.nico.ssh.vault_config]. One Vault serves every
@@ -487,4 +492,34 @@ func (c *ModuleConfig) resolveRESTConfig(dh DataHallConfig) *resolvedRESTConfig 
 		}
 	}
 	return resolved
+}
+
+// RedactionConfig applies to generated REST and gRPC responses in all data halls.
+type RedactionConfig struct {
+	// Fields replaces the defaults when set. An explicit empty list disables field redaction.
+	Fields []string `toml:"fields"`
+}
+
+// defaultRedactedFields applies when modules.nico.redaction.fields is omitted.
+var defaultRedactedFields = []string{
+	"*_password",
+	"*_private_key",
+	"access_token",
+	"api_key",
+	"auth_token",
+	"client_secret",
+	"image_auth_token",
+	"password",
+	"private_key",
+	"refresh_token",
+	"registration_token",
+	"session_token",
+}
+
+// effectiveFields distinguishes an omitted list from an explicit opt-out.
+func (c RedactionConfig) effectiveFields() []string {
+	if c.Fields != nil {
+		return c.Fields
+	}
+	return defaultRedactedFields
 }

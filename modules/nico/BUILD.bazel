@@ -111,6 +111,7 @@ go_test(
         "agent_client_test.go",
         "callhome_client_test.go",
         "client_error_test.go",
+        "config_test.go",
         "data_hall_context_test.go",
         "dpu_contract_test.go",
         "dpu_firmware_test.go",
@@ -158,8 +159,10 @@ go_test(
     ],
     deps = [
         "//integration/sim/sshdockersim",
+        "//moduleloader",
         "//modules",
         "//modules/claim",
+        "//modules/nico/common",
         "//sdk/agentrelay",
         "//sdk/agentrelay/callhome",
         "//sdk/agentrelay/callhome/v1:callhome",

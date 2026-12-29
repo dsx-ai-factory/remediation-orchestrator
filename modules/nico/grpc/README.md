@@ -83,8 +83,9 @@ catalog within Temporal's per-query response limit.
 
 For credential-bearing request strings, use `{secret:NAME}`, including inside
 nested messages or lists. Temporal records the placeholder; the activity resolves
-it through the secret manager immediately before protobuf conversion. Responses
-are recorded normally, including credentials returned by the server.
+it through the secret manager immediately before protobuf conversion. The activity
+removes matching response fields before returning the result to Temporal. See
+[NICo response redaction](../README.md#response-redaction).
 
 ## Regeneration
 
