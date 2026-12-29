@@ -631,6 +631,84 @@ func fakeClient(t *testing.T, machineIDs ...string) *client {
 }
 
 // testTokenSource builds a token source pointed at a test server.
+func TestFindMachineReturnsTheHallThatHasTheMachine(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "fm-a")},
+		{cluster: "grpc-only"},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-b"})
+	if err != nil {
+		t.Fatalf("FindMachineActivity returned error: %v", err)
+	}
+	if !result.Success || result.Cluster != "dh2" || result.Machine == nil || result.Machine.ID != "fm-b" || result.Machine.DataHall != "dh2" {
+		t.Fatalf("result = %+v, want fm-b found in dh2", result)
+	}
+}
+
+func TestFindMachineReportsAMachineNoHallHas(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "fm-a")},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"})
+	if err != nil {
+		t.Fatalf("FindMachineActivity returned error: %v", err)
+	}
+	if result.Success || !strings.Contains(result.Error, `no configured data hall has machine "fm-c" (asked dh1, dh2)`) {
+		t.Fatalf("result = %+v, want the unknown machine miss", result)
+	}
+}
+
+// A hall that fails may be the one that has the machine, so a miss in the
+// other halls is not proof that the machine does not exist.
+func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.T) {
+	brokenClient := failingClient(t, http.StatusInternalServerError)
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: brokenClient},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	if _, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"}); err == nil || !strings.Contains(err.Error(), `data hall "dh1"`) {
+		t.Fatalf("error = %v, want the dh1 failure", err)
+	}
+	result, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-b"})
+	if err != nil || !result.Success || result.Cluster != "dh2" {
+		t.Fatalf("result = %+v, error = %v, want fm-b found in dh2 despite the dh1 failure", result, err)
+	}
+}
+
+// A 403 does not clear on a retry, so the lookup fails at once.
+func TestFindMachineDoesNotRetryWhenEveryFailureIsForbidden(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: failingClient(t, http.StatusForbidden)},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	_, err := a.FindMachineActivity(t.Context(), FindMachineArgs{MachineID: "fm-c"})
+	var appErr interface{ NonRetryable() bool }
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("error = %v, want a non-retryable error", err)
+	}
+}
+
+// failingClient answers every machine read with the given status.
+func failingClient(t *testing.T, status int) *client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"t","expires_in":3600,"token_type":"Bearer"}`)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return newClient(&resolvedRESTConfig{
+		RESTBaseURL:    srv.URL,
+		Org:            "test",
+		RequestTimeout: 5 * time.Second,
+	}, testTokenSource(t, srv.URL+"/token"))
+}
+
 func testTokenSource(t *testing.T, tokenURL string) *ssaauth.TokenSource {
 	t.Helper()
 	ts, err := ssaauth.NewTokenSource(ssaauth.Config{
