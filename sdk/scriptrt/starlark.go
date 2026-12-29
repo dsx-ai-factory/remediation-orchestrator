@@ -246,7 +246,7 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 		if param.Optional {
 			seenOptional = true
 			if param.Default == nil {
-				if t == reflect.TypeFor[*starlark.Function]() || t == reflect.TypeFor[*Callback]() || t == reflect.TypeFor[FuncOrValue]() {
+				if t == reflect.TypeFor[*starlark.Function]() || isFunctionParam(t) || t == reflect.TypeFor[FuncOrValue]() {
 					param.Default = reflect.Zero(t).Interface()
 				} else if t != reflect.TypeFor[starlark.Callable]() {
 					return nil, fmt.Errorf("optional param %s must have a default value", param.Name)
@@ -281,6 +281,11 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 	}
 
 	return paramTypes, nil
+}
+
+// isFunctionParam reports whether a script passes a function for a parameter of type t.
+func isFunctionParam(t reflect.Type) bool {
+	return t == reflect.TypeFor[*Callback]() || t == reflect.TypeFor[Function]()
 }
 
 // canHoldFunction reports whether a parameter of type t can hold a Function.
@@ -358,9 +363,9 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 // MakeStarFn creates a builtin Starlark function from a Go function.
 //
 //   - A pure function needs only its script arguments and may take no arguments.
-//   - A function can request *starlark.Thread or workflow.Context as its first parameter.
-//   - A function whose first parameter is workflow.Context can still request *starlark.Thread
-//     as its second one. A new function that calls a script's function uses Function instead.
+//   - A function that works in a workflow requests workflow.Context as its first parameter.
+//   - Some older functions request *starlark.Thread instead, or as the second parameter. Do not
+//     copy them.
 //   - A function that declares a workflow or an entrypoint requests *Declarer before its
 //     script arguments. Scripts can only call it while they load.
 //   - A function that logs requests *slog.Logger as the last parameter before its script
@@ -372,8 +377,8 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 //   - Use Function for a script's function that is called right away. Use FuncOrValue or Dict
 //     when a script can pass functions and plain values. All three need workflow.Context.
 //   - Use *Callback for functions registered during file evaluation and invoked later.
-//     An optional *Callback defaults to nil and accepts None.
-//   - Optional parameters must provide default values except for *Callback, FuncOrValue, *starlark.Function and starlark.Callable.
+//   - An optional Function or *Callback defaults to nil and accepts None.
+//   - Optional parameters must provide default values except for functions, FuncOrValue and starlark.Callable.
 //     A default map or slice can only hold strings, numbers and bools, and each call gets its own
 //     copy. A default Starlark value is frozen. Any other default, such as a pointer, is the same one
 //     in every call, so the function must not change it.
@@ -606,33 +611,23 @@ func makeStarTypeInternal(doc string, star any, callerSkip int) *customStarType 
 // - The "real" type, such as "integration.MockRequest". (currently only used in mocked modules)
 // All of the above will return the same StarType.
 func (rt *Runtime) GetStarType(starType string) (StarType, error) {
-	byName := rt.starTypeCache()
-	if star, ok := byName[starType]; ok {
+	if star, ok := rt.starTypesByName[starType]; ok {
 		return star, nil
 	}
 
 	return nil, fmt.Errorf("unknown or unregistered star type %q. register with MakeStarType().", starType)
 }
 
-func (rt *Runtime) starTypeCache() map[string]*customStarType {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if rt.starTypesByName != nil {
-		return rt.starTypesByName
-	}
-
-	// Published maps are immutable. Build a new map so concurrent readers can
-	// continue using the previous cache without mu.
-	byName := make(map[string]*customStarType, 3*len(rt.starTypes))
+// indexStarTypes makes every type available under all its names.
+func (rt *Runtime) indexStarTypes() {
+	rt.starTypesByName = make(map[string]*customStarType, 3*len(rt.starTypes))
 	for specificName, star := range wfutil.Iterate(rt.starTypes) {
 		for _, name := range [...]string{specificName, star.starType, star.realStarType} {
-			if _, exists := byName[name]; !exists {
-				byName[name] = star
+			if _, exists := rt.starTypesByName[name]; !exists {
+				rt.starTypesByName[name] = star
 			}
 		}
 	}
-	rt.starTypesByName = byName
-	return byName
 }
 
 type hasSequence interface {
