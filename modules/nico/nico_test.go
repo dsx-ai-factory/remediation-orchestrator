@@ -1060,6 +1060,36 @@ func TestCreateRepairInstanceActivityReconcilesUncertainCreate(t *testing.T) {
 	}
 }
 
+// A machine that holds some other instance fails the create before any POST.
+func TestCreateRepairInstanceActivityFailsWhenTheMachineHasAnotherInstance(t *testing.T) {
+	existing := matchingRepairInstanceFixture()
+	existing.Name = "someone-elses-instance"
+	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
+
+	_, err := activities.CreateRepairInstanceActivity(t.Context(), CreateRepairInstanceArgs{
+		MachineID:         "machine-1",
+		TenantID:          "tenant-1",
+		VPCID:             "vpc-1",
+		OperatingSystemID: "os-1",
+		SubnetID:          "subnet-1",
+		DataHall:          "dh1",
+	})
+	if err == nil || !strings.Contains(err.Error(), `already has instance "instance-1"`) {
+		t.Fatalf("error = %v, want the mismatch error", err)
+	}
+}
+
 func executeCreateRepairInstanceActivity(t *testing.T, activities *activities) *CreateRepairInstanceResult {
 	t.Helper()
 	var suite testsuite.WorkflowTestSuite
@@ -1165,11 +1195,9 @@ func TestMatchingRepairInstanceChecksAddressFamilies(t *testing.T) {
 				writeJSON(t, w, existing)
 			})
 			got, err := matchingRepairInstance(context.Background(), client, &Machine{ID: "machine-1", InstanceID: "instance-1"}, tc.request)
-			if err != nil {
-				t.Fatalf("matchingRepairInstance returned error: %v", err)
-			}
-			if (got != nil) != tc.reused {
-				t.Fatalf("reused = %v, want %v", got != nil, tc.reused)
+			// A mismatch is an error, so the create is not sent.
+			if (got != nil) != tc.reused || (err != nil) == tc.reused {
+				t.Fatalf("reused = %v, error = %v, want reused %v", got != nil, err, tc.reused)
 			}
 		})
 	}

@@ -205,9 +205,10 @@ func repairInstanceInterface(args CreateRepairInstanceArgs) RepairInstanceInterf
 }
 
 // matchingRepairInstance returns the machine's current instance when it is the
-// one this request would create. The machine reply carries only a summary of
-// its instance, without the tenant, VPC, operating system or interfaces, so
-// the instance is fetched by ID before it is compared.
+// one this request would create. A machine with a different instance is an
+// error, because NICo would refuse the create anyway. The machine reply
+// carries only a summary of its instance, so the instance is fetched by ID
+// before it is compared.
 func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, request RepairInstanceCreateRequest) (*Instance, error) {
 	if machine == nil || machine.InstanceID == "" {
 		return nil, nil
@@ -220,10 +221,11 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 		}
 		return nil, fmt.Errorf("get instance %q on machine %q: %w", machine.InstanceID, machine.ID, err)
 	}
+	mismatch := fmt.Errorf("machine %q already has instance %q (name %q), which is not the instance this request creates", machine.ID, instance.ID, instance.Name)
 	if instance.ID == "" || instance.Name != request.Name || instance.MachineID != request.MachineID ||
 		instance.TenantID != request.TenantID || instance.VPCID != request.VPCID ||
 		instance.OperatingSystemID != request.OperatingSystemID {
-		return nil, nil
+		return nil, mismatch
 	}
 	for _, existingInterface := range instance.Interfaces {
 		for _, requestedInterface := range request.Interfaces {
@@ -241,7 +243,7 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 			}
 		}
 	}
-	return nil, nil
+	return nil, mismatch
 }
 
 // interfaceCoversIPFamilies reports whether the interface has an address in
