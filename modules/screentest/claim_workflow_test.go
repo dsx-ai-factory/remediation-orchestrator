@@ -189,8 +189,11 @@ func TestClaimNodeWorkflowClaimsAMachine(t *testing.T) {
 	if create.TenantID != "tenant-1" || create.VPCID != "vpc-1" || create.OperatingSystemID != "os-1" || create.DataHall != "dh1" {
 		t.Fatalf("create args = %+v, want the VPC's tenant, the VPC, the OS and the hall", create)
 	}
-	if !slices.Equal(create.IPFamilies, []string{"IPv4"}) || create.SubnetID != "" || create.VPCPrefixID != "" {
+	if !slices.Equal(create.IPFamilies, []nico.IPFamily{nico.IPFamilyIPv4}) || create.SubnetID != "" || create.VPCPrefixID != "" {
 		t.Fatalf("create network = %+v, want NICo to pick an IPv4 prefix from the VPC", create)
+	}
+	if !create.RequireHealthyMachine {
+		t.Fatal("the claim did not ask NICo to refuse an unhealthy machine")
 	}
 	claimID := create.Labels[ClaimLabelScreeningClaimID]
 	if claimID == "" || len(create.Labels) != 1 {

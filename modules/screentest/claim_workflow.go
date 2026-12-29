@@ -51,7 +51,7 @@ const (
 
 // claimInstanceIPFamilies is the address family NICo picks a prefix for when
 // it attaches the claim instance to the VPC.
-var claimInstanceIPFamilies = []string{"IPv4"}
+var claimInstanceIPFamilies = []nico.IPFamily{nico.IPFamilyIPv4}
 
 // ClaimNodeWorkflowArgs claims one NICo machine for screening: an instance in
 // the given VPC that boots the screening OS, labeled so the claimed-node
@@ -143,8 +143,10 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		Name:              claimInstanceNamePrefix + args.MachineID,
 		OperatingSystemID: operatingSystem.ID,
 		IPFamilies:        claimInstanceIPFamilies,
-		Labels:            map[string]string{ClaimLabelScreeningClaimID: newClaimID},
-		DataHall:          dataHall,
+		// NICo refuses a machine with an alert that prevents allocation.
+		RequireHealthyMachine: true,
+		Labels:                map[string]string{ClaimLabelScreeningClaimID: newClaimID},
+		DataHall:              dataHall,
 	})
 	if err != nil {
 		return nil, err
@@ -529,7 +531,8 @@ func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 			"screening OS, and labels it so screentest.list_claimed_nodes returns the node once the "+
 			"node registry has it. Each claim finds the data hall whose NICo has the machine, so one "+
 			"call may hold machines from several data halls. The VPC must exist under the same ID in "+
-			"each of those data halls. NICo picks the network inside the VPC. Listing claimed nodes also requires "+
+			"each of those data halls. NICo picks the network inside the VPC. NICo refuses a machine "+
+			"that has a health alert that prevents allocation. Listing claimed nodes also requires "+
 			"claim_scoped_selection_enabled in the screentest module config, and the default "+
 			"listing returns only Ready instances that have an overlay IP. Per-machine workflow IDs "+
 			"are deterministic (screentest-claim-<machine_id>), so a second call for a machine "+
