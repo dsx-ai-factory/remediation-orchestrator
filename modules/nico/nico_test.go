@@ -1162,6 +1162,7 @@ func TestMatchingRepairInstanceChecksThePhysicalPortAndAddressFamilies(t *testin
 		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4"}, false), true},
 		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4", "IPv6"}, false), false},
 		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]string{"IPv4", "IPv6"}, false), true},
+		{"IPv6 reported only as a prefix", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}, IPPrefixes: []string{"10.0.0.0/24", "fd00::/64"}}, request([]string{"IPv4", "IPv6"}, false), true},
 		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4", "IPv6"}, false), true},
 	}
 	for _, tc := range cases {

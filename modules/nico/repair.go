@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -253,15 +254,17 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 }
 
 // interfaceCoversIPFamilies reports whether the interface has an address in
-// every requested family ("IPv4", "IPv6"). An interface with no address yet
+// every requested family ("IPv4", "IPv6"). A reported prefix counts as an
+// address of its family. An interface with no address yet
 // is still being set up and cannot be judged, so it passes. Without that, a
 // retried create that finds its own instance mid-setup would fail.
 func interfaceCoversIPFamilies(existing InstanceInterface, families []string) bool {
-	if len(existing.IPAddresses) == 0 {
+	reported := slices.Concat(existing.IPAddresses, existing.IPPrefixes)
+	if len(reported) == 0 {
 		return true
 	}
 	var hasIPv4, hasIPv6 bool
-	for _, raw := range existing.IPAddresses {
+	for _, raw := range reported {
 		address, err := netip.ParseAddr(raw)
 		if err != nil {
 			prefix, prefixErr := netip.ParsePrefix(raw)
