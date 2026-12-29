@@ -85,6 +85,7 @@ func TestPipelineEligibleNodesFilterStarlarkHelpers(t *testing.T) {
 	}
 
 	m := &Module{config: &ModuleConfig{}}
+	stubPipelineRegistry(env, m, pipeline.TouchlessPipelineScope(), pipeline.TouchlessPipelineSpecScope())
 	m.appendPipelineEligibleNodesFilterFn = temporalutil.NewExecuteActivityFunc(
 		"screentest",
 		"append_pipeline_eligible_nodes_filter",
@@ -354,6 +355,7 @@ func TestPipelineDomainThresholdOverrideStarlarkHelpers(t *testing.T) {
 	}
 
 	m := &Module{config: &ModuleConfig{}}
+	stubPipelineRegistry(env, m, pipeline.TouchlessPipelineScope(), pipeline.TouchlessPipelineSpecScope())
 	m.createPipelineDomainThresholdOverrideFn = temporalutil.NewExecuteActivityFunc(
 		"screentest",
 		"create_pipeline_domain_threshold_override",
