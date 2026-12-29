@@ -8,7 +8,6 @@
         <span>Touchless Pipeline</span>
     </nve-breadcrumb>
 
-    <!-- The tenant menu omits Domains Summary when topology is unavailable. -->
     {{$hasDomainsSummary := false}} {{range navigation}} {{range .Children}} {{if eq .ID `domains-summary`}}{{$hasDomainsSummary = true}}{{end}} {{end}} {{end}}
     <div
         id="screen-test-pipeline-root"

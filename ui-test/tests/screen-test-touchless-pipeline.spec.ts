@@ -290,7 +290,6 @@ test('touchless pipeline page renders mock graph structure', async ({
         ).toBeVisible()
     })
 
-    // This tenant has no topology, so the summary route would return 404.
     await expect(
         page.getByRole('link', { name: /^View domains sorted by/ })
     ).toHaveCount(0)

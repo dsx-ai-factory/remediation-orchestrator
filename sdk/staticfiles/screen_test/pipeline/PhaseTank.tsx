@@ -130,7 +130,6 @@ export function PhaseTank({
 
     return (
         <g aria-label={`phase ${phase.label}`}>
-            {/* Keep node links above the frame, outside the phase link. */}
             {phaseHref ? (
                 <a
                     className="touchless-phase-link"

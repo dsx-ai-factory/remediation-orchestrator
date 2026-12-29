@@ -11,7 +11,6 @@ type PageProps = {
     overviewStats: PipelineOverviewStats | null
 }
 
-// The log and summary both default to the first registered pipeline.
 function pipelineParams(pipelineName: string): URLSearchParams {
     const params = new URLSearchParams()
     params.set('pipeline', pipelineName)

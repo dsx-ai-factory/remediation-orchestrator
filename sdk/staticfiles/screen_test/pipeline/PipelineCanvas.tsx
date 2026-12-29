@@ -107,7 +107,6 @@ export function PipelineCanvas({
                     stroke: var(--nve-sys-text-link-hover-color);
                     stroke-width: 2.5px;
                 }
-                /* Let +N clicks reach the phase link behind the waffle. */
                 .touchless-phase-link ~ g .touchless-waffle-overflow {
                     pointer-events: none;
                     fill: var(--nve-sys-text-link-color);

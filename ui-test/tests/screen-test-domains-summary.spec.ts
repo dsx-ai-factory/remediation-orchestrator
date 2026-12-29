@@ -28,7 +28,6 @@ test('phase links reach nodes beyond the tank limit', async ({
     })
     nodes.push(hidden)
 
-    // Only the graph is mocked. The summary, domain and rack use the seeded node.
     const path = '/screen-test/pipeline/touchless'
     await page.route(`**${path}/overview**`, async function overview(route) {
         await route.fulfill({ json: null })
@@ -83,7 +82,6 @@ test('phase links reach nodes beyond the tank limit', async ({
     await expect(overflow).toBeVisible()
     await expect(tank.getByRole('link', { name: hidden })).toHaveCount(0)
 
-    // Click the text's actual position. The link underneath receives the event.
     const box = await overflow.boundingBox()
     if (!box) throw new Error('Overflow label has no bounding box')
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
