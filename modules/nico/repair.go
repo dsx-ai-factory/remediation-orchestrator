@@ -42,8 +42,6 @@ type RepairInstanceInterface struct {
 	// VPCID and IPFamilies together ask NICo to pick a prefix from the VPC.
 	VPCID      string   `json:"vpcId,omitempty"`
 	IPFamilies []string `json:"ipFamilies,omitempty"`
-	// IsPhysical attaches the network to the machine's physical port.
-	IsPhysical bool `json:"isPhysical,omitempty"`
 }
 
 // MachineLabelsUpdateRequest is the NICo REST payload for replacing machine labels.
@@ -70,12 +68,9 @@ type CreateRepairInstanceArgs struct {
 	VPCPrefixID       string `json:"vpc_prefix_id,omitempty"`
 	// IPFamilies asks NICo to pick a prefix from the VPC for these address
 	// families ("IPv4", "IPv6"). Set it in place of SubnetID and VPCPrefixID.
-	IPFamilies []string `json:"ip_families,omitempty"`
-	// PhysicalInterface asks NICo to attach the network to the machine's
-	// physical port. False leaves the choice to NICo.
-	PhysicalInterface bool              `json:"physical_interface,omitempty"`
-	Labels            map[string]string `json:"labels,omitempty"`
-	DataHall          string            `json:"data_hall,omitempty"`
+	IPFamilies []string          `json:"ip_families,omitempty"`
+	Labels     map[string]string `json:"labels,omitempty"`
+	DataHall   string            `json:"data_hall,omitempty"`
 }
 
 type CreateRepairInstanceResult struct {
@@ -204,9 +199,9 @@ func repairInstanceName(args CreateRepairInstanceArgs) string {
 // request. With IPFamilies set, NICo picks the prefix from the VPC.
 func repairInstanceInterface(args CreateRepairInstanceArgs) RepairInstanceInterface {
 	if len(args.IPFamilies) > 0 {
-		return RepairInstanceInterface{VPCID: args.VPCID, IPFamilies: args.IPFamilies, IsPhysical: args.PhysicalInterface}
+		return RepairInstanceInterface{VPCID: args.VPCID, IPFamilies: args.IPFamilies}
 	}
-	return RepairInstanceInterface{SubnetID: args.SubnetID, VPCPrefixID: args.VPCPrefixID, IsPhysical: args.PhysicalInterface}
+	return RepairInstanceInterface{SubnetID: args.SubnetID, VPCPrefixID: args.VPCPrefixID}
 }
 
 // matchingRepairInstance returns the machine's current instance when it is the
@@ -232,10 +227,6 @@ func matchingRepairInstance(ctx context.Context, c *client, machine *Machine, re
 	}
 	for _, existingInterface := range instance.Interfaces {
 		for _, requestedInterface := range request.Interfaces {
-			// A request for the physical port is not met by a virtual one.
-			if requestedInterface.IsPhysical && !existingInterface.IsPhysical {
-				continue
-			}
 			if requestedInterface.VPCID != "" {
 				// NICo picked the prefix, so the prefix cannot be compared.
 				// The VPC and the address families can.

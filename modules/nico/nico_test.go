@@ -927,13 +927,11 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 		subnetID          string
 		vpcPrefixID       string
 		ipFamilies        []string
-		physicalInterface bool
 	}{
 		{name: "subnet", operatingSystemID: "os-1", subnetID: "subnet-1"},
 		{name: "VPC prefix", operatingSystemID: "os-1", vpcPrefixID: "prefix-1"},
 		{name: "iPXE script", ipxeScript: "#!ipxe\nboot", vpcPrefixID: "prefix-1"},
 		{name: "prefix picked by NICo from the VPC", operatingSystemID: "os-1", ipFamilies: []string{"IPv4"}},
-		{name: "physical port", operatingSystemID: "os-1", ipFamilies: []string{"IPv4"}, physicalInterface: true},
 	}
 
 	for _, tt := range tests {
@@ -974,8 +972,6 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 					request.Interfaces[0].VPCPrefixID != tt.vpcPrefixID ||
 					!slices.Equal(request.Interfaces[0].IPFamilies, tt.ipFamilies) ||
 					(len(tt.ipFamilies) > 0) != (request.Interfaces[0].VPCID == "vpc-1") ||
-					request.Interfaces[0].IsPhysical != tt.physicalInterface ||
-					strings.Contains(string(body), "isPhysical") != tt.physicalInterface ||
 					!request.AllowUnhealthyMachine {
 					t.Errorf("create request = %#v", request)
 					w.WriteHeader(http.StatusBadRequest)
@@ -998,7 +994,6 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 				SubnetID:          tt.subnetID,
 				VPCPrefixID:       tt.vpcPrefixID,
 				IPFamilies:        tt.ipFamilies,
-				PhysicalInterface: tt.physicalInterface,
 				DataHall:          "dh1",
 			})
 			if err != nil {
@@ -1139,15 +1134,15 @@ func TestCreateRepairInstanceActivityReusesAnInstanceWhosePrefixNICoPicked(t *te
 	}
 }
 
-func TestMatchingRepairInstanceChecksThePhysicalPortAndAddressFamilies(t *testing.T) {
-	request := func(families []string, physical bool) RepairInstanceCreateRequest {
+func TestMatchingRepairInstanceChecksAddressFamilies(t *testing.T) {
+	request := func(families []string) RepairInstanceCreateRequest {
 		return RepairInstanceCreateRequest{
 			Name:              "maestro-repair-machine-1",
 			TenantID:          "tenant-1",
 			VPCID:             "vpc-1",
 			MachineID:         "machine-1",
 			OperatingSystemID: "os-1",
-			Interfaces:        []RepairInstanceInterface{{VPCID: "vpc-1", IPFamilies: families, IsPhysical: physical}},
+			Interfaces:        []RepairInstanceInterface{{VPCID: "vpc-1", IPFamilies: families}},
 		}
 	}
 	cases := []struct {
@@ -1156,14 +1151,11 @@ func TestMatchingRepairInstanceChecksThePhysicalPortAndAddressFamilies(t *testin
 		request  RepairInstanceCreateRequest
 		reused   bool
 	}{
-		{"physical port present", InstanceInterface{VPCID: "vpc-1", IsPhysical: true}, request([]string{"IPv4"}, true), true},
-		{"physical port missing", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4"}, true), false},
-		{"physical port not asked for", InstanceInterface{VPCID: "vpc-1", IsPhysical: true}, request([]string{"IPv4"}, false), true},
-		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4"}, false), true},
-		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4", "IPv6"}, false), false},
-		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]string{"IPv4", "IPv6"}, false), true},
-		{"IPv6 reported only as a prefix", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}, IPPrefixes: []string{"10.0.0.0/24", "fd00::/64"}}, request([]string{"IPv4", "IPv6"}, false), true},
-		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4", "IPv6"}, false), true},
+		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4"}), true},
+		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]string{"IPv4", "IPv6"}), false},
+		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]string{"IPv4", "IPv6"}), true},
+		{"IPv6 reported only as a prefix", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}, IPPrefixes: []string{"10.0.0.0/24", "fd00::/64"}}, request([]string{"IPv4", "IPv6"}), true},
+		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]string{"IPv4", "IPv6"}), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
