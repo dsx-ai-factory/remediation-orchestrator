@@ -271,16 +271,6 @@ type NodePresenceProvider interface {
 	NodePresences(ctx context.Context) ([]nodehistory.NodePresence, error)
 }
 
-// BreakfixHistoryProvider reports whether a host has an open breakfix in node
-// history. The claim workflow asks it before it takes a machine.
-//
-// Optional: a deployment without the history module records no breakfix, so
-// the claim workflow skips this check there.
-type BreakfixHistoryProvider interface {
-	// IsBroken reports whether the host's latest breakfix is still open.
-	IsBroken(ctx context.Context, clusterID string, hostname string) (bool, error)
-}
-
 type NodeGroup struct {
 	ID    string   `json:"id"`
 	Nodes []string `json:"nodes"`
@@ -852,7 +842,6 @@ type Module struct {
 	nodeRegistryProvider        NodeRegistryProvider
 	nicoProvider                NicoProvider
 	nodePresenceProvider        NodePresenceProvider
-	breakfixHistoryProvider     BreakfixHistoryProvider
 	// touchlessPlatform is the platform the tenant's touchless module runs on,
 	// empty when touchless is not configured; set by setTouchlessPlatform
 	touchlessPlatform string
@@ -888,7 +877,6 @@ type Module struct {
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
 	fetchCandidateNodesFn             temporalutil.ExecuteActivityFunc[fetchCandidateNodesArgs, fetchCandidateNodesResult]
 	listClaimedNodesFn                temporalutil.ExecuteActivityFunc[ListClaimedNodesArgs, ListClaimedNodesResult]
-	claimBreakfixCheckFn              temporalutil.ExecuteActivityFunc[claimBreakfixCheckArgs, claimBreakfixCheckResult]
 	createRunRecordFn                 temporalutil.ExecuteActivityFunc[createRunRecordArgs, createRunRecordResult]
 	checkpointScreentestRunFn         temporalutil.ExecuteActivityFunc[checkpointScreentestRunArgs, checkpointScreentestRunResult]
 	sendCompletionNotificationV2Fn    temporalutil.ExecuteActivityFunc[checkpointScreentestRunArgs, sendCompletionNotificationV2Result]
@@ -1432,7 +1420,6 @@ func NewModule(
 	mainStore store.Store,
 	nodeRegistry NodeRegistryProvider,
 	nodePresence NodePresenceProvider,
-	breakfixHistory BreakfixHistoryProvider,
 	nicoProvider NicoProvider,
 	datacenter string,
 	maestroHostname string,
@@ -1514,7 +1501,6 @@ func NewModule(
 		nodeRegistryProvider:        nodeRegistry,
 		nicoProvider:                nicoProvider,
 		nodePresenceProvider:        nodePresence,
-		breakfixHistoryProvider:     breakfixHistory,
 		categoryIgnoreList:          config.CategoryIgnoreList,
 		categorySelectionEnabled:    config.CategorySelectionEnabled,
 		claimScopedSelectionEnabled: config.ClaimScopedSelectionEnabled,
@@ -1565,8 +1551,6 @@ func NewModule(
 		ha.fetchCandidateNodes, temporalutil.DefaultSlowTimeout)
 	hm.listClaimedNodesFn = temporalutil.RegisterActivity(w, "screentest", "list_claimed_nodes",
 		ha.listClaimedNodes, temporalutil.DefaultSlowTimeout)
-	hm.claimBreakfixCheckFn = temporalutil.RegisterActivity(w, "screentest", claimBreakfixCheckActivityName,
-		ha.claimBreakfixCheck, temporalutil.DefaultFastTimeout)
 	hm.getTopologyFn = temporalutil.RegisterActivity(w, "screentest", "get_topology",
 		ha.getTopology, temporalutil.DefaultFastTimeout)
 	hm.getHostnamesInDomainFn = temporalutil.RegisterActivity(w, "screentest", "get_hostnames_in_domain",

@@ -4,20 +4,16 @@
 package screentest
 
 import (
-	"context"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
@@ -187,8 +183,8 @@ func TestClaimNodeWorkflowClaimsAMachine(t *testing.T) {
 	if create == nil {
 		t.Fatal("the workflow never created an instance")
 	}
-	if create.Name != "maestro-screening-fm1" {
-		t.Fatalf("instance name = %q, want maestro-screening-fm1", create.Name)
+	if create.Name != "nro-screening-fm1" {
+		t.Fatalf("instance name = %q, want nro-screening-fm1", create.Name)
 	}
 	if create.TenantID != "tenant-1" || create.VPCID != "vpc-1" || create.OperatingSystemID != "os-1" || create.DataHall != "dh1" {
 		t.Fatalf("create args = %+v, want the VPC's tenant, the VPC, the OS and the hall", create)
@@ -506,42 +502,6 @@ func TestClaimFakeStatusSequenceRepeatsItsLastEntry(t *testing.T) {
 	}
 }
 
-// fakeBreakfixHistory answers IsBroken from a set of broken hostnames and
-// records every hostname it was asked about.
-type fakeBreakfixHistory struct {
-	broken map[string]bool
-	err    error
-	asked  []string
-}
-
-func (f *fakeBreakfixHistory) IsBroken(_ context.Context, clusterID string, hostname string) (bool, error) {
-	f.asked = append(f.asked, clusterID+"/"+hostname)
-	if f.err != nil {
-		return false, f.err
-	}
-	return f.broken[hostname], nil
-}
-
-// runClaimWorkflowWithHistory runs one claim with the breakfix history check
-// wired to the fake history and the given registry.
-func runClaimWorkflowWithHistory(t *testing.T, fake *claimFakeNico, history *fakeBreakfixHistory, registry *mockNodeRegistryProvider) error {
-	t.Helper()
-	m := &Module{nicoProvider: fake.provider(), breakfixHistoryProvider: history}
-	if registry != nil {
-		m.nodeRegistryProvider = registry
-	}
-	activities := &screentestActivities{module: m}
-	m.claimBreakfixCheckFn = temporalutil.RegisterActivity(worker.NewMockWorker(), "screentest", claimBreakfixCheckActivityName,
-		activities.claimBreakfixCheck, temporalutil.DefaultFastTimeout)
-	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-	env.RegisterActivityWithOptions(activities.claimBreakfixCheck, activity.RegisterOptions{Name: "screentest/" + claimBreakfixCheckActivityName})
-	env.ExecuteWorkflow(m.ClaimNodeWorkflow, claimArgs())
-	if !env.IsWorkflowCompleted() {
-		t.Fatal("workflow did not complete")
-	}
-	return env.GetWorkflowError()
-}
-
 func TestClaimNodeWorkflowRefusesAMachineWithTheRequestRepairAlert(t *testing.T) {
 	fake := newClaimFakeNico()
 	fake.machineAlerts = []string{"PoweredOff", "RequestRepair"}
@@ -561,56 +521,5 @@ func TestClaimNodeWorkflowReportsAFailedMachineRead(t *testing.T) {
 	}
 	if fake.gotCreate != nil {
 		t.Fatal("the workflow created an instance without reading the machine")
-	}
-}
-
-func TestClaimNodeWorkflowRefusesAMachineWithAnOpenBreakfix(t *testing.T) {
-	tests := []struct {
-		name           string
-		brokenHostname string
-	}{
-		{name: "under the hostname NICo reports", brokenHostname: "host-fm1"},
-		{name: "under the hostname the node registry holds", brokenHostname: "registry-host"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			fake := newClaimFakeNico()
-			history := &fakeBreakfixHistory{broken: map[string]bool{tt.brokenHostname: true}}
-			registry := newMockNodeRegistryProvider().AddNodeWithIdentifier("registry-host", "node-1", "fm1", nil)
-			err := runClaimWorkflowWithHistory(t, fake, history, registry)
-			if err == nil || !strings.Contains(err.Error(), "open breakfix") || !strings.Contains(err.Error(), tt.brokenHostname) {
-				t.Fatalf("claim error = %v, want the open breakfix refusal naming %q", err, tt.brokenHostname)
-			}
-			if fake.gotCreate != nil {
-				t.Fatal("the workflow created an instance on a machine with an open breakfix")
-			}
-		})
-	}
-}
-
-func TestClaimNodeWorkflowClaimsAMachineWithNoOpenBreakfix(t *testing.T) {
-	fake := newClaimFakeNico()
-	history := &fakeBreakfixHistory{}
-	registry := newMockNodeRegistryProvider().AddNodeWithIdentifier("registry-host", "node-1", "fm1", nil)
-	if err := runClaimWorkflowWithHistory(t, fake, history, registry); err != nil {
-		t.Fatalf("claim error = %v, want a claim", err)
-	}
-	if want := []string{"dh1/host-fm1", "dh1/registry-host"}; !slices.Equal(history.asked, want) {
-		t.Fatalf("history was asked about %v, want %v", history.asked, want)
-	}
-	if fake.gotCreate == nil {
-		t.Fatal("the workflow never created an instance")
-	}
-}
-
-func TestClaimNodeWorkflowFailsWhenBreakfixHistoryCannotBeRead(t *testing.T) {
-	fake := newClaimFakeNico()
-	history := &fakeBreakfixHistory{err: errors.New("history database is down")}
-	err := runClaimWorkflowWithHistory(t, fake, history, nil)
-	if err == nil || !strings.Contains(err.Error(), "history database is down") {
-		t.Fatalf("claim error = %v, want the history read failure", err)
-	}
-	if fake.gotCreate != nil {
-		t.Fatal("the workflow created an instance without breakfix history")
 	}
 }

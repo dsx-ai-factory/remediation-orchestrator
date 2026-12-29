@@ -181,10 +181,8 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	// Assign only when history is configured: a nil *history.Module stored
 	// in the interface would be non-nil at the interface level.
 	var nodePresenceProvider NodePresenceProvider
-	var breakfixHistoryProvider BreakfixHistoryProvider
 	if historyMod != nil {
 		nodePresenceProvider = historyMod
-		breakfixHistoryProvider = historyMod
 	}
 
 	// Optional: only data-hall-scoped (DSX) node selection reads the claimed
@@ -263,7 +261,6 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		infra.Store,
 		nrMod,
 		nodePresenceProvider,
-		breakfixHistoryProvider,
 		nicoProvider,
 		infra.Config.Datacenter,
 		infra.Config.MaestroHostname,

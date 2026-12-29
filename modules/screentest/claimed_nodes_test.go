@@ -45,8 +45,7 @@ func (m *mockNicoProvider) ListInstancesCtx(_ context.Context, dataHall, status 
 }
 
 // The claim-workflow entries are per-test overridable so claim tests can
-// script NICo behavior; tests that never claim leave them nil. GetMachine and
-// GetInstance live in release_workflow_test.go and use these entries when set.
+// script NICo behavior; tests that never claim leave them nil.
 type mockNicoClaimCalls struct {
 	findMachine func(string) (*nico.GetMachineResult, error)
 	getVPC      func(nico.GetVPCArgs) (*nico.GetVPCResult, error)

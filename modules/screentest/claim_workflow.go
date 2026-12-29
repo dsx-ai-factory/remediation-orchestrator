@@ -4,10 +4,8 @@
 package screentest
 
 import (
-	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,7 +13,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
@@ -41,7 +38,7 @@ const claimWorkflowIDPrefix = "screentest-claim-"
 
 // claimInstanceNamePrefix names claim instances apart from break-fix repair
 // instances ("maestro-repair-") in NICo.
-const claimInstanceNamePrefix = "maestro-screening-"
+const claimInstanceNamePrefix = "nro-screening-"
 
 const (
 	claimInstanceReadyPollInterval = 30 * time.Second
@@ -115,7 +112,7 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		return nil, fmt.Errorf("find machine %q: the reply names no data hall", args.MachineID)
 	}
 
-	if err = m.refuseMachineUnderRepair(ctx, dataHall, found.Machine); err != nil {
+	if err = refuseMachineUnderRepair(found.Machine); err != nil {
 		return nil, err
 	}
 
@@ -345,14 +342,14 @@ func (r *ClaimNodesResult) Attrs() scriptrt.StarDict {
 }
 
 // claimChildFuture pairs a dispatched claim child with the machine it claims
-// so the FIFO drain can bucket the result.
+// so the drain can bucket the result.
 type claimChildFuture struct {
 	outcome *ClaimNodeOutcome
 	future  workflow.ChildWorkflowFuture
 }
 
 // ClaimNodesWorkflow claims a list of machines. It starts one ClaimNodeWorkflow child per machine ID with bounded
-// FIFO concurrency and deterministic per-machine workflow IDs. It waits for
+// concurrency and deterministic per-machine workflow IDs. It waits for
 // every child and returns one row per machine. One failed machine does not
 // stop the others. Each child finds its own machine's data hall, so one batch
 // may hold machines from several data halls.
@@ -373,9 +370,17 @@ func (m *Module) ClaimNodesWorkflow(ctx workflow.Context, args ClaimNodesWorkflo
 	maxParallel := resolveFanOutConcurrency(0, len(args.MachineIDs))
 	inFlight := make([]claimChildFuture, 0, maxParallel)
 
+	// drainOne waits for whichever running claim ends first, so a slow claim
+	// does not hold the slots of finished ones.
 	drainOne := func() {
-		cf := inFlight[0]
-		inFlight = inFlight[1:]
+		done := 0
+		selector := workflow.NewSelector(ctx)
+		for i := range inFlight {
+			selector.AddFuture(inFlight[i].future, func(workflow.Future) { done = i })
+		}
+		selector.Select(ctx)
+		cf := inFlight[done]
+		inFlight = slices.Delete(inFlight, done, done+1)
 		var childResult ClaimNodeWorkflowResult
 		if err := cf.future.Get(ctx, &childResult); err != nil {
 			cf.outcome.Status = "failed"
@@ -546,104 +551,18 @@ func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 // to take the machine.
 const claimAlertRequestRepair = "RequestRepair"
 
-const claimBreakfixCheckActivityName = "claim_breakfix_check"
-
-// refuseMachineUnderRepair fails the claim when repair automation is working
-// on the machine. Screening and repair must not act on one machine at the
-// same time. Two signals mark a machine as under repair: the RequestRepair
-// alert on the machine in NICo, and an open breakfix in node history.
-func (m *Module) refuseMachineUnderRepair(ctx workflow.Context, dataHall string, machine *nico.Machine) error {
-	if machine.Health != nil {
-		for _, alert := range machine.Health.Alerts {
-			if alert != nil && alert.ID == claimAlertRequestRepair {
-				return fmt.Errorf("machine %q has the %s alert, so repair automation owns it and screening cannot claim it",
-					machine.ID, claimAlertRequestRepair)
-			}
-		}
-	}
-	// Without the history module no breakfix is recorded, so there is
-	// nothing to check.
-	if m.breakfixHistoryProvider == nil {
+// refuseMachineUnderRepair fails the claim when the machine has the
+// RequestRepair alert in NICo. Screening and repair must not act on one
+// machine at the same time.
+func refuseMachineUnderRepair(machine *nico.Machine) error {
+	if machine.Health == nil {
 		return nil
 	}
-	check, err := m.claimBreakfixCheckFn(ctx, claimBreakfixCheckArgs{
-		DataHall:  dataHall,
-		MachineID: machine.ID,
-		Hostname:  machine.Hostname,
-	}).Get(ctx)
-	if err != nil {
-		return fmt.Errorf("%s activity failed: %w", claimBreakfixCheckActivityName, err)
-	}
-	if check.BrokenHostname != "" {
-		return fmt.Errorf("machine %q has an open breakfix in node history under hostname %q, so screening cannot claim it",
-			machine.ID, check.BrokenHostname)
+	for _, alert := range machine.Health.Alerts {
+		if alert != nil && alert.ID == claimAlertRequestRepair {
+			return fmt.Errorf("machine %q has the %s alert, so repair automation owns it and screening cannot claim it",
+				machine.ID, claimAlertRequestRepair)
+		}
 	}
 	return nil
 }
-
-type claimBreakfixCheckArgs struct {
-	DataHall  string `json:"data_hall"`
-	MachineID string `json:"machine_id"`
-	// Hostname is the hostname NICo reports for the machine.
-	Hostname string `json:"hostname,omitempty"`
-}
-
-type claimBreakfixCheckResult struct {
-	// BrokenHostname is the hostname that has an open breakfix. Empty means
-	// no open breakfix was found.
-	BrokenHostname string `json:"broken_hostname,omitempty"`
-}
-
-// claimBreakfixCheck looks for an open breakfix on the machine in node
-// history. Node history is keyed by hostname, and the machine can be known by
-// more than one, so it checks the hostname NICo reports and the hostname the
-// node registry holds for the machine ID. A failed read fails the check, so a
-// claim never goes ahead on missing evidence.
-func (sta *screentestActivities) claimBreakfixCheck(ctx context.Context, args claimBreakfixCheckArgs) (*claimBreakfixCheckResult, error) {
-	m := sta.module
-	if m.breakfixHistoryProvider == nil {
-		return &claimBreakfixCheckResult{}, nil
-	}
-	hostnames := []string{}
-	addHostname := func(hostname string) {
-		hostname = strings.TrimSpace(hostname)
-		if hostname != "" && !slices.Contains(hostnames, hostname) {
-			hostnames = append(hostnames, hostname)
-		}
-	}
-	addHostname(args.Hostname)
-	if m.nodeRegistryProvider != nil {
-		registry, err := m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-			SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
-				SystemName:         nicoIdentifierSystemName,
-				ExactSystemNodeIDs: []string{args.MachineID},
-			},
-			SyncStatus: noderegistry.SyncStatusCurrent,
-			Page:       1,
-			PageSize:   claimBreakfixRegistryPageSize,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("read the node registry for machine %q: %w", args.MachineID, err)
-		}
-		for _, node := range registry.Nodes {
-			if node != nil {
-				addHostname(node.Hostname)
-			}
-		}
-	}
-	// Break-fix records history under the data hall name.
-	for _, hostname := range hostnames {
-		broken, err := m.breakfixHistoryProvider.IsBroken(ctx, args.DataHall, hostname)
-		if err != nil {
-			return nil, fmt.Errorf("read breakfix history for hostname %q: %w", hostname, err)
-		}
-		if broken {
-			return &claimBreakfixCheckResult{BrokenHostname: hostname}, nil
-		}
-	}
-	return &claimBreakfixCheckResult{}, nil
-}
-
-// claimBreakfixRegistryPageSize bounds the registry read for one machine ID.
-// One machine normally has one current row.
-const claimBreakfixRegistryPageSize = 10
