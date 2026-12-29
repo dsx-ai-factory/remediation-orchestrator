@@ -192,9 +192,6 @@ func TestClaimNodeWorkflowClaimsAMachine(t *testing.T) {
 	if !slices.Equal(create.IPFamilies, []nico.IPFamily{nico.IPFamilyIPv4}) || create.SubnetID != "" || create.VPCPrefixID != "" {
 		t.Fatalf("create network = %+v, want NICo to pick an IPv4 prefix from the VPC", create)
 	}
-	if !create.RequireHealthyMachine {
-		t.Fatal("the claim did not ask NICo to refuse an unhealthy machine")
-	}
 	claimID := create.Labels[ClaimLabelScreeningClaimID]
 	if claimID == "" || len(create.Labels) != 1 {
 		t.Fatalf("claim labels = %v, want only a screening claim ID", create.Labels)
@@ -505,14 +502,14 @@ func TestClaimFakeStatusSequenceRepeatsItsLastEntry(t *testing.T) {
 	}
 }
 
-func TestClaimNodeWorkflowRefusesAMachineWithTheRequestRepairAlert(t *testing.T) {
+func TestClaimNodeWorkflowRefusesAMachineWithAHealthAlert(t *testing.T) {
 	fake := newClaimFakeNico()
 	fake.machineAlerts = []string{"PoweredOff", "RequestRepair"}
-	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "RequestRepair alert") {
-		t.Fatalf("claim error = %v, want the repair refusal", err)
+	if _, err := runClaimWorkflow(t, fake, claimArgs()); err == nil || !strings.Contains(err.Error(), "health alerts (PoweredOff, RequestRepair)") {
+		t.Fatalf("claim error = %v, want the health alert refusal", err)
 	}
 	if fake.gotCreate != nil {
-		t.Fatal("the workflow created an instance on a machine that repair automation owns")
+		t.Fatal("the workflow created an instance on a machine with a health alert")
 	}
 }
 

@@ -291,10 +291,6 @@ func (c *client) HealthReportOverrideRemove(ctx context.Context, machineID, sour
 		nil, nil, nil, http.StatusNoContent)
 }
 
-// HealthAlertRequestRepair is the ID of the alert the request-repair override
-// puts on a machine.
-const HealthAlertRequestRepair = "RequestRepair"
-
 // templateToSource maps a template name to its override source string.
 func templateToSource(template string) (string, error) {
 	switch template {
@@ -336,7 +332,7 @@ func buildHealthOverrideREST(template string) (MachineHealthReportEntryRequest, 
 			Source: source,
 			Mode:   "Merge",
 			Alerts: []MachineHealthProbeAlert{{
-				ID:              HealthAlertRequestRepair,
+				ID:              "RequestRepair",
 				Message:         "Repair requested (set by Maestro automation)",
 				Classifications: []string{"PreventAllocations", "SuppressExternalAlerting"},
 			}},

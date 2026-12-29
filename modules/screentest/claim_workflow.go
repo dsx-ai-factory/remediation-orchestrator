@@ -6,6 +6,7 @@ package screentest
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -85,8 +86,8 @@ type ClaimNodeWorkflowResult struct {
 }
 
 // ClaimNodeWorkflow provisions one machine for screening. Steps: find the
-// data hall whose NICo has the machine, refuse a machine that repair
-// automation is working on, read the VPC in that hall (its TenantID is the NICo tenant, which lives in no config), resolve the
+// data hall whose NICo has the machine, refuse a machine that has a health
+// alert, read the VPC in that hall (its TenantID is the NICo tenant, which lives in no config), resolve the
 // current screening OS, create the labeled instance, and wait for it to reach
 // Ready. On a failed wait the instance is left in place for the operator; the
 // release contract is not wired yet, so nothing can safely hand the claim back.
@@ -112,7 +113,7 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		return nil, fmt.Errorf("find machine %q: the reply names no data hall", args.MachineID)
 	}
 
-	if err = refuseMachineUnderRepair(found.Machine); err != nil {
+	if err = refuseUnhealthyMachine(found.Machine); err != nil {
 		return nil, err
 	}
 
@@ -143,10 +144,8 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		Name:              claimInstanceNamePrefix + args.MachineID,
 		OperatingSystemID: operatingSystem.ID,
 		IPFamilies:        claimInstanceIPFamilies,
-		// NICo refuses a machine with an alert that prevents allocation.
-		RequireHealthyMachine: true,
-		Labels:                map[string]string{ClaimLabelScreeningClaimID: newClaimID},
-		DataHall:              dataHall,
+		Labels:            map[string]string{ClaimLabelScreeningClaimID: newClaimID},
+		DataHall:          dataHall,
 	})
 	if err != nil {
 		return nil, err
@@ -531,8 +530,8 @@ func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 			"screening OS, and labels it so screentest.list_claimed_nodes returns the node once the "+
 			"node registry has it. Each claim finds the data hall whose NICo has the machine, so one "+
 			"call may hold machines from several data halls. The VPC must exist under the same ID in "+
-			"each of those data halls. NICo picks the network inside the VPC. NICo refuses a machine "+
-			"that has a health alert that prevents allocation. Listing claimed nodes also requires "+
+			"each of those data halls. NICo picks the network inside the VPC. A machine that has any "+
+			"health alert is refused. Listing claimed nodes also requires "+
 			"claim_scoped_selection_enabled in the screentest module config, and the default "+
 			"listing returns only Ready instances that have an overlay IP. Per-machine workflow IDs "+
 			"are deterministic (screentest-claim-<machine_id>), so a second call for a machine "+
@@ -550,18 +549,22 @@ func (m *Module) addClaimBindings(dict scriptrt.StarDict) {
 	)
 }
 
-// refuseMachineUnderRepair fails the claim when the machine has the
-// RequestRepair alert in NICo. Screening and repair must not act on one
-// machine at the same time.
-func refuseMachineUnderRepair(machine *nico.Machine) error {
+// refuseUnhealthyMachine fails the claim when the machine has any health
+// alert. The create asks NICo to skip its own health check, so the claim
+// checks here.
+func refuseUnhealthyMachine(machine *nico.Machine) error {
 	if machine.Health == nil {
 		return nil
 	}
+	var alertIDs []string
 	for _, alert := range machine.Health.Alerts {
-		if alert != nil && alert.ID == nico.HealthAlertRequestRepair {
-			return fmt.Errorf("machine %q has the %s alert, so repair automation owns it and screening cannot claim it",
-				machine.ID, nico.HealthAlertRequestRepair)
+		if alert != nil {
+			alertIDs = append(alertIDs, alert.ID)
 		}
+	}
+	if len(alertIDs) > 0 {
+		return fmt.Errorf("machine %q has health alerts (%s), so screening cannot claim it",
+			machine.ID, strings.Join(alertIDs, ", "))
 	}
 	return nil
 }
