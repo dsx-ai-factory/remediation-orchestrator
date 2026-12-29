@@ -40,7 +40,7 @@ async function fetchOverview(): Promise<PipelineOverviewStats | null> {
     return res.json() as Promise<PipelineOverviewStats | null>
 }
 
-function PipelinePage() {
+function PipelinePage({ hasDomainsSummary }: { hasDomainsSummary: boolean }) {
     const [graph, setGraph] = useState<PipelineGraphView | null>(null)
     const [overviewStats, setOverviewStats] =
         useState<PipelineOverviewStats | null>(null)
@@ -115,7 +115,11 @@ function PipelinePage() {
                     {loadedAt.toLocaleString()}.
                 </nve-alert>
             )}
-            <Page graph={graph} overviewStats={overviewStats} />
+            <Page
+                graph={graph}
+                overviewStats={overviewStats}
+                hasDomainsSummary={hasDomainsSummary}
+            />
         </>
     )
 }
@@ -125,5 +129,9 @@ document.addEventListener('DOMContentLoaded', function mountPipelinePage() {
     if (!rootElement) {
         throw new Error('screen-test-pipeline-root element not found')
     }
-    createRoot(rootElement).render(<PipelinePage />)
+    createRoot(rootElement).render(
+        <PipelinePage
+            hasDomainsSummary={rootElement.dataset.domainsSummary === 'true'}
+        />
+    )
 })

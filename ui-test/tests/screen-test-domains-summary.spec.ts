@@ -14,6 +14,135 @@ test.beforeEach(async ({ page }) => {
     await withRole(page, 'operator')
 })
 
+test('phase links reach nodes beyond the tank limit', async ({
+    page,
+    testData,
+}) => {
+    test.slow()
+    const pipeline = 'e2e_touchless_spec_pipeline'
+    const domain = testData['DOMAIN']
+    const hidden = testData['NODE']
+    expect(hidden).toBeTruthy()
+    const nodes = Array.from({ length: 219 }, function hostname(_, i) {
+        return `node-${i}`
+    })
+    nodes.push(hidden)
+
+    // Only the graph is mocked. The summary, domain and rack use the seeded node.
+    const path = '/screen-test/pipeline/touchless'
+    await page.route(`**${path}/overview**`, async function overview(route) {
+        await route.fulfill({ json: null })
+    })
+    await page.route(`**${path}/state-summary**`, async function state(route) {
+        await route.fulfill({
+            json: {
+                touchlessConfigured: true,
+                specRegistered: true,
+                pipeline,
+                phases: [
+                    { id: 'SNST', label: 'SNST', role: 'screening', order: 1 },
+                    { id: 'MNST', label: 'MNST', role: 'screening', order: 2 },
+                    { id: 'A&B', label: 'Custom', role: 'screening', order: 3 },
+                ],
+                edges: [
+                    {
+                        id: 'first',
+                        fromPhaseId: 'SNST',
+                        toPhaseId: 'MNST',
+                        relationship: 'HISTORY',
+                    },
+                    {
+                        id: 'second',
+                        fromPhaseId: 'MNST',
+                        toPhaseId: 'A&B',
+                        relationship: 'HISTORY',
+                    },
+                ],
+                handoffs: [],
+                phaseMetrics: [
+                    {
+                        phaseId: 'SNST',
+                        avgRunningSeconds: 0,
+                        readyNodeIds: nodes,
+                        runningNodeIds: [],
+                        failedNodeIds: [],
+                        erroredNodeIds: [],
+                        skippedNodeIds: [],
+                    },
+                ],
+                handoffMetrics: [],
+                updatedAt: new Date().toISOString(),
+            },
+        })
+    })
+
+    const graphURL = `${path}?tenant=default`
+    await page.goto(graphURL)
+    const tank = page.getByLabel('phase SNST', { exact: true })
+    const overflow = tank.getByText('+28', { exact: true })
+    await expect(overflow).toBeVisible()
+    await expect(tank.getByRole('link', { name: hidden })).toHaveCount(0)
+
+    // Click the text's actual position. The link underneath receives the event.
+    const box = await overflow.boundingBox()
+    if (!box) throw new Error('Overflow label has no bounding box')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(page).toHaveURL(/\/screen-test\/domains-summary\?/)
+    const params = new URL(page.url()).searchParams
+    expect(params.get('tenant')).toBe('default')
+    expect(params.get('pipeline')).toBe(pipeline)
+    expect(params.get('sort')).toBe('phase:SNST')
+    expect(params.get('dir')).toBe('asc')
+    expect(params.has('filter_in_cluster')).toBe(false)
+    await expect(
+        page
+            .getByRole('combobox', { name: 'ScreenTest results view' })
+            .locator('option:checked')
+    ).toHaveText(pipeline)
+    const table = await expectTable(page, { tableSelector: TABLE_SELECTOR })
+    await expect(
+        table
+            .locator('nve-grid-header [data-col-id="phase:SNST"]')
+            .getByTestId('column-sort')
+    ).toHaveAttribute('sort', 'ascending')
+    await table.getByRole('link', { name: domain, exact: true }).click()
+    await page
+        .locator('#table-screentest-domain-racks-table')
+        .getByRole('link', { name: domain, exact: true })
+        .click()
+    await expect(
+        page
+            .locator('#table-screentest-rack-detail-table')
+            .getByTestId('table-row')
+            .filter({ hasText: hidden })
+    ).toBeVisible()
+
+    await page.goto(graphURL)
+    const custom = page.getByRole('link', {
+        name: 'View domains sorted by Custom',
+    })
+    await expect(custom).toHaveAttribute('href', /sort=phase%3AA%26B/)
+    await tank.getByRole('link', { name: 'node-0', exact: true }).click()
+    await expect(page).toHaveURL(/\/touchless\/log\?.*filter_hostname=node-0\b/)
+
+    const empty = page.getByRole('link', {
+        name: 'View domains sorted by MNST',
+    })
+    const sorted = /\/domains-summary\?.*sort=phase%3AMNST/
+    await page.goto(graphURL)
+    await empty.getByText('MNST').click()
+    await expect(page).toHaveURL(sorted)
+    await page.goto(graphURL)
+    await empty.locator('rect').click({ position: { x: 20, y: 20 } })
+    await expect(page).toHaveURL(sorted)
+    await page.goto(graphURL)
+    await empty.locator('rect').click()
+    await expect(page).toHaveURL(sorted)
+    await page.goto(graphURL)
+    await empty.press('Enter')
+    await expect(page).toHaveURL(sorted)
+})
+
 test('Domain Summary indicators preserve notification and override navigation context', async ({
     page,
     testData,

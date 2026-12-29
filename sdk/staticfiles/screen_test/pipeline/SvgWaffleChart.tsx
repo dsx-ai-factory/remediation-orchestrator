@@ -177,6 +177,7 @@ export function SvgWaffleChart({
             })}
             {overflow > 0 && (
                 <text
+                    className="touchless-waffle-overflow"
                     x={x + width - PADDING - OVERFLOW_BADGE_WIDTH / 2}
                     y={y + OVERFLOW_BADGE_OFFSET_Y + OVERFLOW_BADGE_HEIGHT / 2}
                     textAnchor="middle"
