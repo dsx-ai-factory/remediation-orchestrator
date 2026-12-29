@@ -5,6 +5,7 @@ package scriptrt
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"weak"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -124,9 +126,7 @@ func TestCallbackDefault(t *testing.T) {
 
 func TestCallbackRequiresActiveFile(t *testing.T) {
 	var saved []*Callback
-	var loadThread *starlark.Thread
-	save := func(thread *starlark.Thread, cb *Callback) error {
-		loadThread = thread.Clone()
+	save := func(cb *Callback) error {
 		saved = append(saved, cb)
 		return nil
 	}
@@ -148,7 +148,7 @@ declare()
 	}
 
 	repl := NewREPLSession(rt, func(context.Context, string) (*Script, error) { return script, nil })
-	if _, _, err := repl.Execute(`load("shared.star", "declare")`); err != nil {
+	if _, _, err := repl.Execute(nil, `load("shared.star", "declare")`); err != nil {
 		t.Fatal(err)
 	}
 	if len(saved) != 3 || saved[2].owner.name != script.Name {
@@ -160,9 +160,7 @@ declare()
 			t.Errorf("got error %v and %d registrations, want rejection before entering Go", err, len(saved))
 		}
 	}
-	_, _, err := repl.Execute("declare()")
-	assertInactive(err)
-	_, err = starlark.Call(loadThread, saved[2].fn, nil, nil)
+	_, _, err := repl.Execute(nil, "declare()")
 	assertInactive(err)
 
 	s, err := rt.LoadScript(&Script{Name: "repair.star", Contents: "def run():\n    save(run)\n"})
@@ -173,7 +171,7 @@ declare()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Execute(run, &Args{})
+	_, err = s.Execute(nil, run, &Args{})
 	assertInactive(err)
 
 	var suite testsuite.WorkflowTestSuite
@@ -264,10 +262,10 @@ func testCallbackExecution(t *testing.T, cb *Callback, value string) {
 	args := map[string]any{"value": value}
 	activity := suite.NewTestActivityEnvironment()
 	run := func(ctx context.Context) error {
-		_, err := cb.ExecuteInActivity(ctx, args, func(thread *starlark.Thread) {
-			thread.Cancel("stop filter")
-		})
-		if err == nil || !strings.Contains(err.Error(), "stop filter") {
+		stopped, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := cb.ExecuteInActivity(stopped, args)
+		if !errors.Is(err, context.Canceled) {
 			return fmt.Errorf("expected cancellation, got %v", err)
 		}
 		h, err := cb.ExecuteInActivity(ctx, args)
@@ -297,5 +295,51 @@ func testCallbackExecution(t *testing.T, cb *Callback, value string) {
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// callCounter counts the function calls that ScriptRT reports itself.
+type callCounter struct {
+	client.MetricsHandler
+	calls *int64
+}
+
+func (c callCounter) WithTags(map[string]string) client.MetricsHandler { return c }
+func (c callCounter) Inc(n int64)                                      { *c.calls += n }
+func (c callCounter) Counter(name string) client.MetricsCounter {
+	if name != MetricStarlarkFunctionCallsTotal {
+		return c.MetricsHandler.Counter(name)
+	}
+	return c
+}
+
+// A run counts its calls with its hooks, so ScriptRT counts a callback only outside a run.
+func TestCallbackRunsWithoutTheHooksOfTheCaller(t *testing.T) {
+	session, err := NewRuntime(slogt.New(t)).LoadScript(&Script{Name: "child.star", Contents: "def workflow_id():\n    return \"id\"\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := session.GetGlobal("workflow_id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := &Workflow{Script: "child.star", IDFn: id.(*starlark.Function), rt: session.Runtime()}
+	var reported, hooked int64
+	var suite testsuite.WorkflowTestSuite
+	suite.SetMetricsHandler(callCounter{MetricsHandler: client.MetricsNopHandler, calls: &reported})
+	env := suite.NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ctx = WithFunctionHooks(ctx, func(workflow.Context, string, starlark.Tuple, []starlark.Tuple, string) error {
+			hooked++
+			return nil
+		})
+		_, err := wf.ExecuteIDFn(ctx, nil)
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if reported != 1 || hooked != 0 {
+		t.Errorf("counted the call %d times and ran %d hooks, want 1 and 0", reported, hooked)
 	}
 }

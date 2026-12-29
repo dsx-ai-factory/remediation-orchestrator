@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"reflect"
@@ -368,7 +369,7 @@ def main():
 			t.Fatal("expected no error, got none")
 		}
 
-		_, err = ses.Execute(ses.globals["main"], &Args{}, WithTemporalThreadModifier(ctx))
+		_, err = ses.Execute(ctx, ses.globals["main"], &Args{})
 		if err != nil {
 			t.Fatalf("expected no error, got %s", err.Error())
 		}
@@ -423,7 +424,7 @@ def main():
 		if err != nil {
 			return err
 		}
-		_, err = ses.Execute(ses.globals["main"], &Args{}, WithTemporalThreadModifier(ctx))
+		_, err = ses.Execute(ctx, ses.globals["main"], &Args{})
 		return err
 	})
 
@@ -496,7 +497,7 @@ register(greet)`
 	}
 
 	args := &Args{}
-	if _, err := s.Execute(recordedF, args); err != nil {
+	if _, err := s.Execute(nil, recordedF, args); err != nil {
 		t.Errorf("Expected no error, got: %v", err)
 	}
 
@@ -632,7 +633,7 @@ register(test_things)
 		t.Fatal(err)
 	}
 
-	_, err = s.Execute(recordedF, &Args{})
+	_, err = s.Execute(nil, recordedF, &Args{})
 	if err != nil {
 		t.Fatalf("failed to execute test_things() starlark function: %v", err)
 	}
@@ -917,10 +918,10 @@ scriptrt.print_string_enum(scriptrt.SOME_STRING_ENUM)
 	}
 }
 
-// TestRuntime_ThreadLocalHook tests setting the hook via a ThreadModifier
+// TestRuntime_ThreadLocalHook tests setting the hook for one call
 func TestRuntime_ThreadLocalHook(t *testing.T) {
 	var hookLog bytes.Buffer
-	hook := func(funcName string, thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple, position string) error {
+	hook := func(_ workflow.Context, funcName string, args starlark.Tuple, kwargs []starlark.Tuple, position string) error {
 		fmt.Fprintf(&hookLog, "Hook called for: %s, Args: %s\n", funcName, args.String())
 		return nil
 	}
@@ -972,8 +973,8 @@ hooktest3.register(main)
 		t.Fatal("Main function was not registered")
 	}
 
-	// Execute WITHOUT the hook modifier first
-	_, err = s.Execute(recordedF, &Args{})
+	// Execute without the hook first
+	_, err = s.Execute(nil, recordedF, &Args{})
 	if err != nil {
 		t.Fatalf("Execute failed: %v", err)
 	}
@@ -984,10 +985,14 @@ hooktest3.register(main)
 		t.Fatalf("Hook log should be empty after first execution, got: %s", hookLog.String())
 	}
 
-	// Execute WITH the hook modifier
+	// Execute with the hook
 	called = false
-	_, err = s.Execute(recordedF, &Args{}, WithFunctionHooks(hook)) // Pass the modifier
-	if err != nil {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, err := s.Execute(WithFunctionHooks(ctx, hook), recordedF, &Args{})
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
 		t.Fatalf("Execute with hook failed: %v", err)
 	}
 	if !called {
@@ -1086,7 +1091,7 @@ def main():
 		if err != nil {
 			t.Fatalf("expected no error, got %v", err)
 		}
-		_, err = ses.Execute(ses.globals["main"], &Args{}, WithTemporalThreadModifier(ctx))
+		_, err = ses.Execute(ctx, ses.globals["main"], &Args{})
 		if err == nil {
 			t.Fatal("unexpected success")
 		}
@@ -1272,7 +1277,7 @@ def test_function(required_arg, optional_arg=None):
 			return fmt.Errorf("couldn't create fn args from map: %w", err)
 		}
 		// Execute the main function
-		handle, err := ses.Execute(mainFn, fnArgs, WithTemporalThreadModifier(ctx))
+		handle, err := ses.Execute(ctx, mainFn, fnArgs)
 		if err != nil {
 			return fmt.Errorf("failed to execute main function: %w", err)
 		}
@@ -1396,7 +1401,7 @@ def main():
 		}
 
 		// Execute the main function
-		handle, err := ses.Execute(mainFn, &Args{}, WithTemporalThreadModifier(ctx))
+		handle, err := ses.Execute(ctx, mainFn, &Args{})
 		if err != nil {
 			return fmt.Errorf("failed to execute main function: %w", err)
 		}
@@ -2293,26 +2298,66 @@ func TestThreadLocalStorageRunningWorkflow(t *testing.T) {
 	}
 }
 
-// a caller's thread modifiers must reach the thread, since a caller that needs
-// a call cancelled has no other way in
-func TestExecuteFnInActivityAppliesCallerThreadModifiers(t *testing.T) {
+// A script function that an activity calls must not start after the activity's context
+// has ended, and must not run on after it ends.
+func TestActivityCallStopsWhenItsContextEnds(t *testing.T) {
 	t.Parallel()
-	rt := NewRuntimeWithModules(slogt.New(t), NewModules())
-	ses, err := rt.LoadScript(&Script{Name: "test.star", Contents: "def answer():\n    return 1\n"})
-	if err != nil {
-		t.Fatalf("load script: %v", err)
-	}
-	global, err := ses.GetGlobal("answer")
-	if err != nil {
-		t.Fatalf("get answer: %v", err)
-	}
-	fn := global.(*starlark.Function)
-	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
-	env.RegisterActivityWithOptions(func(ctx context.Context) error {
-		_, err := ExecuteFnInActivity(ctx, rt, fn, nil, func(thread *starlark.Thread) { thread.Cancel("cancelled by the caller") })
-		return err
-	}, activity.RegisterOptions{Name: "execute_fn"})
-	if _, err := env.ExecuteActivity("execute_fn"); err == nil || !strings.Contains(err.Error(), "cancelled by the caller") {
-		t.Errorf("execute = %v, want the caller's modifier to cancel the thread", err)
+	for _, tc := range []struct {
+		name string
+		call func(context.Context, *Runtime, *starlark.Function, map[string]any) (*ExecuteHandle, error)
+	}{
+		{name: "callback", call: func(ctx context.Context, rt *Runtime, fn *starlark.Function, args map[string]any) (*ExecuteHandle, error) {
+			return (&Callback{fn: fn, owner: callbackOwner{rt: rt, name: "test.star"}}).ExecuteInActivity(ctx, args)
+		}},
+		{name: "workflow ID", call: func(ctx context.Context, rt *Runtime, fn *starlark.Function, args map[string]any) (*ExecuteHandle, error) {
+			built, err := NewArgsFromMap(rt, fn, args)
+			if err != nil {
+				return nil, err
+			}
+			return (&Workflow{Script: "test.star", IDFn: fn, rt: rt}).ExecuteIDFnOutsideWorkflow(ctx, built)
+		}},
+	} {
+		for _, moment := range []string{"before the call", "while it runs"} {
+			tc, moment := tc, moment
+			t.Run(tc.name+" "+moment, func(t *testing.T) {
+				t.Parallel()
+				var end context.CancelFunc
+				started := false
+				rt := NewRuntimeWithModules(slogt.New(t), NewModules(WithBuiltin(ModuleFunc("Ends the context.", func() StarDict {
+					return StarDict{"end_context": MakeStarFn("Ends the context.", nil, nil, func(*starlark.Thread) error {
+						started = true
+						end()
+						return nil
+					})}
+				}))))
+				ses, err := rt.LoadScript(&Script{Name: "test.star", Contents: "def count(value):\n    \"\"\"Counts.\n\n    Args:\n        value: any, any value\n    \"\"\"\n    end_context()\n    for i in range(100000000):\n        pass\n    return \"finished\"\n"})
+				if err != nil {
+					t.Fatalf("load script: %v", err)
+				}
+				fn, err := ses.GetGlobal("count")
+				if err != nil {
+					t.Fatalf("get count: %v", err)
+				}
+				env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+				env.RegisterActivityWithOptions(func(ctx context.Context) error {
+					ctx, end = context.WithCancel(ctx)
+					defer end()
+					if moment == "before the call" {
+						end()
+					}
+					handle, err := tc.call(ctx, rt, fn.(*starlark.Function), map[string]any{"value": 1})
+					if !errors.Is(err, context.Canceled) {
+						return fmt.Errorf("call returned %v, %w, want context.Canceled", handle, err)
+					}
+					return nil
+				}, activity.RegisterOptions{Name: "call"})
+				if _, err := env.ExecuteActivity("call"); err != nil {
+					t.Error(err)
+				}
+				if want := moment == "while it runs"; started != want {
+					t.Errorf("the function started: %v, want %v", started, want)
+				}
+			})
+		}
 	}
 }
