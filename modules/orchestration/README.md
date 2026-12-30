@@ -500,19 +500,23 @@ already processed current facts can still be fetched. Run identity suppresses
 repeat launches. The same current version remains eligible for a blocked retry;
 a superseded historical version is not returned by normal polling.
 
-Each controller pass queries each distinct provider selector once, then evaluates
-its registrations. Query sharing uses the system and all fixed property filters;
-filter order, duplicate identical filters, catalog labels, and per-registration
-match conditions do not create separate queries. Since graph queries match any
-supplied property, the controller queries one fixed property for candidates and
-checks every fixed filter in memory. This preserves conjunction semantics and
-avoids duplicate property rows from graph queries with several filters. A selector with no property
-filters queries that provider's observations directly. Disabled workflows,
-including maintenance pauses, are checked
-before creating or claiming runs. An existing run suppresses launch unless it is
-`BLOCKED` and this poll wins the retry claim.
-An uncertain Temporal start is reconciled by its deterministic ID without
-starting another execution.
+Each controller pass queries each distinct combination of provider system, fixed
+selector properties, and registration `match` conditions once. Queries use
+`knowledge.MatchAll` so every property pair must match the same fact in the
+database. Filter order, duplicate identical filters, and catalog labels do not
+create separate queries. Registrations with different combined filter sets use
+separate queries. Repeated property types can require multiple values, such as
+`state=DOWN` in a selector and `state=DRAIN` in `match`. With no selector or
+match properties, the query returns that provider's observations. The controller
+retains in-memory filter and tenant checks as defensive validation. Disabled
+workflows, including maintenance pauses, are checked before creating or claiming
+runs. An existing run suppresses launch unless it is `BLOCKED` and this poll
+wins the retry claim. An uncertain Temporal start is reconciled by its
+deterministic ID without starting another execution.
+
+For example, `slurm.facts.node_state` with `match={"state": "DRAIN"}` queries
+`system=slurm AND fact_type=node_state AND state=DRAIN` in the database. The
+catalog supplies `fact_type=node_state`; the registration supplies `state=DRAIN`.
 
 ## Ingestion lifecycle and timestamps
 

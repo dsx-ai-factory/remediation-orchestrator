@@ -255,7 +255,10 @@ type Graph interface {
 	// Returns statistics about the operation including timing and optional EXPLAIN output.
 	Insert(ctx context.Context, facts []*Fact, opts ...InsertOption) (*InsertStats, error)
 
-	// Query returns facts matching the given criteria.
+	// Query returns facts matching the given criteria, with their complete properties.
+	// Property pairs use MatchAny (OR) by default; set Query.PropertyMatch to
+	// MatchAll (AND) to require every pair on the same fact. Empty property filters
+	// impose no property restriction in either mode.
 	// Results are returned as an iterator for memory efficiency.
 	//
 	// Returns an iterator and statistics about the query including optional EXPLAIN output.
@@ -305,11 +308,29 @@ type Graph interface {
 	QueryLinkedHistory(ctx context.Context, identType, identValue string, allowedJoinTypes []string, opts ...QueryLinkedHistoryOption) ([]*LinkedPeriod, *QueryStats, error)
 }
 
-// Query specifies search criteria for facts.
-// Multiple filters are combined with AND logic.
+// PropertyMatchMode controls how Query combines property type/value pairs.
+type PropertyMatchMode int
+
+const (
+	// MatchAny matches at least one supplied property pair (OR). It is the default.
+	MatchAny PropertyMatchMode = iota
+	// MatchAll requires every supplied property pair on the same fact (AND).
+	MatchAll
+)
+
+// Query specifies search criteria for facts. System, SystemKeys, property
+// filtering, and ValidAt are combined with AND logic. PropertyMatch controls
+// how the individual property pairs are combined; its zero value preserves OR.
+//
+// For example, a query with state=DOWN and state=DRAIN in Properties matches
+// either state with MatchAny, or requires both on the same fact with MatchAll.
+// Repeated types with different values are supported. Repeating an identical
+// pair has no additional effect. Empty Properties imposes no restriction in
+// either mode, including facts with no properties.
 type Query struct {
-	System     string     // Filter by system (empty = all)
-	SystemKeys []string   // Filter by system keys (empty = all)
-	Properties []Property // Filter by properties (empty = all)
-	ValidAt    *time.Time // Point in time (nil = now)
+	System        string            // Filter by system (empty = all)
+	SystemKeys    []string          // Filter by system keys (empty = all)
+	Properties    []Property        // Exact type/value pairs (empty = all)
+	PropertyMatch PropertyMatchMode // MatchAny (default) or MatchAll
+	ValidAt       *time.Time        // Point in time (nil = now)
 }
