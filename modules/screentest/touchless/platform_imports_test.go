@@ -118,6 +118,10 @@ var plannerImports = map[string][]string{
 		"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline",
 		"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0",
 	},
+	"tick_judge.go": {
+		"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline",
+		"go.temporal.io/api/enums/v1",
+	},
 }
 
 // nonPlannerFiles is the explicit other half of the boundary: files allowed
@@ -136,7 +140,7 @@ var nonPlannerFiles = []string{
 	"screentest_module.go", "screentest_reads.go", "slurm_adapter.go",
 	"slurm_bindings.go", "slurm_classification.go", "slurm_placement.go", "operator_inputs.go",
 	"sim_assembly.go", "slurm_sim_api.go", "spec_shape.go",
-	"tick.go", "types.go",
+	"tick.go", "tick_schedule.go", "types.go",
 }
 
 func TestPlannersImportOnlyDeclaredContracts(t *testing.T) {

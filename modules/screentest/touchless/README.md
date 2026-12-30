@@ -387,6 +387,13 @@ mints the tick's run id (none on a dry run) and snapshots the tick: standing
 notices, threshold overrides, launch tags, run participation, and the nodes
 the routing record last sent to breakfix.
 
+A separate check, scheduled every minute on each tenant with this module,
+judges each registered pipeline's ticks as `OK`, `FAILED` or `PAUSED` and
+stores that on its `screentest_pipelines` row (`JudgeTicks`,
+tick_judge.go). It posts to the spec's `notification_channel`
+when a pipeline turns `FAILED` or goes from `FAILED` to `OK`, and never ends a
+tick. A pipeline with no schedule in Temporal is not watched.
+
 All schedules running the same script version of a pipeline must agree on the
 phase chain and each phase's validator. Settings such as `min_nodes` can vary.
 Dispatch evidence is scoped to the phase name, so renaming a suite key preserves

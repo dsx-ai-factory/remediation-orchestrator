@@ -13,6 +13,7 @@ go_library(
         "launch_args.go",
         "models.go",
         "pipeline_registry.go",
+        "pipeline_state.go",
         "reset_from_phase.go",
         "resolved_scope.go",
         "store.go",
