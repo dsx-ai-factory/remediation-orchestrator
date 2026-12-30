@@ -19,6 +19,17 @@ import (
 
 type DocGenerator func(rt *Runtime, modules map[string]*StarModule) (string, error)
 
+// docType returns the type that the reference shows for star. A value bound
+// to a nil exemplar carries no Go type: the field is dynamically typed and is
+// None only until it is set, so it is documented as "any" instead of "none".
+// The runtime type reported by StarType is unchanged.
+func docType(rt *Runtime, star StarValue) (string, error) {
+	if generic, ok := star.(*genericStarValue); ok && !generic.value.IsValid() {
+		return "any", nil
+	}
+	return star.StarType(rt)
+}
+
 // buildTypeRewriter returns a function that rewrites generic module type prefixes
 // to instance-specific prefixes. For example, if modulePrefix is "jirasm_laz" and
 // the types map contains "jirasm_laz.Request" backed by a generic "jirasm.Request",
@@ -259,7 +270,7 @@ func (g *markdownDocGenerator) generateFnDoc(rt *Runtime, fn StarFn, level int, 
 }
 
 func (g *markdownDocGenerator) generateGenericDoc(rt *Runtime, star StarValue, level int, name string, modulePrefix string, rewriteType func(string) string) (string, error) {
-	starType, err := star.StarType(rt)
+	starType, err := docType(rt, star)
 	if err != nil {
 		return "", fmt.Errorf("couldn't get star type for %s: %w", name, err)
 	}
@@ -599,7 +610,7 @@ func (g *jsonDocGenerator) generateFnDoc(rt *Runtime, name string, fn StarFn, re
 }
 
 func (g *jsonDocGenerator) generateGenericDoc(rt *Runtime, name string, star StarValue, rewriteType func(string) string) (*StarGenericDoc, error) {
-	starType, err := star.StarType(rt)
+	starType, err := docType(rt, star)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get star type: %w", err)
 	}
@@ -747,7 +758,7 @@ func (g *jsonDocWithLocationGenerator) generateFnDoc(rt *Runtime, name string, f
 }
 
 func (g *jsonDocWithLocationGenerator) generateGenericDoc(rt *Runtime, name string, star StarValue, rewriteType func(string) string) (*StarGenericDoc, error) {
-	starType, err := star.StarType(rt)
+	starType, err := docType(rt, star)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get star type: %w", err)
 	}

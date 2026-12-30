@@ -17,7 +17,7 @@ type Module struct{}
 
 func (m *Module) Doc() string {
 	return `Provides common patterns for flow control and data types.
-	Each pattern defines a mapping from a control case to a handler for that case. Patterns may be nested and, will cihild patterns will be provided with details about the case that was selected by the parent.
+	Each pattern defines a mapping from a control case to a handler for that case. Patterns may be nested, and child patterns are given details about the case that the parent selected.
 	Cases may be functions, which receive a precursor object detailing any previous selections. The returned value is used for selection purposes.
 	Each handler is a function that receives a single value, the precursor, that provides information about the case that was chosen. The return value for the handler is pattern specific. See each pattern's documentation for additional details.
 	`
