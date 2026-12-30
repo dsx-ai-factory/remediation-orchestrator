@@ -24,7 +24,10 @@ func (s *Store) Delete(ctx context.Context, id int) (err error) {
 	_, err = s.db.Exec(ctx, "DELETE FROM node_history WHERE id=@id AND tenant_uuid=@tenant_uuid", pgx.NamedArgs{
 		"id": id, "tenant_uuid": tenantUUID,
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to delete history event: %w", err)
+	}
+	return nil
 }
 
 // SetTagValues merges tags into an event in the context tenant.
@@ -40,7 +43,10 @@ func (s *Store) SetTagValues(ctx context.Context, id int, tagValues map[string]s
 	_, err = s.db.Exec(ctx, `UPDATE node_history SET tags = tags || @tags::jsonb WHERE id=@id AND tenant_uuid=@tenant_uuid`, pgx.NamedArgs{
 		"tags": string(m), "id": id, "tenant_uuid": tenantUUID,
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to set history event tags: %w", err)
+	}
+	return nil
 }
 
 // SetOccurredAt changes an event timestamp without enforcing repair ordering.
@@ -52,7 +58,10 @@ func (s *Store) SetOccurredAt(ctx context.Context, id int, occurredAt time.Time)
 	_, err = s.db.Exec(ctx, `UPDATE node_history SET occurred_at=@occurred_at WHERE id=@id AND tenant_uuid=@tenant_uuid`, pgx.NamedArgs{
 		"occurred_at": occurredAt, "id": id, "tenant_uuid": tenantUUID,
 	})
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to set history event occurrence time: %w", err)
+	}
+	return nil
 }
 
 // LastEventsByType returns the latest event per hostname/type in the context tenant.
@@ -98,9 +107,14 @@ func (s *Store) LastEventsByType(ctx context.Context, hostnames []string, eventT
 
 // TotalCount returns the number of events in the context tenant.
 func (s *Store) TotalCount(ctx context.Context) (totalCount int, err error) {
-	if err := s.db.QueryRow(ctx, `SELECT COUNT(*) FROM node_history WHERE tenant_uuid = @tenant_uuid`, pgx.NamedArgs{
+	rows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM node_history WHERE tenant_uuid = @tenant_uuid`, pgx.NamedArgs{
 		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-	}).Scan(&totalCount); err != nil {
+	})
+	if err != nil {
+		return 0, fmt.Errorf("failed to get total event count: %w", err)
+	}
+	totalCount, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[int])
+	if err != nil {
 		return 0, fmt.Errorf("failed to get total event count: %w", err)
 	}
 	return totalCount, nil
@@ -122,16 +136,7 @@ func (s *Store) DistinctEventTypes(ctx context.Context) (states []string, err er
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var s string
-		err = rows.Scan(&s)
-		if err != nil {
-			return nil, err
-		}
-		states = append(states, s)
-	}
-	return states, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // DistinctTagKeys returns tag keys used in the past thirty days for the context tenant.
@@ -143,14 +148,5 @@ func (s *Store) DistinctTagKeys(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to query distinct tag keys: %w", err)
 	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	return keys, rows.Err()
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

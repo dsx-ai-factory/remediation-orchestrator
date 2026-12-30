@@ -69,9 +69,13 @@ func (s *Store) Append(ctx context.Context, record *Record) (*Record, error) {
 		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to insert history event: %w", err)
 	}
-	return pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByName[Record])
+	stored, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByName[Record])
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode inserted history event: %w", err)
+	}
+	return stored, nil
 }
 
 // Select returns matching events in the context tenant. Default ordering is by
@@ -125,7 +129,12 @@ func (s *Store) Query(ctx context.Context, filter QueryConditions) (int, []*Reco
 	var records []*Record
 	var countErr, selectErr error
 	countRecords := func() {
-		countErr = s.db.QueryRow(ctx, "SELECT COUNT(id) FROM node_history "+whereClause, args).Scan(&count)
+		rows, err := s.db.Query(ctx, "SELECT COUNT(id) FROM node_history "+whereClause, args)
+		if err != nil {
+			countErr = err
+			return
+		}
+		count, countErr = pgx.CollectExactlyOneRow(rows, pgx.RowTo[int])
 	}
 	selectRecords := func() {
 		records, selectErr = s.Select(ctx, filter)

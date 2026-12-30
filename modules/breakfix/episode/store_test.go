@@ -18,7 +18,7 @@ import (
 
 func TestBatchInsertValidatesBeforeTransaction(t *testing.T) {
 	// An absent database ensures validation never reaches Begin or writes a prefix.
-	store := NewStore(nil, nil)
+	store := NewStore(nil)
 	for index := range 3 {
 		t.Run(fmt.Sprintf("nil at index %d", index), func(t *testing.T) {
 			records := []*historysdk.Record{{}, {}, {}}
@@ -39,7 +39,7 @@ func TestBatchInsertValidatesBeforeTransaction(t *testing.T) {
 
 func TestTicketResolutionCompatibility(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
-	store := NewStore(pool, nil)
+	store := NewStore(pool)
 	ctx := t.Context()
 	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i, tt := range []struct {

@@ -117,13 +117,23 @@ func (s *Store) KnownHosts(ctx context.Context, clusterID string) (hostnames []s
 // Writes commit atomically and carry workflow provenance without a repair episode.
 // Concurrent calls are not serialized; callers must coordinate snapshot writers.
 func (s *Store) RecordSeenNodes(ctx context.Context, workflowID string, runID string, clusterID string, hostnames []string) (countSeen int, countUnseen int, err error) {
-	knownList, err := s.KnownHosts(ctx, clusterID)
+	presences, err := s.nodePresences(ctx, clusterID)
 	if err != nil {
 		return countSeen, countUnseen, fmt.Errorf("failed to get known hosts: %w", err)
 	}
-	isAlreadyKnown := make(map[string]bool, len(knownList))
-	for _, k := range knownList {
-		isAlreadyKnown[k] = true
+	// PostgreSQL now() is fixed across a caller's transaction. Order snapshots
+	// strictly after prior events at PostgreSQL's microsecond precision instead.
+	observedAt := time.Now().UTC().Truncate(time.Microsecond)
+	isAlreadyKnown := make(map[string]bool, len(presences))
+	for _, presence := range presences {
+		for _, previous := range []*time.Time{presence.LastSeen, presence.LastUnseen} {
+			if previous != nil && !observedAt.After(*previous) {
+				observedAt = previous.Add(time.Microsecond)
+			}
+		}
+		if _, departed := presence.Departed(); presence.FirstSeen != nil && !departed {
+			isAlreadyKnown[presence.Hostname] = true
+		}
 	}
 	records := []*Record{}
 
@@ -141,6 +151,7 @@ func (s *Store) RecordSeenNodes(ctx context.Context, workflowID string, runID st
 			WorkflowID: workflowID,
 			RunID:      runID,
 			EventType:  SEEN,
+			OccurredAt: observedAt,
 		})
 		countSeen++
 	}
@@ -157,6 +168,7 @@ func (s *Store) RecordSeenNodes(ctx context.Context, workflowID string, runID st
 			WorkflowID: workflowID,
 			RunID:      runID,
 			EventType:  UNSEEN,
+			OccurredAt: observedAt,
 		})
 		countUnseen++
 	}

@@ -161,8 +161,17 @@ func TestPresenceSnapshots(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var snapshotRecords []*Record
 			for _, record := range records {
-				if record.WorkflowID == workflowID && (record.RunID != "snapshot-run" || record.BreakfixID != 0) {
+				if record.WorkflowID == workflowID {
+					snapshotRecords = append(snapshotRecords, record)
+				}
+			}
+			if len(snapshotRecords) != tt.seen+tt.unseen {
+				t.Fatalf("workflow %s records=%d, want %d", workflowID, len(snapshotRecords), tt.seen+tt.unseen)
+			}
+			for _, record := range snapshotRecords {
+				if record.RunID != "snapshot-run" || record.BreakfixID != 0 {
 					t.Fatalf("invalid presence provenance: %+v", record)
 				}
 			}
@@ -220,6 +229,20 @@ func TestPresenceCallerTransaction(t *testing.T) {
 	}
 	if known, err := store.KnownHosts(ctx, ""); err != nil || len(known) != 1 {
 		t.Fatalf("transaction known=%v error=%v", known, err)
+	}
+	seen, unseen, snapshotErr := store.RecordSeenNodes(ctx, "transaction", "run", "", nil)
+	if snapshotErr != nil || seen != 0 || unseen != 1 {
+		t.Fatalf("empty snapshot seen=%d unseen=%d error=%v", seen, unseen, snapshotErr)
+	}
+	if known, err := store.KnownHosts(ctx, ""); err != nil || len(known) != 0 {
+		t.Fatalf("empty snapshot left present hosts: known=%v error=%v", known, err)
+	}
+	presences, presenceErr := store.NodePresences(ctx)
+	if presenceErr != nil || len(presences) != 1 {
+		t.Fatalf("transaction presences=%v error=%v", presences, presenceErr)
+	}
+	if _, departed := presences[0].Departed(); !departed {
+		t.Fatalf("later snapshot did not mark host departed: %+v", presences[0])
 	}
 	if count, err := NewStore(pool).TotalCount(ctx); err != nil || count != 0 {
 		t.Fatalf("uncommitted presence visible: count=%d error=%v", count, err)

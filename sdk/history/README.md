@@ -64,6 +64,8 @@ All snapshot writes commit together. Failure returns zero counts and rolls back
 its writes. A transaction-backed store uses a nested transaction, leaving the
 outer commit or rollback to its caller. Events retain workflow/run provenance
 and have no repair episode association.
+Each snapshot uses a timestamp later than the preceding census events, so
+successive snapshots remain ordered within one caller transaction.
 
 ## Event metrics
 

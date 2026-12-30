@@ -134,7 +134,8 @@ func (m *Module) handleNodesBurnup(w http.ResponseWriter, r *http.Request) {
 	// filter available" rather than a failure, so the page still renders with
 	// every host included.
 	if m.nodePresenceProvider == nil {
-		// Builds without a database have no presence store. Only this page needs it.
+		// Both burnup pages need the presence census to establish fleet arrival
+		// and departure times. Builds without a database have no presence store.
 		htmlutil.WriteNotFound(w, r, "Node history not available")
 		return
 	}
