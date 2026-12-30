@@ -82,14 +82,16 @@ Detailed usage is covered below:
 
 ### 2. HTTP (`http`)
 
-Use `http` when the bytes live at a URL or must be posted as multipart form
-data. Prefer `http.file` / `http.upload` over `http.get` response bodies for
-anything that may be large.
+Use `http.file` when bytes live at a URL. `http.upload` sends one File as a
+multipart POST and buffers the encoded body inside the activity. For large
+uploads, or ordered parts containing both text and Files, pass a list of
+`http.part` values as `body` to `http.post`, `post_result`, `put` or `patch`.
 
 | API | Role |
 | --- | --- |
 | `http.file(url, name="", auth="")` | Build a `File` that streams an authenticated GET when an activity opens it. The bearer token is minted at open time and never enters workflow history. |
-| `http.upload(url, file, field="file", headers={}, auth="")` | POST a `File` as `multipart/form-data`. The activity opens and streams the file. |
+| `http.part(name, text=None, file=None, content_type="")` | Describe one literal text or known-size File part. Pass a list or tuple of parts as the request body; Files stream inside the activity. |
+| `http.upload(url, file, field="file", headers={}, auth="")` | Send one File as a multipart POST, buffering the encoded body inside the activity. |
 
 ```starlark
 artifact = http.file(
@@ -109,9 +111,30 @@ response = http.upload(
 [Managing Secrets](./secrets-management.md#authenticate-http-with-an-oauth2-profile)
 for the profile configuration.
 
-`http.get` / `post` / `put` / `patch` return a response body as a string. That
-is fine for small JSON or status payloads; do not use it for logs, archives, or
-binaries.
+`http.get` / `post` / `put` / `patch` return a `Response` whose `body` is a
+string. Use it for small JSON or status payloads, not logs, archives or binaries.
+
+#### Stream multipart uploads
+
+Pass text and File parts as the request body. Files require a known positive
+`size`; `objectstore.get_file` supplies one.
+
+```starlark
+artifact = objectstore.get_file(object_path)
+response = http.post(
+    "https://intake.example.com/upload",
+    body=[
+        http.part("metadata", text='{"kind":"diagnostic"}', content_type="application/json"),
+        http.part("artifact", file=artifact),
+    ],
+    retry=http.retry_policy(maximum_attempts=1),
+)
+```
+
+The default retry policy may resubmit after a failure; use one attempt when that
+is unsafe. A missing response does not establish whether the upload was accepted.
+The module timeout defaults to two minutes; ask the operator to allow enough
+time for the upload and response.
 
 ### 3. Host I/O (`ssh`)
 

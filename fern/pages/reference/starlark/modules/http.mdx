@@ -38,6 +38,7 @@ http performs HTTP requests from the Remediation Orchestrator worker. Header `{s
 
 - [file](#file)
 - [get](#get)
+- [part](#part)
 - [patch](#patch)
 - [path_escape](#path_escape)
 - [poll_json](#poll_json)
@@ -85,6 +86,24 @@ HTTP GET from the worker. Header placeholders and explicit secret fields resolve
 
 </StarlarkMember>
 
+## part
+
+<StarlarkMember signature="http.part(name, text?, file?, content_type?)">
+Describe one multipart part without opening Files. Supply exactly one of text or file. Pass a list or tuple of parts as body to post, post\_result, put or patch.
+
+<StarlarkParams label="Parameters">
+<StarlarkParam name="name" type="string">Multipart field name.</StarlarkParam>
+<StarlarkParam name="text" type="any" optional>Literal text, including an empty string.</StarlarkParam>
+<StarlarkParam name="file" type="scriptrt.File" optional>File reference with positive known size.</StarlarkParam>
+<StarlarkParam name="content_type" type="string" optional>Part Content-Type; defaults to text/plain for text or application/octet-stream for a File.</StarlarkParam>
+</StarlarkParams>
+
+<StarlarkParams label="Returns">
+<StarlarkParam name="part" type="http.MultipartPart">Workflow-safe multipart part.</StarlarkParam>
+</StarlarkParams>
+
+</StarlarkMember>
+
 ## patch
 
 <StarlarkMember signature="http.patch(url, body?, headers?, auth?, content_type?, retry?)">
@@ -92,7 +111,7 @@ HTTP PATCH from the worker. Header values may use `{secret:NAME}` placeholders. 
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="url" type="string">Full URL to PATCH.</StarlarkParam>
-<StarlarkParam name="body" type="string" optional>Request body.</StarlarkParam>
+<StarlarkParam name="body" type="any" optional>Literal string or list/tuple of http.part values.</StarlarkParam>
 <StarlarkParam name="headers" type="dict[string:string]" optional>Request headers (string to string).</StarlarkParam>
 <StarlarkParam name="auth" type="string" optional>OAuth2 client-credentials profile name.</StarlarkParam>
 <StarlarkParam name="content_type" type="string" optional>Content-Type header for the body.</StarlarkParam>
@@ -148,11 +167,11 @@ Poll HTTP GET from the worker until one JSON object path equals a terminal scala
 ## post
 
 <StarlarkMember signature="http.post(url, body?, headers?, auth?, content_type?, url_base_secret?, body_secrets?, retry?)">
-HTTP POST from the worker. Header placeholders and explicit secret fields resolve inside the activity; URL and body text stay literal. Set `auth` to a configured OAuth2 profile name. Returns Response with body and status\_code.
+HTTP POST from the worker. Body accepts a literal string or sequence of http.part values; Files open only inside the activity. Header placeholders and explicit secret fields resolve there; body\_secrets is only for JSON strings. Set `auth` to a configured OAuth2 profile name.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="url" type="string">Full URL to POST.</StarlarkParam>
-<StarlarkParam name="body" type="string" optional>Request body.</StarlarkParam>
+<StarlarkParam name="body" type="any" optional>Literal string or list/tuple of http.part values.</StarlarkParam>
 <StarlarkParam name="headers" type="dict[string:string]" optional>Request headers (string to string).</StarlarkParam>
 <StarlarkParam name="auth" type="string" optional>OAuth2 client-credentials profile name.</StarlarkParam>
 <StarlarkParam name="content_type" type="string" optional>Content-Type header for the body.</StarlarkParam>
@@ -170,11 +189,11 @@ HTTP POST from the worker. Header placeholders and explicit secret fields resolv
 ## post_result
 
 <StarlarkMember signature="http.post_result(url, body?, headers?, auth?, content_type?, url_base_secret?, body_secrets?, retry?)">
-HTTP POST from the worker with explicit activity-error handling. HTTP responses of every status return normally. A non-cancellation activity failure returns None and a safe error string; workflow cancellation still propagates.
+HTTP POST with a literal string or sequence of http.part values and explicit activity-error handling. HTTP responses of every status return normally. A non-cancellation activity failure returns None and a safe error string; workflow cancellation still propagates.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="url" type="string">Full URL to POST.</StarlarkParam>
-<StarlarkParam name="body" type="string" optional>Request body.</StarlarkParam>
+<StarlarkParam name="body" type="any" optional>Literal string or list/tuple of http.part values.</StarlarkParam>
 <StarlarkParam name="headers" type="dict[string:string]" optional>Request headers (string to string).</StarlarkParam>
 <StarlarkParam name="auth" type="string" optional>OAuth2 client-credentials profile name.</StarlarkParam>
 <StarlarkParam name="content_type" type="string" optional>Content-Type header for the body.</StarlarkParam>
@@ -197,7 +216,7 @@ HTTP PUT from the worker. Header values may use `{secret:NAME}` placeholders. Se
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="url" type="string">Full URL to PUT.</StarlarkParam>
-<StarlarkParam name="body" type="string" optional>Request body.</StarlarkParam>
+<StarlarkParam name="body" type="any" optional>Literal string or list/tuple of http.part values.</StarlarkParam>
 <StarlarkParam name="headers" type="dict[string:string]" optional>Request headers (string to string).</StarlarkParam>
 <StarlarkParam name="auth" type="string" optional>OAuth2 client-credentials profile name.</StarlarkParam>
 <StarlarkParam name="content_type" type="string" optional>Content-Type header for the body.</StarlarkParam>
@@ -232,7 +251,7 @@ Build a Temporal activity retry policy for an HTTP request. Zero values use Temp
 ## upload
 
 <StarlarkMember signature="http.upload(url, file, field?, headers?, auth?, retry?)">
-HTTP POST of a single file as multipart/form-data. The file is opened and streamed inside the activity. Set `auth` to a configured OAuth2 profile name. Returns Response with body and status\_code.
+HTTP POST of a single file as multipart/form-data. The file is read inside the activity and the body is buffered; pass a list of http.part values for large known-size Files. Set `auth` to a configured OAuth2 profile name. Returns Response with body and status\_code.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="url" type="string">Full URL to POST the multipart body to.</StarlarkParam>
