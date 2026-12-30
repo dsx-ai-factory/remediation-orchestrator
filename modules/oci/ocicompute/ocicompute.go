@@ -419,16 +419,13 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			"Get exact OCI instance details and propagate lookup errors. Errors never establish instance absence or termination.",
 			[]scriptrt.Param{{Name: "instance_ocid", Doc: "The immutable instance OCID to retrieve."}},
 			[]scriptrt.Return{{Name: "instance", Doc: "The OCI instance details, only after a successful read."}},
-			func(ctx workflow.Context, instanceOCID string) (*OciInstance, error) {
-				if instanceOCID == "" || strings.TrimSpace(instanceOCID) != instanceOCID {
-					return nil, fmt.Errorf("instance_ocid is required and must not contain surrounding whitespace")
-				}
-				res, err := m.getInstanceFn(ctx, getInstanceArgs{InstanceOCID: instanceOCID}).Get(ctx)
-				if err != nil {
-					return nil, fmt.Errorf("get OCI instance %q: %w", instanceOCID, err)
-				}
-				return validateStrictInstance(instanceOCID, res)
-			},
+			m.getInstanceStrict,
+		),
+		"get_instance_health_status": scriptrt.MakeStarFn(
+			"Read the customer-reported health tag for an exact OCI instance. Lookup errors propagate.",
+			[]scriptrt.Param{{Name: "instance_ocid", Doc: "The immutable instance OCID to retrieve."}},
+			[]scriptrt.Return{{Name: "status", Doc: "A dictionary with present (whether the tag exists) and value (the original string or None)."}},
+			m.getInstanceHealthStatus,
 		),
 		"get_instance": scriptrt.MakeStarFn(
 			"Get OCI instance details by instance OCID.",
@@ -1110,6 +1107,25 @@ func (m *Module) ListGpuMemoryFabrics(ctx workflow.Context) ([]*OciGpuMemoryFabr
 	}
 
 	return fabrics, nil
+}
+
+func (m *Module) getInstanceHealthStatus(ctx workflow.Context, instanceOCID string) (map[string]any, error) {
+	instance, err := m.getInstanceStrict(ctx, instanceOCID)
+	if err != nil {
+		return nil, err
+	}
+	return instance.customerReportedHostStatusTag(), nil
+}
+
+func (m *Module) getInstanceStrict(ctx workflow.Context, instanceOCID string) (*OciInstance, error) {
+	if instanceOCID == "" || strings.TrimSpace(instanceOCID) != instanceOCID {
+		return nil, fmt.Errorf("instance_ocid is required and must not contain surrounding whitespace")
+	}
+	res, err := m.getInstanceFn(ctx, getInstanceArgs{InstanceOCID: instanceOCID}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get OCI instance %q: %w", instanceOCID, err)
+	}
+	return validateStrictInstance(instanceOCID, res)
 }
 
 // validateStrictInstance accepts only a complete read of the requested

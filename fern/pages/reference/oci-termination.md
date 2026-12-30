@@ -20,10 +20,19 @@ proof that the provider completed termination.
 
 ### Customer-reported host status
 
-Both `ocicompute.get_instance` and `ocicompute.get_instance_strict` expose
-`customer_reported_host_status_tag` on the returned instance. The attribute is a
-dictionary for the `ComputeInstanceHostActions.CustomerReportedHostStatus`
-defined tag.
+`ocicompute.get_instance_health_status(instance_ocid)` reads the
+`ComputeInstanceHostActions.CustomerReportedHostStatus` defined tag. It returns
+a dictionary with `present` and `value` after a successful lookup and propagates
+lookup errors.
+
+```python
+status = ocicompute.get_instance_health_status(instance_ocid)
+print(status["present"], status["value"])
+```
+
+Both `ocicompute.get_instance` and `ocicompute.get_instance_strict` also expose
+this dictionary as `customer_reported_host_status_tag` on the returned instance.
+To set the tag to `unhealthy`, use `ocicompute.mark_instance_as_unhealthy`.
 
 | Condition | `present` | `value` |
 | --- | --- | --- |

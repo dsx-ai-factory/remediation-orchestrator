@@ -21,12 +21,15 @@ import (
 
 	"github.com/oracle/oci-go-sdk/v65/common"
 	"github.com/oracle/oci-go-sdk/v65/core"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
@@ -1213,6 +1216,72 @@ func TestOciInstanceCustomerReportedHostStatusTag(t *testing.T) {
 			}
 			if got := value.String(); got != tt.want {
 				t.Errorf("%s = %s, want %s", attrName, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetInstanceHealthStatus(t *testing.T) {
+	tests := []struct {
+		name   string
+		tags   map[string]map[string]any
+		getErr error
+		want   map[string]any
+	}{
+		{
+			name: "returns the original tag value",
+			tags: map[string]map[string]any{
+				"computeinstancehostactions": {"customerreportedhoststatus": "UNHEALTHY"},
+			},
+			want: map[string]any{"present": true, "value": "UNHEALTHY"},
+		},
+		{name: "missing tag", want: map[string]any{"present": false, "value": nil}},
+		{name: "failed read", getErr: mockServiceError(http.StatusNotFound, "NotAuthorizedOrNotFound")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := &mockComputeClient{
+				getInstanceResponse: &core.Instance{
+					Id:             ptr(testInstanceOCID),
+					LifecycleState: core.InstanceLifecycleStateRunning,
+					DefinedTags:    tt.tags,
+				},
+				getInstanceError: tt.getErr,
+			}
+			activities := newActivity(mock)
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(activities.getInstanceActivity, activity.RegisterOptions{Name: "test-oci/get_instance"})
+			m := &Module{
+				getInstanceFn: temporalutil.NewExecuteActivityFunc[getInstanceArgs, getInstanceResult](
+					"test-oci", "get_instance", nil, temporalutil.DefaultFastTimeout,
+				),
+			}
+			env.ExecuteWorkflow(func(ctx workflow.Context) (map[string]any, error) {
+				return m.getInstanceHealthStatus(ctx, testInstanceOCID)
+			})
+
+			if len(mock.getInstanceRequests) != 1 || mock.getInstanceRequests[0].InstanceId == nil || *mock.getInstanceRequests[0].InstanceId != testInstanceOCID {
+				t.Fatalf("expected one GetInstance request for %q, got %+v", testInstanceOCID, mock.getInstanceRequests)
+			}
+			if len(mock.updateInstanceRequests) != 0 {
+				t.Fatalf("expected no UpdateInstance requests, got %d", len(mock.updateInstanceRequests))
+			}
+			err := env.GetWorkflowError()
+			if tt.getErr != nil {
+				if err == nil || !strings.Contains(err.Error(), "NotAuthorizedOrNotFound") {
+					t.Fatalf("expected OCI lookup error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("health status = %#v, want %#v", got, tt.want)
 			}
 		})
 	}
