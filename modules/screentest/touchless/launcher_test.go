@@ -486,3 +486,56 @@ func TestLauncherLaunchAllRefusesAnUnresolvedTestWithoutSendingIt(t *testing.T) 
 		t.Errorf("batch calls = %+v, want only the resolved request sent", fake.batchCalls)
 	}
 }
+
+func TestBuildManualLaunchPreservesDispatchFramework(t *testing.T) {
+	t.Parallel()
+	raw := rootDict()
+	suite := raw["suites"].(map[string]any)["snst"].(map[string]any)
+	suite["framework_name"] = "example-framework"
+	suite["framework_config"] = map[string]any{"parallelism": 2}
+	suite["invocations"] = []any{map[string]any{
+		"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "SNST"},
+	}}
+	encoded, err := pipeline.EncodeSpec(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := BuildManualLaunch(encoded, pipeline.E2ETouchlessPipelineTag, "SNST", []NodeRef{{Hostname: "n1", Domain: "d1"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch := call.Requests[0].Dispatch
+	if dispatch == nil || dispatch.FrameworkName != "example-framework" || string(dispatch.FrameworkConfig) != `{"parallelism":2}` {
+		t.Fatalf("manual dispatch lost the suite framework: %+v", dispatch)
+	}
+}
+
+func TestBuildManualLaunch(t *testing.T) {
+	raw := rootDict()
+	phase := raw["phases"].([]any)[1].(map[string]any)
+	phase["launch"] = map[string]any{"unit": "domain", "combine": 2, "mode": "available"}
+	raw["bindings"].(map[string]any)["max_parallel_tests"] = 7
+	raw["suites"].(map[string]any)["mnst"].(map[string]any)["tags"] = []any{"trial"}
+	encoded, err := pipeline.EncodeSpec(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nodes := range [][]NodeRef{{{Hostname: "n1", Domain: "d1"}}, {{Hostname: "n1", Domain: "d1"}, {Hostname: "n2", Domain: "d2"}}} {
+		call, err := BuildManualLaunch(encoded, pipeline.E2ETouchlessPipelineTag, "MNST", nodes, []string{"hw_config:test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(call.Requests) != 1 {
+			t.Fatalf("requests = %v", call.Requests)
+		}
+		req := call.Requests[0]
+		if req.MinLaunchable != 1 || req.MaxParallelTests != 7 || req.PhaseName != "" || req.Dispatch != nil || !slices.Equal(req.Hostnames, hostnamesOf(nodes)) || req.WorkflowName != "mnst" {
+			t.Fatalf("manual request = %+v", req)
+		}
+		for _, tag := range []string{pipeline.E2ETouchlessPipelineTag, "mnst", "d1", "trial", "hw_config:test"} {
+			if !slices.Contains(req.Tags, tag) {
+				t.Fatalf("missing %q in %v", tag, req.Tags)
+			}
+		}
+	}
+}

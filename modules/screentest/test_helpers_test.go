@@ -131,6 +131,30 @@ func equalStringSlices(a, b []string) bool {
 	return true
 }
 
+func registerPipelineSpecForTest(t testing.TB, ctx context.Context, pool *pgxpool.Pool, tenantUUID uuid.UUID, scope pipeline.PipelineScope, spec map[string]any) {
+	t.Helper()
+	rows, err := pool.Query(ctx, `
+		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": scope.ScriptName, "contents": "# " + uuid.NewString()},
+	)
+	if err != nil {
+		t.Fatalf("insert scripts: %v", err)
+	}
+	scriptID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		t.Fatalf("insert scripts: %v", err)
+	}
+	encoded, err := pipeline.EncodeSpec(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = pipeline.RegisterPipeline(ctx, pool, pipeline.RegisterPipelineArgs{
+		Scope: scope, ScriptID: scriptID, Name: spec["name"].(string), Spec: encoded,
+	}); err != nil {
+		t.Fatalf("RegisterPipeline: %v", err)
+	}
+}
+
 // The touchless pipelines the view tests register, named by the tags their
 // runs carry, the way their ticks register them
 const (
