@@ -399,7 +399,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 	sm := &Module{
 		factCatalog:                          factCatalog,
 		history:                              history,
-		presenceStore:                        history.EventStore(),
+		presenceStore:                        historysdk.NewStore(p),
 		metrics:                              metrics,
 		command:                              command,
 		noderegistry:                         noderegistry,

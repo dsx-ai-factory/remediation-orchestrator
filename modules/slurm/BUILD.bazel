@@ -130,6 +130,7 @@ go_test(
         "//sdk/commandtest",
         "//sdk/core",
         "//sdk/dbtest",
+        "//sdk/history",
         "//sdk/htmlutil",
         "//sdk/identity",
         "//sdk/knowledge",

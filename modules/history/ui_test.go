@@ -22,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router/routertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
@@ -535,7 +536,7 @@ func TestHistoryPresenceVisibleToSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hosts, err := mod.EventStore().KnownHosts(ctx, "")
+	hosts, err := historysdk.NewStore(mod.pool).KnownHosts(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}

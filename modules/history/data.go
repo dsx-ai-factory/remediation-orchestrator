@@ -14,8 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/episode"
 	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
@@ -29,13 +27,6 @@ type postgresOperator interface {
 	Exec(ctx context.Context, sql string, arguments ...interface{}) (pgconn.CommandTag, error)
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-// EventStore lets SDK consumers retain the legacy module's write-attempt metrics.
-func (mod *Module) EventStore() *historysdk.Store {
-	return historysdk.NewStore(mod.pool, historysdk.WithAppendObserver(func(ctx context.Context, record *historysdk.Record) {
-		mod.countHistoryEvent(ctx, (*NodeHistory)(record))
-	}))
 }
 
 // Insert inserts a single node history record.
@@ -183,7 +174,6 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 	case SEEN, UNSEEN, GPURTM_FAILURE_PREDICTED,
 		ROUTED_TO_POOR_PERFORMERS, SLOW_NODES_TESTING, SLOW_NODES_RELEASED,
 		SLOW_NODES_TEST_FAILED, SLOW_NODES_TEST_DISCARDED, SLOW_NODES_REVIEW_PENDING:
-		mod.countHistoryEvent(ctx, rec)
 		record := historysdk.Record(*rec)
 		record.BreakfixID = 0
 		_, err := historysdk.NewStore(pg).Append(ctx, &record)
@@ -194,9 +184,7 @@ func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHis
 }
 
 func (mod *Module) episodes(pg postgresOperator) *episode.Store {
-	return episode.NewStore(pg, func(ctx context.Context, record *historysdk.Record) {
-		mod.countHistoryEvent(ctx, (*NodeHistory)(record))
-	})
+	return episode.NewStore(pg)
 }
 
 // Query returns all node history records that match a set of query conditions.
@@ -445,7 +433,7 @@ func (mod *Module) LastEventsByType(ctx context.Context, hostnames []string, eve
 
 // RecordSeenNodes preserves snapshot recording and its existing metrics.
 func (mod *Module) RecordSeenNodes(ctx context.Context, workflowID, runID, clusterID string, hostnames []string) (int, int, error) {
-	return mod.EventStore().RecordSeenNodes(ctx, workflowID, runID, clusterID, hostnames)
+	return historysdk.NewStore(mod.pool).RecordSeenNodes(ctx, workflowID, runID, clusterID, hostnames)
 }
 
 // TotalCount returns the total number of history records in the database.
@@ -919,29 +907,4 @@ func (mod *Module) ActiveWorkflowsForNodes(ctx context.Context, nodes []NodeIden
 	}
 
 	return results, nil
-}
-
-// increments the history events counter with relevant attributes
-func (mod *Module) countHistoryEvent(ctx context.Context, rec *NodeHistory) {
-	if mod.historyEventsCounter == nil {
-		return
-	}
-
-	// standard labels
-	attrs := []attribute.KeyValue{}
-	if rec.EventType != "" {
-		attrs = append(attrs, attribute.String("event_type", rec.EventType))
-	}
-	if rec.ClusterID != "" {
-		attrs = append(attrs, attribute.String("cluster_id", rec.ClusterID))
-	}
-
-	// include optional tag-based labels
-	tagKeys := []string{"model", "failure", "resolved", "status"}
-	for _, tagKey := range tagKeys {
-		if v := rec.Tags[tagKey]; v != "" {
-			attrs = append(attrs, attribute.String(tagKey, v))
-		}
-	}
-	mod.historyEventsCounter.Add(ctx, 1, metric.WithAttributes(attrs...))
 }

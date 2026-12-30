@@ -131,8 +131,7 @@ func TestStandaloneEpisodeStore(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), "11111111-1111-1111-1111-111111111111")
 	other := tenantcontext.WithTenantUUIDInContext(t.Context(), "22222222-2222-2222-2222-222222222222")
-	observed := 0
-	store := NewStore(pool, func(context.Context, *historysdk.Record) { observed++ })
+	store := NewStore(pool)
 	when := time.Now().UTC().Truncate(time.Microsecond)
 	var opening *historysdk.Record
 	for _, tenantCtx := range []context.Context{ctx, other} {
@@ -168,9 +167,6 @@ func TestStandaloneEpisodeStore(t *testing.T) {
 	if err != nil || len(episodes[opening.BreakfixID]) != 3 {
 		t.Fatalf("old episode receipts=%+v error=%v", episodes, err)
 	}
-	if observed != 6 {
-		t.Fatalf("observed %d write attempts, want six including one resolution", observed)
-	}
 	current, err := store.CurrentBreakfixEvents(ctx, "node-001")
 	if err != nil || len(current) != 1 || current[0].BreakfixID == opening.BreakfixID {
 		t.Fatalf("new current episode=%+v error=%v", current, err)
@@ -196,7 +192,7 @@ func TestEpisodeWritesRespectCallerTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	store := NewStore(tx, nil)
+	store := NewStore(tx)
 	if err = store.InsertLegacy(ctx, &historysdk.Record{Hostname: "node-001", EventType: ENTERED_BREAKFIX}); err != nil {
 		t.Fatal(err)
 	}

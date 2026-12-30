@@ -6,14 +6,14 @@ It uses the shared `node_history` table and its existing `breakfix_id` sequence.
 It does not register a module, schedule workflows, or change ingestion decisions.
 
 The legacy `history` module delegates to this package while keeping its existing
-Go and Starlark APIs, record type, activity names, metrics, and payloads. Using
-history or Slurm therefore does not require enabling the Break-Fix workflow
-module. Repair reporting queries and integrity checks remain in the history
-adapter for subsequent extraction.
+Go and Starlark APIs, record type, activity names, and payloads. Using history or
+Slurm therefore does not require enabling the Break-Fix workflow module. Repair
+reporting queries and integrity checks remain in the history adapter for
+subsequent extraction.
 
 `NewStore` accepts a pgx pool or transaction. The caller owns a supplied
-transaction. Its optional observer preserves adapter metrics for write attempts;
-it must not perform required business bookkeeping.
+transaction. Inserts record write-attempt metrics through `sdk/history`, including
+failed and rolled-back attempts, without requiring the history module.
 
 `InsertLegacy` preserves the existing insertion policy: entry events allocate a
 new episode, while other associated events infer the episode from the preceding

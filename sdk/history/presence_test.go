@@ -174,7 +174,7 @@ func TestPresenceSnapshots(t *testing.T) {
 	}
 }
 
-func TestPresenceWriteRollbackAndObserver(t *testing.T) {
+func TestPresenceWriteRollbackAndMetrics(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := t.Context()
 	if _, _, err := NewStore(pool).RecordSeenNodes(ctx, "initial", "run", "", []string{"node-a"}); err != nil {
@@ -184,14 +184,21 @@ func TestPresenceWriteRollbackAndObserver(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE node_history ADD CONSTRAINT reject_presence_departure CHECK (event_type <> 'UNSEEN') NOT VALID"); err != nil {
 		t.Fatal(err)
 	}
-	var attempts []string
-	store := NewStore(pool, WithAppendObserver(func(_ context.Context, record *Record) { attempts = append(attempts, record.EventType) }))
+	reader := newHistoryMetricReader(t)
+	store := NewStore(pool)
 	seen, unseen, err := store.RecordSeenNodes(ctx, "failed", "run", "", []string{"node-b"})
 	if err == nil || seen != 0 || unseen != 0 {
 		t.Fatalf("seen=%d unseen=%d error=%v, want failed snapshot", seen, unseen, err)
 	}
-	if !reflect.DeepEqual(attempts, []string{SEEN, UNSEEN}) {
-		t.Fatalf("attempts=%v", attempts)
+	data := collectHistoryMetric(t, reader)
+	if len(data.DataPoints) != 2 {
+		t.Fatalf("metric series=%d, want SEEN and UNSEEN", len(data.DataPoints))
+	}
+	for _, point := range data.DataPoints {
+		eventType, _ := point.Attributes.Value("event_type")
+		if point.Value != 1 || (eventType.AsString() != SEEN && eventType.AsString() != UNSEEN) {
+			t.Fatalf("write attempt metric=%+v, want one SEEN and one UNSEEN", point)
+		}
 	}
 	count, records, err := store.Query(ctx, QueryConditions{})
 	if err != nil || count != 1 || records[0].Hostname != "node-a" {

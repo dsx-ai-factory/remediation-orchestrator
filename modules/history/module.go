@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/metric"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -27,14 +25,12 @@ import (
 
 // Module (node history module) maintains a timeseries of events for each node.
 type Module struct {
-	pool                 *pgxpool.Pool
-	uiBasePath           string
-	fn                   activityFuncs
-	logger               *slog.Logger
-	config               *ModuleConfig
-	ticketPrefixURLMap   map[string]TicketSettings
-	meter                metric.Meter
-	historyEventsCounter metric.Int64Counter
+	pool               *pgxpool.Pool
+	uiBasePath         string
+	fn                 activityFuncs
+	logger             *slog.Logger
+	config             *ModuleConfig
+	ticketPrefixURLMap map[string]TicketSettings
 }
 
 func NewModule(mc *ModuleConfig, temporalUIBasePath string, pool *pgxpool.Pool, temporalWorker worker.Worker, logger *slog.Logger) (*Module, error) {
@@ -46,21 +42,6 @@ func NewModule(mc *ModuleConfig, temporalUIBasePath string, pool *pgxpool.Pool, 
 		ticketPrefixURLMap: getTicketPrefixURLMap(mc),
 	}
 	mod.registerActivities(temporalWorker)
-
-	// Initialize OTEL meter and define counter for history events
-	mod.meter = otel.GetMeterProvider().Meter(
-		"maestro-history-metrics",
-		metric.WithInstrumentationVersion("1.0.0"),
-	)
-	counter, err := mod.meter.Int64Counter(
-		"maestro_history_events_total",
-		metric.WithDescription("Total number of history events recorded by event type"),
-	)
-	if err != nil {
-		logger.Warn("Failed to define history events counter", "error", err)
-	} else {
-		mod.historyEventsCounter = counter
-	}
 
 	return mod, nil
 }

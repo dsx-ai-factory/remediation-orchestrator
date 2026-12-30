@@ -12,6 +12,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -56,6 +59,63 @@ func TestCloseLegacyTicketClearsOpenTicketIssue(t *testing.T) {
 	}
 	if len(records) != 4 {
 		t.Fatalf("records=%d, want exactly one explicit resolution receipt", len(records))
+	}
+}
+
+func TestHistoryWritesShareSDKMetrics(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(provider)
+	t.Cleanup(func() {
+		otel.SetMeterProvider(previous)
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	when := time.Now().Add(-time.Hour)
+	for i, eventType := range []string{SEEN, ENTERED_BREAKFIX, ASSIGNED_TO_PROVIDER} {
+		record := &NodeHistory{Hostname: "node-001", EventType: eventType, OccurredAt: when.Add(time.Duration(i) * time.Second)}
+		if eventType == ASSIGNED_TO_PROVIDER {
+			record.Tags = map[string]string{"ticket": "TICKET-1", "resolved": "false"}
+		}
+		if err = mod.Insert(ctx, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = historysdk.NewStore(mod.pool).Append(ctx, &historysdk.Record{Hostname: "node-001", EventType: UNSEEN}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := mod.CurrentBreakfixEvents(ctx, "node-001")
+	if err != nil || len(events) != 2 {
+		t.Fatalf("repair events=%v error=%v", events, err)
+	}
+	if err := mod.CloseBreakfix(ctx, events[0].BreakfixID, when.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var resource metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &resource); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, scope := range resource.ScopeMetrics {
+		for _, measurement := range scope.Metrics {
+			if measurement.Name == "maestro_history_events_total" {
+				for _, point := range measurement.Data.(metricdata.Sum[int64]).DataPoints {
+					eventType, _ := point.Attributes.Value("event_type")
+					counts[eventType.AsString()] += point.Value
+				}
+			}
+		}
+	}
+	want := map[string]int64{SEEN: 1, UNSEEN: 1, ENTERED_BREAKFIX: 1, ASSIGNED_TO_PROVIDER: 2, EXITED_BREAKFIX: 1}
+	if !reflect.DeepEqual(counts, want) {
+		t.Fatalf("event counts=%v, want %v without double counting", counts, want)
 	}
 }
 

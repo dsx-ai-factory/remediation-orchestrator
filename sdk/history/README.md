@@ -35,9 +35,9 @@ callers. New integrations should use tenant scoping.
 ## History and repair integration
 
 `modules/history` exposes Starlark functions, event constants, Temporal
-activities, and the `history.NodeHistory` type. It records metrics and delegates
-general reads, basic mutations, and non-repair event writes to this SDK. Repair
-episode association and lifecycle operations use
+activities, and the `history.NodeHistory` type. It delegates general reads, basic
+mutations, and non-repair event writes to this SDK. Repair episode association and
+lifecycle operations use
 [`modules/breakfix/episode`](../../modules/breakfix/episode/README.md).
 
 ## Node presence
@@ -65,7 +65,19 @@ its writes. A transaction-backed store uses a nested transaction, leaving the
 outer commit or rollback to its caller. Events retain workflow/run provenance
 and have no repair episode association.
 
-`WithAppendObserver` lets an adapter preserve write-attempt metrics, including
-failed or rolled-back attempts. The observer must leave records unchanged and
-must not perform required business bookkeeping. The history module's
-`EventStore` supplies its existing metrics observer; direct SDK users can omit it.
+## Event metrics
+
+`Append` and `RecordSeenNodes` automatically record
+`maestro_history_events_total` through the application's OpenTelemetry provider;
+the history module need not be enabled. The counter measures write attempts,
+including failed and rolled-back writes. An unchanged presence snapshot emits
+no events and does not increase the counter.
+
+The existing meter name, instrumentation version, and labels are preserved:
+`event_type`, the legacy cluster label, and nonempty `model`, `failure`, `resolved`,
+and `status` tags. Tenant and deployment attributes come from the application's
+telemetry configuration. Read operations do not increase the counter.
+
+Writers using custom SQL, such as the repair episode store, call
+`RecordWriteAttempt` immediately before an insert. Callers using `Append` must
+not call it separately, because that would count the same attempt twice.

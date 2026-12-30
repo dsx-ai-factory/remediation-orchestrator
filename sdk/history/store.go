@@ -22,32 +22,17 @@ type database interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-// Store shares node-event persistence and presence tracking without owning
-// repair lifecycle transitions, metrics, or workflow registration.
+// Store shares node-event persistence, presence tracking, and write-attempt
+// metrics without owning repair lifecycle transitions or workflow registration.
 type Store struct {
-	db       database
-	onAppend func(context.Context, *Record)
+	db database
 }
 
 // NewStore accepts a pgx pool or transaction. A transaction-backed store lets a
 // caller commit an event together with its own domain changes. The caller owns
 // the transaction's commit and rollback.
-func NewStore(db database, opts ...StoreOption) *Store {
-	store := &Store{db: db}
-	for _, opt := range opts {
-		opt(store)
-	}
-	return store
-}
-
-// StoreOption configures persistence observers without registering runtime services.
-type StoreOption func(*Store)
-
-// WithAppendObserver observes write attempts, including failures and rolled-back
-// writes, so legacy adapters can preserve metrics. It must not modify the record
-// or perform required bookkeeping.
-func WithAppendObserver(observer func(context.Context, *Record)) StoreOption {
-	return func(store *Store) { store.onAppend = observer }
+func NewStore(db database) *Store {
+	return &Store{db: db}
 }
 
 // Append stores the supplied episode association verbatim, including zero for
@@ -59,9 +44,7 @@ func (s *Store) Append(ctx context.Context, record *Record) (*Record, error) {
 	if record == nil {
 		return nil, fmt.Errorf("history record is required")
 	}
-	if s.onAppend != nil {
-		s.onAppend(ctx, record)
-	}
+	RecordWriteAttempt(ctx, record)
 
 	tags := record.Tags
 	if tags == nil {

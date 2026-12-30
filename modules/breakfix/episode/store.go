@@ -33,16 +33,13 @@ type postgresOperator interface {
 // Store preserves repair episode behavior over the shared node-event store.
 // It neither enables workflows nor changes ingestion decisions.
 type Store struct {
-	db       database
-	onInsert func(context.Context, *historysdk.Record)
+	db database
 }
 
-// NewStore accepts a pool or transaction. onInsert is an optional observer of
-// write attempts, including failed attempts, so adapters can retain their metrics.
-// It must not perform required business bookkeeping. The caller owns any
-// supplied transaction's commit and rollback.
-func NewStore(db database, onInsert func(context.Context, *historysdk.Record)) *Store {
-	return &Store{db: db, onInsert: onInsert}
+// NewStore accepts a pool or transaction. The caller owns any supplied
+// transaction's commit and rollback.
+func NewStore(db database) *Store {
+	return &Store{db: db}
 }
 
 // InsertLegacy allocates an episode for entry events and infers association for
@@ -114,9 +111,7 @@ func (s *Store) insert(ctx context.Context, pg postgresOperator, rec *historysdk
 	createdAt := sql.NullTime{Time: rec.CreatedAt, Valid: !rec.CreatedAt.IsZero()}
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 
-	if s.onInsert != nil {
-		s.onInsert(ctx, rec)
-	}
+	historysdk.RecordWriteAttempt(ctx, rec)
 
 	switch rec.EventType {
 	case ENTERED_BREAKFIX:
