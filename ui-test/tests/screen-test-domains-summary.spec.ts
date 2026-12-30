@@ -81,6 +81,9 @@ test('phase links reach nodes beyond the tank limit', async ({
     const overflow = tank.getByText('+28', { exact: true })
     await expect(overflow).toBeVisible()
     await expect(tank.getByRole('link', { name: hidden })).toHaveCount(0)
+    await expect(
+        tank.getByRole('link', { name: 'View domains sorted by SNST' })
+    ).toHaveAttribute('href', /[?&]tenant=default(?:&|$)/)
 
     const box = await overflow.boundingBox()
     if (!box) throw new Error('Overflow label has no bounding box')

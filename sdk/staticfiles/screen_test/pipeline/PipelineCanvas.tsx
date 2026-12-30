@@ -15,7 +15,7 @@ import {
 import { PhaseTank } from './PhaseTank'
 import { PipeBody, PipeLabel } from './PipeEdge'
 import { RoutingArrow } from './RoutingArrow'
-import { routingColor, routingStyle } from './style'
+import { colors, routingColor, routingStyle } from './style'
 import { measureTextWidth } from './svg-utils'
 import type { PipelineGraphView } from './types'
 
@@ -104,15 +104,15 @@ export function PipelineCanvas({
             <style>
                 {`
                 .touchless-phase-link:is(:hover, :focus-visible) rect {
-                    stroke: var(--nve-sys-text-link-hover-color);
+                    stroke: var(--nve-sys-text-link-hover-color, ${colors.text});
                     stroke-width: 2.5px;
                 }
                 .touchless-phase-link ~ g .touchless-waffle-overflow {
                     pointer-events: none;
-                    fill: var(--nve-sys-text-link-color);
+                    fill: var(--nve-sys-text-link-color, ${colors.textMuted});
                 }
                 .touchless-phase-link:is(:hover, :focus-visible) ~ g .touchless-waffle-overflow {
-                    fill: var(--nve-sys-text-link-hover-color);
+                    fill: var(--nve-sys-text-link-hover-color, ${colors.text});
                 }
                 `}
             </style>

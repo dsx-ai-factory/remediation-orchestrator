@@ -136,7 +136,7 @@ export function PhaseTank({
                     href={phaseHref}
                     aria-label={`View domains sorted by ${phase.label}`}
                     nve-text="link no-visit"
-                    fill="currentColor"
+                    style={{ fill: 'currentColor' }}
                 >
                     {frame}
                 </a>

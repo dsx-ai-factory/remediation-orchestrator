@@ -305,9 +305,13 @@ test('touchless pipeline page renders mock graph structure', async ({
 
     await test.step('every pipeline phase renders as a tank', async () => {
         for (const phase of mockTopology.phases) {
-            await expect
-                .soft(page.getByLabel(`phase ${phase.id}`, { exact: true }))
-                .toBeVisible()
+            const tank = page.getByLabel(`phase ${phase.label}`, {
+                exact: true,
+            })
+            await expect(tank.locator(':scope > rect')).toBeVisible()
+            await expect(
+                tank.getByText(phase.label, { exact: true })
+            ).toBeVisible()
         }
     })
 
