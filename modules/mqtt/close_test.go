@@ -143,3 +143,50 @@ func TestCloseUnconnectedModuleDoesNotConnect(t *testing.T) {
 		t.Fatal("Close initialized a connection")
 	}
 }
+
+func TestCloseWaitsForBufferedSubscriptionDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const topic = "sensors/device/state"
+		c := &closingClient{mockMQTTClient: newMockMQTTClient(), disconnected: make(chan struct{})}
+		var deliveries int
+		tc := &mockTemporalClient{SignalWorkflowFunc: func(context.Context, string, string, string, any) error {
+			select {
+			case <-c.disconnected:
+				t.Error("buffered message delivered after disconnect")
+			default:
+			}
+			deliveries++
+			return nil
+		}}
+		r, err := newTopicRegistry(nil, tc, nil, slogt.New(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.register(topic, "workflow", "run", "signal"); err != nil {
+			t.Fatal(err)
+		}
+		token := &delayedSubscriptionToken{done: make(chan struct{}), mockSubscribeToken: mockSubscribeToken{result: map[string]byte{topic: 1}}}
+		c.subscribeFunc = func(string) pahomqtt.Token { return token }
+		r.setClient(c)
+		r.subscriptionWait = 0
+		r.subscribePending()
+		msg := &mockMessage{topic: topic, payload: []byte("pending SUBACK")}
+		r.messageHandler(c, msg)
+		closed := make(chan struct{})
+		go func() {
+			r.close()
+			close(closed)
+		}()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("shutdown finished before pending subscription delivery")
+		default:
+		}
+		close(token.done)
+		<-closed
+		if deliveries != 1 || !msg.isAcknowledged() || c.disconnects != 1 {
+			t.Fatalf("deliveries=%d ack=%t disconnects=%d; want 1, true, 1", deliveries, msg.isAcknowledged(), c.disconnects)
+		}
+	})
+}

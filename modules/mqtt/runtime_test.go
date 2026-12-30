@@ -319,3 +319,40 @@ func TestRuntimeCallbacksRestoreSubscriptionsAndDeliverMessages(t *testing.T) {
 		t.Fatalf("delivered messages = %+v, want %+v", delivered, want)
 	}
 }
+
+func TestRuntimeRejectsRestoredWildcardDuringConnect(t *testing.T) {
+	const topic = "sensors/device/state"
+	wildcardID, allowedID := uuid.New(), uuid.New()
+	sc := &mockSignalstoreClient{signals: []signalstore.Signal{
+		{ID: wildcardID, Kind: signalKind, WorkflowID: "wildcard", RunID: "run", Metadata: map[string]any{"topic": "#"}},
+		{ID: allowedID, Kind: signalKind, WorkflowID: "allowed", RunID: "run", Metadata: map[string]any{"topic": topic}},
+	}}
+	var delivered []string
+	tc := &mockTemporalClient{
+		DescribeWorkflowExecutionFunc: func(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+			return &workflowservice.DescribeWorkflowExecutionResponse{
+				WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: enums.WORKFLOW_EXECUTION_STATUS_RUNNING},
+			}, nil
+		},
+		SignalWorkflowFunc: func(_ context.Context, workflowID, _, _ string, _ any) error {
+			delivered = append(delivered, workflowID)
+			return nil
+		},
+	}
+	mqttClient := newMockMQTTClient()
+	mqttClient.subscribeResults = map[string]map[string]byte{"#": {"#": 0x80}}
+	runtime := newRuntime(&ModuleConfig{BrokerURL: "tcp://test:1883"}, sc, slogt.New(t))
+	runtime.connectFunc = func(_ *ModuleConfig, onConnect pahomqtt.OnConnectHandler, handler pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+		mqttClient.defaultHandler = handler
+		onConnect(mqttClient)
+		mqttClient.simulateMessage(topic, "buffered marker")
+		return mqttClient, nil
+	}
+	if err := runtime.ensureConnected(temporalutil.WithClient(t.Context(), tc)); err != nil {
+		t.Fatal(err)
+	}
+	mqttClient.simulateMessage(topic, "marker after connect")
+	if !reflect.DeepEqual(delivered, []string{"allowed", "allowed"}) {
+		t.Fatalf("deliveries = %v, want only allowed subscription during and after connect", delivered)
+	}
+}

@@ -5,8 +5,10 @@ package mqtt
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sync"
 	"time"
 
@@ -105,7 +107,12 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 		return nil, fmt.Errorf("mqtt: rebuild subscriptions from signalstore: %w", rebuildErr)
 	}
 
-	onConnect := func(_ pahomqtt.Client) {
+	onConnect := func(c pahomqtt.Client) {
+		if !registry.beginCallback() {
+			return
+		}
+		defer registry.callbacks.Done()
+		registry.setClient(c)
 		registry.resubscribeAll()
 	}
 	defaultHandler := func(c pahomqtt.Client, msg pahomqtt.Message) {
@@ -114,7 +121,9 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 
 	connect := r.connectFunc
 	if connect == nil {
-		connect = defaultConnect
+		connect = func(cfg *ModuleConfig, connected pahomqtt.OnConnectHandler, handler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error) {
+			return defaultConnect(cfg, connected, handler, logger, registry.beginConnection)
+		}
 	}
 	mqttClient, err := connect(&cfg, onConnect, defaultHandler, registry.logger)
 	if err != nil {
@@ -124,12 +133,12 @@ func (r *Runtime) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 
 	registry.logger.Info("connected to MQTT broker", "broker_url", r.cfg.BrokerURL)
 
-	r.registry.setClient(mqttClient)
-	r.registry.resubscribeAll()
+	registry.setClient(mqttClient)
+	registry.subscribePending()
 	return r.registry, nil
 }
 
-func defaultConnect(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error) {
+func defaultConnect(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger, beforeConnect func()) (pahomqtt.Client, error) {
 	opts := pahomqtt.NewClientOptions().
 		SetProtocolVersion(4).
 		AddBroker(cfg.BrokerURL).
@@ -139,7 +148,11 @@ func defaultConnect(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defa
 		SetCleanSession(false).
 		SetOnConnectHandler(onConnect).
 		SetConnectTimeout(connectTimeout).
-		SetDefaultPublishHandler(defaultHandler)
+		SetDefaultPublishHandler(defaultHandler).
+		SetConnectionAttemptHandler(func(_ *url.URL, cfg *tls.Config) *tls.Config {
+			beforeConnect()
+			return cfg
+		})
 
 	if cfg.usesTLS() {
 		tlsCfg, err := tlsConfigFromCAPath(cfg.RootCAPath)
