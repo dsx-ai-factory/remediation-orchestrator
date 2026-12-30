@@ -76,7 +76,7 @@ func (s TouchlessSeam) ListClaimedNodes(ctx workflow.Context, dataHall, status s
 func init() {
 	// An empty registration offers touchless in onboarding.
 	modules.RegisterModuleDescriptor("touchless", modules.ModuleRegistration{})
-	modules.RegisterConstruct("touchless", func(cfg *touchless.ModuleConfig, l *modules.Loader, _ modules.Infra, _ worker.Worker) (scriptrt.Module, error) {
+	modules.RegisterConstruct("touchless", func(cfg *touchless.ModuleConfig, l *modules.Loader, _ modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		platformName, err := cfg.PlatformModule()
 		if err != nil {
 			return nil, err
@@ -124,6 +124,7 @@ func init() {
 		// the pipeline page reports touchless available from this platform, so
 		// it is recorded only once the tenant's touchless module exists
 		screentestMod.setTouchlessPlatform(cfg.Platform)
+		screentestMod.registerTickCheck(w)
 		return pipelineMod, nil
 	})
 }

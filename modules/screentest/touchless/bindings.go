@@ -7,6 +7,7 @@
 package touchless
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -79,15 +80,8 @@ func parseBindings(raw map[string]any, spec *pipelineSpec, platform string) (pip
 	if err = validateRoleContract(spec, b); err != nil {
 		return pipelineBindings{}, err
 	}
-	if rawChannel, present := entries["notification_channel"]; present {
-		channel, ok := rawChannel.(string)
-		if !ok {
-			return pipelineBindings{}, fmt.Errorf("pipeline spec %s: bindings.notification_channel must be a string, got %T", spec.Name, rawChannel)
-		}
-		b.notificationChannel = strings.TrimSpace(channel)
-	}
-	if b.notificationChannel == "" {
-		return pipelineBindings{}, fmt.Errorf("pipeline spec %s: bindings declares no notification_channel; conditions nobody sees are conditions nobody resolves", spec.Name)
+	if b.notificationChannel, err = parseNotificationChannel(entries, spec.Name); err != nil {
+		return pipelineBindings{}, err
 	}
 	b.maxParallelTests = defaultMaxParallelTests
 	if maxParallel, present := entries["max_parallel_tests"]; present {
@@ -115,6 +109,34 @@ func parseBindings(raw map[string]any, spec *pipelineSpec, platform string) (pip
 		return pipelineBindings{}, err
 	}
 	return b, nil
+}
+
+// RegisteredNotificationChannel skips the rest of the spec, so a pipeline whose stored
+// spec the parser now refuses can still be reported
+func RegisteredNotificationChannel(encoded []byte, specName string) (string, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(encoded, &raw); err != nil {
+		return "", fmt.Errorf("decode registered spec: %w", err)
+	}
+	entries, _, err := optionalDict(raw, "bindings", fmt.Sprintf("pipeline spec %s", specName))
+	if err != nil {
+		return "", err
+	}
+	return parseNotificationChannel(entries, specName)
+}
+
+func parseNotificationChannel(entries map[string]any, specName string) (string, error) {
+	var channel string
+	if raw, present := entries["notification_channel"]; present {
+		var ok bool
+		if channel, ok = raw.(string); !ok {
+			return "", fmt.Errorf("pipeline spec %s: bindings.notification_channel must be a string, got %T", specName, raw)
+		}
+	}
+	if channel = strings.TrimSpace(channel); channel == "" {
+		return "", fmt.Errorf("pipeline spec %s: bindings declares no notification_channel; conditions nobody sees are conditions nobody resolves", specName)
+	}
+	return channel, nil
 }
 
 // declaredRole is the one reading of a role name a binding key carries, so no
