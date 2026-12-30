@@ -40,7 +40,7 @@ const distinctTagKeysLookback = 30 * 24 * time.Hour
 
 // Insert inserts a single node history record.
 func (mod *Module) Insert(ctx context.Context, rec *NodeHistory) (err error) {
-	return mod.insert(ctx, mod.pool, rec, nil)
+	return mod.BatchInsert(ctx, []*NodeHistory{rec})
 }
 
 // BatchInsert inserts a list of node history record in a transaction.
@@ -53,6 +53,13 @@ func (mod *Module) BatchInsert(ctx context.Context, records []*NodeHistory) (err
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	hosts := make([]string, 0, len(records))
+	for _, rec := range records {
+		hosts = append(hosts, rec.Hostname)
+	}
+	if err = lockHistoryHostnames(ctx, tx, hosts); err != nil {
+		return err
+	}
 	for _, rec := range records {
 		err = mod.insert(ctx, tx, rec, nil)
 		if err != nil {
@@ -163,20 +170,76 @@ func (mod *Module) SetOccurredAt(ctx context.Context, id int, occurredAt time.Ti
 	if occurredAt.IsZero() {
 		return errors.New("zero time can't be set")
 	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	_, err = mod.pool.Exec(ctx, `UPDATE node_history SET occurred_at=$1 WHERE id=$2 AND tenant_uuid=$3`, occurredAt, id, tenantUUID)
-	return err
+	return mod.updateHistoryRecord(ctx, id, 0,
+		`UPDATE node_history SET occurred_at=@occurred_at WHERE id=@id AND tenant_uuid=@tenant_uuid`,
+		pgx.NamedArgs{"occurred_at": occurredAt})
 }
 
 // SetBreakfixID updates the breakfix ID of the history record identified by its ID.
-// Use with caution. This is a low level function and there is no check of data integrity.
+// Destination records must have the same hostname. Zero clears membership.
+// Use with caution. This is a low level function without full integrity checks.
 // Setting an incorrect breakfix ID can put the event out of place.
 func (mod *Module) SetBreakfixID(ctx context.Context, id int, breakfixID int) (err error) {
 	if breakfixID < 0 {
 		return errors.New("expecting non-negative breakfix ID")
 	}
+	return mod.updateHistoryRecord(ctx, id, breakfixID,
+		`UPDATE node_history SET breakfix_id=@breakfix_id WHERE id=@id AND tenant_uuid=@tenant_uuid`,
+		pgx.NamedArgs{"breakfix_id": breakfixID})
+}
+
+// updateHistoryRecord keeps membership and timestamp edits from invalidating
+// retirement's final snapshot or introducing a different successor mid-commit.
+func (mod *Module) updateHistoryRecord(ctx context.Context, id, destinationBreakfixID int, statement string, args pgx.NamedArgs) error {
+	tx, err := mod.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	_, err = mod.pool.Exec(ctx, `UPDATE node_history SET breakfix_id=$1 WHERE id=$2 AND tenant_uuid=$3`, breakfixID, id, tenantUUID)
+	var hostname string
+	err = tx.QueryRow(ctx, `SELECT hostname FROM node_history WHERE id=@id AND tenant_uuid=@tenant_uuid`,
+		pgx.NamedArgs{"id": id, "tenant_uuid": tenantUUID}).Scan(&hostname)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = lockHistoryHostnames(ctx, tx, []string{hostname}); err != nil {
+		return err
+	}
+	if destinationBreakfixID > 0 {
+		// Serialize moves into empty destinations too, so different hosts
+		// cannot both pass the destination check before either commits.
+		if err = lockHistoryEpisode(ctx, tx, destinationBreakfixID); err != nil {
+			return err
+		}
+		var mismatchedHost bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS (
+            SELECT 1 FROM node_history WHERE tenant_uuid=@tenant_uuid
+            AND breakfix_id=@breakfix_id AND hostname<>@hostname
+        )`, pgx.NamedArgs{"tenant_uuid": tenantUUID, "breakfix_id": destinationBreakfixID, "hostname": hostname}).Scan(&mismatchedHost)
+		if err != nil {
+			return err
+		}
+		if mismatchedHost {
+			return fmt.Errorf("destination episode belongs to another hostname")
+		}
+	}
+	args["id"], args["tenant_uuid"] = id, tenantUUID
+	if _, err := tx.Exec(ctx, statement, args); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func lockHistoryEpisode(ctx context.Context, pg postgresOperator, breakfixID int) error {
+	_, err := pg.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+		@tenant_uuid || ':history-episode:' || @breakfix_id::bigint::text, 0))`, pgx.NamedArgs{
+		"tenant_uuid": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String(),
+		"breakfix_id": breakfixID,
+	})
 	return err
 }
 
@@ -204,9 +267,20 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 		return fmt.Errorf("begin ticket resolution: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	// Lock the opening assignment so overlapping activity attempts cannot append
-	// competing resolutions after reading the same unresolved state.
-	records, err := mod.query(ctx, tx, QueryConditions{ID: id}, true)
+	records, err := mod.query(ctx, tx, QueryConditions{ID: id}, false)
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
+		return fmt.Errorf("record %d not found", id)
+	}
+	hostname := records[0].Hostname
+	// Match retirement's lock order before reading the assignment for update.
+	// Otherwise closure can append a receipt after retirement checks its snapshot.
+	if err = lockHistoryHostnames(ctx, tx, []string{hostname}); err != nil {
+		return err
+	}
+	records, err = mod.query(ctx, tx, QueryConditions{ID: id}, true)
 	if err != nil {
 		return err
 	}
@@ -214,6 +288,9 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 		return fmt.Errorf("record %d not found", id)
 	}
 	recordToClose := records[0]
+	if recordToClose.Hostname != hostname {
+		return fmt.Errorf("record %d changed hostname while locking", id)
+	}
 	if !recordToClose.IsAssignmentEvent() {
 		return fmt.Errorf("record %d has no ticket to close", id)
 	}
@@ -246,6 +323,11 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 		if rec.EventType == EXITED_BREAKFIX {
 			openedAfterExit := recordToClose.OccurredAt.After(rec.OccurredAt) ||
 				(recordToClose.OccurredAt.Equal(rec.OccurredAt) && recordToClose.ID > rec.ID)
+			// Administrative exits can precede their append time. A later
+			// assignment still needs native closure even when its event is backdated.
+			if rec.Tags["status"] == "superseded" && recordToClose.ID > rec.ID {
+				openedAfterExit = true
+			}
 			if occurredAt.After(rec.OccurredAt) && !openedAfterExit {
 				return fmt.Errorf("ticket can't be closed after %v because that is when the breakfix was closed", rec.OccurredAt)
 			}
@@ -263,7 +345,7 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 	closeTicketEvent.Tags["reason"] = reason
 	closeTicketEvent.OccurredAt = occurredAt
 
-	// Only ticket closure pins the episode; ordinary inserts still derive it.
+	// Pin closure to its opening episode; ordinary inserts still derive it.
 	var breakfixID *int
 	if recordToClose.BreakfixID > 0 {
 		breakfixID = &recordToClose.BreakfixID
@@ -276,19 +358,51 @@ func (mod *Module) CloseTicket(ctx context.Context, id int, occurredAt time.Time
 
 // CloseBreakfix records events to close all tickets associated with the breakfix, and an exit event.
 func (mod *Module) CloseBreakfix(ctx context.Context, breakfixID int, occurredAt time.Time) (err error) {
+	if breakfixID <= 0 {
+		return fmt.Errorf("breakfix ID must be positive")
+	}
 	if occurredAt.IsZero() {
 		occurredAt = time.Now()
 	}
-	_, exitingEvents, err := mod.Query(ctx, QueryConditions{
+	tx, err := mod.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	filter := QueryConditions{
 		BreakfixID: breakfixID,
 		SortBy:     "occurred_at",
 		SortOrder:  "ASC",
-	})
+	}
+	exitingEvents, err := mod.query(ctx, tx, filter, false)
 	if err != nil {
 		return err
 	}
 	if len(exitingEvents) == 0 {
 		return fmt.Errorf("breakfix %d not found", breakfixID)
+	}
+	hostnames := make([]string, 0, len(exitingEvents))
+	lockedHosts := map[string]bool{}
+	for _, event := range exitingEvents {
+		hostnames = append(hostnames, event.Hostname)
+		lockedHosts[event.Hostname] = true
+	}
+	// Use the same lock order as retirement and ticket closure. Row locks
+	// additionally protect the checked tags from in-place edits until commit.
+	if err = lockHistoryHostnames(ctx, tx, hostnames); err != nil {
+		return err
+	}
+	exitingEvents, err = mod.query(ctx, tx, filter, true)
+	if err != nil {
+		return err
+	}
+	if len(exitingEvents) == 0 {
+		return fmt.Errorf("breakfix %d not found", breakfixID)
+	}
+	for _, event := range exitingEvents {
+		if !lockedHosts[event.Hostname] {
+			return fmt.Errorf("breakfix identity changed while locking")
+		}
 	}
 	latestEventTime := exitingEvents[len(exitingEvents)-1].OccurredAt
 	if occurredAt.Before(latestEventTime) {
@@ -342,8 +456,12 @@ func (mod *Module) CloseBreakfix(ctx context.Context, breakfixID int, occurredAt
 		exitedBreakfixEvent.OccurredAt = occurredAt
 		newEvents = append(newEvents, &exitedBreakfixEvent)
 	}
-	err = mod.BatchInsert(ctx, newEvents)
-	return err
+	for _, event := range newEvents {
+		if err = mod.insert(ctx, tx, event, nil); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (mod *Module) insert(ctx context.Context, pg postgresOperator, rec *NodeHistory, breakfixID *int) (err error) {
