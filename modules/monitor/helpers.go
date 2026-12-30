@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
@@ -155,96 +154,6 @@ func determineOwnerFromEventType(eventType string) string {
 	default:
 		return "automation"
 	}
-}
-
-func filterTableRows(events []*history.NodeHistory, filters map[string]string) ([]*history.NodeHistory, error) {
-	hostnameFilter, err := slurmutil.NewNodeListFilter(filters["hostname"])
-	if err != nil {
-		return nil, err
-	}
-
-	var filteredEvents []*history.NodeHistory
-
-	// Build tag filters
-	tagFilters := make(map[string]string)
-	for key, value := range filters {
-		if strings.HasPrefix(key, "tag_") {
-			tagKey := strings.TrimPrefix(key, "tag_")
-			tagFilters[tagKey] = value
-		}
-	}
-
-	for _, event := range events {
-		if !hostnameFilter.Matches(event.Hostname) {
-			continue
-		}
-		if filters["event_type"] != "" && event.EventType != filters["event_type"] {
-			continue
-		}
-		if filters["ticket_key"] != "" && !strings.Contains(strings.ToLower(event.Tags["ticket"]), strings.ToLower(strings.TrimSpace(filters["ticket_key"]))) {
-			continue
-		}
-		if filters["ticket_status"] != "" && event.Tags["status"] != filters["ticket_status"] {
-			continue
-		}
-		tagMatchPartial := true
-		for tagKey, tagValue := range tagFilters {
-			if !strings.Contains(strings.ToLower(event.Tags[tagKey]), strings.ToLower(tagValue)) {
-				tagMatchPartial = false
-				break
-			}
-		}
-		if !tagMatchPartial {
-			continue
-		}
-		filteredEvents = append(filteredEvents, event)
-	}
-	return filteredEvents, nil
-}
-
-func sortTableRows(events []*history.NodeHistory, sortBy string, sortOrder htmlutil.SortDirection) []*history.NodeHistory {
-	sort.Slice(events, func(i, j int) bool {
-		var less bool
-		switch sortBy {
-		case "hostname":
-			less = events[i].Hostname < events[j].Hostname
-		case "event_type":
-			less = events[i].EventType < events[j].EventType
-		case "occurred_at", "timestamp":
-			less = events[i].OccurredAt.Before(events[j].OccurredAt)
-		default:
-			// default to sort by occurred_at descending
-			less = events[i].OccurredAt.After(events[j].OccurredAt)
-		}
-		if sortOrder == htmlutil.SortDesc {
-			return !less
-		}
-		return less
-	})
-	return events
-}
-
-func paginateTableRows(events []*history.NodeHistory, page, pageSize int) []*history.NodeHistory {
-	totalCount := len(events)
-	if page < 1 {
-		page = 1
-	}
-	start := (page - 1) * pageSize // page starts at 1
-	end := start + pageSize
-	if start >= totalCount {
-		start = totalCount
-	}
-	if end > totalCount {
-		end = totalCount
-	}
-	return events[start:end]
-}
-
-func reverseTableRows(events []*history.NodeHistory) []*history.NodeHistory {
-	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
-		events[i], events[j] = events[j], events[i]
-	}
-	return events
 }
 
 func toEnumOptions(options []string) map[string]string {

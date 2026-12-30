@@ -775,13 +775,20 @@ func TestHistory_TableRendersSavedColumns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewModuleForTest: %v", err)
 	}
-	if insertErr := mod.Insert(ctx, &NodeHistory{
+	event := &NodeHistory{
 		OccurredAt: time.Now(),
 		Hostname:   "render-test-node",
 		EventType:  SEEN,
-		Tags:       map[string]string{"diagnostic-code": "detail-marker"},
-	}); insertErr != nil {
+		Tags:       map[string]string{"diagnostic-code": "detail-marker", "diagnostic_code": "other-marker", "reason.code": "disk"},
+	}
+	if insertErr := mod.Insert(ctx, event); insertErr != nil {
 		t.Fatalf("Insert: %v", insertErr)
+	}
+	row := nodeHistoryToTableRow(event)
+	for key, value := range event.Tags {
+		if got := row["tag_"+key]; got != value {
+			t.Errorf("tag %q = %v, want %q", key, got, value)
+		}
 	}
 	preferenceStore, err := userpreference.NewStore(mod.pool)
 	if err != nil {
@@ -805,22 +812,39 @@ func TestHistory_TableRendersSavedColumns(t *testing.T) {
 	}
 
 	defaultBody := render("/history")
-	if !strings.Contains(defaultBody, `data-col-toggle="tag_diagnostic_code"`) {
-		t.Error("default History table does not expose the tag column in its column chooser")
-	}
-	if strings.Contains(defaultBody, `data-col-id="tag_diagnostic_code"`) {
-		t.Error("default History table rendered a hidden tag column")
+	for _, id := range []string{"tag_diagnostic-code", "tag_diagnostic_code"} {
+		if !strings.Contains(defaultBody, `data-col-toggle="`+id+`"`) {
+			t.Errorf("missing column %s in chooser", id)
+		}
+		if strings.Contains(defaultBody, `data-col-id="`+id+`"`) {
+			t.Errorf("rendered hidden column %s", id)
+		}
 	}
 
 	if err := preferenceStore.Save(ctx, store.DefaultUser, "table", "node-history", userpreference.Document{
-		Value: []byte(`{"formatVersion":1,"columns":{"tag_diagnostic_code":{"visible":true}}}`), Revision: 1,
+		Value: []byte(`{"formatVersion":1,"columns":{"tag_diagnostic-code":{"visible":true}}}`), Revision: 1,
 	}); err != nil {
 		t.Fatalf("Save table preferences: %v", err)
 	}
 
 	selectedBody := render("/history")
-	if !strings.Contains(selectedBody, `data-col-id="tag_diagnostic_code"`) || !strings.Contains(selectedBody, "detail-marker") {
-		t.Error("History table did not render the selected tag column")
+	if !strings.Contains(selectedBody, `data-col-id="tag_diagnostic-code"`) || strings.Contains(selectedBody, `data-col-id="tag_diagnostic_code"`) {
+		t.Error("History table did not render only the selected tag column")
+	}
+	for _, tt := range []struct {
+		filter string
+		want   bool
+	}{
+		{"tag_diagnostic-code=DET_IL%25", true},
+		{"tag_diagnostic-code=detail", false},
+		{"tag_diagnostic_code=other-marker", true},
+		{"tag_diagnostic_code=detail-marker", false},
+		{"tag_reason.code=network", false},
+	} {
+		body := render("/history?filter_" + tt.filter)
+		if strings.Contains(body, "render-test-node") != tt.want {
+			t.Errorf("filter %q: expected matching node = %v", tt.filter, tt.want)
+		}
 	}
 }
 

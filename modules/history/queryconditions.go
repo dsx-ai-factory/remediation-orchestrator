@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -60,11 +59,6 @@ func (f *QueryConditions) Validate() error {
 	}
 	if !f.FromTime.IsZero() && !f.ToTime.IsZero() && f.FromTime.After(f.ToTime) {
 		return fmt.Errorf("from_time must be before to_time")
-	}
-	for k := range f.Tags {
-		if err := validateTagKey(k); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -124,15 +118,13 @@ func (f *QueryConditions) prepareSQL(tenantUUID uuid.UUID) (selectClause string,
 		whereClause += " AND id = @id"
 		queryArgs["id"] = f.ID
 	}
-	// Add filter based on tags (ILIKE so values can be patterns e.g. "%foo%" for substring match)
-	for k, v := range f.Tags {
-		if err := validateTagKey(k); err != nil {
-			// Skip invalid tag keys
-			continue
-		}
-		qarg := "tags_" + k
-		whereClause += fmt.Sprintf(" AND tags->>'%s' ILIKE @%s", strings.ReplaceAll(k, "'", "''"), qarg)
-		queryArgs[qarg] = v
+	// Bind keys separately so hyphens in tag names never enter SQL parameter names.
+	for i, key := range slices.Sorted(maps.Keys(f.Tags)) {
+		suffix := strconv.Itoa(i)
+		keyArg, valueArg := "tag_key_"+suffix, "tag_value_"+suffix
+		whereClause += fmt.Sprintf(" AND tags ->> @%s::text ILIKE @%s", keyArg, valueArg)
+		queryArgs[keyArg] = key
+		queryArgs[valueArg] = f.Tags[key]
 	}
 	orderByClause = " ORDER BY (occurred_at, id)"
 	if f.SortBy == "id" {
@@ -152,14 +144,4 @@ func (f *QueryConditions) prepareSQL(tenantUUID uuid.UUID) (selectClause string,
 		queryArgs["offset"] = f.Offset
 	}
 	return selectClause, whereClause, orderByClause, limitClause, queryArgs
-}
-
-// Validate tag key: must be alphanumeric or underscore
-func validateTagKey(key string) error {
-	for _, c := range key {
-		if !unicode.IsLetter(c) && !unicode.IsDigit(c) && c != '_' {
-			return fmt.Errorf("tag key %s is invalid, must be alphanumeric or underscore", key)
-		}
-	}
-	return nil
 }
