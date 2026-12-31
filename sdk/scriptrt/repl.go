@@ -242,7 +242,7 @@ func (s *REPLSession) constructBuiltIns() (starlark.StringDict, error) {
 	builtIns["math"] = starlarkmath.Module
 	builtIns["time"] = starlarktime.Module
 
-	// Add Result type constructors
+	builtIns["try_fn"] = starlark.NewBuiltin("try_fn", makeTryFn)
 	builtIns["result"] = starlark.NewBuiltin("result", makeResult)
 	builtIns["ok"] = starlark.NewBuiltin("ok", makeOk)
 	builtIns["err"] = starlark.NewBuiltin("err", makeErr)
