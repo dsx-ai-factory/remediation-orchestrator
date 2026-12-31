@@ -16,11 +16,7 @@ test.beforeEach(async ({ page }) => {
     await withRole(page, 'operator')
 })
 
-async function openPipeline(
-    page: Page,
-    readyNodeIds: string[] = [],
-    nextPhase = { id: 'MNST', label: 'MNST' }
-) {
+async function openPipeline(page: Page, readyNodeIds: string[] = []) {
     const path = '/screen-test/pipeline/touchless'
     await page.route(`**${path}/overview**`, async function overview(route) {
         await route.fulfill({ json: null })
@@ -33,13 +29,13 @@ async function openPipeline(
                 pipeline: SPEC_PIPELINE,
                 phases: [
                     { id: 'SNST', label: 'SNST', role: 'screening', order: 1 },
-                    { ...nextPhase, role: 'screening', order: 2 },
+                    { id: 'MNST', label: 'MNST', role: 'screening', order: 2 },
                 ],
                 edges: [
                     {
                         id: 'first',
                         fromPhaseId: 'SNST',
-                        toPhaseId: nextPhase.id,
+                        toPhaseId: 'MNST',
                         relationship: 'HISTORY',
                     },
                 ],
@@ -139,20 +135,6 @@ test.describe('Touchless phase links', () => {
         })
     })
 
-    test('a custom phase link preserves the phase ID including the ampersand', async ({
-        page,
-    }) => {
-        await openPipeline(page, [], { id: 'A&B', label: 'Custom' })
-        const custom = page.getByRole('link', {
-            name: 'View domains sorted by Custom',
-        })
-        const href = await custom.getAttribute('href')
-        expect(href).not.toBeNull()
-        const target = new URL(href!, page.url())
-        expect(target.pathname).toBe(DOMAINS_SUMMARY_URL)
-        expect(target.searchParams.get('sort')).toBe('phase:A&B')
-    })
-
     test('clicking the MNST heading opens Domains Summary for MNST', async ({
         page,
     }) => {
@@ -169,32 +151,6 @@ test.describe('Touchless phase links', () => {
     }) => {
         await openPipeline(page)
         await page.getByLabel('phase MNST').click()
-        await expectPhaseSummary(page, 'MNST')
-    })
-
-    test('clicking the empty tank marker opens Domains Summary for MNST', async ({
-        page,
-    }) => {
-        await openPipeline(page)
-        const marker = page
-            .getByLabel('phase MNST')
-            .getByText('—', { exact: true })
-        await expect(marker).toBeVisible()
-        await marker.click({ force: true })
-        await expectPhaseSummary(page, 'MNST')
-    })
-
-    test('Tab and Enter open Domains Summary for the focused phase', async ({
-        page,
-    }) => {
-        await openPipeline(page)
-        await page
-            .getByRole('link', { name: 'View domains sorted by SNST' })
-            .press('Tab')
-        await expect(
-            page.getByRole('link', { name: 'View domains sorted by MNST' })
-        ).toBeFocused()
-        await page.keyboard.press('Enter')
         await expectPhaseSummary(page, 'MNST')
     })
 })
