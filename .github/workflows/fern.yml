@@ -15,7 +15,11 @@ on:
         default: preview
         required: true
       release_tag:
-        description: Optional production release or docs-only tag; leave blank to publish this main revision
+        description: RC tag for preview or stable release tag for production. Leave blank to publish main.
+        type: string
+        required: false
+      preview_run_id:
+        description: Successful Fern RC preview run ID. Required to publish a stable release.
         type: string
         required: false
 
@@ -40,8 +44,11 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read
     outputs:
-      artifact_id: ${{ steps.artifact.outputs.artifact-id }}
+      artifact_id: ${{ steps.selection.outputs.artifact_id || steps.artifact.outputs.artifact-id }}
+      source_run_id: ${{ steps.selection.outputs.artifact_id && inputs.preview_run_id || '' }}
+      revision: ${{ steps.selection.outputs.revision }}
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -50,19 +57,25 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Select reviewed production revision
+      - name: Select publication revision and reusable artifact
         id: selection
         env:
+          GH_TOKEN: ${{ github.token }}
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
           DOCS_RELEASE_TAG: ${{ inputs.release_tag }}
-        run: python3 -I .github/scripts/fern_release.py select --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG"
+          DOCS_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
+        run: |
+          python3 -I .github/scripts/fern_release.py select \
+            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --preview-run-id "$DOCS_PREVIEW_RUN_ID"
 
       - name: Check out selected revision
+        if: steps.selection.outputs.artifact_id == ''
         env:
           REVISION: ${{ steps.selection.outputs.revision }}
         run: git checkout --detach "$REVISION"
 
       - name: Install Bazelisk
+        if: steps.selection.outputs.artifact_id == ''
         env:
           BAZELISK_VERSION: 1.29.0
           BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
@@ -75,6 +88,7 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
       - name: Verify generated documentation
+        if: steps.selection.outputs.artifact_id == ''
         run: |
           set -euo pipefail
           "${RUNNER_TEMP}/bazelisk" run --config=ci --remote_cache= --bes_backend= --remote_download_outputs=all //docs:sync
@@ -82,6 +96,7 @@ jobs:
           test -z "$(git status --ignored --porcelain --untracked-files=all -- fern)"
 
       - name: Upload candidate documentation
+        if: steps.selection.outputs.artifact_id == ''
         id: artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -97,6 +112,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     # Only trusted Python checkers run beside the read-only disclosure catalog.
     environment: guardwords
     outputs:
@@ -116,17 +132,23 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.generate.outputs.artifact_id }}
+          github-token: ${{ needs.generate.outputs.source_run_id && github.token || '' }}
+          run-id: ${{ needs.generate.outputs.source_run_id || github.run_id }}
           path: candidate
           merge-multiple: true
 
       - name: Independently verify and prepare publication
         id: candidate
         env:
+          GH_TOKEN: ${{ github.token }}
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
           DOCS_RELEASE_TAG: ${{ inputs.release_tag }}
+          DOCS_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
+          GENERATED_REVISION: ${{ needs.generate.outputs.revision }}
         run: |
           python3 -I trusted/.github/scripts/fern_release.py prepare --repository trusted \
-            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --artifact candidate --output site/fern
+            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --preview-run-id "$DOCS_PREVIEW_RUN_ID" \
+            --revision "$GENERATED_REVISION" --artifact candidate --output site/fern
           python3 -I trusted/.github/scripts/check_docs_scope.py site/fern --scope trusted/docs/public-scope.json
           python3 -I trusted/tools/check-docs-paths site/fern
 
@@ -174,9 +196,30 @@ jobs:
         env:
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
           REVISION: ${{ steps.candidate.outputs.revision }}
+          DOCS_RELEASE_TAG: ${{ inputs.release_tag }}
+          DOCS_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
         run: |
           printf '### Fern publication\n\nTarget: `%s`\n\nCommit: [%s](%s/%s/commit/%s)\n' \
             "$DOCS_TARGET" "$REVISION" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$REVISION" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$DOCS_RELEASE_TAG" ]]; then
+            printf '\nRelease tag: `%s`\n' "$DOCS_RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -n "$DOCS_PREVIEW_RUN_ID" ]]; then
+            printf '\nReviewed preview: [%s](%s/%s/actions/runs/%s)\n' \
+              "$DOCS_PREVIEW_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$DOCS_PREVIEW_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$DOCS_TARGET" == preview && -n "$DOCS_RELEASE_TAG" ]]; then
+            printf '\nPreview run ID: `%s`\n' "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain verified release candidate export
+        if: inputs.target == 'preview' && inputs.release_tag != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fern-release-candidate-${{ steps.candidate.outputs.revision }}-${{ inputs.release_tag }}-${{ github.run_attempt }}
+          path: candidate
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload validated documentation
         id: artifact
@@ -217,12 +260,15 @@ jobs:
 
       - name: Verify validated artifact
         env:
+          GH_TOKEN: ${{ github.token }}
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
           DOCS_RELEASE_TAG: ${{ inputs.release_tag }}
+          DOCS_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
           VALIDATED_REVISION: ${{ needs.validate.outputs.revision }}
         run: |
           python3 -I trusted/.github/scripts/fern_release.py verify --repository trusted \
-            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --revision "$VALIDATED_REVISION" --artifact site/fern
+            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --preview-run-id "$DOCS_PREVIEW_RUN_ID" \
+            --revision "$VALIDATED_REVISION" --artifact site/fern
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
@@ -245,10 +291,12 @@ jobs:
           TRUSTED_REVISION: ${{ needs.validate.outputs.trusted_sha }}
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
           DOCS_RELEASE_TAG: ${{ inputs.release_tag }}
+          DOCS_PREVIEW_RUN_ID: ${{ inputs.preview_run_id }}
           VALIDATED_REVISION: ${{ needs.validate.outputs.revision }}
         run: |
           python3 -I trusted/.github/scripts/fern_release.py verify --repository trusted \
-            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --revision "$VALIDATED_REVISION" --artifact site/fern
+            --target "$DOCS_TARGET" --release-tag "$DOCS_RELEASE_TAG" --preview-run-id "$DOCS_PREVIEW_RUN_ID" \
+            --revision "$VALIDATED_REVISION" --artifact site/fern
           test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${DEFAULT_BRANCH}" --jq '.object.sha')" = "$TRUSTED_REVISION"
 
       # No generator, OIDC identity, or private disclosure catalog exists in this job.
@@ -257,15 +305,21 @@ jobs:
         working-directory: site
         env:
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
-          DOCS_URL: ${{ inputs.target == 'production' && 'https://docs.nvidia.com/remediation-orchestrator' || 'https://nvidia-authed-preview-remediation-orchestrator-staging.docs.buildwithfern.com/remediation-orchestrator' }}
+          DOCS_RELEASE_TAG: ${{ inputs.release_tag }}
           FERN_TOKEN: ${{ secrets[inputs.target == 'production' && 'FERN_TOKEN' || 'FERN_TOKEN_AUTHED'] }}
         run: |
           set -euo pipefail
           : "${FERN_TOKEN:?Configure access to the Fern organization secret for this publishing target}"
           if [[ "$DOCS_TARGET" == production ]]; then
+            DOCS_URL=https://docs.nvidia.com/remediation-orchestrator
             fern generate --docs --instance nvidia-remediation-orchestrator.docs.buildwithfern.com/remediation-orchestrator --no-prompt
           else
-            fern generate --docs --preview --id remediation-orchestrator-staging --no-prompt
+            preview_id=remediation-orchestrator-staging
+            if [[ -n "$DOCS_RELEASE_TAG" ]]; then
+              preview_id="remediation-orchestrator-${DOCS_RELEASE_TAG//./-}"
+            fi
+            DOCS_URL="https://nvidia-authed-preview-${preview_id}.docs.buildwithfern.com/remediation-orchestrator"
+            fern generate --docs --preview --id "$preview_id" --no-prompt
           fi
           printf 'url=%s\n' "$DOCS_URL" >> "$GITHUB_OUTPUT"
           if [[ "$DOCS_TARGET" == production ]]; then

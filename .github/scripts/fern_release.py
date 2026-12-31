@@ -12,7 +12,12 @@ import stat
 import subprocess
 from pathlib import Path
 
-RELEASE_TAG = re.compile(r"(?:v\d+\.\d+\.\d+(?:\.\d+)?|docs-v\d+\.\d+\.\d+(?:\.\d+)?-\d+)")
+VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+STABLE_TAG = re.compile(rf"v(?P<version>{VERSION})")
+RC_TAG = re.compile(rf"v(?P<version>{VERSION})-rc\.[1-9][0-9]*")
+MAIN_HISTORY_TAG = re.compile(r"(?:v\d+\.\d+\.\d+\.\d+|docs-v\d+\.\d+\.\d+(?:\.\d+)?-\d+)")
+SHA = re.compile(r"[0-9a-f]{40}")
+RUN_ID = re.compile(r"[1-9][0-9]*")
 SOURCE_LINK = b"https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/"
 TEXT_SUFFIXES = {".md", ".mdx", ".json", ".yaml", ".yml", ".js", ".jsx", ".ts", ".tsx"}
 MAX_FILES = 2000
@@ -31,20 +36,100 @@ def git(repo, *args):
     ).stdout
 
 
-def select_revision(repo, target, tag):
+def github(path, *options):
+    response = subprocess.run(
+        ["gh", "api", *options, f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    return json.loads(response.stdout)
+
+
+def tag_commit(repo, tag):
+    return git(repo, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").decode().strip()
+
+
+def signed_release_commit(repo, tag, version):
+    ref = github(f"git/ref/tags/{tag}")["object"]
+    if ref["type"] != "tag" or not SHA.fullmatch(ref["sha"]):
+        raise PublicationError("A signed annotated release tag is required.")
+    annotated = github(f"git/tags/{ref['sha']}")
+    commit = annotated["object"]
+    if annotated["tag"] != tag or annotated["verification"]["verified"] is not True or commit["type"] != "commit":
+        raise PublicationError("GitHub could not verify the signed release tag.")
+    revision = tag_commit(repo, tag)
+    if commit["sha"] != revision:
+        raise PublicationError("The release tag changed after checkout.")
+    try:
+        git(repo, "merge-base", "--is-ancestor", revision, f"refs/remotes/origin/release/{version}")
+    except subprocess.CalledProcessError as error:
+        raise PublicationError("The tagged commit must belong to its matching release branch.") from error
+    return revision
+
+
+def select_revision(repo, target, tag, preview_run_id=""):
     # The repository here is a fresh checkout of the workflow's trusted revision.
     current = git(repo, "rev-parse", "HEAD").decode().strip()
-    if target == "preview":
-        if tag:
-            raise PublicationError("Preview publishes the default branch; omit release_tag.")
-        return current
+    stable = STABLE_TAG.fullmatch(tag)
+    if preview_run_id and (target != "production" or not stable or not RUN_ID.fullmatch(preview_run_id)):
+        raise PublicationError("Use a numeric preview run ID with a stable production release tag.")
     if not tag:
         return current
-    if not RELEASE_TAG.fullmatch(tag):
-        raise PublicationError("Production tag must be a stable release or docs-only tag.")
-    revision = git(repo, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").decode().strip()
+    if target == "preview":
+        candidate = RC_TAG.fullmatch(tag)
+        if not candidate:
+            raise PublicationError("Use a signed release candidate tag for a release preview.")
+        return signed_release_commit(repo, tag, candidate["version"])
+    if stable:
+        if not preview_run_id:
+            raise PublicationError("Stable release publishing requires a reviewed preview run ID.")
+        revision = signed_release_commit(repo, tag, stable["version"])
+        try:
+            release = github(f"releases/tags/{tag}")
+        except subprocess.CalledProcessError as error:
+            raise PublicationError("Could not verify a published stable GitHub release for the tag.") from error
+        if (
+            release.get("tag_name") != tag
+            or release.get("draft") is not False
+            or release.get("prerelease") is not False
+        ):
+            raise PublicationError("A published stable GitHub release is required.")
+        return revision
+    if not MAIN_HISTORY_TAG.fullmatch(tag):
+        raise PublicationError("Production requires a stable release or docs-only tag.")
+    revision = tag_commit(repo, tag)
     git(repo, "merge-base", "--is-ancestor", revision, current)
     return revision
+
+
+def select_preview_artifact(repo, tag, revision, run_id):
+    run_path = f"actions/runs/{run_id}"
+    run = github(run_path)
+    if (
+        run.get("path") != ".github/workflows/fern.yml"
+        or run.get("event") != "workflow_dispatch"
+        or run.get("head_branch") != os.environ.get("GITHUB_REF_NAME", "main")
+        or (run.get("head_repository") or {}).get("full_name") != os.environ["GITHUB_REPOSITORY"]
+        or run.get("conclusion") != "success"
+    ):
+        raise PublicationError("Use a successful Fern preview run from the default branch of this repository.")
+
+    pattern = re.compile(rf"fern-release-candidate-{revision}-({re.escape(tag)}-rc\.[1-9][0-9]*)-([1-9][0-9]*)")
+    candidates = []
+    for page in github(f"{run_path}/artifacts?per_page=100", "--paginate", "--slurp"):
+        for artifact in page["artifacts"]:
+            match = pattern.fullmatch(artifact["name"])
+            if match and artifact["expired"] is False and type(artifact["id"]) is int and artifact["id"] > 0:
+                candidates.append((int(match[2]), artifact["id"], match[1]))
+    if not candidates:
+        raise PublicationError(
+            "No retained preview artifact matches this release commit. Run a new preview for its RC."
+        )
+    _, artifact_id, candidate_tag = max(candidates)
+    if signed_release_commit(repo, candidate_tag, STABLE_TAG.fullmatch(tag)["version"]) != revision:
+        raise PublicationError("The preview candidate tag no longer matches the stable release commit.")
+    return artifact_id
 
 
 def safe_path(name):
@@ -107,9 +192,9 @@ def artifact_tree(root):
     return files
 
 
-def publication_tree(files, repo, target, revision):
+def publication_tree(files, repo, target, revision, tag=""):
     result = dict(files)
-    if target == "production":
+    if target == "production" or RC_TAG.fullmatch(tag):
         # Retarget the verified committed export, including historical generators.
         prefix = SOURCE_LINK.replace(b"/main/", b"/" + revision.encode("ascii") + b"/")
         for name, content in result.items():
@@ -135,17 +220,22 @@ def main():
     parser.add_argument("--repository", type=Path, default=Path.cwd())
     parser.add_argument("--target", choices=["preview", "production"], required=True)
     parser.add_argument("--release-tag", default="")
+    parser.add_argument("--preview-run-id", default="")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--revision", help="Independently selected revision from the validation job")
     args = parser.parse_args()
-    revision = select_revision(args.repository, args.target, args.release_tag)
+    revision = select_revision(args.repository, args.target, args.release_tag, args.preview_run_id)
     if args.revision is not None and revision != args.revision:
         raise PublicationError("The selected release revision changed after validation.")
-    if args.command != "select":
+    artifact_id = None
+    if args.command == "select":
+        if args.preview_run_id:
+            artifact_id = select_preview_artifact(args.repository, args.release_tag, revision, args.preview_run_id)
+    else:
         expected = committed_tree(args.repository, revision)
         actual = artifact_tree(args.artifact)
-        published = publication_tree(expected, args.repository, args.target, revision)
+        published = publication_tree(expected, args.repository, args.target, revision, args.release_tag)
         verify(actual, expected if args.command == "prepare" else published)
         if args.command == "prepare":
             # Never overlay candidate data onto the checkout containing trusted code.
@@ -157,15 +247,17 @@ def main():
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"revision={revision}\n")
+            if artifact_id is not None:
+                output.write(f"artifact_id={artifact_id}\n")
     print(f"Verified Fern revision: {revision}")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, subprocess.CalledProcessError, KeyError, TypeError) as error:
+    except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError) as error:
         if isinstance(error, PublicationError):
             print(str(error))
         else:
             print("Fern artifact verification failed; check the selected tag and artifact.")
-        raise SystemExit(1)
+        raise SystemExit(1) from None

@@ -61,7 +61,14 @@ func TestFernPublishingIsolatesHistoricalCodeAndCredentials(t *testing.T) {
 		t.Fatal("publish must depend on successful disclosure validation")
 	}
 	for name, job := range workflow.Jobs {
-		if len(job.Permissions) != 1 || job.Permissions["contents"] != "read" {
+		permissions := 1
+		if name == "generate" || name == "validate" {
+			permissions = 2
+			if job.Permissions["actions"] != "read" {
+				t.Errorf("%s needs read access for cross-run artifact reuse", name)
+			}
+		}
+		if len(job.Permissions) != permissions || job.Permissions["contents"] != "read" {
 			t.Errorf("%s must not have OIDC or write permission", name)
 		}
 		foundDownload, foundCurrentPolicy, foundScan, foundVerify := false, false, false, false
@@ -86,6 +93,14 @@ func TestFernPublishingIsolatesHistoricalCodeAndCredentials(t *testing.T) {
 			}
 			if name == "generate" && strings.Contains(step.Run, "//docs:sync") && !strings.Contains(step.Run, "--remote_cache=") {
 				t.Fatal("historical builds must not use the OIDC cache")
+			}
+			if name == "generate" && (strings.Contains(step.Run, "bazelisk") || step.Name == "Check out selected revision" || step.Name == "Upload candidate documentation") {
+				if step.If != "steps.selection.outputs.artifact_id == ''" {
+					t.Fatalf("%s must be skipped when promoting an already built artifact", step.Name)
+				}
+				if step.Env["GH_TOKEN"] != "" {
+					t.Fatalf("%s must not receive the API token used to select the release", step.Name)
+				}
 			}
 			if strings.Contains(step.Run, "load-publish-policy") {
 				foundCurrentPolicy = true
@@ -153,7 +168,7 @@ func TestFernSummaryIdentifiesValidatedRevisionBeforeApproval(t *testing.T) {
 	if policyIndex < 0 || summaryIndex <= policyIndex || artifactIndex <= summaryIndex {
 		t.Fatal("publication summary must identify the independently validated revision before upload and approval")
 	}
-	if len(summary.Env) != 2 || summary.Env["DOCS_TARGET"] != "${{ inputs.target || 'preview' }}" || summary.Env["REVISION"] != "${{ steps.candidate.outputs.revision }}" {
+	if len(summary.Env) != 4 || summary.Env["DOCS_TARGET"] != "${{ inputs.target || 'preview' }}" || summary.Env["REVISION"] != "${{ steps.candidate.outputs.revision }}" {
 		t.Fatal("summary must use the validated SHA and publishing target without receiving publishing credentials")
 	}
 	if summary.If != "" || summary.Uses != "" || summary.Run == "" {
@@ -174,7 +189,8 @@ func TestFernSummaryIdentifiesValidatedRevisionBeforeApproval(t *testing.T) {
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "DOCS_TARGET="+target, "REVISION="+revision,
 				"GITHUB_SERVER_URL="+server, "GITHUB_REPOSITORY="+repository,
-				"GITHUB_STEP_SUMMARY="+file, "FERN_TOKEN=", "FERN_TOKEN_AUTHED=")
+				"GITHUB_STEP_SUMMARY="+file, "FERN_TOKEN=", "FERN_TOKEN_AUTHED=",
+				"DOCS_RELEASE_TAG=", "DOCS_PREVIEW_RUN_ID=")
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("publication summary: %v: %s", err, output)
 			}
