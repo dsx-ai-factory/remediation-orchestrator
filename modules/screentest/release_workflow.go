@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
@@ -31,13 +32,13 @@ const releaseWorkflowIDPrefix = "screentest-release-"
 // Release outcomes. The outcome says what screening concluded about the node,
 // and it decides whether the machine is handed to break-fix.
 const (
-	ReleaseOutcomePassed = "passed"
-	ReleaseOutcomeFailed = "failed"
+	ReleaseOutcomePassed = pipeline.ReleaseOutcomePassed
+	ReleaseOutcomeFailed = pipeline.ReleaseOutcomeFailed
 )
 
 // ErrReleaseOpen is the answer to a release start when a release for the same
 // instance is still running. The request is already being honored.
-var ErrReleaseOpen = errors.New("a release for this instance is already running")
+var ErrReleaseOpen = pipeline.ErrReleaseOpen
 
 // What the release found when it went to delete the instance.
 const (
