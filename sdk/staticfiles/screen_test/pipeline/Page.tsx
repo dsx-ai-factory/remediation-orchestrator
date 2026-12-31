@@ -66,7 +66,6 @@ export function Page({ graph, overviewStats, hasDomainsSummary }: PageProps) {
     function phaseHrefFromId(phaseId: string): string {
         const params = pipelineParams(graph.pipeline)
         params.set('sort', `phase:${phaseId}`)
-        params.set('dir', 'asc')
         return `/screen-test/domains-summary?${params.toString()}`
     }
 

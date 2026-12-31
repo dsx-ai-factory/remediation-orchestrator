@@ -64,6 +64,23 @@ test('MNST ready count excludes a node that left its slurm reservation', async (
     await takeScreenshot(page, testInfo)
 })
 
+test('without topology the pipeline shows node links but no Domains Summary links', async ({
+    page,
+    testData,
+}) => {
+    const host = testData['RECONCILE_LIVE_HOST']
+    expect(host, 'RECONCILE_LIVE_HOST must be seeded').toBeTruthy()
+    await page.goto('/screen-test/pipeline/touchless?tenant=default')
+
+    const canvas = page.getByRole('group', { name: /^pipeline /i })
+    await expect(
+        canvas.getByRole('link', { name: host, exact: true })
+    ).toBeVisible()
+    await expect(
+        canvas.locator('a[href*="/screen-test/domains-summary"]')
+    ).toHaveCount(0)
+})
+
 function hostnames(phaseId: string, status: string, count: number): string[] {
     return Array.from({ length: count }, function makeId(_, i) {
         return `host-${phaseId.toLowerCase()}-${status}-${String(i + 1).padStart(3, '0')}`
@@ -289,10 +306,6 @@ test('touchless pipeline page renders mock graph structure', async ({
             page.getByRole('group', { name: /^pipeline /i })
         ).toBeVisible()
     })
-
-    await expect(
-        page.getByRole('link', { name: /^View domains sorted by/ })
-    ).toHaveCount(0)
 
     const handoffRoles = mockTopology.handoffs.filter(function notTesting(h) {
         return h.class !== 'testing'
@@ -1062,7 +1075,7 @@ test('renders the no-registered-spec state', async ({ page }, testInfo) => {
     await expect(page.getByTestId('no-registered-spec')).toContainText(
         'No registered spec for this pipeline yet'
     )
-    await expect(page.getByRole('group', { name: /^pipeline /i })).toHaveCount(
+    await expect(page.getByRole('group', { name: /^pipeline\b/i })).toHaveCount(
         0
     )
     await takeScreenshot(page, testInfo)
@@ -1091,7 +1104,7 @@ test('a failed first state-summary load shows an error', async ({
                 page.getByTestId('touchless-state-summary-error')
             ).toContainText('Could not load the pipeline state. (HTTP 500)')
             await expect(
-                page.getByRole('group', { name: /^pipeline /i })
+                page.getByRole('group', { name: /^pipeline\b/i })
             ).toHaveCount(0)
             await takeScreenshot(page, testInfo)
         },
