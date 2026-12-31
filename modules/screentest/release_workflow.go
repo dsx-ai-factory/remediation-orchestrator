@@ -168,7 +168,7 @@ func (m *Module) checkMachineOfGoneInstance(ctx workflow.Context, args ReleaseNo
 // the instance's machine ID and what it found. An instance NICo is already
 // deleting is left alone, because an earlier run asked for that delete.
 func (m *Module) deleteScreeningInstance(ctx workflow.Context, instance *nico.Instance, args ReleaseNodeWorkflowArgs) (string, string, error) {
-	machineID, err := releasableInstanceMachineID(instance, args)
+	machineID, err := checkReleasableInstance(instance, args)
 	if err != nil {
 		return "", "", err
 	}
@@ -185,20 +185,17 @@ func (m *Module) deleteScreeningInstance(ctx workflow.Context, instance *nico.In
 	return machineID, releaseInstanceDeleted, nil
 }
 
-// releasableInstanceMachineID checks that the instance is one screening may
+// checkReleasableInstance checks that the instance is one screening may
 // delete and returns its machine ID. Screening shares its VPC with break-fix,
 // so an instance with no screening claim label is refused. A machine ID in the
 // args must match the instance, so a wrong pairing never deletes an instance
 // and then marks a different machine for repair.
-func releasableInstanceMachineID(instance *nico.Instance, args ReleaseNodeWorkflowArgs) (string, error) {
+func checkReleasableInstance(instance *nico.Instance, args ReleaseNodeWorkflowArgs) (string, error) {
 	if strings.TrimSpace(instance.Labels[ClaimLabelScreeningClaimID]) == "" {
 		return "", fmt.Errorf("instance %q has no %s label; it was not created by a screening claim and is not released",
 			args.InstanceID, ClaimLabelScreeningClaimID)
 	}
 	machineID := instance.MachineID
-	if machineID == "" && instance.Machine != nil {
-		machineID = instance.Machine.ID
-	}
 	if machineID == "" {
 		return "", fmt.Errorf("instance %q names no machine", args.InstanceID)
 	}
