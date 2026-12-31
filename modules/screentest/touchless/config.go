@@ -131,5 +131,12 @@ func NewPipeline(cfg ModuleConfig, platformMod scriptrt.Module, deps PlatformDep
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return platforms[cfg.Platform].assemble(cfg, platformMod, deps)
+	module, err := platforms[cfg.Platform].assemble(cfg, platformMod, deps)
+	if err != nil {
+		return nil, err
+	}
+	if err := defineCounters(deps.Metrics); err != nil {
+		return nil, err
+	}
+	return module, nil
 }
