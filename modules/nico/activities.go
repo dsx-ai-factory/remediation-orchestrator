@@ -379,6 +379,98 @@ func (a *activities) GetMachineActivity(ctx context.Context, args GetMachineArgs
 	}, nil
 }
 
+// FindMachineArgs names the machine to find.
+type FindMachineArgs struct {
+	MachineID string `json:"machine_id"`
+}
+
+// FindMachineActivity asks every data hall with a REST client for the
+// machine and returns the first hall that answers with it. The halls are
+// asked at the same time, and the first hit cancels the other requests, so a
+// slow hall does not hold up the answer. A hall that answers "not found" is a
+// miss. If a hall fails in any other way and no hall has the machine, the
+// activity returns an error, because the failed hall may be the one that has
+// it.
+func (a *activities) FindMachineActivity(ctx context.Context, args FindMachineArgs) (*GetMachineResult, error) {
+	log := activity.GetLogger(ctx)
+	if args.MachineID == "" {
+		return nil, nonRetryableNICoError(errors.New("machine_id is required"))
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type hallReply struct {
+		hall    int
+		machine *Machine
+		err     error
+	}
+	// The buffer lets every request finish after an early return.
+	replies := make(chan hallReply, len(a.halls))
+	var asked []string
+	for i := range a.halls {
+		if a.halls[i].client == nil {
+			continue
+		}
+		asked = append(asked, a.halls[i].cluster)
+		go func(hall int) {
+			machine, err := a.halls[hall].client.GetMachine(ctx, args.MachineID)
+			replies <- hallReply{hall: hall, machine: machine, err: err}
+		}(i)
+	}
+
+	errs := make([]error, len(a.halls))
+	for range asked {
+		reply := <-replies
+		if reply.err == nil {
+			cluster := a.halls[reply.hall].cluster
+			reply.machine.DataHall = cluster
+			log.Info("nico.find_machine: ok", "cluster", cluster, "machine_id", args.MachineID)
+			return &GetMachineResult{Success: true, Cluster: cluster, Machine: reply.machine}, nil
+		}
+		errs[reply.hall] = reply.err
+	}
+
+	var failed error
+	forbiddenOnly := true
+	for i, hallErr := range errs {
+		if hallErr == nil || errors.As(hallErr, new(*notFoundError)) {
+			continue
+		}
+		failed = errors.Join(failed, fmt.Errorf("data hall %q: %w", a.halls[i].cluster, hallErr))
+		forbiddenOnly = forbiddenOnly && errors.As(hallErr, new(*forbiddenError))
+	}
+	if failed != nil {
+		err := fmt.Errorf("find machine %q: %w", args.MachineID, failed)
+		log.Info("nico.find_machine: error", "machine_id", args.MachineID, "error", err.Error())
+		// A 403 does not clear on a retry. Any other failure may.
+		if forbiddenOnly {
+			return nil, nonRetryableIfForbidden(err)
+		}
+		return nil, err
+	}
+	if len(asked) == 0 {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"nico REST client not configured for any data hall", "nico_client_unavailable", nil,
+		)
+	}
+	log.Info("nico.find_machine: not found", "machine_id", args.MachineID, "asked", asked)
+	return &GetMachineResult{
+		Error: fmt.Sprintf("no configured data hall has machine %q (asked %s)", args.MachineID, strings.Join(asked, ", ")),
+	}, nil
+}
+
+// FindMachine finds the data hall whose NICo knows the machine and returns
+// the machine from that hall. Each data hall runs its own NICo, so a caller
+// that holds only a machine ID cannot know which hall to ask. A machine that
+// no hall knows comes back as a result with Success false, not an error.
+func (m *Module) FindMachine(ctx workflow.Context, machineID string) (*GetMachineResult, error) {
+	result, err := m.findMachineActFn(ctx, FindMachineArgs{MachineID: machineID}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("find_machine activity failed: %w", err)
+	}
+	return result, nil
+}
+
 // PowerActivity sends a Redfish power action via the NICo REST surface
 // (PATCH nico/machine/{id}/power) using the SSA bearer-token client, avoiding
 // the admin gRPC mTLS/CA trust path.
