@@ -6,6 +6,7 @@ package episode
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
@@ -40,7 +41,8 @@ func (s *Store) CloseTicket(ctx context.Context, id int, occurredAt time.Time, r
 	if recordToClose.Tags["ticket"] == "" {
 		return fmt.Errorf("record %d has no ticket to close", id)
 	}
-	if recordToClose.Tags["resolved"] == "true" {
+	// CLOSED status alone still needs an explicit resolved=true receipt.
+	if strings.EqualFold(recordToClose.Tags["resolved"], "true") {
 		return nil // Already closed
 	}
 	records, err = s.query(ctx, tx, historysdk.QueryConditions{
@@ -56,7 +58,7 @@ func (s *Store) CloseTicket(ctx context.Context, id int, occurredAt time.Time, r
 	// Check that receipt before rejecting the requested close time against the exit.
 	for _, rec := range records {
 		if IsAssignmentEvent(rec.EventType) && rec.Tags["ticket"] == recordToClose.Tags["ticket"] &&
-			rec.Tags["resolved"] == "true" &&
+			strings.EqualFold(rec.Tags["resolved"], "true") &&
 			(rec.OccurredAt.After(recordToClose.OccurredAt) ||
 				(rec.OccurredAt.Equal(recordToClose.OccurredAt) && rec.ID > recordToClose.ID)) {
 			return nil
@@ -126,11 +128,10 @@ func (s *Store) CloseBreakfix(ctx context.Context, breakfixID int, occurredAt ti
 			exitedEvent = ev
 		}
 		ticket := ev.Tags["ticket"]
-		resolved := ev.Tags["resolved"]
 		if ticket == "" {
 			continue
 		}
-		if resolved == "true" {
+		if isTicketResolved(ev.Tags) {
 			delete(unresolvedTicketEvents, ticket)
 		} else {
 			unresolvedTicketEvents[ticket] = ev

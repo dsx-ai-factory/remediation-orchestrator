@@ -5,6 +5,9 @@ package episode
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"reflect"
 	"testing"
 	"time"
 
@@ -12,6 +15,117 @@ import (
 	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
+
+func TestBatchInsertValidatesBeforeTransaction(t *testing.T) {
+	// An absent database ensures validation never reaches Begin or writes a prefix.
+	store := NewStore(nil, nil)
+	for index := range 3 {
+		t.Run(fmt.Sprintf("nil at index %d", index), func(t *testing.T) {
+			records := []*historysdk.Record{{}, {}, {}}
+			records[index] = nil
+			err := store.BatchInsert(t.Context(), records)
+			want := fmt.Sprintf("history record at index %d is required", index)
+			if err == nil || err.Error() != want {
+				t.Fatalf("BatchInsert() error=%v, want %q before opening a transaction", err, want)
+			}
+		})
+	}
+	for _, records := range [][]*historysdk.Record{nil, {}} {
+		if err := store.BatchInsert(t.Context(), records); err != nil {
+			t.Fatalf("empty batch must remain a no-op: %v", err)
+		}
+	}
+}
+
+func TestTicketResolutionCompatibility(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewStore(pool, nil)
+	ctx := t.Context()
+	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, tt := range []struct {
+		name         string
+		tags         map[string]string
+		laterReceipt bool
+		wantResolved bool
+		wantReceipt  bool
+	}{
+		{name: "legacy closed assignment", tags: map[string]string{"status": "CLOSED"}, wantResolved: true},
+		{name: "legacy lowercase status", tags: map[string]string{"status": "closed"}, wantResolved: true},
+		{name: "empty resolved uses status", tags: map[string]string{"resolved": "", "status": "CLOSED"}, wantResolved: true},
+		{name: "case insensitive resolved", tags: map[string]string{"resolved": "TRUE", "status": "OPEN"}, wantResolved: true, wantReceipt: true},
+		{name: "explicit false overrides closed status", tags: map[string]string{"resolved": "false", "status": "CLOSED"}},
+		{name: "open assignment", tags: map[string]string{"status": "OPEN"}},
+		{name: "later legacy receipt", tags: map[string]string{"resolved": "false", "status": "OPEN"}, laterReceipt: true, wantResolved: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			hostname := fmt.Sprintf("node-%03d", i)
+			tags := maps.Clone(tt.tags)
+			tags["ticket"], tags["reason"] = "TICKET-1", "original reason"
+			if err := store.BatchInsert(ctx, []*historysdk.Record{
+				{Hostname: hostname, EventType: ENTERED_BREAKFIX, OccurredAt: when},
+				{Hostname: hostname, EventType: ASSIGNED_TO_PROVIDER, OccurredAt: when.Add(time.Minute), Tags: tags},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			events, err := store.CurrentBreakfixEvents(ctx, hostname)
+			if err != nil || len(events) != 2 {
+				t.Fatalf("opening events=%+v error=%v", events, err)
+			}
+			opening := events[1]
+			if tt.laterReceipt {
+				if _, err = historysdk.NewStore(pool).Append(ctx, &historysdk.Record{
+					Hostname: hostname, EventType: ASSIGNED_TO_PROVIDER, BreakfixID: opening.BreakfixID,
+					OccurredAt: when.Add(2 * time.Minute), Tags: map[string]string{"ticket": "TICKET-1", "status": "CLOSED", "reason": "original resolution"},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				events, err = store.CurrentBreakfixEvents(ctx, hostname)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if owner := CurrentOwnershipEvent(events); (owner == nil) != tt.wantResolved {
+				t.Fatalf("owner=%+v, want resolved=%v", owner, tt.wantResolved)
+			}
+			before := events
+			if err = store.CloseTicket(ctx, opening.ID, when.Add(3*time.Minute), "new resolution"); err != nil {
+				t.Fatal(err)
+			}
+			events, err = store.CurrentBreakfixEvents(ctx, hostname)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCount := len(before)
+			if !tt.wantReceipt {
+				wantCount++
+			}
+			if len(events) != wantCount || !reflect.DeepEqual(before, events[:len(before)]) {
+				t.Fatalf("CloseTicket changed existing history or added a duplicate: events=%+v, want %d records", events, wantCount)
+			}
+			if !tt.wantReceipt && events[len(events)-1].Tags["resolved"] != "true" {
+				t.Fatalf("CloseTicket did not append an explicit resolution: %+v", events)
+			}
+			if err = store.CloseTicket(ctx, opening.ID, when.Add(3*time.Minute), "new resolution"); err != nil {
+				t.Fatal(err)
+			}
+			retried, retryErr := store.CurrentBreakfixEvents(ctx, hostname)
+			if retryErr != nil || !reflect.DeepEqual(events, retried) {
+				t.Fatalf("CloseTicket retry changed history: events=%+v error=%v", retried, retryErr)
+			}
+			before = events
+			if err = store.CloseBreakfix(ctx, opening.BreakfixID, when.Add(4*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			_, events, err = historysdk.NewStore(pool).Query(ctx, historysdk.QueryConditions{BreakfixID: opening.BreakfixID, SortBy: "occurred_at", SortOrder: "ASC"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != len(before)+1 || events[len(events)-1].EventType != EXITED_BREAKFIX || !reflect.DeepEqual(before, events[:len(before)]) {
+				t.Fatalf("CloseBreakfix must append only the exit and preserve resolution reasons: events=%+v", events)
+			}
+		})
+	}
+}
 
 func TestStandaloneEpisodeStore(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)

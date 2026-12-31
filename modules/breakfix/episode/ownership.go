@@ -45,13 +45,19 @@ func CurrentOwnershipEvent(events []*historysdk.Record) *historysdk.Record {
 			continue
 		}
 		key := ticketKey{breakfixID: event.BreakfixID, ticket: event.Tags["ticket"]}
-		resolved := event.Tags["resolved"]
-		// Legacy records use status alone; an explicit resolved tag takes precedence.
-		if strings.EqualFold(resolved, "true") || (resolved == "" && strings.EqualFold(event.Tags["status"], "CLOSED")) {
+		if isTicketResolved(event.Tags) {
 			resolvedTickets[key] = true
 		} else if !resolvedTickets[key] {
 			return event
 		}
 	}
 	return nil
+}
+
+func isTicketResolved(tags map[string]string) bool {
+	// Legacy records use status alone; a nonempty resolved value takes precedence.
+	if resolved := tags["resolved"]; resolved != "" {
+		return strings.EqualFold(resolved, "true")
+	}
+	return strings.EqualFold(tags["status"], "CLOSED")
 }

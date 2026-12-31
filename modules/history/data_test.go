@@ -17,6 +17,48 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
+func TestCloseLegacyTicketClearsOpenTicketIssue(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err = mod.BatchInsert(ctx, []*NodeHistory{
+		{Hostname: "node-001", EventType: ENTERED_BREAKFIX, OccurredAt: when},
+		{
+			Hostname: "node-001", EventType: ASSIGNED_TO_ENGINEER, OccurredAt: when.Add(time.Minute),
+			Tags: map[string]string{"ticket": "TICKET-1", "status": "CLOSED", "reason": "legacy resolution"},
+		},
+		{Hostname: "node-001", EventType: EXITED_BREAKFIX, OccurredAt: when.Add(2 * time.Minute)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, records, err := mod.Query(ctx, QueryConditions{Hostname: "node-001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := mod.checkExitedBreakfixWithOpenTicket(records)
+	if len(issues) != 1 {
+		t.Fatalf("legacy assignment issues=%v, want one open-ticket issue", issues)
+	}
+	for range 2 {
+		if err = mod.CloseTicket(ctx, issues[0].RecordID, issues[0].ExitTime, "Integrity auto fix"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, records, err = mod.Query(ctx, QueryConditions{Hostname: "node-001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remaining := mod.checkExitedBreakfixWithOpenTicket(records); len(remaining) != 0 {
+		t.Fatalf("open-ticket issue remains after closure: %v", remaining)
+	}
+	if len(records) != 4 {
+		t.Fatalf("records=%d, want exactly one explicit resolution receipt", len(records))
+	}
+}
+
 func TestHistory_CRUD(t *testing.T) {
 	ctx := t.Context()
 	mod, err := NewModuleForTest(t)

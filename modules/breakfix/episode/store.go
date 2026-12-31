@@ -61,6 +61,11 @@ func (s *Store) BatchInsert(ctx context.Context, records []*historysdk.Record) (
 	if len(records) == 0 {
 		return nil
 	}
+	for i, record := range records {
+		if record == nil {
+			return fmt.Errorf("history record at index %d is required", i)
+		}
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
