@@ -6,13 +6,12 @@ import { OverviewBar } from './OverviewBar'
 import type { PipelineGraphView, PipelineOverviewStats } from './types'
 
 type PageProps = {
+    hasDomainsSummary: boolean
     graph: PipelineGraphView
     overviewStats: PipelineOverviewStats | null
 }
 
-// touchlessLogParams names the page's own pipeline, since the log otherwise lands on the first
-// registered pipeline, which need not be this one
-function touchlessLogParams(pipelineName: string): URLSearchParams {
+function pipelineParams(pipelineName: string): URLSearchParams {
     const params = new URLSearchParams()
     params.set('pipeline', pipelineName)
     const tenant = new URLSearchParams(window.location.search).get('tenant')
@@ -26,7 +25,7 @@ function touchlessLogHrefForHostname(
     pipelineName: string,
     hostname: string
 ): string {
-    const params = touchlessLogParams(pipelineName)
+    const params = pipelineParams(pipelineName)
     params.set('filter_hostname', hostname)
     params.set('group_by', 'domain_name')
     return `/screen-test/pipeline/touchless/log?${params.toString()}`
@@ -38,14 +37,14 @@ function touchlessLogHrefForHostname(
 // is explicit (not left as the default) because the tile's count is itself already restricted
 // to active-domain nodes -- stating it here documents that invariant instead of relying on it.
 function touchlessLogHrefForMissing(pipelineName: string): string {
-    const params = touchlessLogParams(pipelineName)
+    const params = pipelineParams(pipelineName)
     params.set('filter_is_missing', 'true')
     params.set('filter_domain_status', 'active')
     params.set('latest_only', 'true')
     return `/screen-test/pipeline/touchless/log?${params.toString()}`
 }
 
-export function Page({ graph, overviewStats }: PageProps) {
+export function Page({ graph, overviewStats, hasDomainsSummary }: PageProps) {
     // the page draws only what the registered spec declares, so with none
     // there is nothing truthful to draw
     if (!graph.touchlessConfigured) {
@@ -62,6 +61,12 @@ export function Page({ graph, overviewStats }: PageProps) {
                 a pipeline tick registers its spec.
             </nve-alert>
         )
+    }
+
+    function phaseHrefFromId(phaseId: string): string {
+        const params = pipelineParams(graph.pipeline)
+        params.set('sort', `phase:${phaseId}`)
+        return `/screen-test/domains-summary?${params.toString()}`
     }
 
     // Missing is a pipeline-wide reconciliation concern, not a per-phase status like
@@ -84,6 +89,9 @@ export function Page({ graph, overviewStats }: PageProps) {
             />
             <PipelineCanvas
                 graph={graph}
+                phaseHrefFromId={
+                    hasDomainsSummary ? phaseHrefFromId : undefined
+                }
                 nodeHrefFromHostname={(hostname) => {
                     return touchlessLogHrefForHostname(graph.pipeline, hostname)
                 }}

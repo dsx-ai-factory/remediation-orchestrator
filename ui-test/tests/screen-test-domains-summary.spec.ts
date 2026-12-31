@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Page } from '@playwright/test'
 import { test, expect, takeScreenshot, withRole } from '@/utils/fixtures'
 import { expectPageHeader, expectTable } from '@/utils/assertions'
 
+const SPEC_PIPELINE = 'e2e_touchless_spec_pipeline'
 const DOMAINS_SUMMARY_URL = '/screen-test/domains-summary'
 const TABLE_SELECTOR = '#table-screentest-domains-summary-table'
 
@@ -12,6 +14,145 @@ test.describe.configure({ mode: 'default' })
 
 test.beforeEach(async ({ page }) => {
     await withRole(page, 'operator')
+})
+
+async function openPipeline(page: Page, readyNodeIds: string[] = []) {
+    const path = '/screen-test/pipeline/touchless'
+    await page.route(`**${path}/overview**`, async function overview(route) {
+        await route.fulfill({ json: null })
+    })
+    await page.route(`**${path}/state-summary**`, async function state(route) {
+        await route.fulfill({
+            json: {
+                touchlessConfigured: true,
+                specRegistered: true,
+                pipeline: SPEC_PIPELINE,
+                phases: [
+                    { id: 'SNST', label: 'SNST', role: 'screening', order: 1 },
+                    { id: 'MNST', label: 'MNST', role: 'screening', order: 2 },
+                ],
+                edges: [
+                    {
+                        id: 'first',
+                        fromPhaseId: 'SNST',
+                        toPhaseId: 'MNST',
+                        relationship: 'HISTORY',
+                    },
+                ],
+                handoffs: [],
+                phaseMetrics: [
+                    {
+                        phaseId: 'SNST',
+                        avgRunningSeconds: 0,
+                        readyNodeIds,
+                        runningNodeIds: [],
+                        failedNodeIds: [],
+                        erroredNodeIds: [],
+                        skippedNodeIds: [],
+                    },
+                ],
+                handoffMetrics: [],
+                updatedAt: '2026-05-17T17:24:53.000Z',
+            },
+        })
+    })
+    await page.goto(`${path}?tenant=default`)
+}
+
+async function expectPhaseSummary(page: Page, phase: string) {
+    await expect(
+        page,
+        `${phase} should open Domains Summary in the same tab`
+    ).toHaveURL(function isSummary(url) {
+        return url.pathname === DOMAINS_SUMMARY_URL
+    })
+    const params = Object.fromEntries(new URL(page.url()).searchParams)
+    expect(params).toMatchObject({
+        tenant: 'default',
+        pipeline: SPEC_PIPELINE,
+        sort: `phase:${phase}`,
+    })
+    expect(params).not.toHaveProperty('filter_in_cluster')
+}
+
+test.describe('Touchless phase links', () => {
+    test('clicking +28 reaches a hidden node through Domains Summary', async ({
+        page,
+        testData,
+    }) => {
+        const domain = testData['DOMAIN']
+        const hidden = testData['NODE']
+        expect(domain, 'DOMAIN must be seeded').toBeTruthy()
+        expect(hidden, 'NODE must be seeded').toBeTruthy()
+        const nodes = Array.from({ length: 219 }, function hostname(_, i) {
+            return `node-${i}`
+        })
+        await openPipeline(page, [...nodes, hidden])
+
+        const tank = page.getByLabel('phase SNST', { exact: true })
+        const overflow = tank.getByText('+28', { exact: true })
+        await expect(overflow).toBeVisible()
+        await expect(
+            tank.getByRole('link', { name: hidden, exact: true })
+        ).toHaveCount(0)
+        await expect(
+            tank.getByRole('link', { name: 'View domains sorted by SNST' })
+        ).toHaveAttribute('href', /[?&]tenant=default(?:&|$)/)
+
+        await overflow.click({ force: true })
+        await expectPhaseSummary(page, 'SNST')
+        await expect(
+            page
+                .getByRole('combobox', { name: 'ScreenTest results view' })
+                .locator('option:checked')
+        ).toHaveText(SPEC_PIPELINE)
+        const table = await expectTable(page, { tableSelector: TABLE_SELECTOR })
+        await table.getByRole('link', { name: domain, exact: true }).click()
+        await page
+            .locator('#table-screentest-domain-racks-table')
+            .getByRole('link', { name: domain, exact: true })
+            .click()
+        await expect(
+            page
+                .locator('#table-screentest-rack-detail-table')
+                .getByText(hidden, { exact: true })
+        ).toBeVisible()
+    })
+
+    test('clicking a visible node opens its filtered Touchless log', async ({
+        page,
+    }) => {
+        await openPipeline(page, ['node-1'])
+        await page.getByRole('link', { name: 'node-1', exact: true }).click()
+        await expect(page).toHaveURL(
+            /\/screen-test\/pipeline\/touchless\/log\?/
+        )
+        expect(
+            Object.fromEntries(new URL(page.url()).searchParams)
+        ).toMatchObject({
+            pipeline: SPEC_PIPELINE,
+            filter_hostname: 'node-1',
+        })
+    })
+
+    test('clicking the MNST heading opens Domains Summary for MNST', async ({
+        page,
+    }) => {
+        await openPipeline(page)
+        await page
+            .getByLabel('phase MNST')
+            .getByText('MNST', { exact: true })
+            .click()
+        await expectPhaseSummary(page, 'MNST')
+    })
+
+    test('clicking the tank background opens Domains Summary for MNST', async ({
+        page,
+    }) => {
+        await openPipeline(page)
+        await page.getByLabel('phase MNST').click()
+        await expectPhaseSummary(page, 'MNST')
+    })
 })
 
 test('Domain Summary indicators preserve notification and override navigation context', async ({

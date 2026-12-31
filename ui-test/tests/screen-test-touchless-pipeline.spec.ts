@@ -59,9 +59,26 @@ test('MNST ready count excludes a node that left its slurm reservation', async (
         expect.soft(url.searchParams.get('latest_only')).toBe('true')
     })
 
-    await expect(page.getByRole('img', { name: /pipeline/i })).toBeVisible()
+    await expect(page.getByRole('group', { name: /^pipeline /i })).toBeVisible()
     await page.waitForLoadState('networkidle')
     await takeScreenshot(page, testInfo)
+})
+
+test('without topology the pipeline shows node links but no Domains Summary links', async ({
+    page,
+    testData,
+}) => {
+    const host = testData['RECONCILE_LIVE_HOST']
+    expect(host, 'RECONCILE_LIVE_HOST must be seeded').toBeTruthy()
+    await page.goto('/screen-test/pipeline/touchless?tenant=default')
+
+    const canvas = page.getByRole('group', { name: /^pipeline /i })
+    await expect(
+        canvas.getByRole('link', { name: host, exact: true })
+    ).toBeVisible()
+    await expect(
+        canvas.locator('a[href*="/screen-test/domains-summary"]')
+    ).toHaveCount(0)
 })
 
 function hostnames(phaseId: string, status: string, count: number): string[] {
@@ -284,8 +301,10 @@ test('touchless pipeline page renders mock graph structure', async ({
         ).toBeVisible()
     })
 
-    await test.step('canvas exposes pipeline as accessible image', async () => {
-        await expect(page.getByRole('img', { name: /pipeline/i })).toBeVisible()
+    await test.step('canvas groups the pipeline links', async () => {
+        await expect(
+            page.getByRole('group', { name: /^pipeline /i })
+        ).toBeVisible()
     })
 
     const handoffRoles = mockTopology.handoffs.filter(function notTesting(h) {
@@ -299,9 +318,13 @@ test('touchless pipeline page renders mock graph structure', async ({
 
     await test.step('every pipeline phase renders as a tank', async () => {
         for (const phase of mockTopology.phases) {
-            await expect
-                .soft(page.getByLabel(`phase ${phase.id}`, { exact: true }))
-                .toBeVisible()
+            const tank = page.getByLabel(`phase ${phase.label}`, {
+                exact: true,
+            })
+            await expect(tank.locator(':scope > rect')).toBeVisible()
+            await expect(
+                tank.getByText(phase.label, { exact: true })
+            ).toBeVisible()
         }
     })
 
@@ -1052,7 +1075,9 @@ test('renders the no-registered-spec state', async ({ page }, testInfo) => {
     await expect(page.getByTestId('no-registered-spec')).toContainText(
         'No registered spec for this pipeline yet'
     )
-    await expect(page.getByRole('img', { name: /pipeline/i })).toHaveCount(0)
+    await expect(page.getByRole('group', { name: /^pipeline\b/i })).toHaveCount(
+        0
+    )
     await takeScreenshot(page, testInfo)
 })
 
@@ -1079,7 +1104,7 @@ test('a failed first state-summary load shows an error', async ({
                 page.getByTestId('touchless-state-summary-error')
             ).toContainText('Could not load the pipeline state. (HTTP 500)')
             await expect(
-                page.getByRole('img', { name: /pipeline/i })
+                page.getByRole('group', { name: /^pipeline\b/i })
             ).toHaveCount(0)
             await takeScreenshot(page, testInfo)
         },

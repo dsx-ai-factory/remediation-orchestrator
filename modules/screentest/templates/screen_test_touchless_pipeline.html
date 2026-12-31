@@ -8,7 +8,11 @@
         <span>Touchless Pipeline</span>
     </nve-breadcrumb>
 
-    <div id="screen-test-pipeline-root"></div>
+    {{$hasDomainsSummary := false}} {{range navigation}} {{range .Children}} {{if eq .ID `domains-summary`}}{{$hasDomainsSummary = true}}{{end}} {{end}} {{end}}
+    <div
+        id="screen-test-pipeline-root"
+        data-domains-summary="{{$hasDomainsSummary}}"
+    ></div>
 </section>
 
 <script

@@ -15,13 +15,14 @@ import {
 import { PhaseTank } from './PhaseTank'
 import { PipeBody, PipeLabel } from './PipeEdge'
 import { RoutingArrow } from './RoutingArrow'
-import { routingColor, routingStyle } from './style'
+import { colors, routingColor, routingStyle } from './style'
 import { measureTextWidth } from './svg-utils'
 import type { PipelineGraphView } from './types'
 
 type PipelineCanvasProps = {
     graph: PipelineGraphView
     config?: LayoutConfig
+    phaseHrefFromId?: (phaseId: string) => string
     nodeHrefFromHostname?: (hostname: string) => string
 }
 
@@ -56,6 +57,7 @@ function countFontLoads(loads: number): number {
 export function PipelineCanvas({
     graph,
     config = defaultLayoutConfig,
+    phaseHrefFromId,
     nodeHrefFromHostname,
 }: PipelineCanvasProps) {
     // until the page font loads, labels measure in a fallback font, so the
@@ -92,13 +94,28 @@ export function PipelineCanvas({
 
     return (
         <svg
-            role="img"
+            role="group"
             aria-label={`pipeline ${graph.pipeline}`}
             viewBox={`0 0 ${layout.canvasWidth} ${layout.canvasHeight}`}
             width="100%"
             preserveAspectRatio="xMidYMid meet"
             style={{ display: 'block', maxHeight: 'calc(100vh - 160px)' }}
         >
+            <style>
+                {`
+                .touchless-phase-link:is(:hover, :focus-visible) rect {
+                    stroke: var(--nve-sys-text-link-hover-color, ${colors.text});
+                    stroke-width: 2.5px;
+                }
+                .touchless-phase-link ~ g .touchless-waffle-overflow {
+                    pointer-events: none;
+                    fill: var(--nve-sys-text-link-color, ${colors.textMuted});
+                }
+                .touchless-phase-link:is(:hover, :focus-visible) ~ g .touchless-waffle-overflow {
+                    fill: var(--nve-sys-text-link-hover-color, ${colors.text});
+                }
+                `}
+            </style>
             <defs>
                 {ARROW_KINDS.map(function renderMarker(kind) {
                     return (
@@ -145,6 +162,7 @@ export function PipelineCanvas({
                         <PhaseTank
                             key={phase.id}
                             phase={phase}
+                            phaseHref={phaseHrefFromId?.(phase.id)}
                             metric={phaseMetricById.get(phase.id)}
                             layout={phaseLayout}
                             nodeHrefFromHostname={nodeHrefFromHostname}

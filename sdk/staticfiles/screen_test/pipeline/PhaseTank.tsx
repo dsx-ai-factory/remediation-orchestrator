@@ -11,6 +11,7 @@ import { ChartTooltip } from '../../components/charts/ChartTooltip'
 
 type PhaseTankProps = {
     phase: PhaseNode
+    phaseHref?: string
     metric?: PhaseMetrics
     layout: PhaseLayout
     nodeHrefFromHostname?: (hostname: string) => string
@@ -51,6 +52,7 @@ const ANNOTATION_ORDER: CellStatus[] = ['failed', 'errored', 'skipped', 'ready']
 
 export function PhaseTank({
     phase,
+    phaseHref,
     metric,
     layout,
     nodeHrefFromHostname,
@@ -100,8 +102,8 @@ export function PhaseTank({
         return s.count > 0
     })
 
-    return (
-        <g aria-label={`phase ${phase.label}`}>
+    const frame = (
+        <>
             <rect
                 x={layout.x}
                 y={layout.y}
@@ -119,17 +121,35 @@ export function PhaseTank({
                 textAnchor="middle"
                 fontSize={STYLE.labelFontSize}
                 fontWeight={600}
-                fill={colors.text}
+                fill={phaseHref ? undefined : colors.text}
             >
                 {phase.label}
             </text>
+        </>
+    )
 
+    return (
+        <g aria-label={`phase ${phase.label}`}>
+            {phaseHref ? (
+                <a
+                    className="touchless-phase-link"
+                    href={phaseHref}
+                    aria-label={`View domains sorted by ${phase.label}`}
+                    nve-text="link no-visit"
+                    style={{ fill: 'currentColor' }}
+                >
+                    {frame}
+                </a>
+            ) : (
+                frame
+            )}
             {total === 0 ? (
                 <text
                     x={cx}
                     y={layout.y + layout.height / 2}
                     textAnchor="middle"
                     dominantBaseline="middle"
+                    pointerEvents="none"
                     fontSize={STYLE.emptyFontSize}
                     fill={colors.textMuted}
                 >
