@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	commonpb "go.temporal.io/api/common/v1"
@@ -71,6 +72,39 @@ func (m *mockBulkReindexWorkflowRun) GetFirstExecutionRunID() string { return m.
 
 func (m *mockBulkReindexWorkflowRun) GetRunID() string { return m.runID }
 
+func TestWorkflowRunsGrafanaDashboard(t *testing.T) {
+	store, mainStore := newTestServerStore(t)
+	server := NewServer(store, nil, "queue", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	if err := mainStore.InsertTemporalWorkflowRun(ctx, "example-workflow", "example-run", "test_workflow_type", time.Now(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, dashboard := range []string{"https://tenant.example/logs", ""} {
+		requestCtx := tenant.NewContext(ctx, &tenant.TenantContext{
+			SelectedTenants:     []uuid.UUID{tenantUUID},
+			WorkflowLogsBaseURL: dashboard,
+		})
+		req := httptest.NewRequestWithContext(requestCtx, http.MethodGet, "/temporal-indexer/workflow_runs", nil)
+		req.Header.Set("HX-Request", "true")
+		w := httptest.NewRecorder()
+		server.getWorkflowRuns(w, req)
+
+		body := w.Body.String()
+		if w.Code != http.StatusOK || !strings.Contains(body, "example-workflow") {
+			t.Fatalf("expected workflow in response, got status %d: %s", w.Code, body)
+		}
+		if dashboard == "" {
+			if strings.Contains(body, "Grafana Logs") {
+				t.Error("Grafana Logs should be hidden without a dashboard")
+			}
+		} else if !strings.Contains(body, `href="`+dashboard+"?") {
+			t.Errorf("missing Grafana link to %s", dashboard)
+		}
+	}
+}
+
 func TestTemporalWorkflowHref(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -102,7 +136,7 @@ func TestTemporalWorkflowHref(t *testing.T) {
 
 func TestRegisteredBulkReindexRoutesRespectTenant(t *testing.T) {
 	fake := &mockBulkReindexClient{}
-	server := NewServer(nil, fake, "queue", "", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+	server := NewServer(nil, fake, "queue", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
 	mux := http.NewServeMux()
 	server.RegisterRoutes(authz.NewAuthorizedMux(mux, authz.NewAllowAllAuthorizer()))
 	for _, operation := range []string{"query", "start"} {
@@ -144,7 +178,7 @@ func TestServer_StartBulkReindexWorkflow_TenantScope(t *testing.T) {
 	t.Run("selected tenant is injected into workflow context", func(t *testing.T) {
 		tenantUUID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 		mockCli := &mockBulkReindexClient{}
-		server := NewServer(nil, mockCli, "test-queue", "", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+		server := NewServer(nil, mockCli, "test-queue", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/temporal-indexer/bulk_reindex", strings.NewReader(body))
 		req = req.WithContext(tenant.NewContext(req.Context(), &tenant.TenantContext{
@@ -171,7 +205,7 @@ func TestServer_StartBulkReindexWorkflow_TenantScope(t *testing.T) {
 
 	t.Run("missing tenant returns bad request", func(t *testing.T) {
 		mockCli := &mockBulkReindexClient{}
-		server := NewServer(nil, mockCli, "test-queue", "", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+		server := NewServer(nil, mockCli, "test-queue", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/temporal-indexer/bulk_reindex", strings.NewReader(body))
 		w := httptest.NewRecorder()
@@ -193,7 +227,7 @@ func TestServer_StartBulkReindexWorkflow_TenantScope(t *testing.T) {
 		tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 		tenantB := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 		mockCli := &mockBulkReindexClient{}
-		server := NewServer(nil, mockCli, "test-queue", "", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+		server := NewServer(nil, mockCli, "test-queue", workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/temporal-indexer/bulk_reindex", strings.NewReader(body))
 		req = req.WithContext(tenant.NewContext(req.Context(), &tenant.TenantContext{

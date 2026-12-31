@@ -573,7 +573,7 @@ func withUIRoutes() integration.TestOption {
 
 			if env.Pool != nil {
 				serverStore := temporalindexer.NewServerStore(env.Pool)
-				srv := temporalindexer.NewServer(serverStore, env.TemporalService.GetClient(), env.TemporalWorker.TaskQueue(), "", env.TenantWorkflowExecutor)
+				srv := temporalindexer.NewServer(serverStore, env.TemporalService.GetClient(), env.TemporalWorker.TaskQueue(), env.TenantWorkflowExecutor)
 				srv.RegisterRoutes(env.AuthMux)
 			}
 		}

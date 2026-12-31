@@ -387,7 +387,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	// Initialize script server
 	env.ScriptServer, err = scriptserver.NewScriptServer(
 		env.logger,
-		"",
+		processConfigParsed.Config().WorkflowLogsBaseURL,
 		"", // temporalUIBaseURL - empty for tests
 		maestro,
 		dynamicConfigFetcher,

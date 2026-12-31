@@ -353,6 +353,7 @@ func WithRequestContext(
 				tc.CSP = cfg.CSP
 				tc.EnvColor = cfg.EnvColor
 				tc.TemporalUIBaseURL = cfg.TemporalUIBaseURL
+				tc.WorkflowLogsBaseURL = cfg.WorkflowLogsBaseURL
 				tc.SlurmRacksConfigured = cfg.HasSlurmRackNamingPattern()
 				tc.TopologyAvailable = cfg.IsTopologyAvailable()
 			}

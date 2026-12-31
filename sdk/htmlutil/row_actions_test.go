@@ -5,8 +5,10 @@ package htmlutil
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -43,6 +45,48 @@ func TestTemporalActionIsHiddenFromTableWithoutBaseURL(t *testing.T) {
 	rowAction := NewRowAction(TemporalWorkflow("", ExtractWorkflowIDs))
 	if !rowAction.HiddenFromTable {
 		t.Fatal("expected Temporal action to be hidden from the table without a Temporal URL")
+	}
+}
+
+func TestGrafanaRequiresDestinationAndRun(t *testing.T) {
+	row := map[string]any{"workflow_id": "workflow", "run_id": "run"}
+	for _, base := range []string{"", "  ", "relative", "//metrics.example/d/logs", "ftp://metrics.example"} {
+		action := NewRowAction(Grafana(base, ExtractWorkflowIDs))
+		if !action.HiddenFromTable || action.Href(row) != "" {
+			t.Errorf("unexpected Grafana action for %q", base)
+		}
+	}
+	action := WorkflowRunGrafana("/d/logs")
+	for _, missing := range []string{"workflow_id", "run_id"} {
+		incomplete := map[string]any{"workflow_id": "workflow", "run_id": "run"}
+		delete(incomplete, missing)
+		if action.DisableReason(incomplete) == "" || action.Href(incomplete) != "" {
+			t.Errorf("Grafana action enabled without %s", missing)
+		}
+	}
+}
+
+func TestGrafanaReplacesRunParameters(t *testing.T) {
+	const base = "/d/logs?orgId=1&var-WorkflowID=old&var-RunID=old&from=old&from=older&to=old#panel"
+	row := map[string]any{"workflow_id": "example/run", "run_id": "current", "started_at": time.UnixMilli(1700000000000)}
+	for _, tc := range []struct {
+		action RowAction
+		from   string
+	}{
+		{WorkflowRunGrafana(base), "1699999700000"},
+		{NewRowAction(Grafana(base, ExtractWorkflowIDs)), "now-7d"},
+	} {
+		link, err := url.Parse(tc.action.Href(row))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := url.Values{
+			"orgId": {"1"}, "var-WorkflowID": {"example/run"}, "var-RunID": {"current"},
+			"from": {tc.from}, "to": {"now"},
+		}
+		if link.Path != "/d/logs" || link.Fragment != "panel" || link.Query().Encode() != want.Encode() {
+			t.Errorf("unexpected Grafana link: %s", link)
+		}
 	}
 }
 

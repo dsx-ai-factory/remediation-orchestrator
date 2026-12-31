@@ -61,6 +61,7 @@ type TenantContext struct {
 	Datacenter           string // e.g., "pdx-prod"
 	CSP                  string // e.g., "gcp"
 	EnvColor             string // Environment indicator color (e.g., "#76b900" for prod)
+	WorkflowLogsBaseURL  string // Leave empty to hide Grafana links for workflow logs.
 	TemporalUIBaseURL    string // Base URL for Temporal UI links
 	SlurmRacksConfigured bool   // Whether Slurm racks are configured
 	TopologyAvailable    bool   // Whether any topology provider is enabled
@@ -114,10 +115,11 @@ func TenantDisplayLabel(id, displayName string) string {
 // ParsedConfig contains the parsed tenant configuration from ConfigTOML.
 // TenantManager populates this while building request-scoped TenantInfo.
 type ParsedConfig struct {
-	Datacenter        string `toml:"datacenter"`
-	CSP               string `toml:"csp"`
-	EnvColor          string `toml:"env_color"`
-	TemporalUIBaseURL string `toml:"temporal_ui_base_url"`
+	Datacenter          string `toml:"datacenter"`
+	CSP                 string `toml:"csp"`
+	EnvColor            string `toml:"env_color"`
+	WorkflowLogsBaseURL string `toml:"workflow_logs_base_url"`
+	TemporalUIBaseURL   string `toml:"temporal_ui_base_url"`
 
 	UploadsRemoveOmittedScripts bool `toml:"uploads_remove_omitted_scripts"`
 
@@ -268,6 +270,14 @@ func FromContext(ctx context.Context) *TenantContext {
 		return nil
 	}
 	return val.(*TenantContext)
+}
+
+// WorkflowLogsBaseURL returns the selected tenant's dashboard URL.
+func WorkflowLogsBaseURL(ctx context.Context) string {
+	if tc := FromContext(ctx); tc != nil {
+		return tc.WorkflowLogsBaseURL
+	}
+	return ""
 }
 
 // IdentifierFromContext returns the human-readable tenant ID, falling back to the primary tenant UUID.

@@ -34,16 +34,14 @@ type Server struct {
 	store                  *ServerStore
 	temporalClient         client.Client
 	taskQueue              string
-	workflowLogsBaseURL    string
 	tenantWorkflowExecutor *workflowexec.TenantExecutor
 }
 
-func NewServer(store *ServerStore, temporalClient client.Client, taskQueue string, workflowLogsBaseURL string, tenantWorkflowExecutor *workflowexec.TenantExecutor) *Server {
+func NewServer(store *ServerStore, temporalClient client.Client, taskQueue string, tenantWorkflowExecutor *workflowexec.TenantExecutor) *Server {
 	return &Server{
 		store:                  store,
 		temporalClient:         temporalClient,
 		taskQueue:              taskQueue,
-		workflowLogsBaseURL:    workflowLogsBaseURL,
 		tenantWorkflowExecutor: workflowexec.MustTenantExecutor(tenantWorkflowExecutor),
 	}
 }
@@ -206,7 +204,7 @@ func (s *Server) getWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 
 	temporalUIBaseURL := htmlutil.AuthorizedTemporalUIBaseURL(ctx)
 
-	table, err := s.createWorkflowRunsTable(ctx, temporalUIBaseURL, s.workflowLogsBaseURL)
+	table, err := s.createWorkflowRunsTable(ctx, temporalUIBaseURL)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to create workflow runs table", "error", err)
 		htmlutil.WriteInternalServerError(w, r, "Failed to create workflow runs table")
@@ -224,7 +222,7 @@ func (s *Server) getWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	handler(w, r)
 }
 
-func (s *Server) createWorkflowRunsTable(ctx context.Context, temporalUIBaseURL string, workflowLogsBaseURL string) (*htmlutil.Table, error) {
+func (s *Server) createWorkflowRunsTable(ctx context.Context, temporalUIBaseURL string) (*htmlutil.Table, error) {
 	canIndexerWrite := rbac.Allowed(ctx, rbac.ScopeIndexerWrite)
 	opts := htmlutil.TableOptions{
 		ID:              "temporal-workflow-runs-table",
@@ -233,7 +231,7 @@ func (s *Server) createWorkflowRunsTable(ctx context.Context, temporalUIBaseURL 
 		PageSizes:       []int{25, 50, 100, 200},
 		DefaultSort:     &htmlutil.SortOption{Column: "started_at", Direction: htmlutil.SortDesc},
 		FieldFormatters: createWorkflowRunsTableFormatters(temporalUIBaseURL),
-		RowActions:      createWorkflowRunsRowActions(temporalUIBaseURL, workflowLogsBaseURL),
+		RowActions:      createWorkflowRunsRowActions(temporalUIBaseURL, tenant.WorkflowLogsBaseURL(ctx)),
 		MultiSelect: &htmlutil.MultiSelectConfig{
 			Enabled:        canIndexerWrite,
 			IDField:        "workflow_id",

@@ -165,7 +165,11 @@ class TemporalButton extends HTMLElement {
         )
     }
 
-    private getGrafanaURL(): string {
+    private getGrafanaURL(): string | null {
+        if (!this._workflowID || !this._runID) return null
+        const destination = this.parseHTTPDestination(this._grafanaBasePath)
+        if (!destination) return null
+
         const FIVE_MIN_MS = 5 * 60 * 1000
         const THIRTY_MIN_MS = 30 * 60 * 1000
 
@@ -175,7 +179,12 @@ class TemporalButton extends HTMLElement {
         const endMs = parseInt(this._endTime, 10)
         const to = isNaN(endMs) ? 'now' : String(endMs + THIRTY_MIN_MS)
 
-        return `${this._grafanaBasePath}&var-WorkflowID=${encodeURIComponent(this._workflowID || '')}&var-RunID=${encodeURIComponent(this._runID || '')}&from=${from}&to=${to}`
+        const { url, rootRelative } = destination
+        url.searchParams.set('var-WorkflowID', this._workflowID)
+        url.searchParams.set('var-RunID', this._runID)
+        url.searchParams.set('from', from)
+        url.searchParams.set('to', to)
+        return this.serializeDestination(url, rootRelative)
     }
 
     private attachEventListeners(): void {
@@ -257,15 +266,14 @@ class TemporalButton extends HTMLElement {
     }
 
     private renderBasicBadge(): string {
-        const hasGrafana =
-            this._grafanaBasePath && this._workflowID && this._runID
+        const grafanaURL = this.getGrafanaURL()
         const showLabels = !this._iconOnly
 
         const badges: string[] = []
-        if (hasGrafana) {
+        if (grafanaURL) {
             badges.push(
                 this.renderBadge({
-                    url: this.getGrafanaURL(),
+                    url: grafanaURL,
                     tooltip: 'Grafana',
                     icon: TEMPORAL_ICONS.grafana,
                     color: 'orange-pumpkin',
@@ -289,8 +297,7 @@ class TemporalButton extends HTMLElement {
     }
 
     private renderFullBadges(): string {
-        const hasGrafana =
-            this._grafanaBasePath && this._workflowID && this._runID
+        const grafanaURL = this.getGrafanaURL()
 
         const badges: string[] = [
             this.renderBadge({
@@ -306,10 +313,10 @@ class TemporalButton extends HTMLElement {
                 tenantAware: true,
             }),
         ]
-        if (hasGrafana) {
+        if (grafanaURL) {
             badges.push(
                 this.renderBadge({
-                    url: this.getGrafanaURL(),
+                    url: grafanaURL,
                     tooltip: 'Grafana',
                     icon: TEMPORAL_ICONS.grafana,
                     color: 'orange-pumpkin',

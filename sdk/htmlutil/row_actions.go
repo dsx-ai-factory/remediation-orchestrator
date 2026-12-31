@@ -8,7 +8,9 @@ import (
 	"html"
 	"html/template"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // WorkflowIDExtractor pulls a workflowID and runID from a table row.
@@ -232,17 +234,80 @@ func Debug(extract WorkflowIDExtractor) ActionConfig {
 	}
 }
 
-// Grafana returns an ActionConfig that links to Grafana logs for a workflow.
+// Grafana links a workflow to the configured logs dashboard.
 func Grafana(baseURL string, extract WorkflowIDExtractor) ActionConfig {
+	return grafanaConfig(parseGrafanaBaseURL(baseURL), extract)
+}
+
+// WorkflowRunGrafana uses the indexed run's start and completion times.
+func WorkflowRunGrafana(baseURL string) RowAction {
+	base := parseGrafanaBaseURL(baseURL)
+	action := NewRowAction(grafanaConfig(base, ExtractWorkflowIDs))
+	action.Href = func(row any) string {
+		wfID, runID := ExtractWorkflowIDs(row)
+		fields, _ := row.(map[string]any)
+		start, _ := fields["started_at"].(time.Time)
+		end, _ := fields["completed_at"].(*time.Time)
+		return grafanaURL(base, wfID, runID, start, end)
+	}
+	return action
+}
+
+func parseGrafanaBaseURL(raw string) *url.URL {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	if (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+		return u
+	}
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		return u
+	}
+	return nil
+}
+
+func grafanaConfig(base *url.URL, extract WorkflowIDExtractor) ActionConfig {
 	return ActionConfig{
 		IconName: "maestro-grafana",
 		Label:    "Grafana Logs",
 		Extract:  extract,
 		HrefFn: func(wfID, runID string) string {
-			return fmt.Sprintf("%s&var-WorkflowID=%s&var-RunID=%s&from=now-7d&to=now", baseURL, url.QueryEscape(wfID), url.QueryEscape(runID))
+			return grafanaURL(base, wfID, runID, time.Time{}, nil)
 		},
 		AttrsFn: openInNewWindowAttrs,
+		DisableFn: func(wfID, runID string) string {
+			if wfID == "" || runID == "" {
+				return "Unavailable: missing workflow or run ID."
+			}
+			return ""
+		},
+		HiddenFromTable: base == nil,
 	}
+}
+
+func grafanaURL(base *url.URL, wfID, runID string, start time.Time, end *time.Time) string {
+	if base == nil || wfID == "" || runID == "" {
+		return ""
+	}
+	// Match the time padding in temporal-button.
+	from, to := "now-7d", "now"
+	if !start.IsZero() {
+		from = strconv.FormatInt(start.Add(-5*time.Minute).UnixMilli(), 10)
+	}
+	if end != nil && !end.IsZero() {
+		to = strconv.FormatInt(end.Add(30*time.Minute).UnixMilli(), 10)
+	}
+
+	u := *base
+	query := u.Query()
+	query.Set("var-WorkflowID", wfID)
+	query.Set("var-RunID", runID)
+	query.Set("from", from)
+	query.Set("to", to)
+	u.RawQuery = query.Encode()
+	return u.String()
 }
 
 // Cancel returns an ActionConfig that triggers a cancel-workflow confirmation

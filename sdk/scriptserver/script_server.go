@@ -42,7 +42,6 @@ type ScriptServer struct {
 
 	logger            *slog.Logger
 	temporalUIBaseURL string
-	grafanaBasePath   string
 	authorizer        authz.Authorizer
 
 	dynamicConfigFetcher  scriptworkflow.DynamicConfigFetcher
@@ -119,7 +118,6 @@ func NewScriptServer(
 		m:                     m,
 		logger:                log,
 		temporalUIBaseURL:     temporalUIBaseURL,
-		grafanaBasePath:       workflowLogsBaseURL,
 		dynamicConfigFetcher:  dynamicConfigFetcher,
 		dynamicRuntimeBuilder: runtimeBuilder,
 		workflowAnalyzer:      scriptworkflow.NewWorkflowAnalyzer(log, m.Runtime, runtimeBuilder),
@@ -778,7 +776,7 @@ func (ss *ScriptServer) workflowAnalysisPageHandler(title, defaultView string) h
 			"WorkflowID":        workflowID,
 			"RunID":             runID,
 			"DefaultView":       view,
-			"GrafanaBasePath":   ss.grafanaBasePath,
+			"GrafanaBasePath":   tenant.WorkflowLogsBaseURL(r.Context()),
 		})
 	}
 }
