@@ -39,6 +39,7 @@ var expectedMCPToolNames = []string{
 	"validation_metrics_data",
 	"validation_node_group_run",
 	"validation_node_groups",
+	"validation_node_health_history",
 	"validation_run_failures",
 	"validation_run_summaries",
 	"validation_runs",
