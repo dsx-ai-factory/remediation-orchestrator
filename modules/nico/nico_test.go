@@ -631,6 +631,84 @@ func fakeClient(t *testing.T, machineIDs ...string) *client {
 }
 
 // testTokenSource builds a token source pointed at a test server.
+func TestFindMachineReturnsTheHallThatHasTheMachine(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "fm-a")},
+		{cluster: "grpc-only"},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-b"})
+	if err != nil {
+		t.Fatalf("FindMachineActivity returned error: %v", err)
+	}
+	if !result.Success || result.Error != "" || result.Cluster != "dh2" || result.Machine == nil || result.Machine.ID != "fm-b" || result.Machine.DataHall != "dh2" {
+		t.Fatalf("result = %+v, want fm-b found in dh2", result)
+	}
+}
+
+func TestFindMachineReportsAMachineNoHallHas(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: fakeClient(t, "fm-a")},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-c"})
+	if err != nil {
+		t.Fatalf("FindMachineActivity returned error: %v", err)
+	}
+	if result.Success || !strings.Contains(result.Error, `no configured data hall has machine "fm-c" (asked dh1, dh2)`) {
+		t.Fatalf("result = %+v, want the unknown machine miss", result)
+	}
+}
+
+// A hall that fails may be the one that has the machine, so a miss in the
+// other halls is not proof that the machine does not exist.
+func TestFindMachineFailsWhenAHallCannotAnswerAndNoHallHasTheMachine(t *testing.T) {
+	brokenClient := failingClient(t, http.StatusInternalServerError)
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: brokenClient},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	if _, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-c"}); err == nil || !strings.Contains(err.Error(), `data hall "dh1"`) {
+		t.Fatalf("error = %v, want the dh1 failure", err)
+	}
+	result, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-b"})
+	if err != nil || !result.Success || result.Error != "" || result.Cluster != "dh2" {
+		t.Fatalf("result = %+v, error = %v, want fm-b found in dh2 despite the dh1 failure", result, err)
+	}
+}
+
+// A 403 does not clear on a retry, so the lookup fails at once.
+func TestFindMachineDoesNotRetryWhenEveryFailureIsForbidden(t *testing.T) {
+	a := &activities{halls: []dataHallEntry{
+		{cluster: "dh1", client: failingClient(t, http.StatusForbidden)},
+		{cluster: "dh2", client: fakeClient(t, "fm-b")},
+	}}
+	_, err := executeTestActivity(t, a.FindMachineActivity, FindMachineArgs{MachineID: "fm-c"})
+	var appErr interface{ NonRetryable() bool }
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("error = %v, want a non-retryable error", err)
+	}
+}
+
+// failingClient answers every machine read with the given status.
+func failingClient(t *testing.T, status int) *client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"access_token":"t","expires_in":3600,"token_type":"Bearer"}`)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return newClient(&resolvedRESTConfig{
+		RESTBaseURL:    srv.URL,
+		Org:            "test",
+		RequestTimeout: 5 * time.Second,
+	}, testTokenSource(t, srv.URL+"/token"))
+}
+
 func testTokenSource(t *testing.T, tokenURL string) *ssaauth.TokenSource {
 	t.Helper()
 	ts, err := ssaauth.NewTokenSource(ssaauth.Config{
@@ -926,10 +1004,12 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 		ipxeScript        string
 		subnetID          string
 		vpcPrefixID       string
+		ipFamilies        []IPFamily
 	}{
 		{name: "subnet", operatingSystemID: "os-1", subnetID: "subnet-1"},
 		{name: "VPC prefix", operatingSystemID: "os-1", vpcPrefixID: "prefix-1"},
 		{name: "iPXE script", ipxeScript: "#!ipxe\nboot", vpcPrefixID: "prefix-1"},
+		{name: "prefix picked by NICo from the VPC", operatingSystemID: "os-1", ipFamilies: []IPFamily{IPFamilyIPv4}},
 	}
 
 	for _, tt := range tests {
@@ -968,6 +1048,8 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 					len(request.Interfaces) != 1 ||
 					request.Interfaces[0].SubnetID != tt.subnetID ||
 					request.Interfaces[0].VPCPrefixID != tt.vpcPrefixID ||
+					!slices.Equal(request.Interfaces[0].IPFamilies, tt.ipFamilies) ||
+					(len(tt.ipFamilies) > 0) != (request.Interfaces[0].VPCID == "vpc-1") ||
 					!request.AllowUnhealthyMachine {
 					t.Errorf("create request = %#v", request)
 					w.WriteHeader(http.StatusBadRequest)
@@ -989,6 +1071,7 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 				IPXEScript:        tt.ipxeScript,
 				SubnetID:          tt.subnetID,
 				VPCPrefixID:       tt.vpcPrefixID,
+				IPFamilies:        tt.ipFamilies,
 				DataHall:          "dh1",
 			})
 			if err != nil {
@@ -1008,12 +1091,15 @@ func TestCreateRepairInstanceActivityBuildsNICoRequest(t *testing.T) {
 func TestCreateRepairInstanceActivityReusesMatchingInstance(t *testing.T) {
 	existing := matchingRepairInstanceFixture()
 	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test/nico/machine/machine-1" {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
-			return
 		}
-		writeJSON(t, w, &Machine{ID: "machine-1", Instance: existing})
 	})
 	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
 
@@ -1032,9 +1118,11 @@ func TestCreateRepairInstanceActivityReconcilesUncertainCreate(t *testing.T) {
 			getCount++
 			machine := &Machine{ID: "machine-1"}
 			if getCount > 1 {
-				machine.Instance = existing
+				machine = machineWithInstanceSummary(existing)
 			}
 			writeJSON(t, w, machine)
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
 		case r.Method == http.MethodPost && r.URL.Path == "/v2/org/test/nico/instance":
 			w.WriteHeader(http.StatusConflict)
 		default:
@@ -1047,6 +1135,36 @@ func TestCreateRepairInstanceActivityReconcilesUncertainCreate(t *testing.T) {
 	result := executeCreateRepairInstanceActivity(t, activities)
 	if !result.Success || result.Instance == nil || result.Instance.ID != existing.ID || getCount != 2 {
 		t.Fatalf("unexpected result: %#v, GET count = %d", result, getCount)
+	}
+}
+
+// A machine that holds some other instance fails the create before any POST.
+func TestCreateRepairInstanceActivityFailsWhenTheMachineHasAnotherInstance(t *testing.T) {
+	existing := matchingRepairInstanceFixture()
+	existing.Name = "someone-elses-instance"
+	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
+
+	_, err := activities.CreateRepairInstanceActivity(t.Context(), CreateRepairInstanceArgs{
+		MachineID:         "machine-1",
+		TenantID:          "tenant-1",
+		VPCID:             "vpc-1",
+		OperatingSystemID: "os-1",
+		SubnetID:          "subnet-1",
+		DataHall:          "dh1",
+	})
+	if err == nil || !strings.Contains(err.Error(), `already has instance "instance-1"`) {
+		t.Fatalf("error = %v, want the mismatch error", err)
 	}
 }
 
@@ -1071,6 +1189,105 @@ func executeCreateRepairInstanceActivity(t *testing.T, activities *activities) *
 		t.Fatalf("decode activity result: %v", err)
 	}
 	return &result
+}
+
+// machineWithInstanceSummary is the machine reply as NICo sends it: the
+// instance ID plus a summary that has only the ID, name and status.
+func machineWithInstanceSummary(instance *Instance) *Machine {
+	return &Machine{
+		ID:         "machine-1",
+		InstanceID: instance.ID,
+		Instance:   &Instance{ID: instance.ID, Name: instance.Name, Status: instance.Status},
+	}
+}
+
+// When NICo picked the prefix, the existing instance is reused if its
+// interface sits in the requested VPC.
+func TestCreateRepairInstanceActivityReusesAnInstanceWhosePrefixNICoPicked(t *testing.T) {
+	existing := matchingRepairInstanceFixture()
+	existing.Interfaces = []InstanceInterface{{VPCID: "vpc-1", VPCPrefixID: "prefix-picked"}}
+	client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/machine/machine-1":
+			writeJSON(t, w, machineWithInstanceSummary(existing))
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test/nico/instance/instance-1":
+			writeJSON(t, w, existing)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	activities := &activities{halls: []dataHallEntry{{cluster: "dh1", client: client}}}
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(activities.CreateRepairInstanceActivity)
+	encoded, err := env.ExecuteActivity(activities.CreateRepairInstanceActivity, CreateRepairInstanceArgs{
+		MachineID:         "machine-1",
+		TenantID:          "tenant-1",
+		VPCID:             "vpc-1",
+		OperatingSystemID: "os-1",
+		IPFamilies:        []IPFamily{IPFamilyIPv4},
+		DataHall:          "dh1",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteActivity returned error: %v", err)
+	}
+	var result CreateRepairInstanceResult
+	if err := encoded.Get(&result); err != nil {
+		t.Fatalf("decode activity result: %v", err)
+	}
+	if !result.Success || result.Instance == nil || result.Instance.ID != "instance-1" {
+		t.Fatalf("result = %#v, want the existing instance reused", result)
+	}
+}
+
+func TestMatchingRepairInstanceChecksAddressFamilies(t *testing.T) {
+	request := func(families []IPFamily) RepairInstanceCreateRequest {
+		return RepairInstanceCreateRequest{
+			Name:              "maestro-repair-machine-1",
+			TenantID:          "tenant-1",
+			VPCID:             "vpc-1",
+			MachineID:         "machine-1",
+			OperatingSystemID: "os-1",
+			Interfaces:        []RepairInstanceInterface{{VPCID: "vpc-1", IPFamilies: families}},
+		}
+	}
+	cases := []struct {
+		name     string
+		existing InstanceInterface
+		request  RepairInstanceCreateRequest
+		reused   bool
+	}{
+		{"family present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]IPFamily{IPFamilyIPv4}), true},
+		{"family missing", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), false},
+		{"both families present", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5", "fd00::5/64"}}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), true},
+		{"IPv6 reported only as a prefix", InstanceInterface{VPCID: "vpc-1", IPAddresses: []string{"10.0.0.5"}, IPPrefixes: []string{"10.0.0.0/24", "fd00::/64"}}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), true},
+		{"no address yet", InstanceInterface{VPCID: "vpc-1"}, request([]IPFamily{IPFamilyIPv4, IPFamilyIPv6}), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			existing := matchingRepairInstanceFixture()
+			existing.Interfaces = []InstanceInterface{tc.existing}
+			client := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(t, w, existing)
+			})
+			got, err := matchingRepairInstance(context.Background(), client, &Machine{ID: "machine-1", InstanceID: "instance-1"}, tc.request)
+			// A mismatch is an error, so the create is not sent.
+			if (got != nil) != tc.reused || (err != nil) == tc.reused {
+				t.Fatalf("reused = %v, error = %v, want reused %v", got != nil, err, tc.reused)
+			}
+		})
+	}
+}
+
+func TestRepairInstanceNameDefaultsAndOverrides(t *testing.T) {
+	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1"}); name != "maestro-repair-fm1" {
+		t.Fatalf("default name = %q, want maestro-repair-fm1", name)
+	}
+	if name := repairInstanceName(CreateRepairInstanceArgs{MachineID: "fm1", Name: "maestro-screening-fm1"}); name != "maestro-screening-fm1" {
+		t.Fatalf("override name = %q, want maestro-screening-fm1", name)
+	}
 }
 
 func matchingRepairInstanceFixture() *Instance {
@@ -1103,6 +1320,11 @@ func TestValidateCreateRepairInstanceArgs(t *testing.T) {
 			args.SubnetID = ""
 			args.VPCPrefixID = "prefix-1"
 		}},
+		{name: "valid address families", mutate: func(args *CreateRepairInstanceArgs) {
+			args.SubnetID = ""
+			args.IPFamilies = []IPFamily{IPFamilyIPv4}
+		}},
+		{name: "address families with a subnet", mutate: func(args *CreateRepairInstanceArgs) { args.IPFamilies = []IPFamily{IPFamilyIPv4} }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
 		{name: "missing machine", mutate: func(args *CreateRepairInstanceArgs) { args.MachineID = "" }, wantErr: "machine_id is required"},
 		{name: "missing tenant", mutate: func(args *CreateRepairInstanceArgs) { args.TenantID = "" }, wantErr: "tenant_id is required"},
 		{name: "missing VPC", mutate: func(args *CreateRepairInstanceArgs) { args.VPCID = "" }, wantErr: "vpc_id is required"},
@@ -1112,8 +1334,8 @@ func TestValidateCreateRepairInstanceArgs(t *testing.T) {
 		}},
 		{name: "missing boot source", mutate: func(args *CreateRepairInstanceArgs) { args.OperatingSystemID = "" }, wantErr: "exactly one of operating_system_id or ipxe_script is required"},
 		{name: "both boot sources", mutate: func(args *CreateRepairInstanceArgs) { args.IPXEScript = "#!ipxe\nboot" }, wantErr: "exactly one of operating_system_id or ipxe_script is required"},
-		{name: "missing network selector", mutate: func(args *CreateRepairInstanceArgs) { args.SubnetID = "" }, wantErr: "exactly one of subnet_id or vpc_prefix_id is required"},
-		{name: "both network selectors", mutate: func(args *CreateRepairInstanceArgs) { args.VPCPrefixID = "prefix-1" }, wantErr: "exactly one of subnet_id or vpc_prefix_id is required"},
+		{name: "missing network selector", mutate: func(args *CreateRepairInstanceArgs) { args.SubnetID = "" }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
+		{name: "both network selectors", mutate: func(args *CreateRepairInstanceArgs) { args.VPCPrefixID = "prefix-1" }, wantErr: "exactly one of subnet_id, vpc_prefix_id, or ip_families is required"},
 	}
 
 	for _, tt := range tests {

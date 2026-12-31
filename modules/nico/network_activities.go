@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/workflow"
 )
 
 type resourceGetter[T any] func(*client, context.Context, string) (*T, error)
@@ -68,6 +69,20 @@ func routeResource[T any](
 	return entry, resource, nil
 }
 
+// GetInstance fetches one NICo instance through the named data hall.
+func (m *Module) GetInstance(ctx workflow.Context, args GetInstanceArgs) (*GetInstanceResult, error) {
+	dataHall, err := m.routeDataHall(ctx, args.DataHall)
+	if err != nil {
+		return nil, err
+	}
+	args.DataHall = dataHall
+	result, err := m.getInstanceActFn(ctx, args).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get_instance activity failed: %w", err)
+	}
+	return result, nil
+}
+
 func (a *activities) GetInstanceActivity(ctx context.Context, args GetInstanceArgs) (*GetInstanceResult, error) {
 	entry, instance, err := routeResource(ctx, a, args.DataHall, args.InstanceID, (*client).GetInstance)
 	if err != nil {
@@ -92,6 +107,21 @@ func (a *activities) GetSubnetActivity(ctx context.Context, args GetSubnetArgs) 
 
 	activity.GetLogger(ctx).Info("nico.get_subnet: ok", "cluster", entry.cluster, "subnet_id", args.SubnetID)
 	return &GetSubnetResult{Success: true, Cluster: entry.cluster, Subnet: subnet}, nil
+}
+
+// GetVPC fetches one NICo VPC through the named data hall. The VPC carries
+// the NICo tenant ID, which is not in module config.
+func (m *Module) GetVPC(ctx workflow.Context, args GetVPCArgs) (*GetVPCResult, error) {
+	dataHall, err := m.routeDataHall(ctx, args.DataHall)
+	if err != nil {
+		return nil, err
+	}
+	args.DataHall = dataHall
+	result, err := m.getVPCActFn(ctx, args).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get_vpc activity failed: %w", err)
+	}
+	return result, nil
 }
 
 func (a *activities) GetVPCActivity(ctx context.Context, args GetVPCArgs) (*GetVPCResult, error) {

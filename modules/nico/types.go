@@ -99,8 +99,10 @@ type InstanceInterface struct {
 	VPCID       string   `json:"vpcId,omitempty"`
 	MACAddress  string   `json:"macAddress,omitempty"`
 	IPAddresses []string `json:"ipAddresses,omitempty"`
-	IsPhysical  bool     `json:"isPhysical,omitempty"`
-	Status      string   `json:"status,omitempty"`
+	// IPPrefixes can hold an IPv6 prefix when there is no fixed IPv6 address.
+	IPPrefixes []string `json:"ipPrefixes,omitempty"`
+	IsPhysical bool     `json:"isPhysical,omitempty"`
+	Status     string   `json:"status,omitempty"`
 }
 
 // VPC is a NICo VPC projection used by break-fix context resolution.

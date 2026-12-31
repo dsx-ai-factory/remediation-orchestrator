@@ -116,6 +116,43 @@ type screeningOSTarget struct {
 	caPublicKey string
 }
 
+// deriveScreeningOSTarget reads the CA key and the manifest and names the
+// definition they hash to. The reconciler and the claim resolver both use it,
+// so they always agree on the name.
+func (m *Module) deriveScreeningOSTarget(ctx workflow.Context, prefix, manifestURL string) (screeningOSTarget, error) {
+	if m.fetchSSHUserCAPublicKeyActFn == nil {
+		// Only a hand-built module gets here. A nil stub would panic and
+		// Temporal would retry the workflow task forever.
+		return screeningOSTarget{}, errors.New("screening ca public key activity is not wired")
+	}
+	// Capped like every other step; see screeningStepTimeout.
+	ca, err := m.fetchSSHUserCAPublicKeyActFn(ctx, FetchSSHUserCAPublicKeyArgs{},
+		temporalutil.WithActivityStartToCloseTimeout(screeningStepTimeout.StartToClose),
+		temporalutil.WithActivityScheduleToCloseTimeout(screeningStepTimeout.ScheduleToClose),
+	).Get(ctx)
+	if err != nil {
+		return screeningOSTarget{}, fmt.Errorf("read screening ca public key: %w", err)
+	}
+	manifest, err := m.fetchScreeningManifestActFn(ctx, fetchScreeningImageManifestArgs{ManifestURL: manifestURL}).Get(ctx)
+	if err != nil {
+		return screeningOSTarget{}, fmt.Errorf("fetch screening image manifest: %w", err)
+	}
+	// Both renderers are pure, so a replay sees the same name.
+	bootScript, err := renderScreeningBootScript(manifest)
+	if err != nil {
+		return screeningOSTarget{}, fmt.Errorf("render screening boot script: %w", err)
+	}
+	userData, err := renderScreeningUserData(ca.PublicKey)
+	if err != nil {
+		return screeningOSTarget{}, fmt.Errorf("render screening user data: %w", err)
+	}
+	return screeningOSTarget{
+		name:        screeningOSName(prefix, manifest.ISOSha256, bootScript, userData),
+		manifest:    manifest,
+		caPublicKey: ca.PublicKey,
+	}, nil
+}
+
 // reconcileScreeningOperatingSystems makes sure every configured hall has the
 // screening operating system registered and Ready. Halls are independent NICo
 // instances, so they run in parallel and one hall's failure never stops
@@ -127,45 +164,11 @@ func (m *Module) reconcileScreeningOperatingSystems(ctx workflow.Context, args s
 	if err := args.validate(); err != nil {
 		return nil, fmt.Errorf("screening operating system reconciler: %w", err)
 	}
-	if m.fetchSSHUserCAPublicKeyActFn == nil {
-		// NewModule always builds the stub and ScheduleSpecs withholds the
-		// schedule without it, so only a manual start on a hand-built module
-		// reaches this. Refusing it beats calling a nil stub, which would
-		// panic and have Temporal retry the workflow task forever.
-		return nil, errors.New("screening ca public key activity is not wired")
-	}
 	log := workflow.GetLogger(ctx)
-	// Capped like every other step; see screeningStepTimeout.
-	ca, err := m.fetchSSHUserCAPublicKeyActFn(ctx, FetchSSHUserCAPublicKeyArgs{},
-		temporalutil.WithActivityStartToCloseTimeout(screeningStepTimeout.StartToClose),
-		temporalutil.WithActivityScheduleToCloseTimeout(screeningStepTimeout.ScheduleToClose),
-	).Get(ctx)
+	target, err := m.deriveScreeningOSTarget(ctx, args.OSNamePrefix, args.ManifestURL)
 	if err != nil {
-		log.Error("nico.screening_os_reconciler: could not read the CA public key, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
-		return nil, fmt.Errorf("read screening ca public key: %w", err)
-	}
-	manifest, err := m.fetchScreeningManifestActFn(ctx, fetchScreeningImageManifestArgs{ManifestURL: args.ManifestURL}).Get(ctx)
-	if err != nil {
-		log.Error("nico.screening_os_reconciler: could not read the image manifest, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
-		return nil, fmt.Errorf("fetch screening image manifest: %w", err)
-	}
-	// The documents are rendered here only to name the object; both renderers
-	// are pure, so the replay sees the same name, and a manifest or key that
-	// cannot render fails the run once instead of once per hall.
-	bootScript, err := renderScreeningBootScript(manifest)
-	if err != nil {
-		log.Error("nico.screening_os_reconciler: manifest does not render to a boot script, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
-		return nil, fmt.Errorf("render screening boot script: %w", err)
-	}
-	userData, err := renderScreeningUserData(ca.PublicKey)
-	if err != nil {
-		log.Error("nico.screening_os_reconciler: CA public key does not render to user data, no hall reconciled", "error", err.Error())
-		return nil, fmt.Errorf("render screening user data: %w", err)
-	}
-	target := screeningOSTarget{
-		name:        screeningOSName(args.OSNamePrefix, manifest.ISOSha256, bootScript, userData),
-		manifest:    manifest,
-		caPublicKey: ca.PublicKey,
+		log.Error("nico.screening_os_reconciler: could not derive the definition, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
+		return nil, err
 	}
 
 	hallErrs := make([]error, len(args.DataHalls))
