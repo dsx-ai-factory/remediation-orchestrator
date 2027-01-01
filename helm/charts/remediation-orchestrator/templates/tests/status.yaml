@@ -45,5 +45,13 @@ spec:
         - --silent
         - --max-time
         - "30"
+        {{- /* A CNI can admit a new Pod to the NetworkPolicy only after the Pod starts, and refuses it until then. */}}
+        - --retry
+        - "30"
+        - --retry-delay
+        - "2"
+        - --retry-max-time
+        - "60"
+        - --retry-connrefused
         - {{ printf "http://%s.%s.svc:%v/status" (include "remediation-orchestrator.fullname" .) .Release.Namespace .Values.service.port | quote }}
 {{- end }}

@@ -206,7 +206,9 @@ helm -n <namespace> test remediation-orchestrator --logs
 
 The test Pod runs curl with `--fail-with-body` against the NRO Service's `/status` and
 passes on a successful HTTP status. NRO answers 503 when its core PostgreSQL or Temporal
-check is degraded, and its result can be up to ten seconds old.
+check is degraded, and its result can be up to ten seconds old. curl retries refused
+connections, timeouts and temporary HTTP errors for up to a minute, because some CNIs
+admit a new Pod to a NetworkPolicy only after the Pod has started.
 
 ## Reading failures
 

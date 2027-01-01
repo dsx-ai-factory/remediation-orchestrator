@@ -531,6 +531,22 @@ def test_pod_probe_and_proxy_knobs():
     check.true(s.negatives >= 1, "negative coverage dropped")
 
 
+def test_status_test_pod_outlasts_network_policy_admission():
+    # The test Pod must retry a refused connection: a CNI can admit its IP only after it has started.
+    s = ChartTest()
+    s.render()
+    s.jq_check(
+        """([.[] | select(.kind == "Pod")] | length) == 1
+  and (.[] | select(.kind == "Pod") | .spec
+    | .containers[0].args as $args
+    | ($args | index("--retry-connrefused")) != null
+      and ($args[($args | index("--retry")) + 1] | tonumber) * ($args[($args | index("--retry-delay")) + 1] | tonumber) >= ($args[($args | index("--retry-max-time")) + 1] | tonumber)
+      and ($args[($args | index("--retry-max-time")) + 1] | tonumber) + ($args[($args | index("--max-time")) + 1] | tonumber) < .activeDeadlineSeconds
+      and ($args[-1] | endswith("/status")))""",
+        "the status test Pod must retry refused connections within its deadline",
+    )
+
+
 def test_invalid_deployment_and_security_contexts():
     s = ChartTest()
     # Deployment strategy: Helm removes null keys rather than restoring the chart default, so the
