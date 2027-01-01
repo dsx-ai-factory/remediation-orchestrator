@@ -898,6 +898,40 @@ go_test(
 )
 
 go_test(
+    name = "integration_relay_docker_test",
+    size = "medium",
+    srcs = ["integration_relay_docker_test.go"],
+    data = [
+        "//cmd/agent:agent.image.tar",
+        "//integration/sim/relaysitesim/cmd/relaysitesim:relaysitesim.image.tar",
+    ],
+    embed = [":integration"],
+    tags = [
+        "cpu:3",
+        "no-remote",
+    ],
+    x_defs = {
+        "github.com/dsx-ai-factory/remediation-orchestrator/integration.relayAgentImageTarball": "$(rlocationpath //cmd/agent:agent.image.tar)",
+        "github.com/dsx-ai-factory/remediation-orchestrator/integration.relaySiteSimImageTarball": "$(rlocationpath //integration/sim/relaysitesim/cmd/relaysitesim:relaysitesim.image.tar)",
+    },
+    deps = [
+        "//modules/nico",
+        "//sdk/agentrelay/callhome",
+        "//sdk/agentrelay/callhome/v1:callhome",
+        "//sdk/tenant",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_moby_moby_client//:client",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_github_testcontainers_testcontainers_go//:testcontainers-go",
+        "@com_github_testcontainers_testcontainers_go//wait",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_x_crypto//ssh",
+        "@rules_go//go/runfiles",
+    ],
+)
+
+go_test(
     name = "integration_workflow_toggle_test",
     srcs = ["integration_workflow_toggle_test.go"],
     embed = [":integration"],
