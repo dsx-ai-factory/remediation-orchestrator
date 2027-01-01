@@ -76,7 +76,6 @@ func TestClusterCommandHandlerPagedInventoryAllocationsDoNotScaleWithCluster(t *
 			nodeIDs[i] = fmt.Sprintf("node-%05d", i+1)
 		}
 		cluster := mcs.NewClusterState(nodeIDs...)
-		cluster.SetClusterID("mcs-stress")
 		mcsrender.RegisterDefaults(cluster)
 		return NewClusterCommandHandler(cluster)
 	}
@@ -164,7 +163,6 @@ func TestClusterCommandHandlerMCSListNodesIPsStayValidPast65535Nodes(t *testing.
 		nodeIDs[i] = fmt.Sprintf("node-%05d", i+1)
 	}
 	cluster := mcs.NewClusterState(nodeIDs...)
-	cluster.SetClusterID("mcs-stress")
 	mcsrender.RegisterDefaults(cluster)
 	handler := NewClusterCommandHandler(cluster)
 

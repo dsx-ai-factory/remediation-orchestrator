@@ -205,24 +205,24 @@ func TestTopologyMatchesExplicitNodes(t *testing.T) {
 			topology: `domain_count = 3
 racks_per_domain = 2
 nodes_per_rack = 4
-domain_name_format = "mcs-stress-4d%03d"
+domain_name_format = "fabric%03d"
 rack_name_format = "%s-R%d"
 node_name_format = "%s-T%02d"
 active_reservations = ["oos_triage", "hold"]`,
 			counts: []int{2, 2, 2},
 			nodes:  4,
-			domain: "mcs-stress-4d%03d", rack: "%s-R%d", node: "%s-T%02d",
+			domain: "fabric%03d", rack: "%s-R%d", node: "%s-T%02d",
 		},
 		{
 			name: "rack counts per domain",
 			topology: `rack_counts_per_domain = [1, 3, 2]
 nodes_per_rack = 3
-domain_name_format = "mcs-nvl576d%03d"
+domain_name_format = "fabric%03d"
 rack_name_format = "%s-R%d"
 node_name_format = "%s-T%02d"`,
 			counts: []int{1, 3, 2},
 			nodes:  3,
-			domain: "mcs-nvl576d%03d", rack: "%s-R%d", node: "%s-T%02d",
+			domain: "fabric%03d", rack: "%s-R%d", node: "%s-T%02d",
 		},
 	}
 	for _, tt := range tests {
@@ -318,7 +318,7 @@ func TestTopologyHundredThousandNodes(t *testing.T) {
 domain_count = 5556
 racks_per_domain = 1
 nodes_per_rack = 18
-domain_name_format = "mcs-stress-4d%03d"
+domain_name_format = "fabric%03d"
 rack_name_format = "%s-R%d"
 node_name_format = "%s-T%02d"`))
 	if err != nil {
