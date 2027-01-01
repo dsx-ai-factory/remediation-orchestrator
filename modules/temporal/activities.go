@@ -25,7 +25,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
-type activities struct{}
+type activities struct {
+	tenantWorkflowExecutor *workflowexec.TenantExecutor
+}
 
 // createOrUpdateEntrypointSchedule is a tenant-aware variant used by the
 // moduleloader reconciler. Must be called from a Temporal activity context:

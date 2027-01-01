@@ -18,10 +18,11 @@ func TestRegisteredConstructorReadsTheUIAndHostSettings(t *testing.T) {
 	if !ok {
 		t.Fatal("temporal did not register a constructor")
 	}
-	infra := modules.Infra{Config: modules.Config{
+	infra := modules.NoopInfra()
+	infra.Config = modules.Config{
 		TemporalUIBaseURL: "https://temporal.example.com/namespaces/default/",
 		MaestroHostname:   "orchestrator.example.com",
-	}}
+	}
 	mod, err := r.Construct(r.NewConfig(), modules.NewLoader(), infra, worker.NewMockWorker())
 	if err != nil {
 		t.Fatalf("Construct: %v", err)

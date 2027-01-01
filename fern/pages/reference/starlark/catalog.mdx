@@ -1343,7 +1343,7 @@ proxy_address = "teleport.example.com:443"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides workflow identity helpers, scheduling, event entrypoints and host workflow cancellation.
+Provides workflow identity, execution visibility, scheduling, event entrypoints and host workflow cancellation. In multitenant mode, describe_workflow and list_workflows require an exact tenant match. Single-tenant deployments can also read legacy runs without a tenant tag.
 
 #### Prerequisites
 

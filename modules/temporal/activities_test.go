@@ -31,7 +31,7 @@ func testScheduleTenantContext() context.Context {
 }
 
 func TestScheduleRegistersDuringMetadataValidation(t *testing.T) {
-	temporalModule, err := NewModule("", "", worker.NewMockWorker())
+	temporalModule, err := NewModule("", "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), worker.NewMockWorker())
 	if err != nil {
 		t.Fatalf("NewModule() error = %v", err)
 	}
@@ -60,7 +60,7 @@ temporal.schedule("hourly", wf, ["0 * * * *"])
 }
 
 func TestCreateOrUpdateEntrypointScheduleReturnsPhysicalIDOnArgsFailure(t *testing.T) {
-	temporalModule, err := NewModule("", "", worker.NewMockWorker())
+	temporalModule, err := NewModule("", "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), worker.NewMockWorker())
 	if err != nil {
 		t.Fatalf("NewModule() error = %v", err)
 	}
@@ -134,7 +134,7 @@ func TestCreateOrUpdateEntrypointScheduleReturnsPhysicalIDOnCronFailure(t *testi
 }
 
 func TestScheduleRegistersExplicitPollingPolicy(t *testing.T) {
-	temporalModule, err := NewModule("", "", worker.NewMockWorker())
+	temporalModule, err := NewModule("", "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), worker.NewMockWorker())
 	if err != nil {
 		t.Fatalf("NewModule() error = %v", err)
 	}
@@ -171,7 +171,7 @@ temporal.schedule("poll", wf, ["* * * * *"], overlap = "skip", catchup_window = 
 }
 
 func TestScheduleRejectsUnsafePollingPolicy(t *testing.T) {
-	temporalModule, err := NewModule("", "", worker.NewMockWorker())
+	temporalModule, err := NewModule("", "", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), worker.NewMockWorker())
 	if err != nil {
 		t.Fatalf("NewModule() error = %v", err)
 	}

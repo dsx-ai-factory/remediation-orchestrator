@@ -714,6 +714,12 @@ navigation:
               - page: "temporal.Schedule"
                 slug: "temporal.schedule"
                 path: ./pages/reference/starlark/types/temporal.schedule.mdx
+              - page: "temporal.WorkflowDescription"
+                slug: "temporal.workflowdescription"
+                path: ./pages/reference/starlark/types/temporal.workflowdescription.mdx
+              - page: "temporal.WorkflowExecution"
+                slug: "temporal.workflowexecution"
+                path: ./pages/reference/starlark/types/temporal.workflowexecution.mdx
       # END generated: reference/starlark
       - api: REST API
         api-name: rest

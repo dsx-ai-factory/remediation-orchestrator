@@ -14,6 +14,7 @@ func init() {
 		return NewModule(
 			infra.Config.TemporalUIBaseURL,
 			infra.Config.MaestroHostname,
+			infra.TenantWorkflowExecutor,
 			w,
 		)
 	})
