@@ -34,6 +34,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
@@ -3154,7 +3155,7 @@ func TestRecordSeenNodesFromSyncRecordsRecentNodes(t *testing.T) {
 		t.Fatalf("seed slurm nodes: %v", err)
 	}
 
-	sm := &Module{sa: &slurmActivities{pool: pool}, history: historyMod, clusterID: "module-cluster"}
+	sm := &Module{sa: &slurmActivities{pool: pool}, history: historyMod, presenceStore: historysdk.NewStore(pool), clusterID: "module-cluster"}
 	result, err := executeSlurmActivity[recordSeenNodesFromSyncResult](t, sm.recordSeenNodesFromSync, recordSeenNodesFromSyncArgs{Cutoff: cutoff}, ctxA)
 	if err != nil {
 		t.Fatalf("recordSeenNodesFromSync returned error: %v", err)
@@ -3169,7 +3170,7 @@ func TestRecordSeenNodesFromSyncRecordsRecentNodes(t *testing.T) {
 		t.Fatalf("CountUnseen = %d, want 1", result.CountUnseen)
 	}
 
-	knownHosts, err := historyMod.KnownHosts(ctxA, "cluster1")
+	knownHosts, err := historysdk.NewStore(pool).KnownHosts(ctxA, "cluster1")
 	if err != nil {
 		t.Fatalf("KnownHosts returned error: %v", err)
 	}
@@ -3178,7 +3179,7 @@ func TestRecordSeenNodesFromSyncRecordsRecentNodes(t *testing.T) {
 		t.Fatalf("KnownHosts = %v, want %v", knownHosts, wantKnownHosts)
 	}
 
-	moduleClusterKnownHosts, err := historyMod.KnownHosts(ctxA, "module-cluster")
+	moduleClusterKnownHosts, err := historysdk.NewStore(pool).KnownHosts(ctxA, "module-cluster")
 	if err != nil {
 		t.Fatalf("KnownHosts module cluster returned error: %v", err)
 	}
@@ -3186,7 +3187,7 @@ func TestRecordSeenNodesFromSyncRecordsRecentNodes(t *testing.T) {
 		t.Fatalf("KnownHosts module cluster = %v, want empty", moduleClusterKnownHosts)
 	}
 
-	tenantBKnownHosts, err := historyMod.KnownHosts(ctxB, "cluster1")
+	tenantBKnownHosts, err := historysdk.NewStore(pool).KnownHosts(ctxB, "cluster1")
 	if err != nil {
 		t.Fatalf("KnownHosts tenantB returned error: %v", err)
 	}
@@ -3222,7 +3223,7 @@ func TestRecordSeenNodesFromSyncKeepsKnownHostsWhenNoRecentNodes(t *testing.T) {
 		t.Fatalf("seed slurm nodes: %v", err)
 	}
 
-	sm := &Module{sa: &slurmActivities{pool: pool}, history: historyMod, clusterID: "cluster1"}
+	sm := &Module{sa: &slurmActivities{pool: pool}, history: historyMod, presenceStore: historysdk.NewStore(pool), clusterID: "cluster1"}
 	result, err := executeSlurmActivity[recordSeenNodesFromSyncResult](t, sm.recordSeenNodesFromSync, recordSeenNodesFromSyncArgs{Cutoff: cutoff}, ctxA)
 	if err != nil {
 		t.Fatalf("recordSeenNodesFromSync returned error: %v", err)
@@ -3237,7 +3238,7 @@ func TestRecordSeenNodesFromSyncKeepsKnownHostsWhenNoRecentNodes(t *testing.T) {
 		t.Fatalf("CountUnseen = %d, want 0", result.CountUnseen)
 	}
 
-	knownHosts, err := historyMod.KnownHosts(ctxA, "cluster1")
+	knownHosts, err := historysdk.NewStore(pool).KnownHosts(ctxA, "cluster1")
 	if err != nil {
 		t.Fatalf("KnownHosts returned error: %v", err)
 	}
@@ -3256,7 +3257,7 @@ func TestRecordSeenNodesFromSyncReturnsRetryableErrors(t *testing.T) {
 		}
 		pool.Close()
 
-		sm := &Module{sa: &slurmActivities{pool: pool}, history: historyMod}
+		sm := &Module{sa: &slurmActivities{pool: pool}, history: historyMod, presenceStore: historysdk.NewStore(pool)}
 		_, err = executeSlurmActivity[recordSeenNodesFromSyncResult](t, sm.recordSeenNodesFromSync, recordSeenNodesFromSyncArgs{Cutoff: time.Now()})
 
 		assertRetryableActivityError(t, err)
@@ -3281,7 +3282,7 @@ func TestRecordSeenNodesFromSyncReturnsRetryableErrors(t *testing.T) {
 		}
 		historyPool.Close()
 
-		sm := &Module{sa: &slurmActivities{pool: slurmPool}, history: historyMod}
+		sm := &Module{sa: &slurmActivities{pool: slurmPool}, history: historyMod, presenceStore: historysdk.NewStore(historyPool)}
 		_, err = executeSlurmActivity[recordSeenNodesFromSyncResult](t, sm.recordSeenNodesFromSync, recordSeenNodesFromSyncArgs{Cutoff: cutoff})
 
 		assertRetryableActivityError(t, err)

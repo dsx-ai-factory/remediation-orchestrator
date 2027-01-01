@@ -10,7 +10,6 @@ import (
 	"log/slog"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
@@ -20,6 +19,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -172,17 +172,10 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	if err != nil {
 		return nil, err
 	}
-	// Optional: only the burnup chart reads the node census, and that page
-	// 404s without it rather than blocking the whole module.
-	historyMod, _, err := modules.LoadOptionalDependency[*history.Module](l, "history")
-	if err != nil {
-		return nil, err
-	}
-	// Assign only when history is configured: a nil *history.Module stored
-	// in the interface would be non-nil at the interface level.
+	// Presence storage is shared infrastructure, independent of module configuration.
 	var nodePresenceProvider NodePresenceProvider
-	if historyMod != nil {
-		nodePresenceProvider = historyMod
+	if infra.Pool != nil {
+		nodePresenceProvider = historysdk.NewStore(infra.Pool)
 	}
 
 	// Optional: only data-hall-scoped (DSX) node selection reads the claimed

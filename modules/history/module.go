@@ -11,12 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/metric"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
+	breakfixui "github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/ui"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
@@ -26,14 +25,12 @@ import (
 
 // Module (node history module) maintains a timeseries of events for each node.
 type Module struct {
-	pool                 *pgxpool.Pool
-	uiBasePath           string
-	fn                   activityFuncs
-	logger               *slog.Logger
-	config               *ModuleConfig
-	ticketPrefixURLMap   map[string]TicketSettings
-	meter                metric.Meter
-	historyEventsCounter metric.Int64Counter
+	pool               *pgxpool.Pool
+	uiBasePath         string
+	fn                 activityFuncs
+	logger             *slog.Logger
+	config             *ModuleConfig
+	ticketPrefixURLMap map[string]TicketSettings
 }
 
 func NewModule(mc *ModuleConfig, temporalUIBasePath string, pool *pgxpool.Pool, temporalWorker worker.Worker, logger *slog.Logger) (*Module, error) {
@@ -46,21 +43,6 @@ func NewModule(mc *ModuleConfig, temporalUIBasePath string, pool *pgxpool.Pool, 
 	}
 	mod.registerActivities(temporalWorker)
 
-	// Initialize OTEL meter and define counter for history events
-	mod.meter = otel.GetMeterProvider().Meter(
-		"maestro-history-metrics",
-		metric.WithInstrumentationVersion("1.0.0"),
-	)
-	counter, err := mod.meter.Int64Counter(
-		"maestro_history_events_total",
-		metric.WithDescription("Total number of history events recorded by event type"),
-	)
-	if err != nil {
-		logger.Warn("Failed to define history events counter", "error", err)
-	} else {
-		mod.historyEventsCounter = counter
-	}
-
 	return mod, nil
 }
 
@@ -72,17 +54,7 @@ func (mod *Module) Doc() string {
 func (mod *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: "history",
-		NavItems: []tenant.NavItem{
-			{
-				ID:    tenant.NavGroupBreakFix,
-				Label: tenant.NavGroupBreakFixLabel,
-				Order: tenant.NavGroupBreakFixOrder,
-				Children: []tenant.NavItem{
-					{ID: "history-events", Label: "History Events", Path: "/history", Order: 30},
-					{ID: "history-analytics", Label: "History Analytics", Path: "/history/analytics", Order: 40},
-				},
-			},
-		},
+		NavItems:   breakfixui.Navigation(),
 	}
 }
 

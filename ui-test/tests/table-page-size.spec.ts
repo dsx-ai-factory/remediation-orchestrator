@@ -40,7 +40,7 @@ test('page size preference is shared by every table', async ({ page }) => {
     })
 
     await test.step('a different table picks up the same preference', async () => {
-        await open(page, '/history')
+        await open(page, '/breakfix/history')
         await expect(pageSizeSelect(page)).toHaveValue('50')
     })
 
@@ -50,10 +50,10 @@ test('page size preference is shared by every table', async ({ page }) => {
     })
 
     await test.step('an explicit page_size param wins without clearing the preference', async () => {
-        await open(page, '/history?page_size=25')
+        await open(page, '/breakfix/history?page_size=25')
         await expect(pageSizeSelect(page)).toHaveValue('25')
 
-        await open(page, '/history')
+        await open(page, '/breakfix/history')
         await expect(pageSizeSelect(page)).toHaveValue('50')
     })
 })
@@ -77,7 +77,7 @@ test('a preference larger than a table offers is clamped, not overwritten', asyn
 })
 
 test('history row menus toggle and work after pagination', async ({ page }) => {
-    await open(page, '/history?page_size=25&page=1')
+    await open(page, '/breakfix/history?page_size=25&page=1')
     const rows = page.getByTestId('table-grid').getByTestId('table-row')
     const dropdown = page.getByTestId(
         'shared-dropdown-shared-row-actions-node-history'
@@ -138,7 +138,7 @@ test('history row menus toggle and work after pagination', async ({ page }) => {
 test('history keeps headers and pagination visible while scrolling and changing pages', async ({
     page,
 }) => {
-    await open(page, '/history?page_size=25&page=1')
+    await open(page, '/breakfix/history?page_size=25&page=1')
     const table = page.getByTestId('table-component')
     await expect(table.getByTestId('table-row')).toHaveCount(25)
 
@@ -206,13 +206,16 @@ test('history keeps headers and pagination visible while scrolling and changing 
     const holdPageRequest = new Promise<void>((resolve) => {
         releasePageRequest = resolve
     })
-    await page.route('**/history?**', async function holdPageTwo(route) {
-        const requestURL = new URL(route.request().url())
-        if (requestURL.searchParams.get('page') === '2') {
-            await holdPageRequest
+    await page.route(
+        '**/breakfix/history?**',
+        async function holdPageTwo(route) {
+            const requestURL = new URL(route.request().url())
+            if (requestURL.searchParams.get('page') === '2') {
+                await holdPageRequest
+            }
+            await route.continue()
         }
-        await route.continue()
-    })
+    )
 
     const loadingIndicator = page.getByRole('status', {
         includeHidden: true,
@@ -300,7 +303,10 @@ test('history keeps headers and pagination visible while scrolling and changing 
     })
 
     await test.step('empty results preserve the visible table controls', async () => {
-        await open(page, '/history?filter_hostname=viewport-no-matching-host')
+        await open(
+            page,
+            '/breakfix/history?filter_hostname=viewport-no-matching-host'
+        )
         await expect(table.getByTestId('table-row')).toHaveCount(0)
         await expect.soft(header).toBeInViewport({ ratio: 1 })
         await expect.soft(footer).toBeInViewport({ ratio: 1 })
@@ -310,7 +316,7 @@ test('history keeps headers and pagination visible while scrolling and changing 
 test('history keeps headers and pagination accessible at the end of a 250-row page', async ({
     page,
 }) => {
-    await open(page, '/history?page_size=250&page=1')
+    await open(page, '/breakfix/history?page_size=250&page=1')
     const table = page.getByTestId('table-component')
     const lastRow = table.getByTestId('table-row').last()
     await expect(table.getByTestId('table-row')).toHaveCount(250)

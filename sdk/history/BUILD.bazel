@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "history",
+    srcs = [
+        "data.go",
+        "metrics.go",
+        "presence.go",
+        "queryconditions.go",
+        "record.go",
+        "store.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/pgxutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+    ],
+)
+
+go_test(
+    name = "history_test",
+    srcs = [
+        "metrics_test.go",
+        "presence_test.go",
+        "store_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":history"],
+    tags = ["cpu:2"],
+    deps = [
+        "//sdk/dbtest",
+        "//sdk/telemetry",
+        "//sdk/tenantcontext",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+    ],
+)

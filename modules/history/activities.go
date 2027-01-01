@@ -10,6 +10,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
@@ -234,7 +235,7 @@ type (
 
 // activityRecordSeenNodes adds SEEN history records for the indicated nodes, if they have not been seen recently.
 func (mod *Module) activityRecordSeenNodes(ctx context.Context, args activityRecordSeenInputArgs) (*activityRecordSeenOutputArgs, error) {
-	countSeen, countUnseen, err := mod.RecordSeenNodes(ctx, args.WorkflowID, args.RunID, args.ClusterID, args.Hostnames)
+	countSeen, countUnseen, err := historysdk.NewStore(mod.pool).RecordSeenNodes(ctx, args.WorkflowID, args.RunID, args.ClusterID, args.Hostnames)
 	if err != nil {
 		return nil, err
 	}

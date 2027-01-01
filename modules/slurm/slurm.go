@@ -39,6 +39,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	knowledgestar "github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nodeprobe"
@@ -112,6 +113,7 @@ type drainNodeCallbackSpecOpts struct {
 type Module struct {
 	factCatalog       *knowledgestar.FactCatalog
 	history           *history.Module
+	presenceStore     *historysdk.Store
 	metrics           *metrics.Module
 	command           command.CommandExecutor
 	noderegistry      noderegistry.NodeRegistry
@@ -397,6 +399,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 	sm := &Module{
 		factCatalog:                          factCatalog,
 		history:                              history,
+		presenceStore:                        historysdk.NewStore(p),
 		metrics:                              metrics,
 		command:                              command,
 		noderegistry:                         noderegistry,
@@ -1424,7 +1427,7 @@ func (sm *Module) recordSeenNodesFromSync(ctx context.Context, args recordSeenNo
 		result.RecentlySeenNodes += len(nodeIDs)
 		logger.Info("slurm discovered nodes", "cluster", clusterID, "count", len(nodeIDs))
 
-		countSeen, countUnseen, err := sm.history.RecordSeenNodes(ctx, activityInfo.WorkflowExecution.ID, activityInfo.WorkflowExecution.RunID, clusterID, nodeIDs)
+		countSeen, countUnseen, err := sm.presenceStore.RecordSeenNodes(ctx, activityInfo.WorkflowExecution.ID, activityInfo.WorkflowExecution.RunID, clusterID, nodeIDs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to record seen nodes for cluster %s: %w", clusterID, err)
 		}

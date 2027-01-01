@@ -28,7 +28,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -44,6 +43,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -252,16 +252,12 @@ type SlurmProvider interface {
 	GetActiveReservationsCtx(ctx context.Context) ([]*slurm.Reservation, error)
 }
 
-// NodePresenceProvider reports when each host entered and left the node
-// census. node_history belongs to the history module, which owns the
-// SEEN/UNSEEN alternation the presence record encodes.
-//
-// Optional: only the burnup chart reads it, so a deployment without the
-// history module keeps the rest of screentest and 404s that one page.
+// NodePresenceProvider supplies the shared census without requiring a history
+// module. Builds without a database leave it unset and do not serve burnup pages.
 type NodePresenceProvider interface {
 	// NodePresences returns every host's first arrival and its latest arrival
 	// and departure.
-	NodePresences(ctx context.Context) ([]nodehistory.NodePresence, error)
+	NodePresences(ctx context.Context) ([]historysdk.NodePresence, error)
 }
 
 type NodeGroup struct {

@@ -1,5 +1,30 @@
 # Node History
 
+General event persistence, query filters, and basic mutations are shared through
+[`sdk/history`](../../sdk/history/README.md). This module retains its existing
+Starlark API, activity names and payloads, and script-facing record type.
+Repair event definitions, episode association, closure, and ownership rules
+delegate to [the Break-Fix episode package](../breakfix/episode/README.md).
+Existing scripts need no changes, and the Break-Fix workflow module need not be
+enabled to use history.
+
+Presence aggregation and snapshot reconciliation delegate to `sdk/history`.
+Consumers use `sdk/history.NodePresence` directly. Loading this module registers
+the `history/record_seen` Temporal activity with its existing name and payloads.
+`RecordSeenNodesWF` is a Go helper that schedules that activity; node-presence
+operations have no Starlark binding. The SDK records the existing history-event
+counter automatically, including for consumers that do not load this module.
+
+## Web UI
+
+History Events and History Analytics are served by
+[`modules/breakfix/ui`](../breakfix/ui/README.md) at `/breakfix/history` and
+`/breakfix/analytics`. Loading the history module registers both pages; enabling
+the Break-Fix workflow module is not required. The existing `/history` and
+`/history/analytics` URLs redirect to these pages while preserving tenant
+selection and query parameters. Analytics API endpoints remain under
+`/api/v1/history/`.
+
 The Node History module allows Starlark scripts to record events happening on each node.
 We'll be using this module to record when a node transitions between owners (DCA, SRE, CSP, user) and/or ticket states.
 

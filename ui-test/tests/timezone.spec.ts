@@ -7,7 +7,7 @@ import { expectPageHeader } from '@/utils/assertions'
 test('changing timezone updates timestamps and persists after refresh', async ({
     page,
 }, testInfo) => {
-    await page.goto('/history')
+    await page.goto('/breakfix/history')
     await expectPageHeader(page)
 
     const lastUpdatedText = page.getByText(/Last updated:/).first()

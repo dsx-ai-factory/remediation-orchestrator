@@ -18,7 +18,7 @@ test('History Analytics page loads with charts', async ({ page }) => {
         })
     })
 
-    await page.goto('/history/analytics')
+    await page.goto('/breakfix/analytics')
     await expectPageHeader(page)
 
     await test.step('chart requests preserve tenant context', async () => {
@@ -136,7 +136,7 @@ test('History Analytics page loads with charts', async ({ page }) => {
 })
 
 test('screenshot test', async ({ page }, testInfo) => {
-    await page.goto('/history/analytics')
+    await page.goto('/breakfix/analytics')
     await expectPageHeader(page)
     await takeScreenshot(page, testInfo)
 })

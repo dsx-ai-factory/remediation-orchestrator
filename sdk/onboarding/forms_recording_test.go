@@ -4,7 +4,9 @@
 package onboarding
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/sebdah/goldie/v2"
@@ -21,7 +23,12 @@ import (
 // TODO: delete with the ModuleRegistration.ConfigDescriptor field, once every
 // hand-written form is a method on its config.
 func TestHandWrittenFormsMatchTheRecording(t *testing.T) {
-	recording, err := json.MarshalIndent(modules.ListModuleConfigDescriptors(), "", "  ")
+	forms := modules.ListModuleConfigDescriptors()
+	// Package imports affect registration order; this recording checks form content.
+	slices.SortFunc(forms, func(a, b modules.ModuleConfigDescriptor) int {
+		return cmp.Compare(a.ModuleName, b.ModuleName)
+	})
+	recording, err := json.MarshalIndent(forms, "", "  ")
 	if err != nil {
 		t.Fatalf("encode the onboarding forms: %v", err)
 	}

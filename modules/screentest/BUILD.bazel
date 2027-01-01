@@ -174,6 +174,7 @@ go_library(
         "//sdk/core",
         "//sdk/cspdiscovereddomainsstore",
         "//sdk/fileutil",
+        "//sdk/history",
         "//sdk/htmlutil",
         "//sdk/httpresponse",
         "//sdk/identity",
@@ -372,7 +373,6 @@ go_test(
     deps = [
         "//modules",
         "//modules/agent",
-        "//modules/history",
         "//modules/http",
         "//modules/kubernetes",
         "//modules/nico",
@@ -399,6 +399,7 @@ go_test(
         "//sdk/core",
         "//sdk/cspdiscovereddomainsstore",
         "//sdk/dbtest",
+        "//sdk/history",
         "//sdk/htmlutil",
         "//sdk/httpresponse/httpresponsetest",
         "//sdk/identity",
