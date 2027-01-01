@@ -36,13 +36,13 @@ type activityFuncs struct {
 	isBroken       temporalutil.ExecuteActivityFunc[activityIsBrokenInputArgs, activityIsBrokenOutputArgs]
 	lastEvent      temporalutil.ExecuteActivityFunc[activityLastEventInputArgs, activityLastEventOutputArgs]
 	lastEvents     temporalutil.ExecuteActivityFunc[activityLastEventsByTypeInputArgs, activityLastEventsByTypeOutputArgs]
+	listEvents     temporalutil.ExecuteActivityFunc[listEventsArgs, eventPage]
 }
 
 func (mod *Module) registerActivities(temporalWorker worker.Worker) {
 	mod.fn.currentBreakfixEvents = temporalutil.RegisterActivity(temporalWorker, "history", "current_breakfix_events", mod.activityCurrentBreakfixEvents, temporalutil.DefaultFastTimeout)
 	mod.fn.recordHistory = temporalutil.RegisterActivity(temporalWorker, "history", "record", mod.activityRecordHistory, temporalutil.DefaultFastTimeout)
 	mod.fn.recordSeenNode = temporalutil.RegisterActivity(temporalWorker, "history", "record_seen", mod.activityRecordSeenNodes, temporalutil.DefaultFastTimeout)
-
 	mod.fn.delete = temporalutil.RegisterActivity(temporalWorker, "history", "delete", mod.activityDelete, temporalutil.DefaultFastTimeout)
 	mod.fn.deleteBreakfix = temporalutil.RegisterActivity(temporalWorker, "history", "delete_breakfix", mod.activityDeleteBreakfix, temporalutil.DefaultFastTimeout)
 	mod.fn.setTagValues = temporalutil.RegisterActivity(temporalWorker, "history", "set_tag_values", mod.activitySetTagValues, temporalutil.DefaultFastTimeout)
@@ -55,6 +55,7 @@ func (mod *Module) registerActivities(temporalWorker worker.Worker) {
 	mod.fn.isBroken = temporalutil.RegisterActivity(temporalWorker, "history", "is_broken", mod.activityIsBroken, temporalutil.DefaultFastTimeout)
 	mod.fn.lastEvent = temporalutil.RegisterActivity(temporalWorker, "history", "last_event", mod.activityLastEvent, temporalutil.DefaultFastTimeout)
 	mod.fn.lastEvents = temporalutil.RegisterActivity(temporalWorker, "history", "last_events_by_type", mod.activityLastEventsByType, temporalutil.DefaultFastTimeout)
+	mod.fn.listEvents = temporalutil.RegisterActivity(temporalWorker, "history", "list_events", mod.activityListEvents, temporalutil.DefaultFastTimeout)
 }
 
 type (
