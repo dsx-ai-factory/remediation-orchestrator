@@ -20,10 +20,17 @@ go_library(
 
 go_test(
     name = "simcore_test",
-    srcs = ["renderer_test.go"],
+    srcs = [
+        "cluster_handler_test.go",
+        "renderer_test.go",
+        "scale_soak_test.go",
+        "script_test.go",
+        "sshbridge_test.go",
+    ],
+    embed = [":simcore"],
     deps = [
-        ":simcore",
         "//mcs",
         "//mcs/render",
+        "@org_golang_x_crypto//ssh",
     ],
 )

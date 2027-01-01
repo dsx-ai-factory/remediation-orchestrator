@@ -30,10 +30,22 @@ go_library(
 go_test(
     name = "mcs_test",
     srcs = [
+        "command_classification_test.go",
+        "command_coverage_recorder_test.go",
         "command_coverage_test.go",
         "commands_test.go",
+        "config_test.go",
+        "coverage_report_test.go",
+        "events_test.go",
+        "faulted_gpus_test.go",
+        "power_state_test.go",
+        "render_test_helpers_test.go",
         "slurm_test.go",
+        "state_machine_core_test.go",
+        "state_machine_test.go",
+        "topology_test.go",
         "types_test.go",
     ],
-    deps = [":mcs"],
+    embed = [":mcs"],
+    deps = ["//mcs/render"],
 )
