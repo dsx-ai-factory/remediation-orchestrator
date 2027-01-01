@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -38,16 +39,27 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 		passed        bool
 		status        HostStatus
 		failureReason string
+		passedNodes   any
+		wantPassed    []string
+		wantDecodeErr bool
 	}{
 		{name: "passed", passed: true, status: HostStatusPassed},
 		{name: "failed", passed: false, status: HostStatusFailed, failureReason: "diagnostic failed"},
+		{name: "failed with passed nodes", passed: false, status: HostStatusFailed, failureReason: "diagnostic failed", passedNodes: []string{"node-1"}, wantPassed: []string{"node-1"}},
+		{name: "map-shaped passed nodes", passed: false, failureReason: "diagnostic failed", passedNodes: map[string]any{"node-1": true}, wantDecodeErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			runtime := scriptrt.NewRuntime(slogt.New(t))
-			value, err := scriptrt.MakeStarValue("", map[string]any{
+			verdict := map[string]any{
 				"result": test.passed, "result_record": file,
 				"failure_reason": test.failureReason, "non_fatal_errors": []string{"diagnostic warning"},
-			}).ToStarValue(runtime, "validator_result")
+				// An unrecognized key must keep decoding.
+				"future_key": "ignored",
+			}
+			if test.passedNodes != nil {
+				verdict["passed_nodes"] = test.passedNodes
+			}
+			value, err := scriptrt.MakeStarValue("", verdict).ToStarValue(runtime, "validator_result")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -125,6 +137,18 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 					FixedPhaseConfigs: []FixedPhaseConfig{{PhaseName: "single", PhaseType: fixedPhaseTypeSingle}},
 				},
 			})
+			if test.wantDecodeErr {
+				// A wrong shape discards the whole verdict; the last checkpoint carries the decode error instead.
+				if len(checkpoints) == 0 {
+					t.Fatal("no checkpoint recorded for a malformed verdict")
+				}
+				last := checkpoints[len(checkpoints)-1]
+				noVerdict := len(last.ValidatorResult) == 0 || string(last.ValidatorResult) == "null"
+				if !noVerdict || last.Error == nil || !strings.Contains(*last.Error, "failed to unmarshal query result") {
+					t.Fatalf("checkpoint = %+v, want no verdict and the decode error", last)
+				}
+				return
+			}
 			if workflowErr := env.GetWorkflowError(); workflowErr != nil {
 				t.Fatal(workflowErr)
 			}
@@ -164,6 +188,12 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 			}
 			if _, present := fields["result_record"]; present {
 				t.Fatalf("checkpoint contains result_record: %s", completion.ValidatorResult)
+			}
+			if !reflect.DeepEqual(result.PassedNodes, test.wantPassed) {
+				t.Fatalf("passed nodes = %v, want %v", result.PassedNodes, test.wantPassed)
+			}
+			if _, present := fields["passed_nodes"]; present != (test.wantPassed != nil) {
+				t.Fatalf("checkpoint passed_nodes presence = %v: %s", present, completion.ValidatorResult)
 			}
 			if bytes.Contains(completion.ValidatorResult, []byte(file.FileSourceInternalID)) {
 				t.Fatalf("checkpoint contains the file's internal source ID: %s", completion.ValidatorResult)

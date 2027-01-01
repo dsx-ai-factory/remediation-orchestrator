@@ -212,6 +212,73 @@ func TestAPINodeGroupsSurfacesInfraFailure(t *testing.T) {
 	}
 }
 
+// TestAPINodeGroupsPassedNodes reads the raw JSON because the key must be
+// absent, not null or empty, when the validator reported no passed hosts.
+func TestAPINodeGroupsPassedNodes(t *testing.T) {
+	db := dbtest.NewMaestroTestDB(t)
+	insertMinimalRun(t, db, "passed-nodes")
+	insertMinimalPhaseRun(t, db, "passed-nodes", "wf-passed-nodes-p1", "r-passed-nodes-p1", 1)
+
+	verdicts := map[string]string{
+		"populated": `{"result":false,"known_bad_nodes":{"node-b":"bad"},"passed_nodes":["node-c","node-a"]}`,
+		"legacy":    `{"result":false,"known_bad_nodes":{}}`,
+		"null":      `{"result":false,"passed_nodes":null}`,
+		"empty":     `{"result":false,"passed_nodes":[]}`,
+	}
+	rows := make([]NodeGroupRunRow, 0, len(verdicts))
+	for groupID := range verdicts {
+		rows = append(rows, NodeGroupRunRow{
+			WorkflowID: "wf-child-" + groupID, RunID: "r-child-" + groupID,
+			NodeHostnames: []string{"node-a", "node-b", "node-c"}, GroupID: groupID, GroupType: "individual",
+			Status: ScreenTestRunStatusNotStarted, TestStatus: HostStatusUnknown,
+		})
+	}
+	ids, err := InsertNodeGroupRunsBatch(t.Context(), db, InsertNodeGroupRunsBatchArgs{PhaseRunID: "wf-passed-nodes-p1", Rows: rows})
+	if err != nil {
+		t.Fatalf("insert node group runs: %v", err)
+	}
+	failure := "validator returned a failure"
+	for groupID, verdict := range verdicts {
+		if err := UpdateNodeGroupRun(t.Context(), db, UpdateNodeGroupRunArgs{
+			ID: ids[groupID], Status: ScreenTestRunStatusCompleted, TestStatus: HostStatusFailed,
+			Error: &failure, ValidatorResult: []byte(verdict),
+		}); err != nil {
+			t.Fatalf("update node group run %s: %v", groupID, err)
+		}
+	}
+
+	m := &Module{logger: slogt.New(t), pool: db}
+	rec := serveNodeGroups(m, "/api/v1/screen-test/runs/wf-passed-nodes/node-groups")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Data []struct {
+			GroupID         string                     `json:"group_id"`
+			ValidatorResult map[string]json.RawMessage `json:"validator_result"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decoding response: %v (body %q)", err, rec.Body.String())
+	}
+	if len(resp.Data) != len(verdicts) {
+		t.Fatalf("len(data) = %d, want %d", len(resp.Data), len(verdicts))
+	}
+	for _, g := range resp.Data {
+		raw, present := g.ValidatorResult["passed_nodes"]
+		if g.GroupID != "populated" {
+			if present {
+				t.Errorf("group %s: passed_nodes = %s, want the key omitted", g.GroupID, raw)
+			}
+			continue
+		}
+		// Validator order, not sorted.
+		if string(raw) != `["node-c","node-a"]` {
+			t.Errorf("group populated: passed_nodes = %s, want [\"node-c\",\"node-a\"]", raw)
+		}
+	}
+}
+
 // TestAPINodeGroupsOutcomeForUnfinishedGroup covers a group that never reached
 // a validator: error and validator_result are both absent, and only the
 // non-terminal outcome reveals that nothing ran.
