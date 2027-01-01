@@ -9,12 +9,16 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 )
 
 func TestStartServerRespectsCancelledContext(t *testing.T) {
@@ -97,6 +101,75 @@ func TestNamespacesUseTheirOwnersLogger(t *testing.T) {
 	}
 	if got := serverMessages.Load(); got != 0 {
 		t.Errorf("shared server received %d namespace messages, want 0", got)
+	}
+}
+
+func TestNewNamespaceRunsSchedulesPromptly(t *testing.T) {
+	server, err := StartServer(t.Context(), slogt.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Shutdown)
+	// The server runs a namespace's schedules only after its namespace cache
+	// refreshes. The first schedule starts right after a refresh, so each later
+	// namespace waits for a whole interval. Only the fastest of them has to be
+	// quick, so a busy machine does not fail the test.
+	var waits []time.Duration
+	for range 4 {
+		namespace, err := server.NewNamespace(t.Context(), slogt.New(t), t.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(namespace.Shutdown)
+		_, err = namespace.GetClient().ScheduleClient().Create(t.Context(), client.ScheduleOptions{
+			ID:     "schedule",
+			Paused: true,
+			Action: &client.ScheduleWorkflowAction{Workflow: "workflow", TaskQueue: "queue"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err = TriggerScheduledWorkflow(t.Context(), namespace.GetClient(), "schedule", client.ScheduleTriggerOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		waits = append(waits, time.Since(start))
+	}
+	if fastest := slices.Min(waits[1:]); fastest > time.Second {
+		t.Fatalf("schedules in new namespaces started after %v, want at least one within a second", waits[1:])
+	}
+}
+
+func TestSharedServerRunsTimersWhenTheyAreDue(t *testing.T) {
+	tc := GetSharedTemporal(t).GetClient()
+	w := worker.New(tc, t.Name(), worker.Options{})
+	const timers = 10
+	w.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+		for range timers {
+			if err := workflow.Sleep(ctx, time.Millisecond); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, workflow.RegisterOptions{Name: "sleep"})
+	if err := w.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.Stop)
+
+	start := time.Now()
+	run, err := tc.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{TaskQueue: t.Name()}, "sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Get(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	t.Logf("%d timers of 1ms took %v", timers, elapsed)
+	// Temporal's default settings fire each timer up to a second late.
+	if limit := 3 * time.Second; elapsed > limit {
+		t.Fatalf("%d timers of 1ms took %v, want less than %v", timers, elapsed, limit)
 	}
 }
 
