@@ -4,52 +4,15 @@
 package history
 
 import (
-	"cmp"
-	"slices"
-	"strings"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/breakfix/episode"
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 )
 
-// CurrentOwnershipEvent returns the newest unresolved assignment, or quarantine
-// when it is the newest event in its episode, ordered by occurrence time and ID descending.
-// It does not reorder the input. A nil result means there is no current assignment
-// or quarantine.
+// CurrentOwnershipEvent preserves the legacy event type and pointer identity for callers.
 func CurrentOwnershipEvent(events []*NodeHistory) *NodeHistory {
-	events = slices.Clone(events)
-	slices.SortStableFunc(events, func(a, b *NodeHistory) int {
-		if order := b.OccurredAt.Compare(a.OccurredAt); order != 0 {
-			return order
-		}
-		return cmp.Compare(b.ID, a.ID)
-	})
-	type ticketKey struct {
-		breakfixID int
-		ticket     string
+	records := make([]*historysdk.Record, len(events))
+	for i, event := range events {
+		records[i] = (*historysdk.Record)(event)
 	}
-	resolvedTickets := map[ticketKey]bool{}
-	seenEpisodes := map[int]bool{}
-	for _, event := range events {
-		// A late receipt from an older episode must not displace a newer quarantine.
-		newestInEpisode := !seenEpisodes[event.BreakfixID]
-		seenEpisodes[event.BreakfixID] = true
-		if newestInEpisode && event.EventType == QUARANTINE {
-			return event
-		}
-		// Node detail history can span several breakfix cycles. An old assignment
-		// cannot own a node after that cycle ends or a new one begins.
-		if event.EventType == ENTERED_BREAKFIX || event.EventType == EXITED_BREAKFIX {
-			return nil
-		}
-		if !event.IsAssignmentEvent() {
-			continue
-		}
-		key := ticketKey{breakfixID: event.BreakfixID, ticket: event.Tags["ticket"]}
-		resolved := event.Tags["resolved"]
-		// Legacy records use status alone; an explicit resolved tag takes precedence.
-		if strings.EqualFold(resolved, "true") || (resolved == "" && strings.EqualFold(event.Tags["status"], "CLOSED")) {
-			resolvedTickets[key] = true
-		} else if !resolvedTickets[key] {
-			return event
-		}
-	}
-	return nil
+	return (*NodeHistory)(episode.CurrentOwnershipEvent(records))
 }
