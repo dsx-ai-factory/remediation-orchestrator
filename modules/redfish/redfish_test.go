@@ -6,18 +6,28 @@ package redfish
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/neilotoole/slogt"
 	gofishredfish "github.com/stmcginnis/gofish/redfish"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 // createMockSSHModule creates a mock SSH module for testing
@@ -212,8 +222,7 @@ func TestTesseractIntegration(t *testing.T) {
 func createMockRedfishServer(serverType string) *httptest.Server {
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch serverType {
-		case "valid":
-			// Simulate a valid Redfish server
+		case "valid", "auth_error":
 			switch r.URL.Path {
 			case "/redfish/v1/":
 				w.Header().Set("Content-Type", "application/json")
@@ -222,19 +231,28 @@ func createMockRedfishServer(serverType string) *httptest.Server {
 					"@odata.id": "/redfish/v1/",
 					"@odata.type": "#ServiceRoot.v1_5_0.ServiceRoot",
 					"Id": "RootService",
+					"Links": {"Sessions": {"@odata.id": "/redfish/v1/SessionService/Sessions"}},
 					"Name": "Root Service",
 					"RedfishVersion": "1.8.1",
 					"UUID": "12345678-1234-1234-1234-123456789012"
 				}`))
 			case "/redfish/v1/SessionService/Sessions":
+				if serverType == "auth_error" {
+					w.WriteHeader(http.StatusUnauthorized)
+					w.Write([]byte(`{"error": {"code": "Base.1.0.GeneralError", "message": "Authentication failed"}}`))
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Auth-Token", "mock-session-token")
+				w.Header().Set("Location", "/redfish/v1/SessionService/Sessions/mock-session-id")
 				w.WriteHeader(http.StatusCreated)
 				w.Write([]byte(`{
 					"@odata.id": "/redfish/v1/SessionService/Sessions/mock-session-id",
 					"Id": "mock-session-id",
 					"Name": "User Session"
 				}`))
+			case "/redfish/v1/SessionService/Sessions/mock-session-id":
+				w.WriteHeader(http.StatusNoContent)
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -248,6 +266,7 @@ func createMockRedfishServer(serverType string) *httptest.Server {
 					"@odata.id": "/redfish/v1/",
 					"@odata.type": "#ServiceRoot.v1_5_0.ServiceRoot",
 					"Id": "",
+					"Links": {"Sessions": {"@odata.id": "/redfish/v1/SessionService/Sessions"}},
 					"Name": "Root Service"
 				}`))
 			case "/redfish/v1/SessionService/Sessions":
@@ -257,10 +276,6 @@ func createMockRedfishServer(serverType string) *httptest.Server {
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
-		case "auth_error":
-			// Simulate authentication failures
-			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error": {"code": "Base.1.0.GeneralError", "message": "Authentication failed"}}`))
 		case "invalid_json":
 			// Simulate invalid JSON responses
 			w.Header().Set("Content-Type", "application/json")
@@ -329,127 +344,163 @@ func (m *mockSSHTunnelSuccess) CreateTunnel(ctx context.Context, args ssh.Tunnel
 	}, nil
 }
 
-// TestGetRedfishAvailability tests the getRedfishAvailability function with various scenarios
+func availabilityTarget(t *testing.T, serverType string) string {
+	t.Helper()
+	server := createMockRedfishServer(serverType)
+	if serverType == "connection_refused" {
+		// Probe a closed loopback port so the failure does not depend on DNS.
+		server.Close()
+	} else {
+		t.Cleanup(server.Close)
+	}
+	return server.Listener.Addr().String()
+}
+
 func TestGetRedfishAvailability(t *testing.T) {
-	// Create different types of mock servers
-	validServer := createMockRedfishServer("valid")
-	defer validServer.Close()
-
-	emptyIDServer := createMockRedfishServer("empty_service_id")
-	defer emptyIDServer.Close()
-
-	authErrorServer := createMockRedfishServer("auth_error")
-	defer authErrorServer.Close()
-
-	invalidJSONServer := createMockRedfishServer("invalid_json")
-	defer invalidJSONServer.Close()
-
-	tests := []struct {
+	for _, tc := range []struct {
 		name          string
-		setupModule   func() (*Module, string) // Returns module and target to use
-		username      string
+		serverType    string
 		wantAvailable bool
-		wantErr       bool
-		errorContains string
+		wantErr       string
 	}{
-		{
-			name: "no SSH module - direct connection to unreachable target",
-			setupModule: func() (*Module, string) {
-				config := ModuleConfig{
-					User: "admin",
-					Secrets: map[string]string{
-						"REDFISH_PASSWORD": "password",
-					},
-				}
-				return &Module{
-					config:      config,
-					ssh:         nil, // No SSH module - will attempt direct connection
-					credentials: &staticCredentialProvider{password: config.Secrets["REDFISH_PASSWORD"]},
-				}, "nonexistent-bmc.invalid:443" // Unreachable target
-			},
-			username:      "admin",
-			wantAvailable: false,
-			wantErr:       true,
-			errorContains: "failed to connect to Redfish API",
-		},
-		{
-			name: "with uninitialized SSH module",
-			setupModule: func() (*Module, string) {
-				config := ModuleConfig{
-					User: "admin",
-					Secrets: map[string]string{
-						"REDFISH_PASSWORD": "password",
-					},
-				}
-				return &Module{
-					config:      config,
-					ssh:         &ssh.Module{}, // Uninitialized SSH module
-					credentials: &staticCredentialProvider{password: config.Secrets["REDFISH_PASSWORD"]},
-				}, "test-target"
-			},
-			username:      "admin",
-			wantAvailable: false,
-			wantErr:       true,
-			errorContains: "SSH activities not initialized",
-		},
-		{
-			name: "direct connection with wrong credentials to valid server",
-			setupModule: func() (*Module, string) {
-				config := ModuleConfig{
-					User: "admin",
-					Secrets: map[string]string{
-						"REDFISH_PASSWORD": "wrongpassword",
-					},
-				}
-
-				// Extract host:port from the auth error server
-				serverURL := authErrorServer.URL // https://127.0.0.1:port
-				target := strings.TrimPrefix(serverURL, "https://")
-
-				return &Module{
-					config:      config,
-					ssh:         nil,
-					credentials: &staticCredentialProvider{password: config.Secrets["REDFISH_PASSWORD"]},
-				}, target
-			},
-			username:      "wronguser",
-			wantAvailable: false,
-			wantErr:       true,
-			errorContains: "failed to connect to Redfish API",
-		},
+		{name: "connection refused", serverType: "connection_refused"},
+		{name: "healthy", serverType: "valid", wantAvailable: true},
+		{name: "wrong credentials", serverType: "auth_error", wantErr: "failed to connect to Redfish API"},
+		{name: "invalid response", serverType: "invalid_json", wantErr: "failed to connect to Redfish API"},
+		{name: "missing service ID", serverType: "empty_service_id", wantErr: "redfish service ID is empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := availabilityTarget(t, tc.serverType)
+			m := &Module{credentials: &staticCredentialProvider{password: rand.Text()}}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			available, err := getRedfishAvailability(ctx, m, target, "admin", "")
+			if tc.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("error = %v, want error containing %q", err, tc.wantErr)
+			}
+			if available != tc.wantAvailable {
+				t.Errorf("available = %t, want %t", available, tc.wantAvailable)
+			}
+		})
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+	t.Run("uninitialized SSH module", func(t *testing.T) {
+		m := &Module{ssh: &ssh.Module{}, credentials: &staticCredentialProvider{password: rand.Text()}}
+		available, err := getRedfishAvailability(t.Context(), m, "test-target", "admin", "")
+		if available || err == nil || !strings.Contains(err.Error(), "SSH activities not initialized") {
+			t.Errorf("got (%t, %v), want SSH initialization error", available, err)
+		}
+	})
+}
 
-			module, target := tt.setupModule()
-
-			// Test the actual getRedfishAvailability function
-			available, err := getRedfishAvailability(ctx, module, target, tt.username, "")
-
-			// Check if error expectation matches
-			if (err != nil) != tt.wantErr {
-				t.Errorf("getRedfishAvailability() error = %v, wantErr %v", err, tt.wantErr)
-				return
+func TestProbeLoginErrorAtDeadline(t *testing.T) {
+	// Login can finish before the deadline but the probe can observe both errors.
+	for _, serverType := range []string{"auth_error", "invalid_json"} {
+		t.Run(serverType, func(t *testing.T) {
+			target := availabilityTarget(t, serverType)
+			_, err := makeClientWithContext(t.Context(), target, "admin", rand.Text(), nil)
+			if err == nil {
+				t.Fatal("expected login to fail")
 			}
-
-			// Check if availability result matches expectation
-			if available != tt.wantAvailable {
-				t.Errorf("getRedfishAvailability() available = %v, wantAvailable %v", available, tt.wantAvailable)
+			if got := probeLoginError(err, context.DeadlineExceeded); got != err {
+				t.Fatalf("probe replaced %v with %v", err, got)
 			}
+		})
+	}
 
-			// Verify that errors contain meaningful information
+	_, invalidTarget := directEndpoint("bmc..example.org")
+	if got := probeLoginError(invalidTarget, context.DeadlineExceeded); got != invalidTarget {
+		t.Errorf("probe replaced invalid target error with %v", got)
+	}
+
+	canceled := fmt.Errorf("connect: %w", context.Canceled)
+	if got := probeLoginError(canceled, context.DeadlineExceeded); !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("probe deadline canceled login, got %v", got)
+	}
+	for _, cause := range []error{nil, context.Canceled} {
+		if got := probeLoginError(canceled, cause); got != canceled {
+			t.Errorf("cancellation with cause %v changed to %v", cause, got)
+		}
+	}
+}
+
+func TestBMCUnreachable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"name not found", &net.DNSError{IsNotFound: true}, true},
+		{"resolver failure", &net.DNSError{IsTemporary: true}, false},
+		{"connection refused", syscall.ECONNREFUSED, true},
+		{"host unreachable", syscall.EHOSTUNREACH, true},
+		{"network unreachable", syscall.ENETUNREACH, true},
+		{"dial timeout", &net.OpError{Op: "dial", Err: syscall.ETIMEDOUT}, true},
+		{"probe deadline", context.DeadlineExceeded, true},
+		{"cancellation", context.Canceled, false},
+		{"other error", errors.New("no such host"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := fmt.Errorf("connect: %w", tc.err)
+			if got := bmcUnreachable(err); got != tc.want {
+				t.Errorf("bmcUnreachable(%v) = %t, want %t", err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRedfishAvailabilityWorkflow(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		serverType string
+		want       bool
+	}{
+		{"authenticated", "valid", true},
+		{"connection refused", "connection_refused", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := workertest.NewRecordingWorker()
+			m, err := NewModule(&ModuleConfig{Secrets: map[string]string{"REDFISH_PASSWORD": rand.Text()}}, w, nil, nil)
 			if err != nil {
-				if err.Error() == "" {
-					t.Error("getRedfishAvailability() returned empty error message")
-				}
+				t.Fatal(err)
+			}
+			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("redfish", m)))
+			target := availabilityTarget(t, tc.serverType)
+			session, err := rt.LoadScript(&scriptrt.Script{
+				Name:     "availability.star",
+				Contents: fmt.Sprintf("def main():\n    return redfish.get_redfish_availability(\"admin\", \"\", %q)\n", target),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mainFn, err := session.GetGlobal("main")
+			if err != nil {
+				t.Fatal(err)
+			}
 
-				// Check for specific error messages
-				if tt.errorContains != "" && !contains(err.Error(), tt.errorContains) {
-					t.Errorf("Expected error to contain '%s', got: %v", tt.errorContains, err)
+			const name = "redfish/get_redfish_availability"
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(w.Activities[name], activity.RegisterOptions{Name: name})
+			attempts := 0
+			env.SetOnActivityStartedListener(func(*activity.Info, context.Context, converter.EncodedValues) { attempts++ })
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				result, err := session.Execute(mainFn, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
+				if err != nil {
+					return err
 				}
+				if got := result.Value(); got != tc.want {
+					return fmt.Errorf("Starlark returned %v, want %t", got, tc.want)
+				}
+				return nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			if attempts != 1 {
+				t.Errorf("activity attempts = %d, want 1", attempts)
 			}
 		})
 	}
@@ -468,6 +519,40 @@ func anyMatch(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestAvailabilityLogoutSurvivesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	loggedOut := make(chan struct{})
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /redfish/v1/":
+			fmt.Fprint(w, `{"Id":"Root","Links":{"Sessions":{"@odata.id":"/sessions"}}}`)
+		case "POST /sessions":
+			w.Header().Set("Location", "/sessions/1")
+			w.Header().Set("X-Auth-Token", "mock")
+			w.WriteHeader(http.StatusCreated)
+		case "DELETE /sessions/1":
+			cancel()
+			w.WriteHeader(http.StatusNoContent)
+			close(loggedOut)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	m := &Module{credentials: &staticCredentialProvider{password: rand.Text()}}
+	available, err := getRedfishAvailability(ctx, m, server.Listener.Addr().String(), "admin", "")
+	if available || !errors.Is(err, context.Canceled) {
+		t.Fatalf("got (%t, %v), want cancellation after logout", available, err)
+	}
+	select {
+	case <-loggedOut:
+	default:
+		t.Fatal("probe returned before session cleanup")
+	}
 }
 
 // TestGetRedfishAvailabilityEdgeCases tests edge cases and error conditions
@@ -493,6 +578,16 @@ func TestGetRedfishAvailabilityEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("expired parent deadline", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+		m := &Module{credentials: &staticCredentialProvider{password: rand.Text()}}
+		available, err := getRedfishAvailability(ctx, m, "nonexistent-bmc.invalid", "admin", "")
+		if available || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got (%t, %v), want parent deadline error", available, err)
+		}
+	})
+
 	t.Run("cancelled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // Cancel immediately
@@ -507,8 +602,8 @@ func TestGetRedfishAvailabilityEdgeCases(t *testing.T) {
 		if available {
 			t.Error("Expected availability to be false for cancelled context")
 		}
-		if err == nil {
-			t.Error("Expected error for cancelled context, got nil")
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("got %v, want cancellation", err)
 		}
 	})
 
