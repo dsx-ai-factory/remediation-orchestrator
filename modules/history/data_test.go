@@ -5,14 +5,59 @@ package history
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	historysdk "github.com/dsx-ai-factory/remediation-orchestrator/sdk/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
+
+func TestCloseLegacyTicketClearsOpenTicketIssue(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err = mod.BatchInsert(ctx, []*NodeHistory{
+		{Hostname: "node-001", EventType: ENTERED_BREAKFIX, OccurredAt: when},
+		{
+			Hostname: "node-001", EventType: ASSIGNED_TO_ENGINEER, OccurredAt: when.Add(time.Minute),
+			Tags: map[string]string{"ticket": "TICKET-1", "status": "CLOSED", "reason": "legacy resolution"},
+		},
+		{Hostname: "node-001", EventType: EXITED_BREAKFIX, OccurredAt: when.Add(2 * time.Minute)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, records, err := mod.Query(ctx, QueryConditions{Hostname: "node-001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := mod.checkExitedBreakfixWithOpenTicket(records)
+	if len(issues) != 1 {
+		t.Fatalf("legacy assignment issues=%v, want one open-ticket issue", issues)
+	}
+	for range 2 {
+		if err = mod.CloseTicket(ctx, issues[0].RecordID, issues[0].ExitTime, "Integrity auto fix"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, records, err = mod.Query(ctx, QueryConditions{Hostname: "node-001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remaining := mod.checkExitedBreakfixWithOpenTicket(records); len(remaining) != 0 {
+		t.Fatalf("open-ticket issue remains after closure: %v", remaining)
+	}
+	if len(records) != 4 {
+		t.Fatalf("records=%d, want exactly one explicit resolution receipt", len(records))
+	}
+}
 
 func TestHistory_CRUD(t *testing.T) {
 	ctx := t.Context()
@@ -238,6 +283,49 @@ func TestHistory_CRUD(t *testing.T) {
 	}
 	if events[0].EventType != ENTERED_BREAKFIX || events[0].Hostname != "xpu-h100-1111" || events[0].BreakfixID == 1234 || events[0].BreakfixID == 0 {
 		t.Fatalf("unexpected event data: %v", events[0])
+	}
+}
+
+func TestHistory_SDKSharesLegacyRecords(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err = mod.Insert(ctx, &NodeHistory{Hostname: "node-001", EventType: ENTERED_BREAKFIX}); err != nil {
+		t.Fatal(err)
+	}
+	store := historysdk.NewStore(mod.pool)
+	_, records, err := store.Query(ctx, historysdk.QueryConditions{Hostname: "node-001"})
+	if err != nil || len(records) != 1 || records[0].BreakfixID == 0 {
+		t.Fatalf("SDK cannot read the legacy episode: records=%+v error=%v", records, err)
+	}
+	receipt, err := store.Append(ctx, &historysdk.Record{
+		Hostname: "node-001", EventType: REPAIR, BreakfixID: records[0].BreakfixID,
+		Tags: map[string]string{"status": "PASS"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := mod.CurrentBreakfixEvents(ctx, "node-001")
+	if err != nil || len(events) != 2 || events[1].ID != receipt.ID || events[1].BreakfixID != records[0].BreakfixID {
+		t.Fatalf("legacy reader cannot see the SDK receipt: events=%+v error=%v", events, err)
+	}
+	legacyJSON, err := json.Marshal(events[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdkJSON, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(legacyJSON) != string(sdkJSON) {
+		t.Fatalf("wire shape changed: legacy=%s SDK=%s", legacyJSON, sdkJSON)
+	}
+	starType := mod.StarTypes()[0]
+	name, err := starType.StarType(nil)
+	if err != nil || name != "history.NodeHistory" || starType.ReflectType() != reflect.TypeFor[NodeHistory]() {
+		t.Fatalf("script type identity changed: name=%s type=%v error=%v", name, starType.ReflectType(), err)
 	}
 }
 

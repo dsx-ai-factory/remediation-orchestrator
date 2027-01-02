@@ -1,5 +1,13 @@
 # Node History
 
+General event persistence, query filters, and basic mutations are shared through
+[`sdk/history`](../../sdk/history/README.md). This module retains its existing
+Starlark API, activity names and payloads, script-facing record type, and metrics.
+Repair event definitions, episode association, closure, and ownership rules
+delegate to [the Break-Fix episode package](../breakfix/episode/README.md).
+Existing scripts need no changes, and the Break-Fix workflow module need not be
+enabled to use history.
+
 The Node History module allows Starlark scripts to record events happening on each node.
 We'll be using this module to record when a node transitions between owners (DCA, SRE, CSP, user) and/or ticket states.
 

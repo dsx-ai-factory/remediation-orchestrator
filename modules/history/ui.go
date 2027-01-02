@@ -223,7 +223,7 @@ func (p *nodeHistoryTableProvider) GetGroupedData(ctx context.Context, req htmlu
 	}
 
 	// Build the WHERE clause from conditions (no LIMIT/ORDER for the grouped count query)
-	_, whereClause, _, _, queryArgs := conditions.prepareSQL(tenantUUID)
+	_, whereClause, _, _, queryArgs := conditions.PrepareSQL(tenantUUID)
 
 	groupExpr := groupCol
 	if req.GroupByPattern != "" {
